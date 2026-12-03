@@ -171,8 +171,17 @@ async function executeUnit(ctx, plan, {
   }
   outcome.safety = gate;
 
+  /**
+   * 顺序执行剧本（阶梯语义）：
+   *   - 每一步按自身 retries 重试（重试间隔 retryDelayMs，默认 3s）；
+   *   - 任一步成功（success / noop_already_running）即整体成功，不再执行后续步骤；
+   *   - 某一步重试耗尽仍失败，则继续执行下一步（下一步是更保守的阶梯）；
+   *   - aborted_* 或非预期状态立即中止整个剧本，不再尝试后续步骤。
+   */
   async function runPlaybook(steps, phase) {
-    for (const step of steps) {
+    let last = { ok: false, action: null, status: 'no_attempt', stepIndex: -1 };
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex];
       const retries = confirm ? Math.max(0, Number(step.retries || 0)) : 0;
       const tries = 1 + retries;
       for (let attempt = 1; attempt <= tries; attempt += 1) {
@@ -180,6 +189,7 @@ async function executeUnit(ctx, plan, {
         const status = actionOut && actionOut.status;
         outcome.attempts.push({
           phase,
+          stepIndex,
           action: step.action,
           attempt,
           status: status || 'unknown',
@@ -190,25 +200,27 @@ async function executeUnit(ctx, plan, {
           logTail: actionOut && actionOut.log_tail ? String(actionOut.log_tail).slice(-1200) : ''
         });
         if (status === 'success' || status === 'noop_already_running') {
-          return { ok: true, action: step.action, status };
+          return { ok: true, action: step.action, status, stepIndex };
         }
         if (status === 'failed' || status === 'skipped' || !status) {
+          last = { ok: false, action: step.action, status: status || 'unknown', stepIndex };
           if (attempt < tries) {
             await sleep(step.retryDelayMs || 3000);
             continue;
           }
-          return { ok: false, action: step.action, status: status || 'unknown' };
+          break; // 本步骤重试耗尽 → 进入下一步
         }
         // aborted_* 或未知状态：立即停止，不再尝试后续步骤
         return {
           ok: false,
           action: step.action,
           status,
+          stepIndex,
           aborted: String(status).startsWith(ABORT_PREFIX)
         };
       }
     }
-    return { ok: false, action: null, status: 'no_attempt' };
+    return last;
   }
 
   // dry-run：只做一次前置检查（repair 脚本在 APPLY=0 时不会写机器人）
