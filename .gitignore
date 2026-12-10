@@ -1,6 +1,10 @@
 # macOS
 .DS_Store
 
+# Office 临时锁文件（Word/WPS 打开文档时生成）
+~$*
+
+
 # 由 tools/render_manual_pages.py 从 PDF 重新生成的页面截图（约 77MB）
 knowledge/manuals/figures/
 

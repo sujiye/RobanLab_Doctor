@@ -1,0 +1,1568 @@
+'use strict';
+/**
+ * RobanLab Console —— 本机客户端服务（零 npm 依赖）。
+ *
+ * 职责：
+ *   1) 托管 client/public 下的单页界面；
+ *   2) 通过白名单 API 启动 workflow/ui-adapter.js（不暴露任意命令执行）；
+ *   3) 把 adapter 的 NDJSON 事件用 SSE 实时推给浏览器；
+ *   4) 读取报告、知识库、标定产物和 ATTENTION 安全规则；
+ *   5) 在服务端强制“先计划、再确认”和“控制读逐次批准”等安全门禁。
+ *
+ * 安全边界：
+ *   - 默认只监听 127.0.0.1；
+ *   - 机器人 IP 只保存在进程内存，不写磁盘、不写日志、不写入知识库；
+ *   - 同一时间只允许一个机器人任务运行；
+ *   - 不提供任意 shell / 文件路径执行接口。
+ *
+ * 运行：node client/server.js
+ * 环境变量：CLIENT_PORT（默认 8790）、CLIENT_HOST（默认 127.0.0.1）
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const readline = require('readline');
+const { createModelService } = require('./model.js');
+
+const CLIENT_DIR = __dirname;
+const REPO = path.resolve(__dirname, '..');
+const PUBLIC_DIR = path.join(CLIENT_DIR, 'public');
+const ADAPTER = path.join(REPO, 'workflow', 'ui-adapter.js');
+const PORT = Number(process.env.CLIENT_PORT || 8790);
+const BIND = process.env.CLIENT_HOST || '127.0.0.1';
+const VERSION = '1.0.0';
+const RUN_TIMEOUT_MS = Number(process.env.CLIENT_RUN_TIMEOUT_MS || 20 * 60 * 1000);
+const MAX_BODY = 2 * 1024 * 1024;
+const MAX_UPLOAD = 16 * 1024 * 1024;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const PLAN_TTL_MS = 20 * 60 * 1000;
+
+const sessions = new Map();
+const runs = new Map();
+let activeRunId = null;
+let listenStartedAt = Date.now();
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.sh': 'text/x-shellscript; charset=utf-8',
+  '.patch': 'text/plain; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8'
+};
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function rel(file) {
+  return path.relative(REPO, file).split(path.sep).join('/');
+}
+
+function within(root, target) {
+  const base = path.resolve(root);
+  const child = path.resolve(target);
+  return child === base || child.startsWith(base + path.sep);
+}
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function redactIps(value) {
+  return String(value == null ? '' : value).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]');
+}
+
+function jsonHead(headers = {}) {
+  return {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...headers
+  };
+}
+
+function sendJson(res, code, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(code, jsonHead({ 'Content-Length': Buffer.byteLength(data) }));
+  res.end(data);
+}
+
+function sendError(res, code, message, extra = {}) {
+  sendJson(res, code, { ok: false, error: message, ...extra });
+}
+
+function readBody(req, limit = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('请求体过大'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJson(req, limit = MAX_BODY) {
+  const body = await readBody(req, limit);
+  if (!body.length) return {};
+  try {
+    return JSON.parse(body.toString('utf8'));
+  } catch (_) {
+    throw Object.assign(new Error('JSON 格式错误'), { statusCode: 400 });
+  }
+}
+
+function pruneSessions() {
+  const cutoff = Date.now() - SESSION_TTL_MS;
+  for (const [id, session] of sessions) {
+    if (session.lastActiveAt < cutoff) sessions.delete(id);
+  }
+}
+
+function getSession(id) {
+  const session = sessions.get(id);
+  if (!session) throw Object.assign(new Error('会话不存在或已过期'), { statusCode: 404 });
+  session.lastActiveAt = Date.now();
+  return session;
+}
+
+function createSession(title) {
+  pruneSessions();
+  const id = crypto.randomUUID();
+  const session = {
+    id,
+    title: String(title || '新的诊断会话').slice(0, 80),
+    createdAt: Date.now(),
+    lastActiveAt: Date.now(),
+    robot: null,
+    lastPlan: null,
+    runIds: []
+  };
+  sessions.set(id, session);
+  return session;
+}
+
+function publicSession(session) {
+  const active = activeRunId ? runs.get(activeRunId) : null;
+  return {
+    id: session.id,
+    title: session.title,
+    createdAt: session.createdAt,
+    robot: session.robot
+      ? {
+          host: session.robot.host,
+          user: session.robot.user,
+          port: session.robot.port,
+          proxy: session.robot.proxy || null,
+          connectedAt: session.robot.connectedAt
+        }
+      : null,
+    lastPlanAt: session.lastPlan ? session.lastPlan.at : null,
+    activeRunId: active && active.sessionId === session.id ? active.id : null
+  };
+}
+
+function validateRobot(body) {
+  const host = String(body.host || '').trim();
+  if (!host) throw Object.assign(new Error('请填写机器人 IP'), { statusCode: 400 });
+  if (host.length > 253) throw Object.assign(new Error('IP/主机名过长'), { statusCode: 400 });
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(host)) {
+    throw Object.assign(new Error('IP/主机名格式不合法'), { statusCode: 400 });
+  }
+  const user = String(body.user || process.env.ROBAN_USER || 'lemon').trim();
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(user)) {
+    throw Object.assign(new Error('SSH 用户名不合法'), { statusCode: 400 });
+  }
+  const port = Number(body.port || 22);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw Object.assign(new Error('SSH 端口不合法'), { statusCode: 400 });
+  }
+  const proxy = body.proxy ? String(body.proxy).trim() : '';
+  if (proxy.length > 300) throw Object.assign(new Error('代理配置过长'), { statusCode: 400 });
+  return { host, user, port, proxy: proxy || null, connectedAt: Date.now() };
+}
+
+function adapterEnv({ robot, settings, approval }) {
+  const env = { ...process.env };
+  // 绝不继承 shell 里可能存在的默认/历史地址。
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('ROBAN_')) delete env[key];
+  }
+  if (robot) {
+    env.ROBAN_HOST = robot.host;
+    env.ROBAN_USER = robot.user;
+    env.ROBAN_PORT = String(robot.port);
+    if (robot.proxy) env.ROBAN_PROXY = robot.proxy;
+  }
+  if (settings && Number.isInteger(settings.concurrency)) {
+    env.ROBAN_REPAIR_CONCURRENCY = String(Math.max(1, Math.min(5, settings.concurrency)));
+  }
+  if (approval && approval.stopPlan) env.ROBAN_STOP_PLAN = String(approval.stopPlan).slice(0, 600);
+  return env;
+}
+
+function pushEvent(run, event) {
+  const payload = { ...event };
+  run.eventSeq = (run.eventSeq || 0) + 1;
+  payload.__sse = run.eventSeq;
+  run.events.push(payload);
+  if (run.events.length > 8000) run.events.splice(0, run.events.length - 8000);
+  const frame = `id: ${payload.__sse}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of run.clients) {
+    try {
+      client.write(frame);
+    } catch (_) {
+      run.clients.delete(client);
+    }
+  }
+}
+
+function finishRun(run, ok, extra = {}) {
+  if (run.status !== 'running') return;
+  run.status = ok ? 'completed' : 'failed';
+  run.finishedAt = Date.now();
+  run.exitCode = extra.exitCode == null ? run.exitCode : extra.exitCode;
+  run.error = extra.error || run.error || null;
+  pushEvent(run, {
+    type: 'run-end',
+    ok,
+    status: run.status,
+    error: run.error,
+    exitCode: run.exitCode,
+    durationMs: run.finishedAt - run.startedAt
+  });
+  if (activeRunId === run.id) activeRunId = null;
+  if (run.timeoutTimer) {
+    clearTimeout(run.timeoutTimer);
+    run.timeoutTimer = null;
+  }
+  setTimeout(() => {
+    for (const client of run.clients) {
+      try { client.end(); } catch (_) { /* ignore */ }
+    }
+    run.clients.clear();
+  }, 250);
+}
+
+function rememberPlan(run, event) {
+  if (run.demo) return;
+  // 真实执行计划只消费一次：执行运行自身产生的 plan patch 不再回填，
+  // 避免同一次执行之后还能用旧计划再次确认。
+  if (run.approval && run.approval.confirmRepair === true) return;
+  if (event.type === 'patch' && event.data && Array.isArray(event.data.plans) && event.data.planSummary) {
+    const session = sessions.get(run.sessionId);
+    if (!session) return;
+    session.lastPlan = {
+      at: Date.now(),
+      host: session.robot ? session.robot.host : null,
+      runId: run.id,
+      plans: event.data.plans,
+      planSummary: event.data.planSummary,
+      recurrences: event.data.recurrences || [],
+      safety: null
+    };
+  }
+  if (event.type === 'patch' && event.data && event.data.safety) {
+    const session = sessions.get(run.sessionId);
+    if (session && session.lastPlan) {
+      session.lastPlan.safety = event.data.safety;
+    }
+  }
+  if (event.type === 'result' && event.data) {
+    const session = sessions.get(run.sessionId);
+    if (session && session.lastPlan && event.data.safety) {
+      session.lastPlan.safety = event.data.safety;
+    }
+  }
+}
+
+function handleAdapterEvent(run, event) {
+  if (!event || typeof event !== 'object' || !event.type) return;
+  if (event.type === 'result') {
+    run.result = event.data || null;
+  }
+  if (event.type === 'done') {
+    run.exitCode = event.exitCode == null ? 0 : event.exitCode;
+    if (event.ok === false) {
+      run.error = run.error || event.message || '运行未完成';
+    }
+    finishRun(run, event.ok !== false);
+    return;
+  }
+  rememberPlan(run, event);
+  pushEvent(run, event);
+}
+
+function spawnRun(run) {
+  const env = adapterEnv({
+    robot: run.robot,
+    settings: run.settings,
+    approval: run.approval
+  });
+  const child = spawn(process.execPath, [ADAPTER, ...run.args], {
+    cwd: REPO,
+    env,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  run.child = child;
+
+  const out = readline.createInterface({ input: child.stdout });
+  out.on('line', (line) => {
+    const text = String(line || '').trim();
+    if (!text) return;
+    let event;
+    try {
+      event = JSON.parse(text);
+    } catch (_) {
+      event = { type: 'log', level: 'info', text: text.slice(0, 4000) };
+    }
+    handleAdapterEvent(run, event);
+  });
+
+  const err = readline.createInterface({ input: child.stderr });
+  err.on('line', (line) => {
+    const text = String(line || '').trim();
+    if (!text) return;
+    pushEvent(run, { type: 'log', level: 'error', text: text.slice(0, 4000) });
+  });
+
+  child.on('error', (error) => {
+    run.error = `无法启动本地适配器：${error.message}`;
+    pushEvent(run, { type: 'fatal', message: run.error });
+    finishRun(run, false, { error: run.error });
+  });
+
+  child.on('close', (code, signal) => {
+    if (run.status === 'running') {
+      const ok = code === 0;
+      if (!ok && !run.error) {
+        run.error = signal ? `适配器被信号 ${signal} 终止` : `适配器退出码 ${code}`;
+        pushEvent(run, { type: 'fatal', message: run.error });
+      }
+      finishRun(run, ok, { exitCode: code });
+    }
+  });
+
+  run.timeoutTimer = setTimeout(() => {
+    if (run.status !== 'running') return;
+    run.error = '运行超时，已终止本地进程。机器人端已排队的指令可能仍会继续，请现场确认。';
+    pushEvent(run, {
+      type: 'log',
+      level: 'error',
+      text: run.error
+    });
+    try { child.kill(); } catch (_) { /* ignore */ }
+    finishRun(run, false, { error: run.error });
+  }, RUN_TIMEOUT_MS);
+  run.timeoutTimer.unref?.();
+}
+
+function startRun(session, config) {
+  if (activeRunId) {
+    const active = runs.get(activeRunId);
+    throw Object.assign(new Error('已有一个机器人任务在运行'), {
+      statusCode: 409,
+      code: 'RUN_IN_PROGRESS',
+      activeRunId,
+      activeLabel: active ? active.label : null
+    });
+  }
+  const id = crypto.randomUUID();
+  const run = {
+    id,
+    sessionId: session.id,
+    action: config.action,
+    command: config.command,
+    label: config.label,
+    demo: config.demo === true,
+    args: config.args,
+    robot: session.robot,
+    settings: config.settings || {},
+    approval: config.approval || {},
+    status: 'running',
+    createdAt: Date.now(),
+    startedAt: Date.now(),
+    finishedAt: null,
+    exitCode: null,
+    error: null,
+    events: [],
+    clients: new Set(),
+    result: null,
+    child: null
+  };
+  runs.set(id, run);
+  activeRunId = id;
+  session.runIds.push(id);
+  pushEvent(run, {
+    type: 'run-start',
+    runId: id,
+    action: run.action,
+    command: run.command,
+    label: run.label,
+    demo: run.demo,
+    at: nowIso()
+  });
+  spawnRun(run);
+  return run;
+}
+
+function assertPlanFresh(session) {
+  const plan = session.lastPlan;
+  if (!plan || !plan.planSummary) {
+    throw Object.assign(new Error('执行前必须先完成一次只读修复计划（dry-run）'), {
+      statusCode: 428,
+      code: 'PLAN_REQUIRED'
+    });
+  }
+  if (Date.now() - plan.at > PLAN_TTL_MS) {
+    throw Object.assign(new Error('上次修复计划已超过 20 分钟，请重新运行计划'), {
+      statusCode: 428,
+      code: 'PLAN_EXPIRED'
+    });
+  }
+  if (!session.robot || plan.host !== session.robot.host) {
+    throw Object.assign(new Error('修复计划与当前机器人地址不一致，请重新计划'), {
+      statusCode: 409,
+      code: 'PLAN_HOST_MISMATCH'
+    });
+  }
+  if (!plan.planSummary.ready) {
+    throw Object.assign(new Error('当前计划没有可自动执行的修复单元'), {
+      statusCode: 409,
+      code: 'NO_READY_PLAN'
+    });
+  }
+  if (plan.safety && plan.safety.violations && plan.safety.violations.length) {
+    throw Object.assign(new Error('安全审查存在违规，不能执行修复'), {
+      statusCode: 409,
+      code: 'SAFETY_BLOCKED'
+    });
+  }
+}
+
+function parseWorkflowMode(body) {
+  const allowed = ['probe', 'selfcheck', 'diagnose', 'all', 'plan', 'repair', 'verify', 'auto'];
+  const mode = String(body.mode || 'selfcheck');
+  if (!allowed.includes(mode)) throw Object.assign(new Error('不支持的模式'), { statusCode: 400 });
+  return mode;
+}
+
+function normalizePathInput(value, roots) {
+  let text = String(value || '').trim().replace(/\\/g, '/');
+  if (!text) return null;
+  if (path.isAbsolute(text)) {
+    const resolved = path.resolve(text);
+    if (!roots.some((root) => within(root, resolved))) {
+      throw Object.assign(new Error('文件路径不在允许的目录内'), { statusCode: 400 });
+    }
+    return resolved;
+  }
+  const resolved = path.resolve(REPO, text);
+  if (!roots.some((root) => within(root, resolved))) {
+    throw Object.assign(new Error('文件路径不在允许的目录内'), { statusCode: 400 });
+  }
+  return resolved;
+}
+
+function buildRunConfig(session, body) {
+  const action = String(body.action || 'workflow');
+  const robot = session.robot;
+  const settings = body.settings || {};
+  const approval = body.approval || {};
+
+  if (action === 'demo') {
+    const scenario = body.scenario === 'healthy' ? 'healthy' : 'camera';
+    return {
+      action,
+      command: 'demo',
+      label: scenario === 'healthy' ? '演示 · 健康基线' : '演示 · 下巴相机故障',
+      demo: true,
+      args: ['demo', '--scenario', scenario],
+      settings,
+      approval: {}
+    };
+  }
+
+  if (action === 'workflow') {
+    if (!robot) throw Object.assign(new Error('请先连接机器人'), { statusCode: 400, code: 'NO_ROBOT' });
+    const mode = parseWorkflowMode(body);
+    const wantsConfirm = mode === 'auto' && approval.confirmRepair === true;
+    const args = [mode];
+    if (wantsConfirm) {
+      if (approval.checked !== true) {
+        throw Object.assign(new Error('执行修复需要用户明确勾选确认'), { statusCode: 428, code: 'CONFIRM_REQUIRED' });
+      }
+      assertPlanFresh(session);
+      const motion = (session.lastPlan.safety && session.lastPlan.safety.motionActions) || [];
+      if (motion.length > 0) {
+        if (approval.motionAck !== true) {
+          throw Object.assign(new Error('该计划包含运动动作，需要逐次运动批准'), {
+            statusCode: 428,
+            code: 'MOTION_APPROVAL_REQUIRED'
+          });
+        }
+        if (!String(approval.stopPlan || '').trim()) {
+          throw Object.assign(new Error('运动执行前必须填写立即停止方式'), {
+            statusCode: 428,
+            code: 'STOP_PLAN_REQUIRED'
+          });
+        }
+      }
+      args.push('--confirm');
+      if (approval.motionApproved === true) args.push('--motion-approved');
+    }
+    const labels = {
+      probe: '只读探测',
+      selfcheck: '只读自检',
+      diagnose: '只读诊断',
+      all: '完整自检报告',
+      plan: '修复计划',
+      repair: '修复阶段（dry-run）',
+      verify: '修复与复检',
+      auto: wantsConfirm ? '执行修复（已确认）' : '自动修复（dry-run）'
+    };
+    return {
+      action,
+      command: mode,
+      label: labels[mode] || mode,
+      demo: false,
+      args,
+      settings,
+      approval
+    };
+  }
+
+  if (action === 'calibration' || action === 'calibration-verify') {
+    if (!robot) throw Object.assign(new Error('请先连接机器人'), { statusCode: 400, code: 'NO_ROBOT' });
+    const jointId = Number(body.params && body.params.jointId);
+    if (!Number.isInteger(jointId) || jointId < 1 || jointId > 22) {
+      throw Object.assign(new Error('关节 ID 必须是 1–22'), { statusCode: 400 });
+    }
+    const layer = body.params.layer === 'pack' ? 'pack' : 'pose';
+    const args = [action, '--joint', String(jointId), '--layer', layer];
+    if (action === 'calibration-verify') {
+      const expectedOffset = Number(body.params.expectedOffset);
+      if (!Number.isFinite(expectedOffset)) {
+        throw Object.assign(new Error('复检需要候选 offset'), { statusCode: 400 });
+      }
+      args.push('--expected-offset', String(expectedOffset));
+      return {
+        action,
+        command: action,
+        label: `复检 ID${jointId} offset`,
+        demo: false,
+        args,
+        settings,
+        approval
+      };
+    }
+    const expected = Number(body.params.expectedAngle);
+    if (!Number.isFinite(expected)) {
+      throw Object.assign(new Error('请填写期望角度'), { statusCode: 400 });
+    }
+    args.push('--expected-angle', String(expected));
+    const capture = body.params.capture ? String(body.params.capture) : '';
+    if (capture) {
+      const capturePath = normalizePathInput(capture, [path.join(REPO, 'calibration', 'captures')]);
+      if (!capturePath || !fs.existsSync(capturePath)) {
+        throw Object.assign(new Error('capture JSON 不存在'), { statusCode: 400 });
+      }
+      args.push('--capture', capturePath);
+    } else {
+      const actual = Number(body.params.actualAngle);
+      if (!Number.isFinite(actual)) {
+        throw Object.assign(new Error('请填写实际角度或选择 capture JSON'), { statusCode: 400 });
+      }
+      args.push('--actual-angle', String(actual));
+    }
+    const sign = Number(body.params.sign) === -1 ? -1 : 1;
+    args.push('--sign', String(sign));
+    if (body.params.note) args.push('--note', String(body.params.note).slice(0, 500));
+    return {
+      action,
+      command: action,
+      label: `零位标定 · ID${jointId}`,
+      demo: false,
+      args,
+      settings,
+      approval
+    };
+  }
+
+  if (action === 'joint-identify') {
+    if (!robot) throw Object.assign(new Error('请先连接机器人'), { statusCode: 400, code: 'NO_ROBOT' });
+    const phase = String(body.params && body.params.phase);
+    if (!['baseline', 'diff', 'zero'].includes(phase)) {
+      throw Object.assign(new Error('阶段不合法'), { statusCode: 400 });
+    }
+    if (approval.controlApproved !== true) {
+      throw Object.assign(new Error('控制读必须由用户逐次批准'), {
+        statusCode: 428,
+        code: 'CONTROL_APPROVAL_REQUIRED'
+      });
+    }
+    const args = ['joint-identify', '--phase', phase, '--control-approved'];
+    const jointId = Number(body.params.jointId);
+    if (phase === 'zero' && Number.isInteger(jointId) && jointId >= 1 && jointId <= 22) {
+      args.push('--joint', String(jointId));
+    }
+    if (body.params.expectedZero != null && Number.isFinite(Number(body.params.expectedZero))) {
+      args.push('--expected-zero', String(Number(body.params.expectedZero)));
+    }
+    return {
+      action,
+      command: 'joint-identify',
+      label: `关节 ID 识别 · ${phase}`,
+      demo: false,
+      args,
+      settings,
+      approval
+    };
+  }
+
+  if (action === 'visual') {
+    const params = body.params || {};
+    const description = String(params.description || '').trim().slice(0, 3000);
+    const images = Array.isArray(params.images) ? params.images : [];
+    const captures = Array.isArray(params.captures) ? params.captures : [];
+    if (!description && !images.length && !captures.length) {
+      throw Object.assign(new Error('至少填写描述或添加一张图片'), { statusCode: 400 });
+    }
+    const args = ['visual'];
+    if (description) args.push('--description', description);
+    if (params.part) args.push('--part', String(params.part).slice(0, 60));
+    if (params.since) args.push('--since', String(params.since).slice(0, 120));
+    if (params.recent) args.push('--recent', String(params.recent).slice(0, 500));
+    if (params.error) args.push('--error', String(params.error).slice(0, 1000));
+    for (const item of images.slice(0, 6)) {
+      const imagePath = normalizePathInput(item, [path.join(REPO, 'diagnosis', 'images')]);
+      if (imagePath && fs.existsSync(imagePath)) args.push('--image', imagePath);
+    }
+    for (const item of captures.slice(0, 6)) {
+      const capturePath = normalizePathInput(item, [path.join(REPO, 'calibration', 'captures')]);
+      if (capturePath && fs.existsSync(capturePath)) args.push('--capture', capturePath);
+    }
+    if (params.observations) {
+      const obs = normalizePathInput(params.observations, [path.join(REPO, 'diagnosis')]);
+      if (obs && fs.existsSync(obs)) args.push('--observations', obs);
+    }
+    return {
+      action,
+      command: 'visual',
+      label: '视觉诊断',
+      demo: false,
+      args,
+      settings,
+      approval
+    };
+  }
+
+  throw Object.assign(new Error('未知操作'), { statusCode: 400 });
+}
+
+/* ------------------------------- API ---------------------------------- */
+
+function loadRulesInfo() {
+  const file = path.join(REPO, 'ATTENTION', 'ATTENTION.md');
+  try {
+    const markdown = fs.readFileSync(file, 'utf8');
+    if (!markdown.trim()) {
+      return { ok: false, error: 'ATTENTION 文件为空', path: rel(file), markdown: '' };
+    }
+    return {
+      ok: true,
+      path: rel(file),
+      markdown,
+      sha256: sha256(markdown),
+      bytes: Buffer.byteLength(markdown),
+      loadedAt: nowIso()
+    };
+  } catch (error) {
+    return { ok: false, error: error.message, path: rel(file), markdown: '' };
+  }
+}
+
+function listReports() {
+  const roots = [
+    { dir: path.join(REPO, 'reports'), kind: 'selfcheck', label: '自检与修复' },
+    { dir: path.join(REPO, 'diagnosis', 'reports'), kind: 'diagnosis', label: '视觉诊断' },
+    { dir: path.join(REPO, 'calibration', 'reports'), kind: 'calibration', label: '零位标定' }
+  ];
+  const out = [];
+  for (const root of roots) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root.dir, { withFileTypes: true });
+    } catch (_) {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const file = path.join(root.dir, entry.name);
+      const stat = fs.statSync(file);
+      let title = entry.name;
+      try {
+        const head = fs.readFileSync(file, 'utf8').slice(0, 3000);
+        const match = head.match(/^#\s+(.+)$/m);
+        if (match) title = match[1].trim();
+      } catch (_) { /* ignore */ }
+      out.push({
+        id: rel(file),
+        name: entry.name,
+        title,
+        kind: root.kind,
+        kindLabel: root.label,
+        mtime: stat.mtimeMs,
+        size: stat.size
+      });
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+function resolveReport(id) {
+  const target = path.resolve(REPO, String(id || '').replace(/\//g, path.sep));
+  const roots = [
+    path.join(REPO, 'reports'),
+    path.join(REPO, 'diagnosis', 'reports'),
+    path.join(REPO, 'calibration', 'reports')
+  ];
+  if (!roots.some((root) => within(root, target))) {
+    throw Object.assign(new Error('报告路径不合法'), { statusCode: 400 });
+  }
+  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+    throw Object.assign(new Error('报告不存在'), { statusCode: 404 });
+  }
+  return target;
+}
+
+function listCalibration() {
+  const base = path.join(REPO, 'calibration');
+  const groups = {
+    captures: { dir: path.join(base, 'captures'), label: '手机测量' },
+    patches: { dir: path.join(base, 'patches'), label: '候选补丁' },
+    scripts: { dir: path.join(base, 'scripts'), label: '人工 apply 脚本' },
+    backups: { dir: path.join(base, 'backups'), label: '原始备份' },
+    reports: { dir: path.join(base, 'reports'), label: '标定记录' },
+    state: { dir: path.join(base, 'state'), label: '识别状态' }
+  };
+  const out = {};
+  for (const [key, meta] of Object.entries(groups)) {
+    let files = [];
+    try {
+      files = fs.readdirSync(meta.dir, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => {
+          const file = path.join(meta.dir, entry.name);
+          const stat = fs.statSync(file);
+          return {
+            id: rel(file),
+            name: entry.name,
+            mtime: stat.mtimeMs,
+            size: stat.size
+          };
+        })
+        .sort((a, b) => b.mtime - a.mtime)
+        .slice(0, 40);
+    } catch (_) { /* missing dir is fine */ }
+    out[key] = { label: meta.label, files };
+  }
+  return out;
+}
+
+function listKb() {
+  const dir = path.join(REPO, 'kb', 'cases');
+  const cases = [];
+  try {
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
+    for (const name of files) {
+      try {
+        const raw = fs.readFileSync(path.join(dir, name), 'utf8');
+        const data = JSON.parse(raw);
+        cases.push({
+          id: data.id || name.replace(/\.json$/, ''),
+          file: rel(path.join(dir, name)),
+          title: redactIps(data.title || ''),
+          component: data.component || 'unknown',
+          autoRepairable: data.autoRepairable === true,
+          checkIds: data.checkIds || [],
+          signature: data.signature || null,
+          playbook: data.playbook || [],
+          preconditions: data.preconditions || null,
+          verification: data.verification || null,
+          stats: data.stats || {},
+          source: data.source || 'seed',
+          confidence: data.confidence || null,
+          degraded: data.degraded === true,
+          cooldownMs: data.cooldownMs || null,
+          recurrences: data.recurrences || 0,
+          notes: redactIps(data.notes || ''),
+          caveats: (data.caveats || []).map(redactIps),
+          createdAt: data.createdAt || null,
+          updatedAt: data.updatedAt || null,
+          containsIp: /\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(raw)
+        });
+      } catch (_) { /* skip malformed */ }
+    }
+  } catch (_) { /* no kb */ }
+  cases.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+  const events = [];
+  const eventFile = path.join(REPO, 'kb', 'events.jsonl');
+  try {
+    const lines = fs.readFileSync(eventFile, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+    for (const line of lines.slice(-300)) {
+      try {
+        const data = JSON.parse(line);
+        events.push({
+          ts: data.ts || null,
+          kind: data.kind || 'event',
+          unitId: data.unitId || null,
+          component: data.component || null,
+          caseId: data.caseId || null,
+          status: data.status || null,
+          effective: data.effective === true,
+          planSource: data.planSource || null,
+          executedSource: data.executedSource || null,
+          durationMs: data.durationMs || 0,
+          note: redactIps(data.note || ''),
+          attempts: data.attempts || [],
+          targetResults: data.targetResults || []
+        });
+      } catch (_) { /* skip malformed */ }
+    }
+  } catch (_) { /* no events */ }
+  events.reverse();
+
+  const summary = {
+    cases: cases.length,
+    autoRepairable: cases.filter((item) => item.autoRepairable).length,
+    degraded: cases.filter((item) => item.degraded).length,
+    learned: cases.filter((item) => item.source !== 'seed').length,
+    attempts: cases.reduce((sum, item) => sum + Number(item.stats.attempts || 0), 0),
+    successes: cases.reduce((sum, item) => sum + Number(item.stats.successes || 0), 0),
+    events: events.length
+  };
+  summary.successRate = summary.attempts
+    ? Math.round((summary.successes / summary.attempts) * 1000) / 10
+    : null;
+  return { cases, events, summary };
+}
+
+function listImages() {
+  const dir = path.join(REPO, 'diagnosis', 'images');
+  try {
+    return fs.readdirSync(dir)
+      .filter((name) => /\.(png|jpe?g|webp|gif)$/i.test(name))
+      .map((name) => {
+        const file = path.join(dir, name);
+        const stat = fs.statSync(file);
+        return { path: rel(file), name, mtime: stat.mtimeMs, size: stat.size };
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, 60);
+  } catch (_) {
+    return [];
+  }
+}
+
+function compactProbeForModel(probe) {
+  if (!probe) return null;
+  return {
+    robotModel: probe.robotModel || null,
+    bodyhubState: probe.bodyhubState || null,
+    masterId: probe.masterId == null ? null : probe.masterId,
+    poseQueue: probe.poseQueue == null ? null : probe.poseQueue,
+    jointQueue: probe.jointQueue == null ? null : probe.jointQueue,
+    batteryVoltage: probe.battery && Number.isFinite(Number(probe.battery.voltage))
+      ? Number(probe.battery.voltage) : null,
+    nodeCount: probe.nodeCount == null ? null : probe.nodeCount,
+    jointCount: probe.jointCount == null ? null : probe.jointCount,
+    servoScanCount: Array.isArray(probe.servoScanIds) ? probe.servoScanIds.length : null,
+    rates: probe.rates || null,
+    tempZeroIds: probe.tempZeroIds || [],
+    dxlBulkReadErrors: probe.logs ? probe.logs.dxlBulkReadErrors : null,
+    chinCameraNode: probe.chinCameraNode || null,
+    realsenseNode: probe.realsenseNode || null
+  };
+}
+
+function compactRunForModel(run) {
+  const result = run.result || {};
+  return {
+    label: run.label || null,
+    action: run.action || null,
+    demo: run.demo === true,
+    status: run.status || null,
+    finishedAt: run.finishedAt ? new Date(run.finishedAt).toISOString() : null,
+    durationMs: run.finishedAt && run.startedAt ? run.finishedAt - run.startedAt : null,
+    summary: result.summary || null,
+    probe: compactProbeForModel(result.probe),
+    checks: (result.checks || [])
+      .filter((item) => item.status !== 'ok')
+      .slice(0, 20)
+      .map((item) => ({ id: item.id, status: item.status, detail: String(item.detail || '').slice(0, 300) })),
+    checksTotal: (result.checks || []).length,
+    findings: (result.findings || []).slice(0, 8).map((item) => ({
+      id: item.id, severity: item.severity, category: item.category,
+      statement: String(item.statement || '').slice(0, 400), confidence: item.confidence
+    })),
+    hypotheses: (result.hypotheses || []).slice(0, 6).map((item) => ({
+      id: item.id, statement: String(item.statement || '').slice(0, 500),
+      confidence: item.confidence, evidence: (item.evidence || []).slice(0, 8)
+    })),
+    needsUserInput: (result.needsUserInput || []).slice(0, 8),
+    plans: (result.plans || []).slice(0, 10).map((plan) => ({
+      unitId: plan.unitId, title: plan.title, status: plan.status, source: plan.source,
+      severity: plan.severity, caseId: plan.caseId || null, caseTitle: plan.caseTitle || null,
+      score: plan.score == null ? null : plan.score, playbook: plan.playbook || [],
+      reason: String(plan.reason || '').slice(0, 600)
+    })),
+    planSummary: result.planSummary || null,
+    kbLookups: (result.kbLookups || []).filter((item) => item.matched).slice(0, 10).map((item) => ({
+      unitId: item.unitId, caseId: item.matchedCaseId, title: item.matchedTitle,
+      score: item.score, degraded: item.degraded, status: item.status, source: item.source
+    })),
+    repairParallel: result.repairParallel ? {
+      mode: result.repairParallel.mode,
+      summary: result.repairParallel.summary,
+      outcomes: (result.repairParallel.outcomes || []).slice(0, 12).map((outcome) => ({
+        unitId: outcome.unitId, component: outcome.component, status: outcome.status,
+        planSource: outcome.planSource, executedSource: outcome.executedSource || null,
+        caseId: outcome.caseId || null, durationMs: outcome.durationMs || 0,
+        attempts: outcome.attempts || [], failureNote: outcome.failureNote || null
+      }))
+    } : null,
+    repair: result.repair ? {
+      action: result.repair.action, status: result.repair.status,
+      verification: result.repair.verification || null
+    } : null,
+    verify: result.verify ? {
+      verified: result.verify.verified,
+      before_summary: result.verify.before_summary,
+      after_summary: result.verify.after_summary,
+      changes: result.verify.changes || []
+    } : null,
+    safety: result.safety ? {
+      approved: result.safety.approved,
+      violations: result.safety.violations || [],
+      motionActions: result.safety.motionActions || [],
+      execute: result.safety.execute,
+      rules: result.safety.rules ? { sha256: result.safety.rules.sha256 } : null
+    } : null,
+    kbWrite: result.kbWrite || null,
+    reportPath: result.reportPath || null,
+    calibration: result.calibration ? {
+      plan: result.calibration.plan ? {
+        jointId: result.calibration.plan.jointId,
+        layer: result.calibration.plan.layer,
+        expectedAngle: result.calibration.plan.expectedAngle,
+        actualAngle: result.calibration.plan.actualAngle,
+        delta: result.calibration.plan.delta,
+        sign: result.calibration.plan.sign,
+        status: result.calibration.plan.status,
+        warnings: result.calibration.plan.warnings || []
+      } : null,
+      measurement: result.calibration.measurement,
+      offset: result.calibration.offset ? {
+        jointId: result.calibration.offset.jointId,
+        layer: result.calibration.offset.layer,
+        currentOffset: result.calibration.offset.currentOffset,
+        candidateOffset: result.calibration.offset.candidateOffset,
+        delta: result.calibration.offset.delta,
+        sign: result.calibration.offset.sign,
+        warnings: result.calibration.offset.warnings || []
+      } : null,
+      verify: result.calibration.verify,
+      reportPath: result.calibration.reportPath
+    } : null,
+    general: result.general ? {
+      symptom: result.general.symptom,
+      visualEvidence: result.general.visualEvidence ? {
+        images: (result.general.visualEvidence.images || []).length,
+        hasObservations: result.general.visualEvidence.hasObservations,
+        missing: result.general.visualEvidence.missing || [],
+        observations: result.general.visualEvidence.visionObservations || null
+      } : null,
+      generalDiagnosis: result.general.generalDiagnosis ? {
+        hypotheses: (result.general.generalDiagnosis.hypotheses || []).slice(0, 6).map((item) => ({
+          id: item.id, category: item.category, cause: String(item.cause || '').slice(0, 500),
+          confidence: item.confidence, evidence: item.evidence || [],
+          nextChecks: item.nextChecks || [], manualActions: item.manualActions || []
+        })),
+        needsUserInput: result.general.generalDiagnosis.needsUserInput || [],
+        recommendedWorkflow: result.general.generalDiagnosis.recommendedWorkflow || null
+      } : null,
+      reportPath: result.general.reportPath
+    } : null,
+    jointIdentify: result.jointIdentify ? {
+      phase: result.jointIdentify.phase,
+      status: result.jointIdentify.status,
+      jointId: result.jointIdentify.jointId,
+      zeroAngle: result.jointIdentify.zeroAngle,
+      candidates: (result.jointIdentify.candidates || []).slice(0, 5)
+    } : null
+  };
+}
+
+function latestRunForModel(sessionId) {
+  let latest = null;
+  for (const run of runs.values()) {
+    if (!sessionId || run.sessionId !== sessionId) continue;
+    if (run.status !== 'completed' || !run.result) continue;
+    if (!latest || (run.startedAt || 0) > (latest.startedAt || 0)) latest = run;
+  }
+  return latest ? compactRunForModel(latest) : null;
+}
+
+const modelService = createModelService({
+  getAttention: loadRulesInfo,
+  getLastRun: latestRunForModel,
+  listKb,
+  listReports,
+  readReport: (id) => {
+    const file = resolveReport(id);
+    return { id: rel(file), markdown: fs.readFileSync(file, 'utf8') };
+  },
+  redactIps
+});
+
+let activeModelChats = 0;
+
+async function handleApi(req, res, url) {
+  const { pathname } = url;
+
+  if (req.method === 'GET' && pathname === '/api/model') {
+    sendJson(res, 200, { ok: true, model: modelService.status() });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/model/config') {
+    const body = await readJson(req);
+    const model = modelService.configure(body);
+    sendJson(res, 200, { ok: true, model });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/model/clear') {
+    const model = modelService.clearKey();
+    sendJson(res, 200, { ok: true, model });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/model/test') {
+    try {
+      const test = await modelService.testConnection();
+      sendJson(res, 200, { ok: true, test, model: modelService.status() });
+    } catch (error) {
+      sendError(res, error.status || 502, error.message || '模型测试失败', { code: error.code });
+    }
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/chat') {
+    const body = await readJson(req, 512 * 1024);
+    const modelStatus = modelService.status();
+    if (!modelStatus.configured) {
+      sendError(res, 428, '模型未配置：请先在客户端填写 API Key', { code: 'MODEL_NOT_CONFIGURED' });
+      return true;
+    }
+    if (activeModelChats >= 2) {
+      sendError(res, 429, '同时进行的模型对话过多，请等上一轮结束', { code: 'MODEL_BUSY' });
+      return true;
+    }
+    activeModelChats += 1;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders?.();
+
+    let closed = false;
+    let heartbeat = null;
+    const sendEvent = (event) => {
+      if (closed || res.writableEnded) return;
+      try {
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+      } catch (_) {
+        closed = true;
+      }
+    };
+    const controller = new AbortController();
+    const closeUpstream = () => {
+      if (!finished) {
+        try { controller.abort(); } catch (_) { /* ignore */ }
+      }
+    };
+    let finished = false;
+    res.on('close', () => {
+      closed = true;
+      if (!finished) closeUpstream();
+    });
+    heartbeat = setInterval(() => {
+      if (closed || res.writableEnded) return;
+      try { res.write(': ping\n\n'); } catch (_) { closed = true; }
+    }, 15000);
+    heartbeat.unref?.();
+
+    let result = null;
+    let failure = null;
+    try {
+      result = await modelService.streamChat({ body, send: sendEvent, signal: controller.signal });
+    } catch (error) {
+      failure = error;
+      if (!closed && !controller.signal.aborted) {
+        sendEvent({
+          type: 'error',
+          message: error && error.message ? error.message : '模型调用失败',
+          code: (error && error.code) || 'MODEL_ERROR'
+        });
+      }
+    } finally {
+      finished = true;
+      clearInterval(heartbeat);
+      activeModelChats = Math.max(0, activeModelChats - 1);
+      if (!closed && !res.writableEnded) {
+        if (failure) {
+          sendEvent({ type: 'done', ok: false, error: true, model: modelStatus.model });
+        } else {
+          sendEvent({
+            type: 'done',
+            ok: !result || result.ok !== false,
+            model: modelStatus.model,
+            stopReason: result ? result.stopReason : null,
+            usage: result ? result.usage : null,
+            durationMs: result ? result.durationMs : null
+          });
+        }
+        try { res.end(); } catch (_) { /* ignore */ }
+      }
+    }
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/status') {
+    const rules = loadRulesInfo();
+    const reports = listReports();
+    let kb = { summary: null };
+    try { kb = listKb(); } catch (_) { /* ignore */ }
+    const active = activeRunId ? runs.get(activeRunId) : null;
+    sendJson(res, 200, {
+      ok: true,
+      version: VERSION,
+      repo: path.basename(REPO),
+      node: process.version,
+      platform: process.platform,
+      startedAt: listenStartedAt,
+      safety: {
+        ok: rules.ok,
+        path: rules.path,
+        sha256: rules.sha256 || null,
+        error: rules.error || null
+      },
+      counts: {
+        reports: reports.length,
+        kbCases: kb.summary ? kb.summary.cases : null,
+        sessions: sessions.size
+      },
+      model: modelService.status(),
+      activeRun: active
+        ? { id: active.id, label: active.label, status: active.status, startedAt: active.startedAt }
+        : null
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/attention') {
+    const rules = loadRulesInfo();
+    sendJson(res, rules.ok ? 200 : 500, rules);
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/kb') {
+    sendJson(res, 200, { ok: true, ...listKb() });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/reports') {
+    const reports = listReports();
+    sendJson(res, 200, { ok: true, reports });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/report') {
+    const id = url.searchParams.get('id') || '';
+    const target = resolveReport(id);
+    const markdown = fs.readFileSync(target, 'utf8');
+    const stat = fs.statSync(target);
+    sendJson(res, 200, {
+      ok: true,
+      id: rel(target),
+      markdown,
+      mtime: stat.mtimeMs,
+      size: stat.size
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/calibration') {
+    sendJson(res, 200, {
+      ok: true,
+      groups: listCalibration(),
+      images: listImages()
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/image') {
+    const target = normalizePathInput(url.searchParams.get('path'), [
+      path.join(REPO, 'diagnosis', 'images'),
+      path.join(REPO, 'calibration', 'captures')
+    ]);
+    if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      sendError(res, 404, '图片不存在');
+      return true;
+    }
+    const ext = path.extname(target).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+      sendError(res, 400, '不是图片文件');
+      return true;
+    }
+    const data = fs.readFileSync(target);
+    res.writeHead(200, {
+      'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
+      'Content-Length': data.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    res.end(data);
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/artifact') {
+    const target = normalizePathInput(url.searchParams.get('path'), [
+      path.join(REPO, 'calibration'),
+      path.join(REPO, 'diagnosis')
+    ]);
+    if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      sendError(res, 404, '文件不存在');
+      return true;
+    }
+    const stat = fs.statSync(target);
+    if (stat.size > 512 * 1024) {
+      sendError(res, 413, '文件过大，请在本地查看');
+      return true;
+    }
+    const text = fs.readFileSync(target, 'utf8');
+    sendJson(res, 200, { ok: true, path: rel(target), text, size: stat.size, mtime: stat.mtimeMs });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/session') {
+    const session = getSession(url.searchParams.get('id'));
+    sendJson(res, 200, { ok: true, session: publicSession(session) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/sessions') {
+    const body = await readJson(req);
+    const session = createSession(body.title);
+    sendJson(res, 201, { ok: true, session: publicSession(session) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/connect') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    const robot = validateRobot(body);
+    session.robot = robot;
+    session.lastPlan = null;
+    sendJson(res, 200, { ok: true, session: publicSession(session) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/disconnect') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    session.robot = null;
+    session.lastPlan = null;
+    sendJson(res, 200, { ok: true, session: publicSession(session) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runs') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    const config = buildRunConfig(session, body);
+    const run = startRun(session, config);
+    // 一次确认只消费一次计划；之后必须重新运行只读计划。
+    if (body.approval && body.approval.confirmRepair === true) {
+      session.lastPlan = null;
+    }
+    sendJson(res, 202, {
+      ok: true,
+      runId: run.id,
+      label: run.label,
+      demo: run.demo
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname.startsWith('/api/runs/') && pathname.endsWith('/events')) {
+    const id = pathname.split('/')[3];
+    const run = runs.get(id);
+    if (!run) {
+      sendError(res, 404, '运行不存在或已过期');
+      return true;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.write('retry: 2000\n\n');
+    for (const event of run.events) {
+      res.write(`id: ${event.__sse}\ndata: ${JSON.stringify(event)}\n\n`);
+    }
+    if (run.status !== 'running') {
+      res.end();
+      return true;
+    }
+    run.clients.add(res);
+    const heartbeat = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch (_) { /* ignore */ }
+    }, 15000);
+    heartbeat.unref?.();
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      run.clients.delete(res);
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname.startsWith('/api/runs/') && !pathname.endsWith('/events')) {
+    const id = pathname.split('/')[3];
+    const run = runs.get(id);
+    if (!run) {
+      sendError(res, 404, '运行不存在或已过期');
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      id: run.id,
+      status: run.status,
+      label: run.label,
+      demo: run.demo,
+      result: run.result,
+      error: run.error,
+      events: run.events,
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname.startsWith('/api/runs/') && pathname.endsWith('/cancel')) {
+    const id = pathname.split('/')[3];
+    const run = runs.get(id);
+    if (!run) {
+      sendError(res, 404, '运行不存在');
+      return true;
+    }
+    if (run.status !== 'running') {
+      sendError(res, 409, '运行已经结束');
+      return true;
+    }
+    run.error = '用户取消了运行。注意：机器人端已排队的指令可能仍继续执行，请现场确认。';
+    pushEvent(run, { type: 'log', level: 'error', text: run.error });
+    try { run.child && run.child.kill(); } catch (_) { /* ignore */ }
+    finishRun(run, false, { error: run.error });
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/uploads') {
+    const body = await readJson(req, MAX_UPLOAD + 1024);
+    const mime = String(body.mime || '');
+    const match = mime.match(/^image\/(png|jpeg|jpg|webp)$/i);
+    if (!match) {
+      sendError(res, 400, '只支持 PNG / JPEG / WebP 图片');
+      return true;
+    }
+    const raw = String(body.data || '').replace(/^data:image\/[^;]+;base64,/, '');
+    if (!raw || raw.length > MAX_UPLOAD * 1.4) {
+      sendError(res, 413, '图片过大（上限约 12 MB）');
+      return true;
+    }
+    const buffer = Buffer.from(raw, 'base64');
+    if (!buffer.length || buffer.length > MAX_UPLOAD) {
+      sendError(res, 413, '图片为空或过大');
+      return true;
+    }
+    const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const base = String(body.name || 'image').replace(/\.[^.]+$/, '').replace(/[^\w一-龥-]+/g, '-').slice(0, 40) || 'image';
+    const dir = path.join(REPO, 'diagnosis', 'images');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `ui-${stamp}-${base}.${ext}`);
+    fs.writeFileSync(file, buffer);
+    sendJson(res, 200, {
+      ok: true,
+      path: rel(file),
+      name: path.basename(file),
+      bytes: buffer.length
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/observations') {
+    const body = await readJson(req);
+    const observations = body.observations;
+    if (!observations || typeof observations !== 'object' || Array.isArray(observations)) {
+      sendError(res, 400, 'observations 必须是 JSON 对象');
+      return true;
+    }
+    const dir = path.join(REPO, 'diagnosis');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const file = path.join(dir, `vision-observations.ui-${stamp}.json`);
+    fs.writeFileSync(file, JSON.stringify(observations, null, 2) + '\n', 'utf8');
+    sendJson(res, 200, { ok: true, path: rel(file) });
+    return true;
+  }
+
+  sendError(res, 404, 'API 不存在');
+  return true;
+}
+
+/* ---------------------------- static files ----------------------------- */
+
+function serveStatic(req, res, pathname) {
+  let decoded = decodeURIComponent(pathname);
+  if (decoded === '/' || decoded === '') decoded = '/index.html';
+  const target = path.resolve(PUBLIC_DIR, '.' + decoded);
+  if (!within(PUBLIC_DIR, target)) {
+    sendError(res, 403, '禁止访问');
+    return;
+  }
+  let file = target;
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+    file = path.join(file, 'index.html');
+  }
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    // SPA 兜底（hash 路由不会用到，保留给直接访问）
+    file = path.join(PUBLIC_DIR, 'index.html');
+  }
+  const ext = path.extname(file).toLowerCase();
+  const data = fs.readFileSync(file);
+  res.writeHead(200, {
+    'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      "img-src 'self' data: blob:",
+      "style-src 'self' 'unsafe-inline'",
+      "script-src 'self'",
+      "connect-src 'self'",
+      "font-src 'self'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'"
+    ].join('; ')
+  });
+  res.end(data);
+}
+
+/* -------------------------------- server ------------------------------- */
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // curl / node / 同源导航
+  try {
+    return new URL(origin).host === String(req.headers.host || '');
+  } catch (_) {
+    return false;
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      if (req.method !== 'GET' && !originAllowed(req)) {
+        sendError(res, 403, '跨站请求被拒绝');
+        return;
+      }
+      await handleApi(req, res, url);
+      return;
+    }
+    serveStatic(req, res, url.pathname);
+  } catch (error) {
+    // model.js 的 httpError 使用 status，历史服务端代码使用 statusCode；两者都要尊重。
+    const status = Number(error.statusCode || error.status) || 500;
+    if (status >= 500) {
+      console.error('[client]', error.stack || error.message);
+    }
+    if (!res.headersSent) {
+      sendError(res, status, error.message, error.code ? { code: error.code, ...error.extra } : {});
+    } else {
+      try { res.end(); } catch (_) { /* ignore */ }
+    }
+  }
+});
+
+server.listen(PORT, BIND, () => {
+  const info = loadRulesInfo();
+  const model = modelService.status();
+  const address = server.address();
+  const actualPort = address && typeof address === 'object' ? address.port : PORT;
+  console.log('');
+  console.log('  RobanLab Console');
+  console.log(`  http://${BIND === '0.0.0.0' ? '127.0.0.1' : BIND}:${actualPort}`);
+  console.log(`  repo: ${REPO}`);
+  console.log(`  safety: ${info.ok ? 'ATTENTION 已加载 ' + String(info.sha256 || '').slice(0, 12) : 'ATTENTION 不可读取，执行将被阻止'}`);
+  console.log(`  model: ${model.configured ? `${model.provider} · ${model.model} (${model.source})` : '未配置（客户端可输入 API Key）'}`);
+  if (BIND === '0.0.0.0') {
+    console.log('  警告：正在监听所有网卡。客户端没有登录鉴权，只应在可信局域网使用。');
+  }
+  console.log('  提示：机器人 IP 只保存在本次进程内存，不会写入磁盘或知识库。');
+  console.log('');
+});
+
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`[fatal] 端口 ${PORT} 已被占用。可用 CLIENT_PORT=8791 node client/server.js 指定其他端口。`);
+  } else {
+    console.error('[fatal]', error.message);
+  }
+  process.exit(1);
+});

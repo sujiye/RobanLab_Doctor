@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Remote bash scripts are piped over SSH. CRLF makes Linux bash fail with
+# `$'\r': command not found`, so shell scripts must stay LF on every checkout.
+*.sh text eol=lf
+.gitattributes text eol=lf

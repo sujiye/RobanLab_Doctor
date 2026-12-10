@@ -1,6 +1,9 @@
 # Roban 故障自检 / 自动修复 Agent（供 deepseek harness 使用）
 
 > 日常使用请看 **[使用手册 USAGE.md](USAGE.md)**；本文是技术说明（结构、阶段、安全边界）。
+>
+> 配套的本地会话式客户端见 **[client/README.md](../client/README.md)**：
+> 运行 `node client/server.js` 打开诊断工作台，支持自检、计划、审批、标定、识别与视觉诊断。
 
 本目录把「连接机器人 → 只读证据采集 → 规则自检 → 归因 → 知识库检索 → 并行修复（知识库优先，失败自行尝试）→ 复检 → 经验回写 → 报告」固定成一套可执行的 JS workflow + skills。结构与 `dlp-harness-workflow` 一致：零 npm 依赖，每个 skill 都是同构模块，workflow 只依赖一个 `ctx` 适配对象。
 

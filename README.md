@@ -7,6 +7,11 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 一句话：连接机器人 → 只读证据采集 → 规则自检 → 归因 → 检索知识库经验 → 并行修复（白名单、默认 dry-run）→ 复检 → 经验回写 → 生成报告。
 
 > 详细使用手册：[agent/USAGE.md](agent/USAGE.md)；技术说明（阶段、安全边界、扩展方式）：[agent/README.md](agent/README.md)。
+>
+> 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md)。
+> 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型只能读证据和提交动作卡。
+
+![RobanLab Console](client/docs/screenshots/02-welcome-light.png)
 
 ---
 
@@ -20,6 +25,7 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 | 零位标定（人工在环 + 手机测量） | `node workflow/calibrate-adapter.js ...` | 否；只生成候选 offset / 补丁 / apply 脚本 |
 | 不知道关节 ID：手动转动识别 | `node workflow/joint-identify-adapter.js ...` | 控制读（短暂占用状态机），需逐次批准 |
 | 泛用视觉诊断（描述 + 图片） | `node workflow/visual-diagnosis-adapter.js ...` | 否；可完全离线运行 |
+| 本地会话式客户端 + 可选模型层 | `npm run client`（见第 4 节） | 只读默认；真实执行仍走同一套门禁 |
 
 **明确不能做**（由 `skills/safety.js` 强制执行，规则见 [ATTENTION/ATTENTION.md](ATTENTION/ATTENTION.md)）：
 
@@ -39,6 +45,12 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 RobanLab_Doctor/
 ├── ATTENTION/ATTENTION.md          # 最高优先级安全规则，每次执行前必读
 ├── agent/                          # README（技术说明） + USAGE（使用手册）
+├── client/                         # 本地诊断客户端（零依赖 Web + 可选模型层）
+│   ├── server.js                   # HTTP / SSE / 安全门禁
+│   ├── model.js                    # Anthropic Messages 兼容模型代理
+│   ├── public/                     # 原生 ES Modules + Hypergryph 式双主题 UI
+│   ├── test/server.test.js         # 客户端集成测试
+│   └── README.md / docs/DESIGN.md  # 使用说明 / 设计说明书
 ├── .dsh/
 │   ├── commands/                   # DSH 斜杠命令（6 个 /roban-* 命令文档）
 │   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
@@ -52,8 +64,9 @@ RobanLab_Doctor/
 │   ├── joint-identify-adapter.js   # 关节 ID 识别 CLI
 │   ├── visual-diagnosis-adapter.js # 视觉诊断 CLI
 │   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
+│   ├── ui-adapter.js               # 面向客户端的 NDJSON 流式适配层
 │   ├── dsh-workflow.js             # DSH workflow 工具的多代理编排脚本体
-│   └── *.test.js                   # 五组 node:test 单测
+│   └── *.test.js                   # 六组 node:test 单测（含 ssh-run / dual-check）
 ├── skills/                         # 25 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB、双机对照）
 ├── kb/                             # 经验知识库：cases/*.json + events.jsonl（不含 IP）
 ├── knowledge/                      # 官方手册知识库：12 份 PDF → 可搜索 Markdown + 索引/对照表
@@ -109,9 +122,34 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 node --test workflow/auto-repair.test.js workflow/safety.test.js \
             workflow/calibration.test.js workflow/general-diagnosis.test.js \
             workflow/dual-check.test.js
+
+npm run test:ssh      # 远端 stdin 脚本 CRLF → LF 归一化
+npm run client:test   # 客户端集成测试（不调用真实模型）
 ```
 
-## 4. 在 DSH（DeepSeek Harness）中使用
+## 4. 本地诊断客户端（可选模型层）
+
+`client/` 是一个零依赖本地 Web 工作台，把同一批 skill 做成会话时间线、运行卡、证据卡、
+计划/审批门禁、知识库/报告/标定/识别/视觉诊断页面。界面采用 Hypergryph 招聘站式的
+纸面 / 墨黑 / 酸绿硬边双主题，默认浅色档案，可切换深色战术。
+
+```bash
+npm run client
+# 打开 http://127.0.0.1:8790
+```
+
+- **没有机器人**：点“运行一次演示”，用合成证据 + 真实规则/知识库体验完整流程；
+- **连接机器人**：输入当前 IP（只存在本次会话内存），先跑只读自检；
+- **可选模型**：顶栏模型 chip 或 `/model` 填写 API Key，接入 Anthropic Messages 兼容端点。
+  Key 只存在客户端服务进程内存或启动环境变量，不写磁盘、`localStorage`、日志或报告。
+  模型只能调用只读工具并提交动作卡，不能直接连接或下发命令；动作卡点击后仍走原有安全流程。
+- **截图与设计**：`client/docs/screenshots/01–24`；设计说明书见
+  [`client/docs/DESIGN.md`](client/docs/DESIGN.md)。
+
+客户端还强制：真实修复必须先在 20 分钟内生成只读计划并二次确认；控制读每个阶段单独批准；
+同一时间只允许一个机器人任务；文件读取限制在报告/标定/诊断目录；不提供任意 shell 入口。
+
+## 5. 在 DSH（DeepSeek Harness）中使用
 
 本仓库就是 DSH 的「项目级工具链」：把 DSH 会话的工作目录指向本仓库根目录，
 `.dsh/` 下的技能与命令会被自动发现。有四种使用方式：
@@ -162,7 +200,7 @@ DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 
 > `workflow/dsh-workflow.js` 仍写死旧工作目录 `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。
 > 克隆到别处使用时，把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
 
-## 5. 知识库
+## 6. 知识库
 
 | 目录 | 内容 | 用途 |
 |---|---|---|
@@ -171,7 +209,7 @@ DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 
 
 知识库规则：只存经验不存命令，剧本动作必须命中 `skills/repair.js` 白名单；成功/失败都写 `kb/events.jsonl`；连续失败 ≥2 次标记 `degraded`；修复成功后冷却期内复发直接 `blocked` 转人工；所有写入自动 IP 脱敏。
 
-## 6. 安全边界（摘要）
+## 7. 安全边界（摘要）
 
 四条硬规则（完整见 [ATTENTION/ATTENTION.md](ATTENTION/ATTENTION.md)，代码层每次执行前重新读取并强制）：
 
@@ -183,7 +221,14 @@ DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 
 当前唯一白名单自动修复动作：`restart-chin-camera`（非运动节点），前置条件为 BodyHub 不在
 `walking/running/error`、`masterID=0`、`/dev/usb_cam` 存在，且修复后 `/chin_camera/image` ≥5 Hz 持续 5 秒。
 
-## 7. 已知基线（2026-11-19 实测）
+客户端额外保证：
+
+- 真实执行修复必须先有 ≤20 分钟的只读计划，且由服务端二次校验；一次计划只消费一次；
+- 控制读每个阶段单独批准；取消运行只终止本地进程，界面明确提示机器人端可能继续执行；
+- 模型上下文不含机器人 IP，工具结果做 IPv4 脱敏；API Key 只存在进程内存/环境变量；
+- 默认只监听 `127.0.0.1`，非 GET API 校验同源，不提供任意命令入口。
+
+## 8. 已知基线（2026-11-19 实测）
 
 - 机型 lemon-NUC8i3BEH / Ubuntu 16.04 / ROS Kinetic；BodyHub `preReady`，`masterID=0`；
 - 22 个 ROS 节点、22 个关节角、`ScanServo` 1–22 全部在线；RealSense 16.5 Hz，下巴相机 13.3 Hz；
