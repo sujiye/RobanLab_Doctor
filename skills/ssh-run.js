@@ -47,6 +47,12 @@ function sshArgs(remote, command) {
   return args;
 }
 
+function normalizeInput(input) {
+  // Windows 工作区可能把模板 checkout 成 CRLF；远端 Linux bash 会把 \r
+  // 当成命令的一部分并报 `$'\r': command not found`。所有 stdin 脚本统一成 LF。
+  return input == null ? '' : String(input).replace(/\r\n?/g, '\n');
+}
+
 async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
   if (!command) throw new Error('ssh-run 需要 command');
   if (!ctx || !ctx.remote) throw new Error('ctx.remote 未配置');
@@ -58,6 +64,7 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
     `at=${rules.loadedAt}`
   );
   ctx.log(`[ssh] ${String(command).slice(0, 120)}`);
+  const stdin = normalizeInput(input);
   return new Promise((resolve, reject) => {
     const child = spawn('ssh', sshArgs(ctx.remote, command), {
       stdio: ['pipe', 'pipe', 'pipe']
@@ -76,7 +83,7 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });
-    child.stdin.end(input == null ? '' : input);
+    child.stdin.end(stdin);
   });
 }
 
@@ -90,4 +97,4 @@ async function must(ctx, command, opts = {}) {
   return res.stdout;
 }
 
-module.exports = { id, title, description, inputs, run, must, shQuote };
+module.exports = { id, title, description, inputs, run, must, shQuote, normalizeInput };

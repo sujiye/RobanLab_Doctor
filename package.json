@@ -5,9 +5,13 @@
   "description": "Roban 故障自检 / 知识库驱动自动修复 workflow（零 npm 依赖）",
   "scripts": {
     "test": "node --test workflow/auto-repair.test.js",
+    "test:ssh": "node --test workflow/ssh-run.test.js",
     "selfcheck": "node workflow/harness-adapter.example.js selfcheck",
     "plan": "node workflow/harness-adapter.example.js plan",
     "auto": "node workflow/harness-adapter.example.js auto",
-    "auto:apply": "node workflow/harness-adapter.example.js auto --confirm"
+    "auto:apply": "node workflow/harness-adapter.example.js auto --confirm",
+    "client": "node client/server.js",
+    "client:test": "node --test client/test/server.test.js",
+    "client:demo": "node workflow/ui-adapter.js demo --scenario camera"
   }
 }
