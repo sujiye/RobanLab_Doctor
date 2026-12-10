@@ -16,6 +16,7 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 |---|---|---|
 | 只读自检 + 归因（含官方基线对照） | `node workflow/harness-adapter.example.js selfcheck / baseline / plan` | 否 |
 | 知识库驱动的自动修复 | `... auto`（dry-run）→ `... auto --confirm` | 仅白名单动作，需 `--confirm` |
+| 双机对照自检 + 差异修复 | `node workflow/dual-adapter.js auto --host-a <IP-A> --host-b <IP-B>` | 仅差异项、白名单动作，需 `--confirm` |
 | 零位标定（人工在环 + 手机测量） | `node workflow/calibrate-adapter.js ...` | 否；只生成候选 offset / 补丁 / apply 脚本 |
 | 不知道关节 ID：手动转动识别 | `node workflow/joint-identify-adapter.js ...` | 控制读（短暂占用状态机），需逐次批准 |
 | 泛用视觉诊断（描述 + 图片） | `node workflow/visual-diagnosis-adapter.js ...` | 否；可完全离线运行 |
@@ -28,6 +29,10 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 - 知识库永不记录机器人 IP；当前 IP 只能来自用户当前对话的明确输入；
 - 不凭图片断言硬件损坏，不假装 `GetJointAngle`（软件缓存角）是机械真值。
 
+**双机对照**：输入两台机器人 IP，两边互为对照。只有「本机异常、对侧正常」的检查项才进入自动修复；
+两台同时异常按共因/环境问题转人工；仅 `unknown` 的差异证据不足，也转人工。默认 dry-run，
+`--confirm` 才执行；任一机器人 SSH 不可达时停止，不回退为单机模式。
+
 ## 2. 目录结构
 
 ```text
@@ -35,19 +40,21 @@ RobanLab_Doctor/
 ├── ATTENTION/ATTENTION.md          # 最高优先级安全规则，每次执行前必读
 ├── agent/                          # README（技术说明） + USAGE（使用手册）
 ├── .dsh/
-│   ├── commands/                   # DSH 斜杠命令（5 个 /roban-* 命令文档）
+│   ├── commands/                   # DSH 斜杠命令（6 个 /roban-* 命令文档）
 │   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
 ├── workflow/
 │   ├── workflow.js                 # roban-selfcheck / roban-auto-repair 编排
 │   ├── calibration-workflow.js     # 零位标定编排
 │   ├── general-diagnosis-workflow.js # 泛用视觉诊断编排
+│   ├── dual-check-workflow.js      # 双机对照编排（只修差异项）
 │   ├── harness-adapter.example.js  # 主 CLI + ctx 适配
 │   ├── calibrate-adapter.js        # 零位标定 CLI
 │   ├── joint-identify-adapter.js   # 关节 ID 识别 CLI
 │   ├── visual-diagnosis-adapter.js # 视觉诊断 CLI
+│   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
 │   ├── dsh-workflow.js             # DSH workflow 工具的多代理编排脚本体
-│   └── *.test.js                   # 四组 node:test 单测
-├── skills/                         # 23 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB）
+│   └── *.test.js                   # 五组 node:test 单测
+├── skills/                         # 25 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB、双机对照）
 ├── kb/                             # 经验知识库：cases/*.json + events.jsonl（不含 IP）
 ├── knowledge/                      # 官方手册知识库：12 份 PDF → 可搜索 Markdown + 索引/对照表
 ├── tools/
@@ -100,7 +107,8 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 
 ```bash
 node --test workflow/auto-repair.test.js workflow/safety.test.js \
-            workflow/calibration.test.js workflow/general-diagnosis.test.js
+            workflow/calibration.test.js workflow/general-diagnosis.test.js \
+            workflow/dual-check.test.js
 ```
 
 ## 4. 在 DSH（DeepSeek Harness）中使用
@@ -124,6 +132,7 @@ node --test workflow/auto-repair.test.js workflow/safety.test.js \
 | 命令 | 作用 |
 |---|---|
 | `/roban-detect [IP] [说明]` | 只读检测（selfcheck + plan），不修复 |
+| `/roban-dual-check [IP-A] [IP-B] [dry-run\|confirm]` | 双机对照自检：只修复「本机异常、对侧正常」的差异项 |
 | `/roban-workflow [IP] [confirm\|dry-run]` | 调用 DSH `workflow` 工具执行完整修复编排，默认 dry-run |
 | `/roban-calibrate [IP] joint=7 expected=0 actual=3.2 sign=1` | 零位标定：生成候选 offset / 补丁 / apply 脚本 |
 | `/roban-calibrate-motion [IP]` | 手动转动识别关节 ID → 手动归零 → 生成补丁 |
@@ -149,9 +158,9 @@ node --test workflow/auto-repair.test.js workflow/safety.test.js \
 
 DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 报告提炼给用户。
 
-> **路径说明**：`.dsh/commands/` 与 `workflow/dsh-workflow.js` 里写死了原工作目录
-> `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。克隆到别处使用时，
-> 把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
+> **路径说明**：除新增的 `roban-dual-check.md` 外，其余 `.dsh/commands/*.md` 与
+> `workflow/dsh-workflow.js` 仍写死旧工作目录 `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。
+> 克隆到别处使用时，把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
 
 ## 5. 知识库
 

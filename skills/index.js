@@ -13,6 +13,7 @@ const SKILL_FILES = [
   './selfcheck.js',
   './official-baseline.js',
   './diagnose.js',
+  './peer-compare.js',
   './symptom-intake.js',
   './visual-evidence.js',
   './general-hypothesis.js',
@@ -29,7 +30,8 @@ const SKILL_FILES = [
   './repair-plan.js',
   './repair-parallel.js',
   './learn.js',
-  './report.js'
+  './report.js',
+  './dual-report.js'
 ];
 
 const registry = new Map();
