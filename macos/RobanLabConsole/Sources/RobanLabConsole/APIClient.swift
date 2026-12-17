@@ -1,0 +1,184 @@
+import Foundation
+
+struct APIError: LocalizedError {
+    let message: String
+    let status: Int?
+    let code: String?
+
+    var errorDescription: String? { message }
+}
+
+/// 与 client/server.js 通信的原生客户端：同源白名单 API + SSE。
+final class APIClient {
+    private(set) var baseURL: URL
+    private let jsonSession: URLSession
+    private let streamSession: URLSession
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    init(baseURL: URL) {
+        self.baseURL = baseURL
+        let jsonConfig = URLSessionConfiguration.ephemeral
+        jsonConfig.timeoutIntervalForRequest = 30
+        jsonConfig.timeoutIntervalForResource = 60
+        jsonConfig.waitsForConnectivity = false
+        jsonSession = URLSession(configuration: jsonConfig)
+
+        let streamConfig = URLSessionConfiguration.ephemeral
+        streamConfig.timeoutIntervalForRequest = 300
+        streamConfig.timeoutIntervalForResource = 3600
+        streamConfig.waitsForConnectivity = false
+        streamSession = URLSession(configuration: streamConfig)
+    }
+
+    func updateBaseURL(_ url: URL) {
+        baseURL = url
+    }
+
+    // MARK: - URL
+
+    private func makeURL(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        if !query.isEmpty { components?.queryItems = query }
+        return components?.url ?? baseURL
+    }
+
+    func imageURL(path: String) -> URL {
+        makeURL("/api/image", query: [URLQueryItem(name: "path", value: path)])
+    }
+
+    // MARK: - 基础请求
+
+    private func makeRequest(_ path: String, method: String, query: [URLQueryItem] = [], body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: makeURL(path, query: query))
+        request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private func parseError(_ data: Data, status: Int?) -> APIError {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let message = (object["error"] as? String) ?? "请求失败（HTTP \(status ?? 0)）"
+            let code = object["code"] as? String
+            return APIError(message: message, status: status, code: code)
+        }
+        return APIError(message: "请求失败（HTTP \(status ?? 0)）", status: status, code: nil)
+    }
+
+    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await jsonSession.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError(message: "请求已取消", status: nil, code: nil)
+        } catch {
+            throw APIError(message: "无法连接本地客户端服务，请确认 node client/server.js 仍在运行", status: nil, code: nil)
+        }
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode
+        if let status, !(200...299).contains(status) {
+            throw parseError(data, status: status)
+        }
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           object["ok"] as? Bool == false {
+            throw parseError(data, status: status)
+        }
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError(message: "响应格式错误：\(error.localizedDescription)", status: status, code: nil)
+        }
+    }
+
+    // MARK: - GET / POST
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try await send(makeRequest(path, method: "GET", query: query))
+    }
+
+    func post<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(makeRequest(path, method: "POST", body: data))
+    }
+
+    func post<T: Decodable>(_ path: String) async throws -> T {
+        try await send(makeRequest(path, method: "POST", body: Data("{}".utf8)))
+    }
+
+    // MARK: - SSE：运行事件
+
+    func runEvents(runID: String) -> AsyncThrowingStream<RunEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let request = self.makeRequest("/api/runs/\(runID)/events", method: "GET")
+                    let (bytes, response) = try await self.streamSession.bytes(for: request)
+                    try await self.checkStreamStatus(bytes: bytes, response: response)
+                    for try await payload in SSE.dataPayloads(from: bytes) {
+                        guard let data = payload.data(using: .utf8) else { continue }
+                        let event = try self.decoder.decode(RunEvent.self, from: data)
+                        continuation.yield(event)
+                        if event.type == "run-end" { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    if Task.isCancelled {
+                        continuation.finish()
+                    } else {
+                        continuation.finish(throwing: error)
+                    }
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: - SSE：模型对话
+
+    func chat(_ body: ChatRequestBody) -> AsyncThrowingStream<ChatEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let requestBody = try self.encoder.encode(body)
+                    var request = self.makeRequest("/api/chat", method: "POST", body: requestBody)
+                    request.timeoutInterval = 130
+                    let (bytes, response) = try await self.streamSession.bytes(for: request)
+                    try await self.checkStreamStatus(bytes: bytes, response: response)
+                    for try await payload in SSE.dataPayloads(from: bytes) {
+                        guard let data = payload.data(using: .utf8) else { continue }
+                        let event = try self.decoder.decode(ChatEvent.self, from: data)
+                        continuation.yield(event)
+                        if event.type == "done" { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    if Task.isCancelled {
+                        continuation.finish()
+                    } else {
+                        continuation.finish(throwing: error)
+                    }
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// 流式响应非法状态码时，把响应体读出来转成 APIError。
+    private func checkStreamStatus(bytes: URLSession.AsyncBytes, response: URLResponse) async throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        if (200...299).contains(http.statusCode) { return }
+        var buffer = Data()
+        do {
+            for try await byte in bytes {
+                buffer.append(byte)
+                if buffer.count > 64 * 1024 { break }
+            }
+        } catch { /* ignore */ }
+        throw parseError(buffer, status: http.statusCode)
+    }
+}

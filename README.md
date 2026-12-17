@@ -10,6 +10,8 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 >
 > 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md)。
 > 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型只能读证据和提交动作卡。
+>
+> 原生 macOS 版（SwiftUI 转写，无 WebView）：[macos/RobanLabConsole](macos/RobanLabConsole/README.md)，后端复用同一个 `client/server.js`。
 
 ![RobanLab Console](client/docs/screenshots/02-welcome-light.png)
 
@@ -26,6 +28,7 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 | 不知道关节 ID：手动转动识别 | `node workflow/joint-identify-adapter.js ...` | 控制读（短暂占用状态机），需逐次批准 |
 | 泛用视觉诊断（描述 + 图片） | `node workflow/visual-diagnosis-adapter.js ...` | 否；可完全离线运行 |
 | 本地会话式客户端 + 可选模型层 | `npm run client`（见第 4 节） | 只读默认；真实执行仍走同一套门禁 |
+| 原生 macOS 客户端（SwiftUI） | `npm run mac` → 双击 `dist/RobanLab Console.app`（见第 4 节） | 与 Web 客户端完全一致 |
 
 **明确不能做**（由 `skills/safety.js` 强制执行，规则见 [ATTENTION/ATTENTION.md](ATTENTION/ATTENTION.md)）：
 
@@ -51,6 +54,7 @@ RobanLab_Doctor/
 │   ├── public/                     # 原生 ES Modules + Hypergryph 式双主题 UI
 │   ├── test/server.test.js         # 客户端集成测试
 │   └── README.md / docs/DESIGN.md  # 使用说明 / 设计说明书
+├── macos/RobanLabConsole/          # 原生 SwiftUI 客户端（同 HTTP/SSE 契约，无 WebView）
 ├── .dsh/
 │   ├── commands/                   # DSH 斜杠命令（6 个 /roban-* 命令文档）
 │   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
@@ -148,6 +152,27 @@ npm run client
 
 客户端还强制：真实修复必须先在 20 分钟内生成只读计划并二次确认；控制读每个阶段单独批准；
 同一时间只允许一个机器人任务；文件读取限制在报告/标定/诊断目录；不提供任意 shell 入口。
+
+### 原生 macOS 客户端（SwiftUI）
+
+`macos/RobanLabConsole/` 是同一前端的 SwiftUI 原生转写：会话流、运行卡、审批/控制读弹窗、
+知识库/报告/标定/视觉诊断页面与模型对话全部由 Swift 绘制，后端仍是 `client/server.js`，
+所有安全门禁在服务端原样生效。
+
+```bash
+npm run mac           # swift build + 组装 dist/RobanLab Console.app
+open "dist/RobanLab Console.app"
+```
+
+打包后的 `.app` 带图标，**双击即可启动**：应用会自动探测仓库路径并拉起本地服务
+（`node client/server.js`），不需要先开终端；也可以在设置里手动指定仓库路径。
+手动启动服务的等价命令是 `npm run client`。
+
+关闭窗口或 ⌘Q 会**完全退出 App**，并结束由 App 启动的本地服务（手动启动的实例不受影响）；
+若退出时有机器人任务在运行，会先提示风险，确认后请求服务端取消任务再退出。
+`npm run mac:test` 运行 18 个 Swift 测试（含对真实 server 的 PLAN_REQUIRED 门禁与 demo 运行 SSE 端到端、
+主要视图的离屏渲染冒烟、关窗退出与本地服务清理）。会话与机器人 IP 同样只存进程内存；偏好只存主题、
+SSH 默认、并发与服务地址。
 
 ## 5. 在 DSH（DeepSeek Harness）中使用
 

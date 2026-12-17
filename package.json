@@ -12,6 +12,8 @@
     "auto:apply": "node workflow/harness-adapter.example.js auto --confirm",
     "dual": "node workflow/dual-adapter.js auto",
     "client": "node client/server.js",
+    "mac": "bash macos/RobanLabConsole/scripts/make-app.sh",
+    "mac:test": "cd macos/RobanLabConsole && swift test",
     "client:test": "node --test client/test/server.test.js",
     "client:demo": "node workflow/ui-adapter.js demo --scenario camera"
   }
