@@ -20,6 +20,10 @@ const MAX_TOOL_ROUNDS = 3;
 const CHAT_TIMEOUT_MS = 120000;
 const TEST_TIMEOUT_MS = 30000;
 
+const CLIENT_USER_AGENT = 'RobanLabConsole/1.0';
+// OpenCode Go 要求每个请求携带稳定的 x-opencode-session；无会话时使用进程级回退值。
+const SESSION_FALLBACK = `ses_robanlab_${Math.random().toString(36).slice(2, 12)}`;
+
 const ENV_BASE_URL =
   process.env.ROBAN_MODEL_BASE_URL ||
   process.env.ANTHROPIC_BASE_URL ||
@@ -173,17 +177,35 @@ function isAsciiToken(value) {
   return /^[\x21-\x7E]+$/.test(String(value || ''));
 }
 
-function buildHeaders(style, key) {
+function buildHeaders(style, key, extra = {}) {
   if (!isAsciiToken(key)) {
-    throw httpError(400, 'API Key 只能包含可见 ASCII 字符（英文、数字、符号），请重新复制密钥。', 'INVALID_API_KEY');
+    throw httpError(400, 'API Key 只能包含可见 ASCII 字符（英文、数字、符号）；请重新复制密钥。', 'INVALID_API_KEY');
   }
   const headers = {
     'anthropic-version': '2023-06-01',
-    'content-type': 'application/json'
+    'content-type': 'application/json',
+    'user-agent': CLIENT_USER_AGENT,
+    ...extra
   };
   if (style === 'x-api-key') headers['x-api-key'] = key;
   else headers.Authorization = `Bearer ${key}`;
   return headers;
+}
+
+/// OpenCode Console / Go 网关要求稳定的会话 ID（Go 强制要求）。
+/// 只对 opencode.ai 的端点附带该头，其它服务商不受影响。
+function opencodeSessionHeaders(baseUrl, sessionId) {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (!(host === 'opencode.ai' || host.endsWith('.opencode.ai'))) return {};
+    const cleaned = String(sessionId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 96);
+    const token = cleaned
+      ? (cleaned.startsWith('ses_') ? cleaned : `ses_${cleaned}`)
+      : SESSION_FALLBACK;
+    return { 'x-opencode-session': token };
+  } catch (_) {
+    return {};
+  }
 }
 
 function providerLabel(baseUrl) {
@@ -342,20 +364,21 @@ function createModelService(deps = {}) {
     return status();
   }
 
-  async function fetchWithAuth({ body, key, baseUrl, signal, timeoutMs, timeoutMessage }) {
+  async function fetchWithAuth({ body, key, baseUrl, sessionId, signal, timeoutMs, timeoutMessage }) {
     if (!isAsciiToken(key)) {
       throw httpError(400, 'API Key 只能包含可见 ASCII 字符（英文、数字、符号），请重新复制密钥。', 'INVALID_API_KEY');
     }
     const endpoint = messagesEndpoint(baseUrl);
     const primary = authStyleFor(baseUrl);
     const styles = [primary, primary === 'bearer' ? 'x-api-key' : 'bearer'];
+    const extraHeaders = opencodeSessionHeaders(baseUrl, sessionId);
     let lastError = null;
     for (const style of styles) {
       const guard = makeAbort(signal, timeoutMs, timeoutMessage);
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: buildHeaders(style, key),
+          headers: buildHeaders(style, key, extraHeaders),
           body: JSON.stringify(body),
           signal: guard.signal
         });
@@ -451,7 +474,7 @@ function createModelService(deps = {}) {
     ].join('\n');
   }
 
-  async function requestOnce({ messages, system, maxTokens, signal, timeoutMs }) {
+  async function requestOnce({ messages, system, maxTokens, sessionId, signal, timeoutMs }) {
     const key = currentKey();
     if (!key) throw httpError(428, '模型未配置：请先在客户端填写 API Key', 'MODEL_NOT_CONFIGURED');
     const body = {
@@ -464,6 +487,7 @@ function createModelService(deps = {}) {
       body,
       key,
       baseUrl: settings.baseUrl,
+      sessionId,
       signal,
       timeoutMs: timeoutMs || TEST_TIMEOUT_MS,
       timeoutMessage: '模型测试超时'
@@ -526,7 +550,7 @@ function createModelService(deps = {}) {
     }
   }
 
-  async function requestStream({ messages, tools, system, signal, onText, onThinking }) {
+  async function requestStream({ messages, tools, system, sessionId, signal, onText, onThinking }) {
     const key = currentKey();
     if (!key) throw httpError(428, '模型未配置：请先在客户端填写 API Key', 'MODEL_NOT_CONFIGURED');
     const body = {
@@ -541,6 +565,7 @@ function createModelService(deps = {}) {
       body,
       key,
       baseUrl: settings.baseUrl,
+      sessionId,
       signal,
       timeoutMs: CHAT_TIMEOUT_MS,
       timeoutMessage: '模型回复超时'
@@ -796,6 +821,7 @@ function createModelService(deps = {}) {
         messages: conversation,
         tools: TOOLS,
         system,
+        sessionId,
         signal,
         onText: (text) => send({ type: 'delta', text }),
         onThinking: (text) => send({ type: 'thinking', text: cleanText(text, 6000) })

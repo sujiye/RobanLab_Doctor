@@ -150,6 +150,9 @@ const MODES = {
 function summarizeProbe(probe) {
   if (!probe) return null;
   return {
+    // 客户端需要据此判断 SSH 是否真的可达（连接验证）。
+    sshOk: probe.sshOk ?? null,
+    sshExitCode: probe.sshExitCode ?? null,
     time: probe.time || null,
     uptime: probe.uptime || null,
     uptimeSeconds: probe.uptimeSeconds ?? null,
