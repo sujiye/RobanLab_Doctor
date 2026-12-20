@@ -34,6 +34,7 @@ const ENV_MODEL =
   'deepseek-flash[1m]';
 const ENV_KEY =
   process.env.ROBAN_MODEL_API_KEY ||
+  process.env.DEEPSEEK_API_KEY ||
   process.env.ANTHROPIC_AUTH_TOKEN ||
   process.env.ANTHROPIC_API_KEY ||
   process.env.api_key ||
@@ -44,6 +45,7 @@ const ACTIONS = {
   plan: { label: '修复计划', button: '运行修复计划', safe: true },
   auto_dry_run: { label: '自动修复 dry-run', button: '运行完整 dry-run', safe: true },
   repair_confirm: { label: '真实修复确认', button: '打开修复确认', safe: false },
+  code_repair: { label: '学生代码受控修复', button: '预览代码补丁', safe: false },
   calibration: { label: '零位标定', button: '打开零位标定', safe: true },
   identify: { label: '关节 ID 识别', button: '打开关节识别', safe: true },
   visual_diagnosis: { label: '视觉诊断', button: '打开视觉诊断', safe: true },
@@ -56,13 +58,20 @@ const ACTIONS = {
 
 const TOOL_LABELS = {
   get_attention: '读取安全规则',
+  list_motion_tests: '查看标准运动目录',
+  get_motion_result: '查看运动评估',
   get_last_run: '读取最近运行',
   search_kb: '检索知识库',
   list_reports: '列出报告',
-  read_report: '读取报告'
+  read_report: '读取报告',
+  inspect_student_script: '只读检查学生脚本'
 };
 
 const TOOLS = [
+  { name:'list_motion_tests', description:'只读列出标准测试，可建议预演。禁止代理审批或执行运动。',
+    input_schema:{type:'object',properties:{},additionalProperties:false} },
+  { name:'get_motion_result', description:'只读查询本会话运动评估。仿真和软件缓存不能证明真实机械状态。',
+    input_schema:{type:'object',properties:{executionId:{type:'string'}},additionalProperties:false} },
   {
     name: 'get_attention',
     description: '读取 ATTENTION/ATTENTION.md 安全规则全文与 SHA-256。回答安全边界、确认规则、禁止操作时使用。',
@@ -105,14 +114,42 @@ const TOOLS = [
     }
   },
   {
+    name: 'inspect_student_script',
+    description: '只读静态检查白名单实验目录内的学生脚本（语法、依赖可发现性、ROS 话题拼写、运动风险与 Traceback），不会执行脚本也不会修改文件。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        targetPath: { type: 'string', description: '目标脚本路径（远端需绝对路径或 ~/；本地需在允许的实验白名单目录内）' },
+        mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto' },
+        errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' }
+      },
+      required: ['targetPath'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'propose_action',
-    description: '向客户端提交一个动作卡，由用户点击后通过客户端安全流程执行。用户要求做自检/计划/修复/标定/识别/视觉诊断/演示/连接/打开页面时使用；纯问答不要使用。一次只提交一个动作。',
+    description: '向客户端提交一个动作卡，由用户点击后通过客户端安全流程执行。用户要求做自检/计划/修复/代码修改/标定/识别/视觉诊断/演示/连接/打开页面时使用；纯问答不要使用。一次只提交一个动作。',
     input_schema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: Object.keys(ACTIONS) },
         reason: { type: 'string', description: '为什么建议这个动作，一句话；会展示给用户' },
-        description: { type: 'string', description: '仅 visual_diagnosis 使用：预先填入视觉诊断的故障描述' }
+        description: { type: 'string', description: '仅 visual_diagnosis 使用：预先填入视觉诊断的故障描述' },
+        targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
+        edits: {
+          type: 'array',
+          description: '仅 code_repair 使用：建议的最小替换列表（用户仍需先预览 Diff 再确认）',
+          items: {
+            type: 'object',
+            properties: {
+              oldText: { type: 'string' },
+              newText: { type: 'string' }
+            },
+            required: ['oldText', 'newText'],
+            additionalProperties: false
+          }
+        }
       },
       required: ['action', 'reason'],
       additionalProperties: false
@@ -290,6 +327,7 @@ function createModelService(deps = {}) {
   const readReport = deps.readReport || (() => { throw new Error('readReport 未接入'); });
   const getAttention = deps.getAttention || (() => ({ ok: false, markdown: '' }));
   const getLastRun = deps.getLastRun || (() => null);
+  const inspectCode = deps.inspectCode || null;
   const redactIps = deps.redactIps || ((value) => String(value == null ? '' : value));
 
   const settings = {
@@ -678,8 +716,14 @@ function createModelService(deps = {}) {
     }
   }
 
-  function executeTool(name, input, sessionId) {
+  async function executeTool(name, input, sessionId) {
     const args = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (name === 'list_motion_tests') {
+      const {coverage,cases} = require('../skills/motion-registry').run({});
+      return {coverage,cases:cases.map(({testId,jointIds,lifecycle,supportProfile}) =>
+        ({testId,jointIds,lifecycle,supportProfile}))};
+    }
+    if (name === 'get_motion_result') return deps.motionResult?.(sessionId,args.executionId) || {status:'no_data'};
     if (name === 'get_attention') {
       const attention = getAttention();
       if (!attention || !attention.ok) throw httpError(502, 'ATTENTION 不可读取', 'ATTENTION_MISSING');
@@ -767,6 +811,34 @@ function createModelService(deps = {}) {
         note: '报告是本地证据；历史 IP 已脱敏，不得用于连接。'
       };
     }
+    if (name === 'inspect_student_script') {
+      if (typeof inspectCode !== 'function') {
+        throw httpError(501, 'inspect_student_script 未接入服务端检查能力', 'TOOL_UNAVAILABLE');
+      }
+      const targetPath = cleanText(args.targetPath, 400).trim();
+      if (!targetPath) throw httpError(400, 'inspect_student_script 需要 targetPath');
+      const result = await inspectCode({
+        targetPath,
+        mode: args.mode || 'auto',
+        errorText: args.errorText ? cleanText(args.errorText, 4000) : ''
+      }, sessionId);
+      return redactJson({
+        targetPath: result.targetPath,
+        mode: result.mode,
+        baseHash: result.baseHash,
+        lineCount: result.lineCount,
+        pythonEnv: result.pythonEnv,
+        syntax: result.syntax,
+        imports: (result.imports || []).slice(0, 40),
+        rosRefs: (result.rosRefs || []).slice(0, 40),
+        motionRisk: result.motionRisk,
+        traceback: result.traceback,
+        findings: result.findings,
+        summary: result.summary,
+        content: cleanText(result.content || '', 4500),
+        truncated: (result.content || '').length > 4500
+      });
+    }
     throw httpError(400, `未知工具：${name}`, 'UNKNOWN_TOOL');
   }
 
@@ -776,6 +848,7 @@ function createModelService(deps = {}) {
     if (name === 'search_kb') return `${(data && data.matches && data.matches.length) || 0} 个案例`;
     if (name === 'list_reports') return `${(data && data.reports && data.reports.length) || 0} 份报告`;
     if (name === 'read_report') return '已读取报告';
+    if (name === 'inspect_student_script') return `${(data && data.summary && data.summary.status) || '已检查'}（${(data && data.findings && data.findings.length) || 0} 条发现）`;
     return '完成';
   }
 
@@ -787,6 +860,14 @@ function createModelService(deps = {}) {
     const params = {};
     if (action === 'visual_diagnosis' && args.description) {
       params.description = cleanText(args.description, 500);
+    }
+    if (action === 'code_repair') {
+      if (args.targetPath) params.targetPath = cleanText(args.targetPath, 400);
+      if (Array.isArray(args.edits)) {
+        params.edits = args.edits.slice(0, 12)
+          .filter((e) => e && typeof e.oldText === 'string' && typeof e.newText === 'string')
+          .map((e) => ({ oldText: cleanText(e.oldText, 2000), newText: cleanText(e.newText, 2000) }));
+      }
     }
     return {
       action,
@@ -860,7 +941,7 @@ function createModelService(deps = {}) {
         const label = TOOL_LABELS[tool.name] || tool.name;
         send({ type: 'tool_start', name: tool.name, label });
         try {
-          const data = executeTool(tool.name, tool.input, sessionId);
+          const data = await executeTool(tool.name, tool.input, sessionId);
           send({
             type: 'tool_done',
             name: tool.name,
@@ -906,12 +987,28 @@ function createModelService(deps = {}) {
     };
   }
 
+  function getRuntimeCredentials() {
+    // 聊天仍使用 Messages 接口。代码技能在仅配置 DeepSeek 密钥时使用 OpenAI 兼容接口。
+    if (!settings.updatedAt && process.env.DEEPSEEK_API_KEY && !process.env.ROBAN_MODEL_API_KEY &&
+        !process.env.ROBAN_MODEL_BASE_URL && !process.env.ANTHROPIC_BASE_URL) {
+      return { apiKey: currentKey(), baseUrl: 'https://api.deepseek.com/v1',
+        model: process.env.ROBAN_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-chat' };
+    }
+    // 仅供服务端内部调用（例如 /api/code/diagnose 复用当前已配置密钥），绝不返回给浏览器。
+    return {
+      apiKey: currentKey(),
+      baseUrl: settings.baseUrl,
+      model: settings.model
+    };
+  }
+
   return {
     status,
     configure,
     clearKey,
     testConnection,
     streamChat,
+    getRuntimeCredentials,
     hasKey: () => Boolean(currentKey()),
     actions: ACTIONS,
     tools: TOOLS

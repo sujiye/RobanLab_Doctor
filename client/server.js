@@ -26,6 +26,8 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const { createModelService } = require('./model.js');
+const codeCommon = require('../skills/code-common.js');
+const codeRepairWorkflow = require('../workflow/code-repair-workflow.js');
 
 const CLIENT_DIR = __dirname;
 const REPO = path.resolve(__dirname, '..');
@@ -42,6 +44,8 @@ const PLAN_TTL_MS = 20 * 60 * 1000;
 
 const sessions = new Map();
 const runs = new Map();
+const motion = require('../workflow/motion-test-workflow');
+let motionBusy = false;
 let activeRunId = null;
 let listenStartedAt = Date.now();
 
@@ -158,6 +162,11 @@ function createSession(title) {
     lastActiveAt: Date.now(),
     robot: null,
     lastPlan: null,
+    motionPlans: new Map(),
+    invalidMotionPlans: new Set(),
+    motionExecutions: new Map(),
+    codePlans: new Map(),
+    codeBackups: [],
     runIds: []
   };
   sessions.set(id, session);
@@ -381,7 +390,7 @@ function spawnRun(run) {
 }
 
 function startRun(session, config) {
-  if (activeRunId) {
+  if (activeRunId || motionBusy) {
     const active = runs.get(activeRunId);
     throw Object.assign(new Error('已有一个机器人任务在运行'), {
       statusCode: 409,
@@ -1038,7 +1047,80 @@ function latestRunForModel(sessionId) {
   return latest ? compactRunForModel(latest) : null;
 }
 
+function rememberCodeDiagnosis(session, agent, requestedPath) {
+  session.lastCodeDiagnosis = {
+    requestedPath, targetPath: agent.targetPath, baseHash: agent.inspection.baseHash,
+    mode: agent.mode, host: agent.mode === 'remote' ? session.robot?.host : null,
+    diagnosis: agent.diagnosis
+  };
+}
+
+function clearRemoteCodePlans(session) {
+  if (session?.lastCodeDiagnosis?.mode === 'remote') session.lastCodeDiagnosis = null;
+  if (!session || !session.codePlans) return;
+  for (const [id, plan] of session.codePlans) {
+    if (plan.mode === 'remote') session.codePlans.delete(id);
+  }
+}
+
+function pruneCodePlans(session) {
+  if (!session || !session.codePlans) return;
+  const cutoff = Date.now() - PLAN_TTL_MS;
+  for (const [id, plan] of session.codePlans) {
+    if (plan.createdAt < cutoff) session.codePlans.delete(id);
+  }
+}
+
+function resolveCodeMode(requestedMode, session) {
+  const mode = requestedMode || 'auto';
+  if (!['auto', 'local', 'remote'].includes(mode)) {
+    throw Object.assign(new Error(`不支持的 mode：${mode}`), { statusCode: 400, code: 'INVALID_MODE' });
+  }
+  const actual = mode === 'auto' ? (session && session.robot ? 'remote' : 'local') : mode;
+  if (actual === 'remote' && (!session || !session.robot)) {
+    throw Object.assign(new Error('远端代码检查/修复需要先在当前会话连接机器人'), { statusCode: 400, code: 'ROBOT_NOT_CONNECTED' });
+  }
+  return actual;
+}
+
+function makeCodeCtx(session, mode) {
+  const logs = [];
+  const remote = mode === 'remote' && session && session.robot
+    ? {
+        host: session.robot.host,
+        user: session.robot.user,
+        port: session.robot.port,
+        proxy: session.robot.proxy || undefined
+      }
+    : {};
+  return {
+    log: (msg) => { logs.push(redactIps(msg)); },
+    fs,
+    remote,
+    _logs: logs
+  };
+}
+
+function serverAllowedCodeRoots(mode, session) {
+  // 绝不接受浏览器请求体传入任意 allowedRoots，目录白名单严格由服务端配置控制。
+  if (mode === 'remote') {
+    const user = (session && session.robot && session.robot.user) || 'lemon';
+    return codeCommon.getDefaultRemoteAllowlist(user);
+  }
+  return codeCommon.getDefaultLocalAllowlist();
+}
+
+function codeReportDir() {
+  return process.env.CLIENT_CODE_NO_REPORT === '1' ? null : undefined;
+}
+
 const modelService = createModelService({
+  motionResult: (sessionId,id) => {
+    const records = sessions.get(sessionId)?.motionExecutions;
+    const record = id ? records?.get(id) : Array.from(records?.values() || []).at(-1);
+    return record ? {executionId:record.executionId, testId:record.testId, mode:record.mode,
+      evaluation:record.evaluation, observation:record.observation} : {status:'no_data'};
+  },
   getAttention: loadRulesInfo,
   getLastRun: latestRunForModel,
   listKb,
@@ -1047,6 +1129,19 @@ const modelService = createModelService({
     const file = resolveReport(id);
     return { id: rel(file), markdown: fs.readFileSync(file, 'utf8') };
   },
+  inspectCode: async (args, sessionId) => {
+    const session = sessionId && sessions.has(sessionId) ? getSession(sessionId) : null;
+    const mode = resolveCodeMode(args.mode, session);
+    const ctx = makeCodeCtx(session, mode);
+    const out = await codeRepairWorkflow.runInspect(ctx, {
+      targetPath: args.targetPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session),
+      errorText: args.errorText || '',
+      writeReport: false
+    });
+    return out.inspection;
+  },
   redactIps
 });
 
@@ -1054,6 +1149,47 @@ let activeModelChats = 0;
 
 async function handleApi(req, res, url) {
   const { pathname } = url;
+
+  if (pathname.startsWith('/api/motion/')) {
+    const action = pathname.slice('/api/motion/'.length);
+    const reply = data => { sendJson(res,200,{ok:true,...data}); return true; };
+    if (req.method === 'GET') {
+      if (action === 'registry') return reply(motion.list({}));
+      if (action === 'case') return reply(motion.prepare({}, { testId:url.searchParams.get('id') }));
+      if (action === 'executions') {
+        const session = getSession(url.searchParams.get('sessionId'));
+        return reply({executions:[...session.motionExecutions.values()]});
+      }
+    }
+    if (req.method === 'POST' && ['prepare','execute','observe'].includes(action)) {
+      const body = await readJson(req);
+      const session = getSession(body.sessionId);
+      const ctx = makeCodeCtx(session,'remote');
+      const plans = session.motionPlans;
+      for (const [id,p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
+      if (action === 'prepare') {
+        const p = motion.prepare(ctx,body);
+        if (plans.size >= 20) plans.delete(plans.keys().next().value);
+        plans.set(p.motionPlanId,p);
+        return reply(p);
+      }
+      const records = session.motionExecutions;
+      if (action === 'observe') return reply(motion.observe(ctx,records.get(body.executionId),body.observation || body));
+      if (session.invalidMotionPlans.has(body.motionPlanId))
+        throw Object.assign(Error('ROBOT_CHANGED'),{statusCode:409,code:'ROBOT_CHANGED'});
+      if (motionBusy || activeRunId)
+        throw Object.assign(Error('RUN_IN_PROGRESS'),{statusCode:409,code:'RUN_IN_PROGRESS'});
+      motionBusy = true;
+      try {
+        const record = await motion.execute(ctx,plans.get(body.motionPlanId),body,() => plans.delete(body.motionPlanId));
+        if (records.size >= 20) records.delete(records.keys().next().value);
+        records.set(record.executionId,record);
+        return reply(record);
+      } finally {
+        motionBusy = false;
+      }
+    }
+  }
 
   if (req.method === 'GET' && pathname === '/api/model') {
     sendJson(res, 200, { ok: true, model: modelService.status() });
@@ -1302,6 +1438,9 @@ async function handleApi(req, res, url) {
     const robot = validateRobot(body);
     session.robot = robot;
     session.lastPlan = null;
+    session.invalidMotionPlans = new Set(session.motionPlans.keys());
+    session.motionPlans.clear();
+    clearRemoteCodePlans(session);
     sendJson(res, 200, { ok: true, session: publicSession(session) });
     return true;
   }
@@ -1311,6 +1450,9 @@ async function handleApi(req, res, url) {
     const session = getSession(body.sessionId);
     session.robot = null;
     session.lastPlan = null;
+    session.invalidMotionPlans = new Set(session.motionPlans.keys());
+    session.motionPlans.clear();
+    clearRemoteCodePlans(session);
     sendJson(res, 200, { ok: true, session: publicSession(session) });
     return true;
   }
@@ -1454,6 +1596,286 @@ async function handleApi(req, res, url) {
     const file = path.join(dir, `vision-observations.ui-${stamp}.json`);
     fs.writeFileSync(file, JSON.stringify(observations, null, 2) + '\n', 'utf8');
     sendJson(res, 200, { ok: true, path: rel(file) });
+    return true;
+  }
+
+  /* ------------------ 学生实验代码诊断与受控修复 API ------------------ */
+
+  if (req.method === 'POST' && pathname === '/api/code/inspect') {
+    const body = await readJson(req);
+    const session = body.sessionId ? getSession(body.sessionId) : null;
+    const mode = resolveCodeMode(body.mode, session);
+    const ctx = makeCodeCtx(session, mode);
+    const out = await codeRepairWorkflow.runInspect(ctx, {
+      targetPath: body.targetPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session),
+      pythonBin: body.pythonBin,
+      logPath: body.logPath,
+      errorText: body.errorText,
+      writeReport: false
+    });
+    sendJson(res, 200, {
+      ok: true,
+      inspection: out.inspection,
+      logs: ctx._logs
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && ['/api/code/diagnose', '/api/code/generate-fix'].includes(pathname)) {
+    const body = await readJson(req, 512 * 1024);
+    const session = getSession(body.sessionId);
+    pruneCodePlans(session);
+
+    const creds = modelService.getRuntimeCredentials();
+    if (!creds.apiKey) {
+      sendError(res, 428, '模型未配置：请先通过 /api/model/config 填写 DeepSeek API Key', { code: 'MODEL_NOT_CONFIGURED' });
+      return true;
+    }
+
+    const mode = resolveCodeMode(body.mode, session);
+    const ctx = makeCodeCtx(session, mode);
+    const lastSelfcheck = latestRunForModel(session.id);
+
+    const input = {
+      targetPath: body.targetPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session),
+      symptom: body.symptom || '',
+      errorText: body.errorText || '',
+      logPath: body.logPath || '',
+      pythonBin: body.pythonBin,
+      lastSelfcheck,
+      llm: {
+        apiKey: creds.apiKey,
+        baseUrl: creds.baseUrl,
+        model: creds.model,
+        protocol: body.protocol
+      },
+      maxRounds: body.maxRounds,
+      writeReport: false
+    };
+    if (pathname === '/api/code/diagnose') {
+      const { agent } = await codeRepairWorkflow.runDiagnose(ctx, input);
+      rememberCodeDiagnosis(session, agent, body.targetPath);
+      sendJson(res, 200, { ok: true, agent, logs: ctx._logs });
+      return true;
+    }
+
+    // 只认同一会话、同一机器人和同一版本的诊断，客户端不能改写故障分类。
+    const saved = session.lastCodeDiagnosis;
+    if (!saved || saved.mode !== mode || ![saved.requestedPath, saved.targetPath].includes(body.targetPath) ||
+        saved.host !== (mode === 'remote' ? session.robot.host : null)) {
+      sendError(res, 428, '请先对当前文件执行诊断', { code: 'DIAGNOSIS_REQUIRED' });
+      return true;
+    }
+    const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
+    if (inspection.baseHash !== saved.baseHash || inspection.targetPath !== saved.targetPath) {
+      sendError(res, 409, '文件已变化，请重新诊断', { code: 'HASH_MISMATCH' });
+      return true;
+    }
+    const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
+      ...input, targetPath: saved.targetPath, diagnosis: saved.diagnosis, inspection
+    });
+    let planId = null;
+    let expiresAt = null;
+    const proposed = fixer.proposedPatch;
+    if (proposed && proposed.preview && proposed.preview.canApply) {
+      planId = crypto.randomUUID();
+      const createdAt = Date.now();
+      expiresAt = createdAt + PLAN_TTL_MS;
+      session.codePlans.set(planId, {
+        id: planId,
+        createdAt,
+        expiresAt,
+        mode,
+        host: mode === 'remote' && session.robot ? session.robot.host : null,
+        targetPath: proposed.targetPath,
+        baseHash: proposed.preview.baseHash,
+        proposedHash: proposed.preview.proposedHash,
+        edits: proposed.edits,
+        newContent: undefined,
+        reason: proposed.reason || 'DeepSeek Agent 自动诊断修复',
+        pythonBin: body.pythonBin || null,
+        canApply: true
+      });
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      planId,
+      expiresAt,
+      fixer,
+      logs: ctx._logs
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/code/preview') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    pruneCodePlans(session);
+    const mode = resolveCodeMode(body.mode, session);
+    const ctx = makeCodeCtx(session, mode);
+    const out = await codeRepairWorkflow.runPreview(ctx, {
+      targetPath: body.targetPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session),
+      expectedBaseHash: body.expectedBaseHash,
+      edits: body.edits,
+      newContent: body.newContent,
+      reason: body.reason,
+      pythonBin: body.pythonBin,
+      logPath: body.logPath,
+      errorText: body.errorText
+    });
+
+    const planId = crypto.randomUUID();
+    const createdAt = Date.now();
+    session.codePlans.set(planId, {
+      id: planId,
+      createdAt,
+      expiresAt: createdAt + PLAN_TTL_MS,
+      mode,
+      host: mode === 'remote' && session.robot ? session.robot.host : null,
+      targetPath: out.preview.targetPath,
+      baseHash: out.preview.baseHash,
+      proposedHash: out.preview.proposedHash,
+      edits: body.edits,
+      newContent: body.newContent,
+      reason: String(body.reason || '').trim(),
+      pythonBin: body.pythonBin || null,
+      canApply: out.preview.canApply
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      planId,
+      expiresAt: createdAt + PLAN_TTL_MS,
+      preview: out.preview,
+      logs: ctx._logs
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/code/apply') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    pruneCodePlans(session);
+
+    if (body.confirm !== true) {
+      sendError(res, 428, '写入补丁必须显式确认（confirm=true）', { code: 'CONFIRM_REQUIRED' });
+      return true;
+    }
+    const planId = String(body.planId || '').trim();
+    const plan = planId ? session.codePlans.get(planId) : null;
+    if (!plan) {
+      sendError(res, 428, '必须先调用 /api/code/preview 或 /api/code/generate-fix 生成有效补丁预览计划后再应用', { code: 'PLAN_REQUIRED' });
+      return true;
+    }
+    if (Date.now() > plan.expiresAt) {
+      session.codePlans.delete(planId);
+      sendError(res, 428, '补丁预览计划已过期，请重新预览 Diff 后再应用', { code: 'PLAN_EXPIRED' });
+      return true;
+    }
+    if (plan.mode === 'remote' && (!session.robot || session.robot.host !== plan.host)) {
+      session.codePlans.delete(planId);
+      sendError(res, 409, '机器人连接已变更，旧补丁计划已作废，请重新检查与预览', { code: 'ROBOT_CHANGED' });
+      return true;
+    }
+    if (body.expectedBaseHash && body.expectedBaseHash !== plan.baseHash) {
+      sendError(res, 409, 'expectedBaseHash 与预览计划记录的哈希不一致', { code: 'HASH_MISMATCH' });
+      return true;
+    }
+
+    // 计划一次性消费，避免重复提交
+    session.codePlans.delete(planId);
+    const ctx = makeCodeCtx(session, plan.mode);
+    const recheck = body.recheckAfterApply === true && modelService.hasKey();
+    const out = await codeRepairWorkflow.runApply(ctx, {
+      recheckWithDiagnose: recheck,
+      llm: recheck ? modelService.getRuntimeCredentials() : undefined,
+      lastSelfcheck: recheck ? latestRunForModel(session.id) : undefined,
+      targetPath: plan.targetPath,
+      mode: plan.mode,
+      allowedRoots: serverAllowedCodeRoots(plan.mode, session),
+      expectedBaseHash: plan.baseHash,
+      edits: plan.edits,
+      newContent: plan.newContent,
+      reason: plan.reason,
+      pythonBin: plan.pythonBin,
+      confirm: true,
+      autoRollbackOnVerifyFail: body.autoRollbackOnVerifyFail === true,
+      reportDir: codeReportDir()
+    });
+
+    if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath);
+    const backupRecord = {
+      id: crypto.randomUUID(),
+      appliedAt: out.apply.appliedAt,
+      mode: plan.mode,
+      targetPath: out.apply.targetPath,
+      baseHash: out.apply.baseHash,
+      newHash: out.apply.newHash,
+      backupPath: out.apply.backupPath,
+      reason: out.apply.reason,
+      verificationStatus: out.apply.verificationStatus,
+      rolledBackAt: out.apply.autoRolledBack ? out.apply.appliedAt : null
+    };
+    session.codeBackups.unshift(backupRecord);
+    if (session.codeBackups.length > 50) session.codeBackups.length = 50;
+
+    sendJson(res, 200, {
+      ok: true,
+      apply: out.apply,
+      postFixDiagnosis: out.postFixDiagnosis,
+      recheckError: out.recheckError,
+      reportPath: out.reportPath ? rel(out.reportPath) : null,
+      backup: backupRecord,
+      logs: ctx._logs
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/code/rollback') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    if (body.confirm !== true) {
+      sendError(res, 428, '执行回滚必须显式确认（confirm=true）', { code: 'CONFIRM_REQUIRED' });
+      return true;
+    }
+    const mode = resolveCodeMode(body.mode, session);
+    const ctx = makeCodeCtx(session, mode);
+    const out = await codeRepairWorkflow.runRollback(ctx, {
+      targetPath: body.targetPath,
+      backupPath: body.backupPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session),
+      pythonBin: body.pythonBin,
+      confirm: true,
+      reportDir: codeReportDir()
+    });
+
+    const hit = session.codeBackups.find((b) => b.backupPath === out.rollback.backupPath && b.targetPath === out.rollback.targetPath);
+    if (hit) hit.rolledBackAt = out.rollback.rolledBackAt;
+
+    sendJson(res, 200, {
+      ok: true,
+      rollback: out.rollback,
+      reportPath: out.reportPath ? rel(out.reportPath) : null,
+      logs: ctx._logs
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/code/backups') {
+    const session = getSession(url.searchParams.get('sessionId'));
+    const targetPath = url.searchParams.get('targetPath') || '';
+    const items = targetPath
+      ? session.codeBackups.filter((b) => b.targetPath === targetPath)
+      : session.codeBackups;
+    sendJson(res, 200, { ok: true, backups: items });
     return true;
   }
 
