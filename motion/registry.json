@@ -1,0 +1,1643 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "testId": "SJ-01",
+      "version": 1,
+      "jointIds": [
+        1
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-02",
+      "version": 1,
+      "jointIds": [
+        2
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-03",
+      "version": 1,
+      "jointIds": [
+        3
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-04",
+      "version": 1,
+      "jointIds": [
+        4
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-05",
+      "version": 1,
+      "jointIds": [
+        5
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-06",
+      "version": 1,
+      "jointIds": [
+        6
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-07",
+      "version": 1,
+      "jointIds": [
+        7
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-08",
+      "version": 1,
+      "jointIds": [
+        8
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-09",
+      "version": 1,
+      "jointIds": [
+        9
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-10",
+      "version": 1,
+      "jointIds": [
+        10
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-11",
+      "version": 1,
+      "jointIds": [
+        11
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-12",
+      "version": 1,
+      "jointIds": [
+        12
+      ],
+      "mode": "single_axis",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "SJ-13",
+      "version": 1,
+      "jointIds": [
+        13
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-14",
+      "version": 1,
+      "jointIds": [
+        14
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-15",
+      "version": 1,
+      "jointIds": [
+        15
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-16",
+      "version": 1,
+      "jointIds": [
+        16
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-17",
+      "version": 1,
+      "jointIds": [
+        17
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-18",
+      "version": 1,
+      "jointIds": [
+        18
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-19",
+      "version": 1,
+      "jointIds": [
+        19
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 12,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-20",
+      "version": 1,
+      "jointIds": [
+        20
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 12,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-21",
+      "version": 1,
+      "jointIds": [
+        21
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "SJ-22",
+      "version": 1,
+      "jointIds": [
+        22
+      ],
+      "mode": "single_axis",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 12,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-HEAD-PAN",
+      "version": 1,
+      "jointIds": [
+        21
+      ],
+      "mode": "HEAD-PAN",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-HEAD-TILT",
+      "version": 1,
+      "jointIds": [
+        22
+      ],
+      "mode": "HEAD-TILT",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 12,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-R-SHOULDER-FLEX",
+      "version": 1,
+      "jointIds": [
+        13
+      ],
+      "mode": "SHOULDER-FLEX",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-R-SHOULDER-ABD",
+      "version": 1,
+      "jointIds": [
+        14
+      ],
+      "mode": "SHOULDER-ABD",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-R-ELBOW",
+      "version": 1,
+      "jointIds": [
+        15
+      ],
+      "mode": "ELBOW",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-L-SHOULDER-FLEX",
+      "version": 1,
+      "jointIds": [
+        16
+      ],
+      "mode": "SHOULDER-FLEX",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-L-SHOULDER-ABD",
+      "version": 1,
+      "jointIds": [
+        17
+      ],
+      "mode": "SHOULDER-ABD",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "AX-L-ELBOW",
+      "version": 1,
+      "jointIds": [
+        18
+      ],
+      "mode": "ELBOW",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1
+          ],
+          [
+            -1
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "CP-LR-SYMMETRY",
+      "version": 1,
+      "jointIds": [
+        13,
+        16
+      ],
+      "mode": "symmetry",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1,
+            -1
+          ],
+          [
+            -1,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "RP-ARMS-REFERENCE",
+      "version": 1,
+      "jointIds": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "mode": "reference",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 15,
+        "maxSpeedDegPerSec": 15,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1,
+            1,
+            1,
+            -1,
+            -1,
+            -1
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空"
+      ]
+    },
+    {
+      "testId": "LG-HIP-SUSPENDED",
+      "version": 1,
+      "jointIds": [
+        3,
+        9
+      ],
+      "mode": "HIP",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1,
+            -1
+          ],
+          [
+            -1,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "LG-KNEE-SUSPENDED",
+      "version": 1,
+      "jointIds": [
+        4,
+        10
+      ],
+      "mode": "KNEE",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1,
+            -1
+          ],
+          [
+            -1,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    },
+    {
+      "testId": "LG-ANKLE-SUSPENDED",
+      "version": 1,
+      "jointIds": [
+        5,
+        11
+      ],
+      "mode": "ANKLE",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "trajectorySpec": {
+        "amplitudeDeg": 8,
+        "maxSpeedDegPerSec": 8,
+        "holdMs": 400,
+        "returnToStart": true,
+        "waypoints": [
+          [
+            1,
+            -1
+          ],
+          [
+            -1,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空"
+      ]
+    }
+  ]
+}

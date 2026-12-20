@@ -8,6 +8,7 @@
 
 const SKILL_FILES = [
   './safety.js',
+  './motion-registry.js', './motion-gate.js', './motion-run.js', './motion-evaluate.js',
   './ssh-run.js',
   './env-probe.js',
   './selfcheck.js',

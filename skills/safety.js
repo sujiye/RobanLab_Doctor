@@ -18,6 +18,8 @@ const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 const IP_KEY_RE = /^(ip|host|hostname|address|remotehost|sshhost|robotip)$/i;
 
 const SAFE_ACTIONS = {
+  'motion-preview': { motion: false, forbidden: false, level: 'L0', reason: '只读轨迹预演' },
+  'motion-evaluate': { motion: false, forbidden: false, level: 'L0', reason: '离线证据评估' },
   'restart-chin-camera': {
     motion: false,
     forbidden: false,
@@ -216,6 +218,9 @@ function classifyAction(action) {
       requiresApproval: false,
       reason: '动作名为空'
     };
+  }
+  if (name === 'motion-execute-standard') {
+    return { action: name, motion: true, forbidden: false, allowed: false, requiresApproval: true, level: 'L3', reason: '标准运动逐次审批' };
   }
   if (SAFE_ACTIONS[name]) {
     return {

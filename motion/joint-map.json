@@ -1,0 +1,643 @@
+{
+  "version": 1,
+  "joints": [
+    {
+      "id": 1,
+      "group": "left_leg",
+      "label": "左腿 A 轴 1",
+      "initPoseDeg": 0,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -12,
+        12
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 0,
+        "offset": [
+          -0.06,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 2,
+      "group": "left_leg",
+      "label": "左腿 A 轴 2",
+      "initPoseDeg": -1.81067,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -13.81067,
+        10.18933
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 1,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 3,
+      "group": "left_leg",
+      "label": "左腿 A 轴 3",
+      "initPoseDeg": 19.2848,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        7.2848,
+        31.2848
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 2,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 4,
+      "group": "left_leg",
+      "label": "左腿 A 轴 4",
+      "initPoseDeg": -34.5006,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -46.5006,
+        -22.5006
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 3,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 5,
+      "group": "left_leg",
+      "label": "左腿 A 轴 5",
+      "initPoseDeg": -15.2158,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -27.2158,
+        -3.2158
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 4,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 6,
+      "group": "left_leg",
+      "label": "左腿 A 轴 6",
+      "initPoseDeg": -1.81067,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -13.81067,
+        10.18933
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 5,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 7,
+      "group": "right_leg",
+      "label": "右腿 B 轴 1",
+      "initPoseDeg": 0,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -12,
+        12
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 0,
+        "offset": [
+          0.06,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 8,
+      "group": "right_leg",
+      "label": "右腿 B 轴 2",
+      "initPoseDeg": 1.81067,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -10.18933,
+        13.81067
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 7,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 9,
+      "group": "right_leg",
+      "label": "右腿 B 轴 3",
+      "initPoseDeg": -19.2848,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -31.2848,
+        -7.2848
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 8,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 10,
+      "group": "right_leg",
+      "label": "右腿 B 轴 4",
+      "initPoseDeg": 34.5006,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        22.5006,
+        46.5006
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 9,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 11,
+      "group": "right_leg",
+      "label": "右腿 B 轴 5",
+      "initPoseDeg": 15.2158,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        3.2158,
+        27.2158
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 10,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 12,
+      "group": "right_leg",
+      "label": "右腿 B 轴 6",
+      "initPoseDeg": 1.81067,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -10.18933,
+        13.81067
+      ],
+      "maxSpeedDegPerSec": 10,
+      "requiresSuspension": true,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 11,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 13,
+      "group": "right_arm",
+      "label": "右肩前举",
+      "initPoseDeg": 0,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -30,
+        30
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 0,
+        "offset": [
+          0.15,
+          0.28,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 14,
+      "group": "right_arm",
+      "label": "右肩外展",
+      "initPoseDeg": -70,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -100,
+        -40
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 13,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 15,
+      "group": "right_arm",
+      "label": "右肘",
+      "initPoseDeg": -15,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -45,
+        15
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 14,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 16,
+      "group": "left_arm",
+      "label": "左肩前举",
+      "initPoseDeg": 0,
+      "motorType": "medium",
+      "alpha": 12.8,
+      "provisionalSoftLimitsDeg": [
+        -30,
+        30
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 0,
+        "offset": [
+          -0.15,
+          0.28,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 17,
+      "group": "left_arm",
+      "label": "左肩外展",
+      "initPoseDeg": 70,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        40,
+        100
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 16,
+        "offset": [
+          0,
+          -0.03,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 18,
+      "group": "left_arm",
+      "label": "左肘",
+      "initPoseDeg": 15,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -15,
+        45
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 17,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.15
+      }
+    },
+    {
+      "id": 19,
+      "group": "gripper",
+      "label": "右手",
+      "initPoseDeg": 0,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -20,
+        20
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 15,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 20,
+      "group": "gripper",
+      "label": "左手",
+      "initPoseDeg": 0,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -20,
+        20
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 18,
+        "offset": [
+          0,
+          -0.15,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 21,
+      "group": "head",
+      "label": "头部水平",
+      "initPoseDeg": 0,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -25,
+        25
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 0,
+        "offset": [
+          0,
+          0.36,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "length": 0.03
+      }
+    },
+    {
+      "id": 22,
+      "group": "head",
+      "label": "头部俯仰",
+      "initPoseDeg": 0,
+      "motorType": "small",
+      "alpha": 18.61,
+      "provisionalSoftLimitsDeg": [
+        -16,
+        25
+      ],
+      "maxSpeedDegPerSec": 20,
+      "requiresSuspension": false,
+      "mappingStatus": "pending_hardware_check",
+      "skeleton": {
+        "parent": 21,
+        "offset": [
+          0,
+          0.04,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "length": 0.03
+      }
+    }
+  ]
+}

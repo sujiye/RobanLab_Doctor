@@ -4,6 +4,8 @@
   "private": true,
   "description": "Roban 故障自检 / 知识库驱动自动修复 workflow（零 npm 依赖）",
   "scripts": {
+    "motion-test": "node workflow/motion-test-adapter.js",
+    "test:motion": "node --test workflow/motion-test.test.js",
     "test": "node --test workflow/auto-repair.test.js",
     "test:ssh": "node --test workflow/ssh-run.test.js",
     "test:code-repair": "node --test workflow/code-repair.test.js",
