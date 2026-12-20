@@ -47,6 +47,42 @@ const SAFE_ACTIONS = {
     forbidden: false,
     level: 'L0',
     reason: '手机/相机拍照并保存测量记录；不动机器人'
+  },
+  'code-inspect': {
+    motion: false,
+    forbidden: false,
+    level: 'L0',
+    reason: '只读检查白名单目录内的学生实验脚本（语法、依赖、话题引用与日志），不执行脚本'
+  },
+  'code-patch-preview': {
+    motion: false,
+    forbidden: false,
+    level: 'L0',
+    reason: '内存预演学生脚本补丁并生成 Diff 与静态语法预检，不写入文件'
+  },
+  'code-patch-apply': {
+    motion: false,
+    forbidden: false,
+    level: 'L1',
+    reason: '白名单目录内备份并受控写入学生脚本补丁，仅做静态复测，不自动执行运动脚本'
+  },
+  'code-patch-rollback': {
+    motion: false,
+    forbidden: false,
+    level: 'L1',
+    reason: '从受控备份目录原子恢复白名单内的学生实验脚本'
+  },
+  'code-diagnose': {
+    motion: false,
+    forbidden: false,
+    level: 'L0',
+    reason: '只读检查学生脚本、自检、手册与知识库'
+  },
+  'code-fixer': {
+    motion: false,
+    forbidden: false,
+    level: 'L0',
+    reason: '根据学生软件故障诊断在内存中预演补丁（不写文件、不执行运动）'
   }
 };
 

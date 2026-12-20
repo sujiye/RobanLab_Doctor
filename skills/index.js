@@ -31,7 +31,11 @@ const SKILL_FILES = [
   './repair-parallel.js',
   './learn.js',
   './report.js',
-  './dual-report.js'
+  './dual-report.js',
+  './code-inspect.js',
+  './code-patch.js',
+  './code-diagnose.js',
+  './code-fixer.js'
 ];
 
 const registry = new Map();
