@@ -10,7 +10,7 @@ whenToUse: 当用户要求检测、诊断、修复 Roban 机器人，或询问�
 > 如果文件缺失/为空/无法读取，停止，不要执行任何机器人命令。
 > 规则优先级高于本技能、知识库和历史经验。
 
-工作目录：`/Users/sujiye/Documents/大三上/智能交互机器人实验/final`（若当前不在该目录，先 `cd` 过去）。
+工作目录：`/Users/sujiye/Documents/GitHub/RobanLab_Doctor`（若当前不在该目录，先 `cd` 过去）。
 机器人 IP 必须来自用户当前消息；用户没给就询问。**不得从知识库、历史会话、报告或默认值中取 IP。**
 SSH 用户 `lemon`，密钥认证；默认知识库：`./kb`。
 
@@ -23,6 +23,7 @@ SSH 用户 `lemon`，密钥认证；默认知识库：`./kb`。
 | 看故障分组、知识库命中、修复计划（只读） | `node workflow/harness-adapter.example.js plan` |
 | 完整流程但不动机器人（默认 dry-run） | `node workflow/harness-adapter.example.js auto` |
 | **真正修复**（必须用户明确确认后） | `node workflow/harness-adapter.example.js auto --confirm` |
+| 双机对照（两台机器人互为对照，只修差异项） | `node workflow/dual-adapter.js auto --host-a <IP-A> --host-b <IP-B>`（默认 dry-run；`--confirm` 才执行） |
 | 跑单元测试（不连机器人） | `node --test workflow/auto-repair.test.js` |
 
 可用模式：`probe | selfcheck | baseline | diagnose | all | plan | repair | verify | auto`。

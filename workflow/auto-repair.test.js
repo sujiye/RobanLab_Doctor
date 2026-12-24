@@ -309,6 +309,69 @@ test('知识库剧本失败后回退自行尝试并成功', async () => {
   }
 });
 
+/* ------------------------------------------------------------------ *
+ * 3.1) 多步剧本：阶梯语义
+ * ------------------------------------------------------------------ */
+
+test('多步安全阶梯：首步失败后继续执行第二步', async () => {
+  const plan = makePlan('camera.chin', ['camera.chin']);
+  plan.playbook = [
+    { action: 'restart-chin-camera' },
+    { action: 'restart-chin-camera', retries: 1, retryDelayMs: 1 }
+  ];
+  const executeAction = fakeActionSequence(['failed', 'success']);
+
+  const outcome = await repairParallel.executeUnit(silentCtx, plan, {
+    confirm: true,
+    executeAction,
+    sleep: async () => {}
+  });
+
+  assert.equal(outcome.status, 'success');
+  assert.equal(outcome.executedSource, 'generated');
+  assert.equal(executeAction.calls.length, 2, '首步失败后必须执行第二步');
+  assert.deepEqual(
+    outcome.attempts.map((attempt) => [attempt.stepIndex, attempt.attempt, attempt.status]),
+    [[0, 1, 'failed'], [1, 1, 'success']]
+  );
+});
+
+test('剧本内重试：同一步骤按 retries 重试直到成功', async () => {
+  const plan = makePlan('camera.chin', ['camera.chin']);
+  plan.playbook = [{ action: 'restart-chin-camera', retries: 1, retryDelayMs: 1 }];
+  const executeAction = fakeActionSequence(['failed', 'success']);
+
+  const outcome = await repairParallel.executeUnit(silentCtx, plan, {
+    confirm: true,
+    executeAction,
+    sleep: async () => {}
+  });
+
+  assert.equal(outcome.status, 'success');
+  assert.deepEqual(
+    outcome.attempts.map((attempt) => [attempt.stepIndex, attempt.attempt, attempt.status]),
+    [[0, 1, 'failed'], [0, 2, 'success']]
+  );
+});
+
+test('剧本中止：aborted_* 立即停止，不再执行后续步骤', async () => {
+  const plan = makePlan('camera.chin', ['camera.chin']);
+  plan.playbook = [
+    { action: 'restart-chin-camera' },
+    { action: 'restart-chin-camera' }
+  ];
+  const executeAction = fakeActionSequence(['aborted_bodyhub_state', 'success']);
+
+  const outcome = await repairParallel.executeUnit(silentCtx, plan, {
+    confirm: true,
+    executeAction,
+    sleep: async () => {}
+  });
+
+  assert.equal(outcome.status, 'blocked');
+  assert.equal(executeAction.calls.length, 1, 'aborted 后不得执行后续步骤');
+});
+
 test('dry-run 不执行写动作，只做一次前置检查', async () => {
   const dir = tempDir('roban-kb-dryrun');
   try {

@@ -10,8 +10,11 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 > 详细使用手册：[agent/USAGE.md](agent/USAGE.md)；技术说明（阶段、安全边界、扩展方式）：[agent/README.md](agent/README.md)。
 >
 > 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md) ·
-> [桌面版说明](desktop/README.md)。一条命令打开会话式诊断工作台，可选接入 Anthropic Messages
-> 兼容模型；模型只能读证据和提交动作卡。桌面版是可打包的 Electron 外壳，功能与安全门禁不变。
+> [桌面版说明](desktop/README.md) · [Windows 原生版说明](windows/RobanLabConsole/README.md)。
+> 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型只能读证据和提交动作卡。
+> 桌面版是可打包的 Electron 外壳，功能与安全门禁不变。
+>
+> 原生 macOS 版（SwiftUI 转写，无 WebView）：[macos/RobanLabConsole](macos/RobanLabConsole/README.md)，后端复用同一个 `client/server.js`。
 
 ![RobanLab Console](client/docs/screenshots/02-welcome-light.png)
 
@@ -23,10 +26,12 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 |---|---|---|
 | 只读自检 + 归因（含官方基线对照） | `node workflow/harness-adapter.example.js selfcheck / baseline / plan` | 否 |
 | 知识库驱动的自动修复 | `... auto`（dry-run）→ `... auto --confirm` | 仅白名单动作，需 `--confirm` |
+| 双机对照自检 + 差异修复 | `node workflow/dual-adapter.js auto --host-a <IP-A> --host-b <IP-B>` | 仅差异项、白名单动作，需 `--confirm` |
 | 零位标定（人工在环 + 手机测量） | `node workflow/calibrate-adapter.js ...` | 否；只生成候选 offset / 补丁 / apply 脚本 |
 | 不知道关节 ID：手动转动识别 | `node workflow/joint-identify-adapter.js ...` | 控制读（短暂占用状态机），需逐次批准 |
 | 泛用视觉诊断（描述 + 图片） | `node workflow/visual-diagnosis-adapter.js ...` | 否；可完全离线运行 |
 | 本地会话式客户端 + 可选模型层 | `npm run client`（见第 4 节） | 只读默认；真实执行仍走同一套门禁 |
+| 原生 macOS 客户端（SwiftUI） | `npm run mac` → 双击 `dist/RobanLab Console.app`（见第 4 节） | 与 Web 客户端完全一致 |
 
 **明确不能做**（由 `skills/safety.js` 强制执行，规则见 [ATTENTION/ATTENTION.md](ATTENTION/ATTENTION.md)）：
 
@@ -35,6 +40,10 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 - 不自动写 `offset.yaml`（只生成补丁与人工 apply 脚本）；
 - 知识库永不记录机器人 IP；当前 IP 只能来自用户当前对话的明确输入；
 - 不凭图片断言硬件损坏，不假装 `GetJointAngle`（软件缓存角）是机械真值。
+
+**双机对照**：输入两台机器人 IP，两边互为对照。只有「本机异常、对侧正常」的检查项才进入自动修复；
+两台同时异常按共因/环境问题转人工；仅 `unknown` 的差异证据不足，也转人工。默认 dry-run，
+`--confirm` 才执行；任一机器人 SSH 不可达时停止，不回退为单机模式。
 
 ## 2. 目录结构
 
@@ -52,21 +61,25 @@ RobanLab_Doctor/
 │   ├── main.js                     # 本地服务生命周期 / 窗口 / 菜单 / 退出警告
 │   ├── assets/icon.*               # 应用图标
 │   └── README.md                   # 运行、打包、数据目录与安全模型
+├── macos/RobanLabConsole/          # 原生 SwiftUI 客户端（同 HTTP/SSE 契约，无 WebView）
+├── windows/RobanLabConsole/        # Windows 原生客户端（PySide6 + Qt Quick/QML，同后端契约）
 ├── .dsh/
-│   ├── commands/                   # DSH 斜杠命令（5 个 /roban-* 命令文档）
+│   ├── commands/                   # DSH 斜杠命令（6 个 /roban-* 命令文档）
 │   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
 ├── workflow/
 │   ├── workflow.js                 # roban-selfcheck / roban-auto-repair 编排
 │   ├── calibration-workflow.js     # 零位标定编排
 │   ├── general-diagnosis-workflow.js # 泛用视觉诊断编排
+│   ├── dual-check-workflow.js      # 双机对照编排（只修差异项）
 │   ├── harness-adapter.example.js  # 主 CLI + ctx 适配
 │   ├── calibrate-adapter.js        # 零位标定 CLI
 │   ├── joint-identify-adapter.js   # 关节 ID 识别 CLI
 │   ├── visual-diagnosis-adapter.js # 视觉诊断 CLI
+│   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
 │   ├── ui-adapter.js               # 面向客户端的 NDJSON 流式适配层
 │   ├── dsh-workflow.js             # DSH workflow 工具的多代理编排脚本体
-│   └── *.test.js                   # node:test 单测
-├── skills/                         # 23 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB）
+│   └── *.test.js                   # 六组 node:test 单测（含 ssh-run / dual-check）
+├── skills/                         # 25 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB、双机对照）
 ├── kb/                             # 经验知识库：cases/*.json + events.jsonl（不含 IP）
 ├── knowledge/                      # 官方手册知识库：12 份 PDF → 可搜索 Markdown + 索引/对照表
 ├── tools/
@@ -119,7 +132,8 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 
 ```bash
 node --test workflow/auto-repair.test.js workflow/safety.test.js \
-            workflow/calibration.test.js workflow/general-diagnosis.test.js
+            workflow/calibration.test.js workflow/general-diagnosis.test.js \
+            workflow/dual-check.test.js
 
 npm run test:ssh      # 远端 stdin 脚本 CRLF → LF 归一化
 npm run client:test   # 客户端集成测试（不调用真实模型）
@@ -164,6 +178,41 @@ npm run desktop:dist     # 生成 release/RobanLab-Doctor-2.0.2-portable.exe
 打包版把报告/知识库/标定/诊断产物写到 `%APPDATA%\RobanLab Doctor\workspace\`，
 API Key 仍然只存在本地服务进程内存或启动环境变量。详见 [desktop/README.md](desktop/README.md)。
 
+### Windows 原生客户端（PySide6 + Qt Quick/QML）
+
+`windows/RobanLabConsole/` 是按 macOS SwiftUI 源码 1:1 复刻的 Windows 原生客户端：界面由 QML 绘制，
+状态与 API/SSE 由 Python `AppState` 驱动，后端复用 `client/server.js`，安全门禁不变；支持
+「描述问题（附当前 IP）→ 自动 SSH 验证 → 现场实测」与逐次批准的控制读实测。
+
+```powershell
+cd windows\RobanLabConsole
+python py\main.py           # 开发运行
+python package_native.py    # PyInstaller 打包（含 backend/ 与 runtime/node.exe）
+```
+
+详见 [windows/RobanLabConsole/README.md](windows/RobanLabConsole/README.md)。
+
+### 原生 macOS 客户端（SwiftUI）
+
+`macos/RobanLabConsole/` 是同一前端的 SwiftUI 原生转写：会话流、运行卡、审批/控制读弹窗、
+知识库/报告/标定/视觉诊断页面与模型对话全部由 Swift 绘制，后端仍是 `client/server.js`，
+所有安全门禁在服务端原样生效。
+
+```bash
+npm run mac           # swift build + 组装 dist/RobanLab Console.app
+open "dist/RobanLab Console.app"
+```
+
+打包后的 `.app` 带图标，**双击即可启动**：应用会自动探测仓库路径并拉起本地服务
+（`node client/server.js`），不需要先开终端；也可以在设置里手动指定仓库路径。
+手动启动服务的等价命令是 `npm run client`。
+
+关闭窗口或 ⌘Q 会**完全退出 App**，并结束由 App 启动的本地服务（手动启动的实例不受影响）；
+若退出时有机器人任务在运行，会先提示风险，确认后请求服务端取消任务再退出。
+`npm run mac:test` 运行 18 个 Swift 测试（含对真实 server 的 PLAN_REQUIRED 门禁与 demo 运行 SSE 端到端、
+主要视图的离屏渲染冒烟、关窗退出与本地服务清理）。会话与机器人 IP 同样只存进程内存；偏好只存主题、
+SSH 默认、并发与服务地址。
+
 ## 5. 在 DSH（DeepSeek Harness）中使用
 
 本仓库就是 DSH 的「项目级工具链」：把 DSH 会话的工作目录指向本仓库根目录，
@@ -185,6 +234,7 @@ API Key 仍然只存在本地服务进程内存或启动环境变量。详见 [d
 | 命令 | 作用 |
 |---|---|
 | `/roban-detect [IP] [说明]` | 只读检测（selfcheck + plan），不修复 |
+| `/roban-dual-check [IP-A] [IP-B] [dry-run\|confirm]` | 双机对照自检：只修复「本机异常、对侧正常」的差异项 |
 | `/roban-workflow [IP] [confirm\|dry-run]` | 调用 DSH `workflow` 工具执行完整修复编排，默认 dry-run |
 | `/roban-calibrate [IP] joint=7 expected=0 actual=3.2 sign=1` | 零位标定：生成候选 offset / 补丁 / apply 脚本 |
 | `/roban-calibrate-motion [IP]` | 手动转动识别关节 ID → 手动归零 → 生成补丁 |
@@ -210,9 +260,9 @@ API Key 仍然只存在本地服务进程内存或启动环境变量。详见 [d
 
 DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 报告提炼给用户。
 
-> **路径说明**：`.dsh/commands/` 与 `workflow/dsh-workflow.js` 里写死了原工作目录
-> `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。克隆到别处使用时，
-> 把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
+> **路径说明**：除新增的 `roban-dual-check.md` 外，其余 `.dsh/commands/*.md` 与
+> `workflow/dsh-workflow.js` 仍写死旧工作目录 `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。
+> 克隆到别处使用时，把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
 
 ## 6. 知识库
 

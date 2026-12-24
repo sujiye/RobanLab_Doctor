@@ -5,6 +5,8 @@
 >
 > 可选接入 Anthropic Messages 兼容模型，用于解释证据、检索本地知识库和提交动作卡；
 > 模型不能直接执行机器人动作。
+>
+> 同契约的原生 macOS 版（SwiftUI，无 WebView）见 [../macos/RobanLabConsole/README.md](../macos/RobanLabConsole/README.md)，后端复用本服务的 HTTP/SSE。
 
 ![RobanLab Console](docs/screenshots/02-welcome-light.png)
 
@@ -64,6 +66,13 @@ npm run client
   Key 必须是服务商提供的纯 ASCII 密钥（英文/数字/符号）；中文、全角或空白字符会在提交前被拒绝。
   DeepSeek 的 Base URL 应填 `https://api.deepseek.com/anthropic`；只填域名会自动补全 `/anthropic`，
   避免请求错误的 `/v1/messages` 得到 404。
+  **OpenCode Console / Go**：按量付费端点填 `https://opencode.ai/inference/anthropic`，
+  Go 订阅端点填 `https://opencode.ai/inference/go/anthropic`（客户端会自动补 `/v1/messages`）。
+  模型 ID 例如 `deepseek-v4.1-flash`、`deepseek-v4.1-flash-ultra-fast`；带 `-free` 的免费模型
+  只能在 OpenCode 客户端内使用，第三方客户端会收到 403。模型代理会自动附带 OpenCode 要求的
+  `x-opencode-session` 会话头与 `user-agent`；Go 端点还要求工作区在 Settings › Privacy 中允许
+  对应模型区域（DeepSeek V4.1 Flash 需选择 Global）。若报 “billed from your balance … balance is
+  empty”，说明当前用的是按量付费端点且余额不足：充值，或改用 Go 端点。
 - **换端口**：`CLIENT_PORT=8791 node client/server.js`。
 - **局域网访问（手机/答辩投屏）**：`CLIENT_HOST=0.0.0.0 node client/server.js`。
   客户端没有登录鉴权，只应在可信局域网使用。

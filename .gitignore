@@ -31,3 +31,14 @@ reports/*.tmp
 # Windows 原生客户端（PyInstaller 构建产物）
 windows/RobanLabConsole/build/
 windows/RobanLabConsole/dist/
+
+# SwiftPM（macOS 原生客户端）构建产物
+.build/
+macos/RobanLabConsole/.build/
+macos/RobanLabConsole/.swiftpm/
+
+# 打包产物（npm run mac 生成）
+dist/
+
+# 本地压缩归档（不入库）
+macos/*.zip

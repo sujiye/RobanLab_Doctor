@@ -17,12 +17,16 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const readline = require('readline');
 
 const REPO = path.join(__dirname, '..', '..');
 const MODEL_TEST_KEY = 'sk-integration-test-should-never-leak-0123456789';
+const CODE_SANDBOX_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-client-code-test-'));
 let child = null;
 let base = '';
 let stderr = '';
@@ -49,9 +53,12 @@ before(async () => {
       CLIENT_HOST: '127.0.0.1',
       // 单元测试不发起真实 SSH；连接验证由桌面/真实环境验收。
       ROBAN_CONNECT_CHECK: '0',
+      CLIENT_CODE_LOCAL_ROOTS: CODE_SANDBOX_DIR,
+      CLIENT_CODE_NO_REPORT: '1',
       ROBAN_MODEL_BASE_URL: 'https://api.deepseek.com/anthropic',
       ROBAN_MODEL: 'deepseek-flash[1m]',
       ROBAN_MODEL_API_KEY: '',
+      DEEPSEEK_API_KEY: '',
       ANTHROPIC_AUTH_TOKEN: '',
       ANTHROPIC_API_KEY: '',
       api_key: ''
@@ -86,6 +93,7 @@ after(() => {
   if (child && !child.killed) {
     try { child.kill(); } catch (_) { /* ignore */ }
   }
+  try { fs.rmSync(CODE_SANDBOX_DIR, { recursive: true, force: true }); } catch (_) { /* ignore */ }
 });
 
 test('静态页面与安全规则 API 可用', async () => {
@@ -358,4 +366,266 @@ test('跨站 POST 被 Origin 检查拒绝', async () => {
   assert.equal(response.status, 403);
   const data = await response.json();
   assert.match(data.error, /跨站/);
+});
+
+test('学生代码修复后端 API：inspect → preview → 门禁校验 → apply → backups → rollback 完整闭环', async () => {
+  const scriptPath = path.join(CODE_SANDBOX_DIR, 'student_cam.py');
+  const original = [
+    'import json',
+    'CAM_TOPIC = "/chin_cam/image"',
+    'def get_topic():',
+    '    return CAM_TOPIC',
+    ''
+  ].join('\n');
+  fs.writeFileSync(scriptPath, original, 'utf8');
+
+  const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'code-api-test' }));
+  const sessionId = created.data.session.id;
+
+  // 1. 拒绝访问白名单外路径（即便客户端尝试伪造 allowedRoots 也必须被服务端忽略）
+  const outside = await readJson(await jsonRequest('/api/code/inspect', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: path.join(REPO, 'package.json'),
+    allowedRoots: [REPO]
+  }));
+  assert.equal(outside.status, 403);
+  assert.equal(outside.data.code, 'PATH_NOT_ALLOWED');
+
+  // 2. 只读静态检查捕获 ROS 话题拼写错误
+  const inspected = await readJson(await jsonRequest('/api/code/inspect', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: scriptPath
+  }));
+  assert.equal(inspected.status, 200);
+  assert.equal(inspected.data.inspection.summary.status, 'FAIL');
+  const baseHash = inspected.data.inspection.baseHash;
+
+  // 3. 未先 preview 直接 apply 必须被 428 PLAN_REQUIRED 拦下
+  const noPlan = await readJson(await jsonRequest('/api/code/apply', 'POST', {
+    sessionId,
+    planId: 'non-existent',
+    confirm: true
+  }));
+  assert.equal(noPlan.status, 428);
+  assert.equal(noPlan.data.code, 'PLAN_REQUIRED');
+
+  // 4. preview 生成 planId 与 Unified Diff，不写文件
+  const edits = [{ oldText: 'CAM_TOPIC = "/chin_cam/image"', newText: 'CAM_TOPIC = "/chin_camera/image"' }];
+  const preview = await readJson(await jsonRequest('/api/code/preview', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: scriptPath,
+    edits,
+    reason: '修正下巴相机话题名'
+  }));
+  assert.equal(preview.status, 200);
+  assert.ok(preview.data.planId);
+  assert.equal(preview.data.preview.canApply, true);
+  assert.match(preview.data.preview.diff.unified, /\+CAM_TOPIC = "\/chin_camera\/image"/);
+  assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+
+  // 5. 未 confirm=true 时拒绝 apply
+  const noConfirm = await readJson(await jsonRequest('/api/code/apply', 'POST', {
+    sessionId,
+    planId: preview.data.planId,
+    confirm: false
+  }));
+  assert.equal(noConfirm.status, 428);
+  assert.equal(noConfirm.data.code, 'CONFIRM_REQUIRED');
+
+  // 6. 确认 apply：写入补丁、备份、复测通过
+  const applied = await readJson(await jsonRequest('/api/code/apply', 'POST', {
+    sessionId,
+    planId: preview.data.planId,
+    expectedBaseHash: baseHash,
+    confirm: true
+  }));
+  assert.equal(applied.status, 200);
+  assert.equal(applied.data.apply.verificationStatus, 'static_verified');
+  assert.equal(applied.data.apply.delta.afterBlockingCount, 0);
+  assert.match(fs.readFileSync(scriptPath, 'utf8'), /\/chin_camera\/image/);
+
+  // 7. 同一 planId 一次性消费，重复提交被 428 拒绝
+  const reused = await readJson(await jsonRequest('/api/code/apply', 'POST', {
+    sessionId,
+    planId: preview.data.planId,
+    confirm: true
+  }));
+  assert.equal(reused.status, 428);
+  assert.equal(reused.data.code, 'PLAN_REQUIRED');
+
+  // 8. 查询备份列表并执行回滚
+  const backups = await readJson(await fetch(`${base}/api/code/backups?sessionId=${encodeURIComponent(sessionId)}`));
+  assert.equal(backups.status, 200);
+  assert.equal(backups.data.backups.length, 1);
+  const backupPath = backups.data.backups[0].backupPath;
+
+  const rolled = await readJson(await jsonRequest('/api/code/rollback', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: scriptPath,
+    backupPath,
+    confirm: true
+  }));
+  assert.equal(rolled.status, 200);
+  assert.equal(rolled.data.rollback.restoredHash, baseHash);
+  assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+});
+
+test('DeepSeek 类 Agent 诊断 API：/api/code/diagnose → generate-fix 预检 planId → /api/code/apply 确认落盘', async () => {
+  const scriptPath = path.join(CODE_SANDBOX_DIR, 'agent_demo.py');
+  const original = 'import json\nTOPIC = "/chin_cam/image"\ndef run():\n    return TOPIC\n';
+  fs.writeFileSync(scriptPath, original, 'utf8');
+
+  const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'code-agent-api' }));
+  const sessionId = created.data.session.id;
+
+  // 1. 未配置模型 Key 时返回 428 MODEL_NOT_CONFIGURED
+  const noKey = await readJson(await jsonRequest('/api/code/diagnose', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: scriptPath,
+    symptom: '下巴相机没图像'
+  }));
+  assert.equal(noKey.status, 428);
+  assert.equal(noKey.data.code, 'MODEL_NOT_CONFIGURED');
+
+  // 2. 启动本地模拟 DeepSeek Anthropic 端点，走完整真实 HTTP 诊断 → 自动生成 planId → apply → rollback
+  let round = 0;
+  const mockDs = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      round += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (round === 2) {
+        res.end(JSON.stringify({
+          stop_reason: 'tool_use',
+          content: [{
+            type: 'tool_use',
+            id: 'tu_1',
+            name: 'preview_code_patch',
+            input: {
+              reason: 'Agent 修复下巴相机话题拼写',
+              edits: [{ oldText: 'TOPIC = "/chin_cam/image"', newText: 'TOPIC = "/chin_camera/image"' }]
+            }
+          }],
+          usage: { input_tokens: 200, output_tokens: 50 }
+        }));
+        return;
+      }
+      res.end(JSON.stringify({
+        stop_reason: 'tool_use',
+        content: [{
+          type: 'tool_use',
+          id: 'tu_2',
+          name: 'finish_diagnosis',
+          input: {
+            faultCategory: round === 1 ? 'student_software' : 'insufficient_evidence',
+            confidence: 'confirmed',
+            summary: round === 1 ? '脚本第 2 行话题拼写错误' : '静态检查已通过',
+            nextSteps: ['点击确认应用补丁']
+          }
+        }],
+        usage: { input_tokens: 240, output_tokens: 60 }
+      }));
+    });
+  });
+  await new Promise((resolve) => mockDs.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockDs.address().port;
+
+  try {
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    const diag = await readJson(await jsonRequest('/api/code/diagnose', 'POST', {
+      sessionId,
+      mode: 'local',
+      targetPath: scriptPath,
+      symptom: '下巴相机收不到图像'
+    }));
+    assert.equal(diag.status, 200);
+    assert.equal(diag.data.agent.diagnosis.faultCategory, 'student_software');
+    assert.equal('planId' in diag.data, false);
+    assert.equal('proposedPatch' in diag.data.agent, false);
+    assert.doesNotMatch(JSON.stringify(diag.data), /sk-integration-test/);
+    // 诊断阶段绝不改写原文件
+    assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+
+    const generate = () => jsonRequest('/api/code/generate-fix', 'POST', {
+      sessionId, mode: 'local', targetPath: scriptPath, diagnosis: diag.data.agent.diagnosis
+    }).then(readJson);
+    fs.writeFileSync(scriptPath, original + '# changed\n');
+    assert.equal((await generate()).data.code, 'HASH_MISMATCH');
+    fs.writeFileSync(scriptPath, original);
+    const generated = await generate();
+    assert.equal(generated.status, 200);
+    assert.ok(generated.data.planId);
+    assert.equal(generated.data.fixer.proposedPatch.preview.canApply, true);
+    assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+    const applied = await readJson(await jsonRequest('/api/code/apply', 'POST', {
+      sessionId,
+      planId: generated.data.planId,
+      recheckAfterApply: true,
+      confirm: true
+    }));
+    assert.equal(applied.status, 200);
+    assert.equal(applied.data.apply.verificationStatus, 'static_verified');
+    assert.match(fs.readFileSync(scriptPath, 'utf8'), /\/chin_camera\/image/);
+    assert.equal(applied.data.postFixDiagnosis.diagnosis.shouldRepairCode, false);
+    assert.equal(applied.data.postFixDiagnosis.inspection.baseHash, applied.data.apply.newHash);
+    assert.equal((await generate()).data.code, 'NOT_STUDENT_SOFTWARE');
+    assert.equal(round, 3);
+    const replay = await jsonRequest('/api/code/apply', 'POST', {
+      sessionId, planId: generated.data.planId, confirm: true
+    });
+    assert.equal(replay.status, 428);
+    const rollback = await jsonRequest('/api/code/rollback', 'POST', {
+      sessionId, mode: 'local', targetPath: scriptPath, backupPath: applied.data.backup.backupPath, confirm: true
+    });
+    assert.equal(rollback.status, 200);
+    assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mockDs.close();
+  }
+});
+
+test('标准运动 HTTP 预演、一次性审批、观察与机器人切换', async () => {
+  const request = async (url,body) => readJson(await jsonRequest('/api/'+url,body ? 'POST':'GET',body));
+  const sessionId = (await request('sessions',{})).data.session.id;
+  const post = (name,body) => request('motion/'+name,{sessionId,...body});
+  const registry = await request('motion/registry');
+  assert.equal(registry.data.joints.length,22);
+  assert.equal(registry.data.coverage.hardwareApprovedCoverage,0);
+  assert.ok((await request('motion/case?id=SJ-21')).data.previewFrames.length > 1);
+  const approved = {confirm:true,motionApproved:true,stopPlan:'现场急停',operatorPresent:true,
+    workspaceClear:true,supportConfirmed:true,mode:'simulate'};
+  assert.equal((await post('prepare',{testId:'SJ-21',params:{amplitudeDeg:100}})).status,400);
+  assert.equal((await post('execute',approved)).status,428);
+  const leg = (await post('prepare',{testId:'SJ-01'})).data;
+  assert.equal((await post('execute',{...approved,motionPlanId:leg.motionPlanId})).status,428);
+  const {motionPlanId} = (await post('prepare',{testId:'SJ-21'})).data;
+  const input = {...approved,motionPlanId};
+  assert.equal((await post('execute',{...input,motionApproved:false})).status,428);
+  assert.equal((await post('execute',{...input,stopPlan:' '})).status,428);
+  const result = await post('execute',input);
+  assert.equal(result.status,200);
+  assert.equal(result.data.verdict,'inconclusive');
+  assert.equal((await post('execute',input)).status,428);
+  const observed = await post('observe',{executionId:result.data.executionId,
+    observation:{physicalMotionMatchesPreview:true,directionCorrect:true}});
+  assert.equal(observed.data.verdict,'pass');
+  const history = await request('motion/executions?sessionId='+sessionId);
+  assert.equal(history.data.executions[0].triage,'student_software');
+  for (const action of ['connect','disconnect']) {
+    const p = (await post('prepare',{testId:'SJ-22'})).data;
+    await request(action,{sessionId,host:'example.invalid'});
+    assert.equal((await post('execute',{...approved,motionPlanId:p.motionPlanId})).status,409);
+  }
 });

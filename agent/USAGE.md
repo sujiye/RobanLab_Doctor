@@ -13,6 +13,7 @@
 |---|---|---|
 | 只读自检 + 归因 | `node workflow/harness-adapter.example.js selfcheck` | 否 |
 | 知识库驱动的自动修复 | `... plan / auto / auto --confirm` | 仅白名单动作，需 `--confirm` |
+| 双机对照自检 + 差异修复 | `node workflow/dual-adapter.js auto --host-a <IP-A> --host-b <IP-B>` | 仅差异项、白名单动作，需 `--confirm` |
 | 零位标定（人工在环 + 手机测量） | `node workflow/calibrate-adapter.js ...` | 否；只生成补丁，人工 apply |
 | 不知道关节 ID：手动转动识别 | `node workflow/joint-identify-adapter.js ...` | 控制读（短暂占用状态机），需逐次批准 |
 | 泛用视觉诊断（描述 + 图片） | `node workflow/visual-diagnosis-adapter.js ...` | 否；可完全离线运行 |
@@ -341,6 +342,7 @@ ROBAN_HOST=<ROBOT_IP> node workflow/visual-diagnosis-adapter.js \
 | 命令 | 作用 |
 |---|---|
 | `/roban-detect [IP] [说明]` | 连接机器人做只读检测（selfcheck + plan --json），不修复 |
+| `/roban-dual-check [IP-A] [IP-B] [confirm\|dry-run]` | 双机对照自检：只修复「本机异常、对侧正常」的差异项；默认 dry-run |
 | `/roban-workflow [IP] [confirm\|dry-run]` | 调用 dsh `workflow` 工具执行完整修复编排；默认 dry-run |
 | `/roban-calibrate [IP] joint=7 expected=0 actual=3.2 sign=1` | 零位标定：生成候选 offset / 补丁 / apply 脚本 |
 | `/roban-calibrate-motion [IP]` | 手动转动识别关节 ID → 手动归零 → 生成补丁 |
@@ -390,6 +392,14 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto
 ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 ```
 
+双机对照（两台机器人互为对照，只修「本机异常、对侧正常」的差异项）：
+
+```bash
+node workflow/dual-adapter.js check --host-a <IP-A> --host-b <IP-B>
+node workflow/dual-adapter.js auto  --host-a <IP-A> --host-b <IP-B>
+node workflow/dual-adapter.js auto  --host-a <IP-A> --host-b <IP-B> --confirm
+```
+
 环境变量：
 
 | 变量 | 作用 | 默认 |
@@ -405,7 +415,7 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 | `ROBAN_STOP_PLAN` | 运动的立即停止方式 | 未设置 |
 | `ROBAN_STRICT_EXIT` | 自检有 FAIL 时返回退出码 4 | 未设置 |
 
-npm 脚本（`package.json`）：`npm run selfcheck`、`npm run plan`、`npm run auto`、`npm run auto:apply`。
+npm 脚本（`package.json`）：`npm run selfcheck`、`npm run plan`、`npm run auto`、`npm run auto:apply`、`npm run dual`。
 
 ### 10.2 零位标定
 
@@ -452,9 +462,10 @@ node --test workflow/auto-repair.test.js
 node --test workflow/safety.test.js
 node --test workflow/calibration.test.js
 node --test workflow/general-diagnosis.test.js
+node --test workflow/dual-check.test.js
 ```
 
-`npm test` 只跑 `auto-repair.test.js`；全量请逐条运行上面四条。
+`npm test` 只跑 `auto-repair.test.js`；全量请逐条运行上面五条。
 
 ---
 
@@ -462,7 +473,7 @@ node --test workflow/general-diagnosis.test.js
 
 | 路径 | 内容 |
 |---|---|
-| `reports/` | 自检 / 自动修复报告（`roban-selfcheck-*.md`） |
+| `reports/` | 自检 / 自动修复报告（`roban-selfcheck-*.md`）与双机对照报告（`roban-dual-*.md`） |
 | `kb/cases/*.json` | 种子与自动习得的修复经验（不含 IP） |
 | `kb/events.jsonl` | 只追加的修复审计日志（成功/失败/复发） |
 | `calibration/captures/` | 手机测量的图片与 JSON |
@@ -578,9 +589,11 @@ final/
 │   ├── calibrate-adapter.js        # 零位标定 CLI
 │   ├── joint-identify-adapter.js   # 关节识别 CLI
 │   ├── visual-diagnosis-adapter.js # 视觉诊断 CLI
+│   ├── dual-check-workflow.js      # 双机对照编排（只修差异项）
+│   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
 │   ├── dsh-workflow.js             # dsh workflow 工具脚本体
-│   └── *.test.js                   # 四组单测
-├── skills/                         # 22 个注册技能 + 辅助模块（探测、判定、修复、标定、诊断、安全）
+│   └── *.test.js                   # 五组单测
+├── skills/                         # 25 个注册技能 + 辅助模块（探测、判定、修复、标定、诊断、安全、双机对照）
 ├── templates/                      # probe.sh、dsh 分析模板、视觉观察 schema
 ├── tools/phone-camera/             # 手机拍照测量页（零依赖 HTTP 服务）
 ├── calibration/                    # 标定产物（captures/state/backups/patches/scripts/reports）

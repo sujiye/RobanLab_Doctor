@@ -37,6 +37,7 @@ final/
 │   └── commands/roban-calibrate.md #   斜杠命令 /roban-calibrate
 │   └── commands/roban-calibrate-motion.md # 斜杠命令 /roban-calibrate-motion
 │   └── commands/roban-visual-diagnosis.md # 斜杠命令 /roban-visual-diagnosis
+│   └── commands/roban-dual-check.md # 斜杠命令 /roban-dual-check（双机对照）
 ├── kb/                             # 本地经验知识库（见 kb/README.md）
 │   ├── cases/*.json                #   一条经验一个文件（seed / learned）
 │   └── events.jsonl                #   只追加的修复尝试审计日志
@@ -48,6 +49,9 @@ final/
 │   ├── joint-identify-adapter.js   # 手动转动识别关节 ID CLI
 │   ├── general-diagnosis-workflow.js # 泛用视觉诊断 workflow
 │   ├── visual-diagnosis-adapter.js # 泛用视觉诊断 CLI
+│   ├── dual-check-workflow.js      # 双机对照编排（只修差异项）
+│   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
+│   ├── dual-check.test.js          # node:test 覆盖对照/门禁/不可达
 │   ├── auto-repair.test.js         # node:test 覆盖并行/知识库/回退/学习
 │   └── safety.test.js              # node:test 覆盖 ATTENTION/IP/运动门禁
 ├── skills/
@@ -75,6 +79,8 @@ final/
 │   ├── repair-plan.js              # 规划阶段：KB 优先 + 自行尝试阶梯
 │   ├── repair-parallel.js          # 并行执行：并发上限 + 资源锁 + 失败回退
 │   ├── learn.js                    # 经验写回知识库
+│   ├── peer-compare.js             # 双机对照：差异矩阵 / 共因项 / 关键数值 / 修复门禁
+│   ├── dual-report.js              # 双机对照报告
 │   └── report.js                   # Markdown 报告
 ├── tools/
 │   └── phone-camera/               # 手机相机测量页（零依赖本地 HTTP 服务）
@@ -207,6 +213,8 @@ const ctx = {
 | `learn` | `{outcomes, verify, probe, confirm, kbDir?}` | `kbWrite` | 只写本地知识库 |
 | `repair` | `{action, confirm=false}` | `{status, before, after, verification}` | 单动作，默认 dry-run |
 | `verify` | `{beforeChecks, scan, targets}` | 状态变化 + 是否通过 | 只读 |
+| `peer-compare` | `{a: {probe, checks}, b: {probe, checks}}` | 差异矩阵 / 共因项 / 关键数值 / 修复门禁 | 只读 |
+| `dual-report` | `{a, b, peerCompare, rules}` | 双机对照 Markdown 报告 | 只写本地 |
 | `report` | 上述结果 + `auto` | Markdown + 文件路径 | 只写本地报告 |
 
 辅助模块（非 skill）：`fault-units.js`（组件归并/自动修复分类）、`kb.js`（知识库读写）。
@@ -355,6 +363,22 @@ ROBAN_HOST=<ROBOT_IP> node workflow/visual-diagnosis-adapter.js \
 await runTask(ctx, TASKS['roban-auto-repair'], { until: 'plan' });
 ```
 
+### 任务 F：`roban-dual-check`（双机对照，只修差异项）
+
+两台机器人互为对照：同时只读探测 A/B → 各自 selfcheck / official-baseline / diagnose →
+`peer-compare` 生成检查项差异矩阵与关键数值对照 → 各自 repair-plan 并用对照结果加门禁：
+「本机 fail/warn、对侧 ok」保留 `ready`；两台同时非 ok 转人工（共因/环境）；仅 `unknown`
+的差异转人工复测。`auto` 模式默认 dry-run，`--confirm` 才执行白名单修复；`check` 模式只到计划为止。
+
+```bash
+node workflow/dual-adapter.js check --host-a <IP-A> --host-b <IP-B>
+node workflow/dual-adapter.js auto  --host-a <IP-A> --host-b <IP-B>
+node workflow/dual-adapter.js auto  --host-a <IP-A> --host-b <IP-B> --confirm
+```
+
+任一机器人 SSH 不可达时停止，不进行对照、不修复、不回退单机；报告写入
+`reports/roban-dual-<时间戳>.md`。两个 IP 必须来自用户当前消息且互不相同。
+
 ## 五、并行执行与安全边界
 
 ### 并行模型
@@ -455,6 +479,7 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 | 斜杠命令 | 作用 |
 |---|---|
 | `/roban-detect [说明]` | 连接机器人做只读检测（`selfcheck` + `plan --json`），不修复 |
+| `/roban-dual-check [IP-A] [IP-B] [confirm\|dry-run]` | 双机对照自检：只修复「本机异常、对侧正常」的差异项；默认 dry-run |
 | `/roban-workflow [confirm\|dry-run]` | 调用 dsh `workflow` 工具执行 `workflow/dsh-workflow.js` 完整修复编排；默认 dry-run |
 
 命令文档是普通 Markdown：frontmatter 写 `description` / `argument-hint`，正文就是送给模型的提示词，

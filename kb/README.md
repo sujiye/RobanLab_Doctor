@@ -80,7 +80,7 @@ kb/
 | `signature.predicates` | 对 `probe` 的谓词，**全部满足才算命中**；`path` 支持 `a.b.c` 取值 |
 | `signature.keywords` | 在故障描述里出现则加分（中文/英文均可） |
 | `autoRepairable` | `true` 才允许自动执行；`false` 只作为人工建议 |
-| `playbook` | 有序步骤；每步 `{action, note?, retries?, retryDelayMs?}`；action 必须在白名单 |
+| `playbook` | 有序阶梯；每步 `{action, note?, retries?, retryDelayMs?}`；按顺序尝试，任一步成功即停止，某步重试耗尽后进入下一步（`aborted_*` 立即中止）；action 必须在白名单 |
 | `preconditions` | 执行前必须成立的条件；不满足则计划标记 `blocked`，不执行 |
 | `verification` | 修复后的复检判据（由 action 自己执行并返回） |
 | `cooldownMs` | 修复成功后的冷却期；冷却期内同故障复发则阻止自动重启（默认 15 分钟） |

@@ -8,12 +8,14 @@
 
 const SKILL_FILES = [
   './safety.js',
+  './motion-registry.js', './motion-gate.js', './motion-run.js', './motion-evaluate.js',
   './ssh-run.js',
   './env-probe.js',
   './selfcheck.js',
   './active-probe.js',
   './official-baseline.js',
   './diagnose.js',
+  './peer-compare.js',
   './symptom-intake.js',
   './visual-evidence.js',
   './general-hypothesis.js',
@@ -30,7 +32,12 @@ const SKILL_FILES = [
   './repair-plan.js',
   './repair-parallel.js',
   './learn.js',
-  './report.js'
+  './report.js',
+  './dual-report.js',
+  './code-inspect.js',
+  './code-patch.js',
+  './code-diagnose.js',
+  './code-fixer.js'
 ];
 
 const registry = new Map();
