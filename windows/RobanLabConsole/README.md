@@ -1,0 +1,93 @@
+# RobanLab Console · Windows 原生版
+
+按 macOS SwiftUI 源码（`RobanLabConsole/Sources/RobanLabConsole`）1:1 复刻的 Windows 桌面客户端。
+界面用 **PySide6 + Qt Quick / QML** 编写，业务流程由 Python `AppState` 驱动，后端仍复用仓库里的
+`client/server.js`（Node，零第三方运行时依赖），所有机器人安全门禁保持不变。
+
+## 目录结构
+
+```
+windows/RobanLabConsole/
+├─ py/
+│  ├─ main.py              QMainWindow + QQuickWidget，菜单、窗口状态、关闭警告
+│  ├─ state.py             AppState：会话 / 运行 SSE / 审批 / 模型 / 标定 / 诊断 / 知识库 / 报告
+│  ├─ api.py               APIClient：requests JSON + 字节级 SSE 解析
+│  ├─ server_launcher.py   本地 Node 服务启动与工作区播种（%APPDATA%\RobanLab Doctor\workspace）
+│  ├─ theme.py             Hypergryph 浅色/深色双主题调色板（QML 上下文属性 pal）
+│  ├─ formatting.py        Fmt：时间、时长、数字、文件名（QML 上下文属性 fmt）
+│  ├─ intents.py           斜杠命令与意图解析
+│  └─ markdown_util.py     SwiftUI Markdown.swift 的 Python 移植
+├─ qml/
+│  ├─ Main.qml             三栏骨架：Sidebar 246 / 内容 / Inspector 296 + sheet + toast
+│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡等
+│  ├─ pages/               KBPage、ReportsPage、CalibrationPage、DiagnosisPage、SafetyPage
+│  └─ sheets/              Connect / Settings / Model / Approval / Control / Confirm / Artifact / CaseDetail
+├─ assets/icon.ico         应用图标
+└─ package_native.py       PyInstaller 打包脚本（含 backend 与 node.exe）
+```
+
+## 开发运行
+
+```powershell
+cd windows\RobanLabConsole
+python py\main.py
+```
+
+依赖：Python 3.11+（本机为 3.13）、`PySide6`、`requests`；打包另需 `PyInstaller`。
+本地后端从仓库自动定位（`client/server.js`）；也可在「设置」里指定仓库路径。
+
+### 诊断参数（仅用于排查/截图）
+
+| 参数 | 说明 |
+| --- | --- |
+| `--screenshot PATH` | 抓取窗口界面到 PNG 后退出 |
+| `--screenshot-delay MS` | 截图前等待毫秒数（默认 2200） |
+| `--no-boot` | 不自动启动本地服务 |
+| `--route NAME` | 启动后跳转 `kb` / `reports` / `calibration` / `diagnosis` / `safety` |
+| `--sheet KIND` | 启动后打开指定弹窗（`connect` / `settings` / `model` / …） |
+| `--demo` | 启动后运行一次合成证据演示（不接触机器人） |
+| `--theme light\|dark` | 临时指定主题（不写入设置） |
+| `--debug-sizes [--dump-tree]` | 截图时打印关键控件尺寸/对象树 |
+
+## 打包 Windows 独立程序
+
+```powershell
+cd windows\RobanLabConsole
+python package_native.py
+```
+
+脚本会：
+
+1. 把 `client/server.js`、`client/model.js`、`workflow/`、`skills/`、`templates/`、`ATTENTION/`、`kb/`、
+   `knowledge/`（仅运行所需 JSON/Markdown）、`calibration/`、`diagnosis/`、`reports/`、`tools/` 复制到 `build/stage/backend`；
+2. 复制 `node.exe` 到 `build/stage/runtime`；
+3. 用 PyInstaller 生成 `build/dist/RobanLab Console/RobanLab Console.exe`（onedir，`_internal`）；
+4. 把 `backend/` 与 `runtime/` 放进程序目录，并整体复制到
+   `E:\Lemon\大作业\RobanLab_Console_Native\`。
+
+打包后的目录可直接拷到没有安装 Python / Node 的 Windows 机器运行。后端查找顺序：
+设置里的仓库路径 → `ROBANLAB_REPO` 环境变量 → 程序目录 `backend/`；Node 查找顺序：
+`ROBAN_NODE` → PATH → 程序目录 `runtime/node.exe`。SSH 优先使用 Git 自带的
+`usr/bin/ssh.exe`（可用 `ROBAN_SSH_BIN` 覆盖）。
+
+## 运行时数据
+
+- 设置/窗口/日志：`%APPDATA%\RobanLab Console\`（`settings.json`、`window.json`、`native.log`）
+- 报告/知识库/标定/诊断工作区：`%APPDATA%\RobanLab Doctor\workspace\`（与 Electron 版共用；`ROBAN_NATIVE_WORKSPACE` 可覆盖）
+- 机器人 IP 仅保存在当前进程会话内存；API Key 仅保存在本地服务进程内存或启动环境变量，不写入磁盘。
+
+## 与 SwiftUI 源版的对应
+
+- 布局尺寸、配色、文案、卡片与弹窗与 `Sources/RobanLabConsole/Views/*.swift` 一一对应；
+  字体使用 Windows 的 Segoe UI / Consolas 替代 SF Pro / SF Mono；SF Symbols 以 Lucide 图标 + data URI 渲染。
+- 「连接」沿用新逻辑：确认地址后立即执行只读 SSH `hostname` 验证，成功才登记会话地址；
+  失败在弹窗内保留并由 toast 展示 stderr；确认后仍不会自动自检或修复。
+- 「描述问题 → 现场实测」：在对话里直接描述故障（消息中带上机器人当前 IP，如
+  `192.0.2.10 右臂抬不起来`，或会话已连接）会先只读验证 SSH 连接，再自动发起
+  `visual` 工作流；新增的 `skills/active-probe.js` + `templates/active-tests.sh` 会按症状
+  选择并发出针对性的只读实测指令（相机首帧元数据/话题频率、关节缓存角与温度、ScanServo、
+  IMU/电池/温度采样、脚底压感、音频链路、ROS 节点与 rosout 日志等），结果以「现场实测」卡片
+  与合并后的检查项展示。描述含冒烟/焦味/过热/跌落等红旗时不发任何远程指令。
+  结果卡还提供「批准控制读 · 实测关节角」按钮：经逐次批准后执行 StateJump setStatus→reset
+  刷新并读取 22 个关节实测角（不运动、不改扭矩）；任意运动指令仍受 ATTENTION 约束，不会自动发出。
+- 计划一次性消费、20 分钟有效、二次确认、运动停止方案、控制读逐次批准、ATTENTION 每次重读等门禁全部由服务端强制。

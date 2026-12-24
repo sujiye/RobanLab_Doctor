@@ -18,9 +18,16 @@ venv/
 node_modules/
 npm-debug.log*
 
+# Electron 打包产物
+release/
+
 # 运行时产物
 reports/*.tmp
 *.log
 
 # 本地 SSH 主机密钥（推送用，不入库）
 .git-known-hosts
+
+# Windows 原生客户端（PyInstaller 构建产物）
+windows/RobanLabConsole/build/
+windows/RobanLabConsole/dist/

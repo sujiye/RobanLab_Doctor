@@ -21,12 +21,13 @@ const skills = require('../skills');
 const TASKS = {
   'roban-general-diagnosis': {
     id: 'roban-general-diagnosis',
-    title: 'Roban 泛用视觉故障诊断',
+    title: 'Roban 现场实测诊断',
     scan: true,
     diagnosisDir: path.join(__dirname, '..', 'diagnosis'),
     notes: [
       '视觉 observations 由 agent 看图填写；workflow 不假装能看图',
       '描述/图片/软件证据互相校验',
+      '有机器人连接时按症状自动发出针对性的只读实测指令（不运动/不重启/不写设备）',
       '只执行白名单安全动作，且需要用户确认',
       '运动/重启/关节断电/写 offset 一律不自动执行'
     ]
@@ -78,6 +79,19 @@ const STEPS = [
     when: (task, state) => Boolean(state.probe)
   },
   {
+    id: 'active',
+    title: '按症状靶向实测（只读指令）',
+    skill: 'active-probe',
+    input: (task, state) => ({
+      description: state.description,
+      part: state.part,
+      symptom: state.symptom,
+      probe: state.probe,
+      checks: state.checks || []
+    }),
+    when: (task, state) => Boolean(state.probe) && state.probe.sshOk === true && state.skipProbe !== true
+  },
+  {
     id: 'hypotheses',
     title: '多证据归因：描述 + 视觉 + 软件证据',
     skill: 'general-hypothesis',
@@ -122,6 +136,7 @@ const STEPS = [
       checks: state.checks || [],
       summary: state.summary || null,
       generalDiagnosis: state.generalDiagnosis || null,
+      activeTests: state.activeTests || null,
       repair: state.repair || null,
       diagnosisDir: state.diagnosisDir || (task && task.diagnosisDir)
     })

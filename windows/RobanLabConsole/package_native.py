@@ -1,0 +1,125 @@
+# -*- coding: utf-8 -*-
+"""打包脚本：PyInstaller 生成 onedir 版 Windows 原生客户端，并附带后端与 node.exe。"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent.parent
+BUILD = ROOT / "build"
+STAGE = BUILD / "stage"
+DIST = BUILD / "dist"
+APP_NAME = "RobanLab Console"
+DELIVER = REPO.parent / "RobanLab_Console_Native"
+
+
+def copy_tree(src, dst):
+    if not src.is_dir():
+        print("skip missing", src)
+        return
+    shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
+def stage_backend():
+    if STAGE.exists():
+        shutil.rmtree(STAGE)
+    backend = STAGE / "backend"
+    backend.mkdir(parents=True, exist_ok=True)
+    (backend / "client").mkdir(exist_ok=True)
+    for f in ("server.js", "model.js"):
+        shutil.copy2(REPO / "client" / f, backend / "client" / f)
+    for d in ("workflow", "skills", "templates", "ATTENTION", "kb", "calibration", "diagnosis", "reports"):
+        shutil.copytree(REPO / d, backend / d, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc"))
+    # knowledge: 只带运行时需要的文件（手册 PDF 不随客户端分发）
+    (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)
+    for f in ("official-baseline.json", "CHEATSHEET.md", "CHECKMAP.md", "INDEX.md", "README.md"):
+        p = REPO / "knowledge" / f
+        if p.is_file():
+            shutil.copy2(p, backend / "knowledge" / f)
+    ts = REPO / "knowledge" / "manuals" / "topics-services.json"
+    if ts.is_file():
+        shutil.copy2(ts, backend / "knowledge" / "manuals" / "topics-services.json")
+    # tools/phone-camera 让手机测量页可用
+    pc = REPO / "tools"
+    if pc.is_dir():
+        shutil.copytree(pc, backend / "tools", dirs_exist_ok=True)
+    # node.exe
+    runtime = STAGE / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    node = Path(os.environ.get("ROBAN_NODE", r"E:\node\node.EXE"))
+    if not node.is_file():
+        found = shutil.which("node")
+        node = Path(found) if found else None
+    if not node or not node.is_file():
+        raise SystemExit("未找到 node.exe，无法打包独立运行环境")
+    shutil.copy2(node, runtime / "node.exe")
+    print("staged backend ->", backend)
+
+
+def run_pyinstaller():
+    for d in (BUILD / "work", DIST):
+        if d.exists():
+            shutil.rmtree(d)
+    args = [
+        sys.executable, "-m", "PyInstaller",
+        "--noconfirm", "--clean", "--windowed",
+        "--name", APP_NAME,
+        "--icon", str(ROOT / "assets" / "icon.ico"),
+        "--add-data", f"{ROOT / 'qml'};qml",
+        "--add-data", f"{ROOT / 'assets'};assets",
+        "--paths", str(ROOT / "py"),
+        "--hidden-import", "PySide6.QtQuick",
+        "--hidden-import", "PySide6.QtQml",
+        "--hidden-import", "PySide6.QtQuickControls2",
+        "--hidden-import", "PySide6.QtQuickWidgets",
+        "--hidden-import", "PySide6.QtQuickEffects",
+        "--distpath", str(DIST),
+        "--workpath", str(BUILD / "work"),
+        "--specpath", str(BUILD),
+        str(ROOT / "py" / "main.py"),
+    ]
+    print("running", " ".join(args))
+    subprocess.check_call(args, cwd=str(ROOT))
+
+
+def trim_unused(app_dir):
+    """去掉 PySide6 全量 hook 带入但客户端未使用的 WebEngine（约 200MB）。"""
+    base = app_dir / "_internal" / "PySide6"
+    for rel in (
+        "Qt6WebEngineCore.dll",
+        "Qt6WebEngineQuick.dll",
+        "Qt6WebEngineQuickDelegatesQml.dll",
+        "qml/QtWebEngine",
+    ):
+        target = base / rel
+        try:
+            if target.is_dir():
+                shutil.rmtree(target)
+                print("trimmed", target)
+            elif target.is_file():
+                target.unlink()
+                print("trimmed", target)
+        except Exception as e:
+            print("trim skip", target, e)
+
+
+def post_build():
+    app_dir = DIST / APP_NAME
+    if not app_dir.is_dir():
+        raise SystemExit(f"PyInstaller 输出不存在: {app_dir}")
+    trim_unused(app_dir)
+    copy_tree(STAGE / "backend", app_dir / "backend")
+    copy_tree(STAGE / "runtime", app_dir / "runtime")
+    # 交付目录
+    if DELIVER.exists():
+        shutil.rmtree(DELIVER)
+    shutil.copytree(app_dir, DELIVER)
+    print("delivered ->", DELIVER)
+
+
+if __name__ == "__main__":
+    stage_backend()
+    run_pyinstaller()
+    post_build()

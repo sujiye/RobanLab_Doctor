@@ -47,6 +47,8 @@ before(async () => {
       ...process.env,
       CLIENT_PORT: '0',
       CLIENT_HOST: '127.0.0.1',
+      // 单元测试不发起真实 SSH；连接验证由桌面/真实环境验收。
+      ROBAN_CONNECT_CHECK: '0',
       ROBAN_MODEL_BASE_URL: 'https://api.deepseek.com/anthropic',
       ROBAN_MODEL: 'deepseek-flash[1m]',
       ROBAN_MODEL_API_KEY: '',
@@ -220,6 +222,8 @@ test('执行修复必须先在服务端存在有效计划', async () => {
   }));
   assert.equal(connected.status, 200);
   assert.equal(connected.data.session.robot.host, '192.0.2.10');
+  // 测试服务关闭了真实 SSH 验证，因此这里是“已登记但未验证”。
+  assert.equal(connected.data.session.robot.sshOk, null);
 
   const confirm = await readJson(await jsonRequest('/api/runs', 'POST', {
     sessionId,
@@ -237,6 +241,16 @@ test('执行修复必须先在服务端存在有效计划', async () => {
     port: 22
   }));
   assert.equal(badHost.status, 400);
+
+  const badProxy = await readJson(await jsonRequest('/api/connect', 'POST', {
+    sessionId,
+    host: '192.0.2.10',
+    user: 'lemon',
+    port: 22,
+    proxy: '-oProxyCommand=calc.exe'
+  }));
+  assert.equal(badProxy.status, 400);
+  assert.match(badProxy.data.error, /host:port/);
 });
 
 test('控制读必须逐次批准', async () => {

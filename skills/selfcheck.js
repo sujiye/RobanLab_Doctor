@@ -13,6 +13,7 @@ const id = 'selfcheck';
 const title = '规则化自检判定';
 const description = '返回 checks[] 与 ok/warn/fail/unknown 汇总';
 const inputs = { probe: 'env-probe 的输出对象' };
+const { failureHint: sshFailureHint } = require('./ssh-run.js');
 
 const EXPECTED_NODES = [
   '/BodyHubNodeNew',
@@ -298,6 +299,19 @@ function evaluate(probe) {
   const checks = [];
   const nodes = probe.nodes || [];
   const rates = probe.rates || {};
+
+  // SSH 不通时，其它字段都是默认空值；继续判定会把“没读到”误报成硬件故障。
+  if (probe.sshOk === false) {
+    const stderr = (probe.stderrTail || []).filter(Boolean).join('\n').slice(0, 1200);
+    const hint = sshFailureHint(stderr);
+    add(checks, 'ssh', 'fail',
+      `SSH 连接失败${hint ? `：${hint}` : ''}`,
+      { exit_code: probe.sshExitCode, ...(stderr ? { stderr } : {}) });
+    add(checks, 'remote_evidence', 'unknown',
+      '没有取得远程数据，本次其余检查已跳过；请先修复 SSH 连通性再重新自检。');
+    const summary = { ok: 0, warn: 0, fail: 1, unknown: 1 };
+    return { checks, summary };
+  }
 
   add(checks, 'ssh',
     probe.sshOk ? 'ok' : 'fail',

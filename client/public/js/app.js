@@ -548,15 +548,44 @@ async function connectRobot(session, data) {
     session.serverId = created.session.id;
     session.serverRobotKey = null;
   }
-  await api.connect({
+  const connected = await api.connect({
     sessionId: session.serverId,
     host: data.host,
     user: data.user,
     port: data.port,
     proxy: data.proxy || ''
   });
-  session.serverRobotKey = robotKeyOf(data);
-  setRobot(session, data);
+  const applied = connected && connected.session && connected.session.robot
+    ? connected.session.robot
+    : data;
+  session.serverRobotKey = robotKeyOf(applied);
+  setRobot(session, applied);
+  return applied;
+}
+
+function setConnectBusy(form, busy) {
+  if (!form) return;
+  const submit = form.querySelector('button[type="submit"]')
+    || (form.id ? document.querySelector(`button[form="${CSS.escape(form.id)}"]`) : null);
+  if (!submit) return;
+  if (busy) {
+    submit.dataset.originalHtml = submit.innerHTML;
+    submit.disabled = true;
+    submit.textContent = '连接中…';
+  } else {
+    submit.disabled = false;
+    if (submit.dataset.originalHtml) {
+      submit.innerHTML = submit.dataset.originalHtml;
+      delete submit.dataset.originalHtml;
+    }
+  }
+}
+
+function connectErrorText(error) {
+  const tail = error && error.data && Array.isArray(error.data.stderrTail)
+    ? error.data.stderrTail.filter(Boolean).join(' / ')
+    : '';
+  return tail ? `${error.message}（${tail}）` : (error.message || 'SSH 连接失败');
 }
 
 /* ------------------------------ toasts --------------------------------- */
@@ -2074,18 +2103,21 @@ async function handleConnectForm(form) {
 
   const session = ensureSession();
   const pending = state.pendingIntent;
+  setConnectBusy(form, true);
   try {
     await connectRobot(session, { host, user, port, proxy });
     saveSettings({ sshUser: user, sshPort: port });
     state.pendingIntent = null;
     closeOverlay({ preservePending: true });
     renderAll();
-    toast(`已登记 ${host}。地址只保存在本次会话内存。`, { type: 'ok', title: '机器人已连接' });
+    toast(`SSH 已验证：${host}。地址只保存在本次会话内存。`, { type: 'ok', title: 'SSH 已验证' });
     if (pending) {
       await dispatchIntent(pending.intent, { userText: pending.userText || '' });
     }
   } catch (error) {
-    toast(error.message, { type: 'error', title: '连接失败' });
+    toast(connectErrorText(error), { type: 'error', title: 'SSH 连接失败', timeout: 12000 });
+  } finally {
+    setConnectBusy(form, false);
   }
 }
 
@@ -2094,6 +2126,7 @@ async function handleQuickConnect(form) {
   const host = String(data.get('host') || '').trim();
   if (!host) { toast('请填写机器人 IP。', { type: 'warn' }); return; }
   const session = ensureSession();
+  setConnectBusy(form, true);
   try {
     await connectRobot(session, {
       host,
@@ -2102,13 +2135,15 @@ async function handleQuickConnect(form) {
       proxy: ''
     });
     renderAll();
-    toast(`已登记 ${host}，开始只读自检。`, { type: 'ok' });
+    toast(`SSH 已验证：${host}，开始只读自检。`, { type: 'ok', title: 'SSH 已验证' });
     await dispatchIntent(
       { kind: 'workflow', mode: 'selfcheck', requiresRobot: true },
       { userText: '只读自检' }
     );
   } catch (error) {
-    toast(error.message, { type: 'error', title: '连接失败' });
+    toast(connectErrorText(error), { type: 'error', title: 'SSH 连接失败', timeout: 12000 });
+  } finally {
+    setConnectBusy(form, false);
   }
 }
 

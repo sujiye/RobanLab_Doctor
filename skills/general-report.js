@@ -15,6 +15,7 @@ const inputs = {
   checks: 'selfcheck 输出（可选）',
   summary: 'selfcheck 汇总（可选）',
   generalDiagnosis: 'general-hypothesis 输出',
+  activeTests: 'active-probe 输出（可选）',
   repair: 'repair 输出（可选）',
   diagnosisDir: 'string，默认 ./diagnosis'
 };
@@ -27,7 +28,7 @@ function statusLabel(status) {
   return { ok: 'OK', warn: 'WARN', fail: 'FAIL', unknown: 'UNKNOWN' }[status] || String(status || '').toUpperCase();
 }
 
-function buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagnosis, repair }) {
+function buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagnosis, activeTests, repair }) {
   const lines = [];
   lines.push('# Roban 泛用故障诊断报告');
   lines.push('');
@@ -78,6 +79,21 @@ function buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagno
     for (const check of checks.filter((item) => item.status !== 'ok')) {
       lines.push(`| ${statusLabel(check.status)} | ${esc(check.id)} | ${esc(check.detail)} |`);
     }
+    lines.push('');
+  }
+
+  if (activeTests && Array.isArray(activeTests.steps) && activeTests.steps.length) {
+    lines.push('## 现场实测（按症状自动发出的只读指令）');
+    lines.push('');
+    lines.push('| 状态 | 实测项 | 指令 | 结果 |');
+    lines.push('|---|---|---|---|');
+    for (const step of activeTests.steps) {
+      lines.push(
+        `| ${statusLabel(step.status)} | ${esc(step.title)} | \`${esc(step.command)}\` | ${esc(step.detail)} |`
+      );
+    }
+    lines.push('');
+    lines.push('- 以上均为只读指令：不运动、不改扭矩、不调用 StateJump、不重启节点、不写机器人文件。');
     lines.push('');
   }
 
@@ -155,9 +171,9 @@ function buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagno
 }
 
 async function run(ctx, input = {}) {
-  const { symptom, visualEvidence, checks, summary, generalDiagnosis, repair, diagnosisDir } = input;
+  const { symptom, visualEvidence, checks, summary, generalDiagnosis, activeTests, repair, diagnosisDir } = input;
   if (!generalDiagnosis) throw new Error('general-report 需要 generalDiagnosis');
-  const markdown = buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagnosis, repair });
+  const markdown = buildMarkdown({ symptom, visualEvidence, checks, summary, generalDiagnosis, activeTests, repair });
   const fs = ctx.fs || fsDefault;
   const baseDir = diagnosisDir || ctx.diagnosisDir || path.join(process.cwd(), 'diagnosis');
   const dir = path.join(baseDir, 'reports');

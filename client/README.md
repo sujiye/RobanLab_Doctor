@@ -10,11 +10,17 @@
 
 ## 为什么是“本地 Web 客户端”
 
-- **零 npm 依赖**：与后端 `workflow/`、`skills/` 的零依赖原则一致，不需要 Electron/Tauri 也能跑。
+- **零运行时依赖**：与后端 `workflow/`、`skills/` 的零依赖原则一致，不需要 Electron/Tauri 也能跑。
 - **直接复用现有能力**：通过新的 `workflow/ui-adapter.js` 复用同一批 skill 和 workflow，
   不改变原有 CLI、dsh 技能和测试的行为。
 - **跨平台**：Windows / macOS / Linux，只要有 Node 18+ 和浏览器。
 - **易演示**：课程答辩时一条命令启动，手机也能打开（`CLIENT_HOST=0.0.0.0`，仅限可信局域网）。
+- **可选桌面外壳**：`desktop/` 用 Electron 包装同一个本地服务，提供窗口、菜单、单实例和
+  退出警告，可打包成免安装 exe；业务逻辑与安全门禁没有第二份实现。见
+  [desktop/README.md](../desktop/README.md)。
+
+![桌面版](docs/screenshots/25-desktop-welcome.png)
+![连接即时验证](docs/screenshots/26-connect-verified.png)
 
 ## 功能一览
 
@@ -83,6 +89,8 @@ npm run client
 | 规则 | 客户端行为 |
 |---|---|
 | IP 不得写入知识库 | 地址只存在会话内存；不写 `localStorage`、日志、知识库；历史报告中的 IP 只作为证据展示，不用于连接 |
+| 确认地址即验证 SSH | 点击“连接并验证”后立即执行只读 `hostname`；成功才登记为“SSH 已验证”，失败保留弹窗并显示 stderr 摘要 |
+| SSH 失败不得伪造故障 | SSH 探测失败时只报告连接问题，跳过其余检查，避免把空数据误判为硬件故障 |
 | 执行前必须确认 | 真实修复必须先有 ≤20 分钟的只读计划；服务端校验计划存在、地址一致、无 blocked/violation、已勾选确认；**一次计划只消费一次**，执行后必须重新计划 |
 | 运动必须逐次批准 | 含运动动作时，确认框强制“运动批准”勾选 + 立即停止方式；关闭网页/断开 SSH 明确不算停止 |
 | 控制读逐次批准 | 关节识别每个阶段单独弹窗，说明 `StateJump setStatus → reset` 的影响、前置条件与退出保护 |
@@ -176,7 +184,7 @@ client/server.js（零依赖 HTTP）
 | GET | `/api/status` | 服务、安全规则、报告/KB 计数、活动任务 |
 | GET | `/api/attention` | 完整 ATTENTION + SHA-256 |
 | POST | `/api/sessions` | 新建内存会话 |
-| POST | `/api/connect` | 登记机器人地址（仅内存） |
+| POST | `/api/connect` | 登记地址前立即执行只读 SSH 验证（`hostname`），成功才写入会话内存 |
 | POST | `/api/runs` | 白名单运行：workflow / calibration / joint-identify / visual / demo |
 | GET | `/api/runs/:id/events` | SSE 事件流（支持重连回放） |
 | POST | `/api/runs/:id/cancel` | 终止本地进程（不保证停止机器人） |
@@ -228,6 +236,7 @@ client/
 │   ├── DESIGN.md              # 设计说明书
 │   └── screenshots/           # 设计稿截图
 └── README.md
+desktop/                       # 可选 Electron 外壳（main.js / 图标 / 桌面说明）
 workflow/ui-adapter.js         # 新增：面向客户端的 NDJSON 适配层
 ```
 
@@ -243,9 +252,14 @@ workflow/ui-adapter.js         # 新增：面向客户端的 NDJSON 适配层
 - **会话不落盘**：刷新页面会丢失会话与地址，这是有意的 IP 最小化设计。
 - **历史报告可能含 IP**：报告页有提示，这些 IP 不会被用于连接。
 - **取消运行**：只终止本地 workflow 进程；机器人端已排队的指令可能继续执行，界面会明确提示。
+- **SSH 失败诊断**：自检会展示 `ssh` 的退出码和 stderr 摘要（IP 脱敏），并提示超时/拒绝/认证/主机密钥/算法等常见原因；
+  连接失败时不再继续生成相机、ROS、舵机等伪故障。桌面版在 Windows 上优先使用 Git for Windows 的
+  OpenSSH，可用 `ROBAN_SSH_BIN` 覆盖。
 - **安全最终真值在机器人现场**：软件只是证据，任何运动都必须现场有人能执行急停/断电。
 - **Windows 行尾**：远端 bash 脚本通过 stdin 发送前会统一转成 LF（`ssh-run.normalizeInput`），
   避免 CRLF 导致 Linux 端出现 `$'\r': command not found`；`.gitattributes` 也固定 `*.sh` 使用 LF。
 - **不提供鉴权/HTTPS**：默认仅本机；绑定 `0.0.0.0` 时请自行评估局域网风险。
+- **桌面包未签名**：`npm run desktop:dist` 生成的便携 exe 没有代码签名，Windows SmartScreen
+  可能提示“未知发布者”；桌面外壳只负责窗口与进程生命周期，安全门禁仍在本地服务端。
 
 更完整的设计取舍、信息架构、流程与视觉规范见 **[docs/DESIGN.md](docs/DESIGN.md)**。

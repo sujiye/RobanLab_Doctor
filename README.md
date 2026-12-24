@@ -2,14 +2,16 @@
 
 Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知识库驱动自动修复 Agent**。
 整套能力由「确定性 Node workflow + 可注册 skill + 本地经验知识库 + 官方手册知识库」组成，
-零 npm 依赖，设计上是 **DeepSeek Harness（DSH）里的项目级 Agent 工具链**。
+后端与 Web 客户端运行时零 npm 依赖；Electron 仅作为桌面封装的可选 devDependency。
+设计上是 **DeepSeek Harness（DSH）里的项目级 Agent 工具链**。
 
 一句话：连接机器人 → 只读证据采集 → 规则自检 → 归因 → 检索知识库经验 → 并行修复（白名单、默认 dry-run）→ 复检 → 经验回写 → 生成报告。
 
 > 详细使用手册：[agent/USAGE.md](agent/USAGE.md)；技术说明（阶段、安全边界、扩展方式）：[agent/README.md](agent/README.md)。
 >
-> 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md)。
-> 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型只能读证据和提交动作卡。
+> 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md) ·
+> [桌面版说明](desktop/README.md)。一条命令打开会话式诊断工作台，可选接入 Anthropic Messages
+> 兼容模型；模型只能读证据和提交动作卡。桌面版是可打包的 Electron 外壳，功能与安全门禁不变。
 
 ![RobanLab Console](client/docs/screenshots/02-welcome-light.png)
 
@@ -46,6 +48,10 @@ RobanLab_Doctor/
 │   ├── public/                     # 原生 ES Modules + Hypergryph 式双主题 UI
 │   ├── test/server.test.js         # 客户端集成测试
 │   └── README.md / docs/DESIGN.md  # 使用说明 / 设计说明书
+├── desktop/                        # Electron 桌面外壳（复用 client，不复制业务逻辑）
+│   ├── main.js                     # 本地服务生命周期 / 窗口 / 菜单 / 退出警告
+│   ├── assets/icon.*               # 应用图标
+│   └── README.md                   # 运行、打包、数据目录与安全模型
 ├── .dsh/
 │   ├── commands/                   # DSH 斜杠命令（5 个 /roban-* 命令文档）
 │   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
@@ -131,15 +137,32 @@ npm run client
 ```
 
 - **没有机器人**：点“运行一次演示”，用合成证据 + 真实规则/知识库体验完整流程；
-- **连接机器人**：输入当前 IP（只存在本次会话内存），先跑只读自检；
+- **连接机器人**：输入当前 IP（只存在本次会话内存）并确认后，客户端**立即执行一次只读 SSH 验证**
+  （`hostname`），验证成功才登记为“SSH 已验证”，然后才进入自检；SSH 失败时保留连接弹窗并展示
+  stderr 摘要，不会把空数据误判成硬件故障；
 - **可选模型**：顶栏模型 chip 或 `/model` 填写 API Key，接入 Anthropic Messages 兼容端点。
   Key 只存在客户端服务进程内存或启动环境变量，不写磁盘、`localStorage`、日志或报告。
   模型只能调用只读工具并提交动作卡，不能直接连接或下发命令；动作卡点击后仍走原有安全流程。
-- **截图与设计**：`client/docs/screenshots/01–24`；设计说明书见
+- **截图与设计**：`client/docs/screenshots/01–26`；设计说明书见
   [`client/docs/DESIGN.md`](client/docs/DESIGN.md)。
 
 客户端还强制：真实修复必须先在 20 分钟内生成只读计划并二次确认；控制读每个阶段单独批准；
 同一时间只允许一个机器人任务；文件读取限制在报告/标定/诊断目录；不提供任意 shell 入口。
+
+### 桌面版（Electron）
+
+不想开终端时，可以运行：
+
+```bash
+npm install
+npm run desktop          # 开发启动
+npm run desktop:dist     # 生成 release/RobanLab-Doctor-2.0.2-portable.exe
+```
+
+桌面版在随机 `127.0.0.1` 端口启动同一个 `client/server.js`，渲染进程启用
+`sandbox` 且没有 Node 权限；关闭窗口或有任务运行时的退出都会提示“本地进程结束 ≠ 机器人停止”。
+打包版把报告/知识库/标定/诊断产物写到 `%APPDATA%\RobanLab Doctor\workspace\`，
+API Key 仍然只存在本地服务进程内存或启动环境变量。详见 [desktop/README.md](desktop/README.md)。
 
 ## 5. 在 DSH（DeepSeek Harness）中使用
 

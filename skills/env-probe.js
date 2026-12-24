@@ -188,6 +188,13 @@ async function run(ctx, { scan = true } = {}) {
   probe.sshExitCode = res.code;
   probe.stderrTail = res.stderr.trim().split('\n').slice(-5);
 
+  if (!probe.sshOk) {
+    const tail = (res.stderr || '').trim().slice(-1200);
+    ctx.log(
+      `[ssh] 连接失败 exit=${res.code}` +
+      (tail ? `\n${tail}` : '（SSH 没有返回 stderr；请检查机器人是否开机、IP 与网络）')
+    );
+  }
   ctx.log(
     `[probe] ${probe.host || '?'} state=${probe.bodyhubState} ` +
     `nodes=${probe.nodeCount} chin=${probe.chinCameraNode}`

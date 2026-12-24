@@ -1,8 +1,10 @@
 {
   "name": "roban-selfcheck-agent",
-  "version": "2.0.0",
+  "version": "2.0.2",
   "private": true,
-  "description": "Roban 故障自检 / 知识库驱动自动修复 workflow（零 npm 依赖）",
+  "description": "Roban 故障自检 / 知识库驱动自动修复 workflow 与本地桌面客户端",
+  "author": "RobanLab Doctor",
+  "main": "desktop/main.js",
   "scripts": {
     "test": "node --test workflow/auto-repair.test.js",
     "test:ssh": "node --test workflow/ssh-run.test.js",
@@ -12,6 +14,54 @@
     "auto:apply": "node workflow/harness-adapter.example.js auto --confirm",
     "client": "node client/server.js",
     "client:test": "node --test client/test/server.test.js",
-    "client:demo": "node workflow/ui-adapter.js demo --scenario camera"
+    "client:demo": "node workflow/ui-adapter.js demo --scenario camera",
+    "desktop": "electron .",
+    "desktop:dir": "electron-builder --dir --win",
+    "desktop:dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.robanlab.doctor",
+    "productName": "RobanLab Doctor",
+    "asar": false,
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/assets"
+    },
+    "files": [
+      "desktop/**/*",
+      "client/**/*",
+      "!client/docs/**/*",
+      "!client/test/**/*",
+      "workflow/**/*",
+      "!workflow/**/*.test.js",
+      "skills/**/*",
+      "templates/**/*",
+      "ATTENTION/**/*",
+      "kb/**/*",
+      "knowledge/**/*",
+      "!knowledge/manuals/figures/**/*",
+      "reports/**/*",
+      "calibration/**/*",
+      "diagnosis/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "desktop/assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "RobanLab-Doctor-${version}-portable.${ext}"
+    }
   }
 }

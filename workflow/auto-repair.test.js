@@ -150,6 +150,20 @@ function detect(probe = baselineProbe()) {
   return { probe, checks, summary, ...diagnosis };
 }
 
+test('SSH 失败时只报告连接问题，不把空数据误判为硬件故障', () => {
+  const result = selfcheck.evaluate({
+    sshOk: false,
+    sshExitCode: 255,
+    stderrTail: ['ssh: connect to host 192.0.2.10 port 22: Connection timed out']
+  });
+  assert.equal(result.summary.fail, 1);
+  assert.equal(result.summary.unknown, 1);
+  assert.equal(result.checks[0].id, 'ssh');
+  assert.match(result.checks[0].detail, /连接超时/);
+  assert.match(result.checks[0].evidence.stderr, /Connection timed out/);
+  assert.ok(!result.checks.some((item) => item.id === 'camera_chin'));
+});
+
 async function planFor(dir, probe = baselineProbe()) {
   const detected = detect(probe);
   const out = await repairPlan.run(

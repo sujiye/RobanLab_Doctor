@@ -1,8 +1,8 @@
 # RobanLab Console · 客户端设计说明书
 
-> 版本：1.3 · 2026-12-03（Hypergryph 式工业编辑视觉刷新：纸面、酸绿、硬边、双主题）
-> 配套后端：RobanLab Doctor（Node workflow + skills，零 npm 依赖）
-> 实现位置：`client/`
+> 版本：1.6 · 2026-12-10（确认地址即 SSH 验证；失败诊断；Electron 桌面外壳与 Windows 便携包）
+> 配套后端：RobanLab Doctor（Node workflow + skills，零运行时依赖）
+> 实现位置：`client/` · 桌面壳：`desktop/`
 
 ![欢迎页](screenshots/02-welcome-light.png)
 
@@ -85,7 +85,7 @@
 
 ```mermaid
 flowchart LR
-  A[用户: 只读自检] --> B[登记 IP（仅内存）]
+  A[用户: 输入 IP 并确认] --> B[立即只读 SSH 验证<br/>hostname]
   B --> C[安全审查]
   C --> D[只读 probe]
   D --> E[规则自检]
@@ -311,7 +311,9 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  B[浏览器<br/>原生 ES Modules] -->|fetch / EventSource| S[client/server.js]
+  B[浏览器 / Electron 渲染进程<br/>原生 ES Modules] -->|fetch / EventSource| S[client/server.js]
+  E[Electron 主进程<br/>可选桌面外壳] -->|启动 / 停止| S
+  E -->|BrowserWindow<br/>sandbox + 无 Node| B
   S -->|spawn + 白名单参数| U[workflow/ui-adapter.js]
   U --> W[workflow.js / calibration / general]
   W --> K[skills/*]
@@ -325,12 +327,17 @@ flowchart LR
   A --> W
 ```
 
-### 7.1 为什么不用 Electron
+### 7.1 Web 核心与可选 Electron 外壳
 
-- 现有后端就是 Node CLI；本地 Web 已能覆盖需求；
-- 零依赖、无构建、跨平台；
-- 课程答辩时一条命令即可启动；
-- 未来可以用 Tauri/Electron 包一层，不改变前后端契约。
+- **核心仍是零运行时依赖的本地 Web**：现有后端就是 Node CLI，本地 Web 已覆盖需求；
+  无构建、跨平台，课程答辩时一条命令即可启动；
+- **桌面版没有第二套业务逻辑**：`desktop/main.js` 只启动同一个 `client/server.js`，
+  用随机 `127.0.0.1` 端口加载同一套页面；安全门禁、模型代理、API Key 处理全部复用；
+- **桌面边界**：渲染进程 `sandbox:true`、`contextIsolation:true`、无 Node；只允许导航到
+  本地 origin；单实例锁；有活动任务时退出弹警告；窗口位置写入 `userData`，运行数据写入
+  `%APPDATA%\RobanLab Doctor\workspace\`；
+- 不用 Tauri 是因为 Electron 与现有 Node 服务、SSE、spawn 生命周期最接近，
+  且 `asar:false` 能让 adapter/skill/template 继续按文件路径读取。
 
 ### 7.2 NDJSON 适配层
 
@@ -395,6 +402,7 @@ POST /api/runs
 | 自检 | 结论（OK/WARN/FAIL/UNKNOWN + 分段条）→ 检查明细（异常优先，可展开） |
 | 归因 | 发现列表、候选原因（置信度/证据标签）、待确认项 |
 | 计划 | 单元表（组件/严重度/KB/来源/状态）→ dry-run 与确认执行 |
+| SSH 失败 | 顶部显示“SSH 连接失败”，检查明细含退出码/脱敏 stderr 与原因提示；跳过其余检查 |
 | 修复 | 并行结果（success/failed/blocked/manual/dry-run）、来源、尝试次数 |
 | 复检 | 目标项 before → after、PASS/FAIL |
 | 安全 | 规则 SHA、动作分类、运动警告、违规 |
@@ -420,11 +428,14 @@ POST /api/runs
   - 静态页面、ATTENTION、计划门禁、控制读门禁、单任务串行、演示 SSE 全链路、
     路径穿越、KB 脱敏、未知 action、跨站 POST；
   - 模型配置不回显 Key、未配置 428、非法 Base URL/Key 拒绝、DeepSeek 根地址自动补全 `/anthropic`；
-- **后端原有测试**：auto-repair / safety / calibration / general-diagnosis；
+- **后端原有测试**：auto-repair 26 项 / safety / calibration / general-diagnosis；
+  SSH 失败短路用例确保连接失败不会被误报成相机/ROS/舵机故障；
 - **真实模型 UI 实测（Playwright + DeepSeek）**：Key 保存/测试/清除、流式回复、
   知识库工具、动作卡 → 连接门禁、演示动作卡 → 实际运行、停止、新会话隔离、移动端；
 - **手工视觉验收**：1440×1000 深/浅主题、390×844 移动端、连接/设置/审批/控制读/模型弹窗、
   知识库/报告/标定/识别/诊断/安全页；
+- **桌面验收（Electron 45 + Windows 便携包）**：渲染进程无 Node、随机端口、单实例、
+  演示任务子进程、API Key 弹窗、用户数据目录写入、退出警告取消/确认与临时目录清理；
 - **演示模式**：没有机器人即可验证全部结果卡与安全文案。
 
 ## 11. 已知边界与后续
@@ -438,13 +449,15 @@ POST /api/runs
 - 取消运行只终止本地进程，机器人端已排队指令可能继续；
 - 历史报告可能包含 IP，界面会提示但不当作连接地址；
 - 默认无鉴权/HTTPS，绑定 `0.0.0.0` 时需评估局域网风险；
+- 桌面便携包未做代码签名，Windows SmartScreen 可能显示“未知发布者”；
 - 视觉诊断的“看图”仍由具备视觉能力的操作者/上游代理填写观察，workflow 不自称能看图。
 
 ### 11.2 后续
 
 1. **模型评测与成本控制**：为只读问答/动作提议建立小评测集，记录延迟、token 与误提议率；
 2. **会话持久化**：加密本地存储，只存标题/消息/运行元数据，不存 IP 与 Key；
-3. **桌面打包**：Tauri 包一层，保留零依赖服务；
+3. **桌面打包（已完成）**：Electron 外壳复用本地服务，提供随机端口、沙箱渲染进程、
+   单实例锁、退出警告与 Windows 便携包；详见 [`desktop/README.md`](../../desktop/README.md)；
 4. **实时遥测**：关节角/温度/话题频率的只读图表；
 5. **手机测量整合**：一键启动 `tools/phone-camera` 并回填 capture；
 6. **更多白名单动作**：沿用同一确认/复检/知识库演化模型；
@@ -477,3 +490,5 @@ POST /api/runs
 | `22-model-demo-done.png` | 动作卡经客户端安全流程实际运行完成 |
 | `23-model-stopped.png` | 停止模型回复（不触碰机器人） |
 | `24-model-mobile.png` | 移动端模型设置弹窗 |
+| `25-desktop-welcome.png` | Electron 便携版窗口（同一界面，无浏览器地址栏） |
+| `26-connect-verified.png` | 确认 IP 后立即 SSH 验证成功（测试网段示例地址） |

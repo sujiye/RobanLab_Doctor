@@ -42,6 +42,7 @@ const PHASE_LABELS = {
   safety: '安全审查',
   probe: '只读探测',
   selfcheck: '规则自检',
+  active: '现场实测',
   baseline: '官方基线',
   diagnose: '归因分析',
   plan: '修复规划',
@@ -69,6 +70,11 @@ function emit(event) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function dataDir(name) {
+  const override = process.env[`ROBAN_${name.toUpperCase()}_DIR`];
+  return override ? path.resolve(override) : path.join(__dirname, '..', name);
 }
 
 function fatal(message, exitCode = 1) {
@@ -151,6 +157,9 @@ function summarizeProbe(probe) {
   if (!probe) return null;
   return {
     time: probe.time || null,
+    sshOk: probe.sshOk === true,
+    sshExitCode: probe.sshExitCode ?? null,
+    stderrTail: probe.stderrTail || [],
     uptime: probe.uptime || null,
     uptimeSeconds: probe.uptimeSeconds ?? null,
     ntpSynced: probe.ntpSynced || null,
@@ -249,6 +258,9 @@ function extractPatch(phaseId, state, out) {
   if (state.symptom) data.symptom = state.symptom;
   if (state.visualEvidence) data.visualEvidence = state.visualEvidence;
   if (state.generalDiagnosis) data.generalDiagnosis = state.generalDiagnosis;
+  if (state.activeTests && Array.isArray(state.activeTests.steps) && state.activeTests.steps.length) {
+    data.activeTests = state.activeTests;
+  }
   if (state.calibrationPlan) data.calibrationPlan = state.calibrationPlan;
   if (state.calibrationMeasurement) data.calibrationMeasurement = state.calibrationMeasurement;
   if (state.calibrationOffset) data.calibrationOffset = state.calibrationOffset;
@@ -298,6 +310,7 @@ function finalResult(state, extra = {}) {
       symptom: state.symptom || null,
       visualEvidence: state.visualEvidence || null,
       generalDiagnosis: state.generalDiagnosis || null,
+      activeTests: state.activeTests || null,
       reportPath: state.generalReport && state.generalReport.path
         ? state.generalReport.path
         : null,
@@ -438,7 +451,7 @@ async function runCalibration(command, flags) {
     fatal('缺少机器人 IP。IP 必须来自用户本次输入；客户端不会从历史记录读取。', 2);
     return;
   }
-  ctx.calibrationDir = path.join(__dirname, '..', 'calibration');
+  ctx.calibrationDir = dataDir('calibration');
   const rules = safety.loadRules({ fs });
   emit({
     type: 'rules',
@@ -522,7 +535,7 @@ async function runJointIdentify(flags) {
     fatal('缺少机器人 IP。IP 必须来自用户本次输入；客户端不会从历史记录读取。', 2);
     return;
   }
-  ctx.calibrationDir = path.join(__dirname, '..', 'calibration');
+  ctx.calibrationDir = dataDir('calibration');
   const rules = safety.loadRules({ fs });
   emit({
     type: 'rules',
@@ -583,7 +596,7 @@ async function runJointIdentify(flags) {
 
 async function runVisual(flags) {
   const ctx = makeEventCtx();
-  ctx.diagnosisDir = path.join(__dirname, '..', 'diagnosis');
+  ctx.diagnosisDir = dataDir('diagnosis');
   const rules = safety.loadRules({ fs });
   emit({
     type: 'rules',
@@ -628,6 +641,7 @@ async function runVisual(flags) {
     images,
     captures,
     visionObservations,
+    diagnosisDir: ctx.diagnosisDir,
     confirmRepair: flags.confirm === true,
     skipProbe: !ctx.remote.host
   };

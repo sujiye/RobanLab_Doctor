@@ -11,6 +11,7 @@ const SKILL_FILES = [
   './ssh-run.js',
   './env-probe.js',
   './selfcheck.js',
+  './active-probe.js',
   './official-baseline.js',
   './diagnose.js',
   './symptom-intake.js',

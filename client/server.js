@@ -26,14 +26,19 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const { createModelService } = require('./model.js');
+const sshRun = require('../skills/ssh-run.js');
 
 const CLIENT_DIR = __dirname;
 const REPO = path.resolve(__dirname, '..');
+// 打包后的桌面客户端把可写数据放到用户目录；Web 模式仍默认使用仓库目录。
+const DATA_ROOT = process.env.ROBAN_DATA_DIR ? path.resolve(process.env.ROBAN_DATA_DIR) : REPO;
 const PUBLIC_DIR = path.join(CLIENT_DIR, 'public');
 const ADAPTER = path.join(REPO, 'workflow', 'ui-adapter.js');
 const PORT = Number(process.env.CLIENT_PORT || 8790);
 const BIND = process.env.CLIENT_HOST || '127.0.0.1';
 const VERSION = '1.0.0';
+// 默认在用户确认地址时立即做一次只读 SSH 验证；测试/离线演示可显式关闭。
+const CONNECT_CHECK = process.env.ROBAN_CONNECT_CHECK !== '0';
 const RUN_TIMEOUT_MS = Number(process.env.CLIENT_RUN_TIMEOUT_MS || 20 * 60 * 1000);
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_UPLOAD = 16 * 1024 * 1024;
@@ -72,6 +77,14 @@ function nowIso() {
 
 function rel(file) {
   return path.relative(REPO, file).split(path.sep).join('/');
+}
+
+function dataPath(...parts) {
+  return path.join(DATA_ROOT, ...parts);
+}
+
+function dataRel(file) {
+  return path.relative(DATA_ROOT, file).split(path.sep).join('/');
 }
 
 function within(root, target) {
@@ -176,12 +189,61 @@ function publicSession(session) {
           user: session.robot.user,
           port: session.robot.port,
           proxy: session.robot.proxy || null,
-          connectedAt: session.robot.connectedAt
+          connectedAt: session.robot.connectedAt,
+          sshOk: session.robot.sshOk === true ? true : session.robot.sshOk === false ? false : null,
+          sshCheckedAt: session.robot.sshCheckedAt || null,
+          sshLatencyMs: session.robot.sshLatencyMs ?? null
         }
       : null,
     lastPlanAt: session.lastPlan ? session.lastPlan.at : null,
     activeRunId: active && active.sessionId === session.id ? active.id : null
   };
+}
+
+/**
+ * 连接确认即做一次只读 SSH 检查（hostname）。它不改变机器人状态，
+ * 也不使用历史地址；失败时不会把地址登记为已连接。
+ */
+async function verifyRobotConnection(robot) {
+  const startedAt = Date.now();
+  const ctx = {
+    fs,
+    log: () => {},
+    remote: {
+      host: robot.host,
+      user: robot.user,
+      port: robot.port,
+      proxy: robot.proxy
+    }
+  };
+  let result;
+  try {
+    result = await sshRun.run(ctx, { command: 'hostname', timeoutMs: 15000 });
+  } catch (error) {
+    throw Object.assign(new Error(`SSH 连接失败：${error.message}`), {
+      statusCode: 502,
+      code: 'SSH_CONNECT_FAILED',
+      expected: true,
+      extra: { sshExitCode: null, stderrTail: [] }
+    });
+  }
+  const stderr = String(result.stderr || '').trim();
+  if (result.code !== 0) {
+    const hint = sshRun.failureHint(stderr);
+    throw Object.assign(
+      new Error(`SSH 连接失败${hint ? `：${hint}` : ''}`),
+      {
+        statusCode: 502,
+        code: 'SSH_CONNECT_FAILED',
+        expected: true,
+        extra: {
+          sshExitCode: result.code,
+          stderrTail: stderr.split(/\r?\n/).filter(Boolean).slice(-5)
+        }
+      }
+    );
+  }
+  return { sshLatencyMs: Date.now() - startedAt, checkedAt: nowIso() };
 }
 
 function validateRobot(body) {
@@ -200,7 +262,14 @@ function validateRobot(body) {
     throw Object.assign(new Error('SSH 端口不合法'), { statusCode: 400 });
   }
   const proxy = body.proxy ? String(body.proxy).trim() : '';
-  if (proxy.length > 300) throw Object.assign(new Error('代理配置过长'), { statusCode: 400 });
+  if (proxy) {
+    // 只接受 SOCKS5 host:port，避免把任意 ProxyCommand 注入 ssh 参数。
+    const match = /^([A-Za-z0-9][A-Za-z0-9.-]{0,252}):(\d{1,5})$/.exec(proxy);
+    const proxyPort = match ? Number(match[2]) : 0;
+    if (!match || proxyPort < 1 || proxyPort > 65535) {
+      throw Object.assign(new Error('代理格式必须是 host:port（例如 127.0.0.1:1080）'), { statusCode: 400 });
+    }
+  }
   return { host, user, port, proxy: proxy || null, connectedAt: Date.now() };
 }
 
@@ -220,6 +289,14 @@ function adapterEnv({ robot, settings, approval }) {
     env.ROBAN_REPAIR_CONCURRENCY = String(Math.max(1, Math.min(5, settings.concurrency)));
   }
   if (approval && approval.stopPlan) env.ROBAN_STOP_PLAN = String(approval.stopPlan).slice(0, 600);
+  // 桌面客户端把可写数据放在用户目录；Web 模式下 DATA_ROOT 就是仓库根目录。
+  env.ROBAN_DATA_DIR = DATA_ROOT;
+  env.ROBAN_KB_DIR = dataPath('kb');
+  env.ROBAN_REPORT_DIR = dataPath('reports');
+  env.ROBAN_CALIBRATION_DIR = dataPath('calibration');
+  env.ROBAN_DIAGNOSIS_DIR = dataPath('diagnosis');
+  // 允许桌面壳指定兼容的 OpenSSH；该变量不包含机器人地址或密钥。
+  if (process.env.ROBAN_SSH_BIN) env.ROBAN_SSH_BIN = process.env.ROBAN_SSH_BIN;
   return env;
 }
 
@@ -321,9 +398,14 @@ function spawnRun(run) {
     settings: run.settings,
     approval: run.approval
   });
+  // 在 Electron 主进程里 process.execPath 是 electron.exe；用
+  // ELECTRON_RUN_AS_NODE=1 让 adapter 以 Node 方式启动，而不是再开一个窗口。
+  const childEnv = process.versions.electron
+    ? { ...env, ELECTRON_RUN_AS_NODE: '1' }
+    : env;
   const child = spawn(process.execPath, [ADAPTER, ...run.args], {
     cwd: REPO,
-    env,
+    env: childEnv,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -480,7 +562,7 @@ function normalizePathInput(value, roots) {
     }
     return resolved;
   }
-  const resolved = path.resolve(REPO, text);
+  const resolved = path.resolve(DATA_ROOT, text);
   if (!roots.some((root) => within(root, resolved))) {
     throw Object.assign(new Error('文件路径不在允许的目录内'), { statusCode: 400 });
   }
@@ -586,7 +668,7 @@ function buildRunConfig(session, body) {
     args.push('--expected-angle', String(expected));
     const capture = body.params.capture ? String(body.params.capture) : '';
     if (capture) {
-      const capturePath = normalizePathInput(capture, [path.join(REPO, 'calibration', 'captures')]);
+      const capturePath = normalizePathInput(capture, [dataPath('calibration', 'captures')]);
       if (!capturePath || !fs.existsSync(capturePath)) {
         throw Object.assign(new Error('capture JSON 不存在'), { statusCode: 400 });
       }
@@ -658,21 +740,21 @@ function buildRunConfig(session, body) {
     if (params.recent) args.push('--recent', String(params.recent).slice(0, 500));
     if (params.error) args.push('--error', String(params.error).slice(0, 1000));
     for (const item of images.slice(0, 6)) {
-      const imagePath = normalizePathInput(item, [path.join(REPO, 'diagnosis', 'images')]);
+      const imagePath = normalizePathInput(item, [dataPath('diagnosis', 'images')]);
       if (imagePath && fs.existsSync(imagePath)) args.push('--image', imagePath);
     }
     for (const item of captures.slice(0, 6)) {
-      const capturePath = normalizePathInput(item, [path.join(REPO, 'calibration', 'captures')]);
+      const capturePath = normalizePathInput(item, [dataPath('calibration', 'captures')]);
       if (capturePath && fs.existsSync(capturePath)) args.push('--capture', capturePath);
     }
     if (params.observations) {
-      const obs = normalizePathInput(params.observations, [path.join(REPO, 'diagnosis')]);
+      const obs = normalizePathInput(params.observations, [dataPath('diagnosis')]);
       if (obs && fs.existsSync(obs)) args.push('--observations', obs);
     }
     return {
       action,
       command: 'visual',
-      label: '视觉诊断',
+      label: '现场实测诊断',
       demo: false,
       args,
       settings,
@@ -707,9 +789,9 @@ function loadRulesInfo() {
 
 function listReports() {
   const roots = [
-    { dir: path.join(REPO, 'reports'), kind: 'selfcheck', label: '自检与修复' },
-    { dir: path.join(REPO, 'diagnosis', 'reports'), kind: 'diagnosis', label: '视觉诊断' },
-    { dir: path.join(REPO, 'calibration', 'reports'), kind: 'calibration', label: '零位标定' }
+    { dir: dataPath('reports'), kind: 'selfcheck', label: '自检与修复' },
+    { dir: dataPath('diagnosis', 'reports'), kind: 'diagnosis', label: '视觉诊断' },
+    { dir: dataPath('calibration', 'reports'), kind: 'calibration', label: '零位标定' }
   ];
   const out = [];
   for (const root of roots) {
@@ -730,7 +812,7 @@ function listReports() {
         if (match) title = match[1].trim();
       } catch (_) { /* ignore */ }
       out.push({
-        id: rel(file),
+        id: dataRel(file),
         name: entry.name,
         title,
         kind: root.kind,
@@ -744,11 +826,11 @@ function listReports() {
 }
 
 function resolveReport(id) {
-  const target = path.resolve(REPO, String(id || '').replace(/\//g, path.sep));
+  const target = path.resolve(DATA_ROOT, String(id || '').replace(/\//g, path.sep));
   const roots = [
-    path.join(REPO, 'reports'),
-    path.join(REPO, 'diagnosis', 'reports'),
-    path.join(REPO, 'calibration', 'reports')
+    dataPath('reports'),
+    dataPath('diagnosis', 'reports'),
+    dataPath('calibration', 'reports')
   ];
   if (!roots.some((root) => within(root, target))) {
     throw Object.assign(new Error('报告路径不合法'), { statusCode: 400 });
@@ -760,7 +842,7 @@ function resolveReport(id) {
 }
 
 function listCalibration() {
-  const base = path.join(REPO, 'calibration');
+  const base = dataPath('calibration');
   const groups = {
     captures: { dir: path.join(base, 'captures'), label: '手机测量' },
     patches: { dir: path.join(base, 'patches'), label: '候选补丁' },
@@ -779,7 +861,7 @@ function listCalibration() {
           const file = path.join(meta.dir, entry.name);
           const stat = fs.statSync(file);
           return {
-            id: rel(file),
+            id: dataRel(file),
             name: entry.name,
             mtime: stat.mtimeMs,
             size: stat.size
@@ -794,7 +876,7 @@ function listCalibration() {
 }
 
 function listKb() {
-  const dir = path.join(REPO, 'kb', 'cases');
+  const dir = dataPath('kb', 'cases');
   const cases = [];
   try {
     const files = fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
@@ -804,7 +886,7 @@ function listKb() {
         const data = JSON.parse(raw);
         cases.push({
           id: data.id || name.replace(/\.json$/, ''),
-          file: rel(path.join(dir, name)),
+          file: dataRel(path.join(dir, name)),
           title: redactIps(data.title || ''),
           component: data.component || 'unknown',
           autoRepairable: data.autoRepairable === true,
@@ -831,7 +913,7 @@ function listKb() {
   cases.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 
   const events = [];
-  const eventFile = path.join(REPO, 'kb', 'events.jsonl');
+  const eventFile = dataPath('kb', 'events.jsonl');
   try {
     const lines = fs.readFileSync(eventFile, 'utf8').trim().split(/\r?\n/).filter(Boolean);
     for (const line of lines.slice(-300)) {
@@ -873,14 +955,14 @@ function listKb() {
 }
 
 function listImages() {
-  const dir = path.join(REPO, 'diagnosis', 'images');
+  const dir = dataPath('diagnosis', 'images');
   try {
     return fs.readdirSync(dir)
       .filter((name) => /\.(png|jpe?g|webp|gif)$/i.test(name))
       .map((name) => {
         const file = path.join(dir, name);
         const stat = fs.statSync(file);
-        return { path: rel(file), name, mtime: stat.mtimeMs, size: stat.size };
+        return { path: dataRel(file), name, mtime: stat.mtimeMs, size: stat.size };
       })
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, 60);
@@ -1016,6 +1098,12 @@ function compactRunForModel(run) {
         needsUserInput: result.general.generalDiagnosis.needsUserInput || [],
         recommendedWorkflow: result.general.generalDiagnosis.recommendedWorkflow || null
       } : null,
+      activeTests: result.general.activeTests ? {
+        tests: result.general.activeTests.tests || [],
+        steps: (result.general.activeTests.steps || []).slice(0, 14).map((step) => ({
+          id: step.id, status: step.status, detail: String(step.detail || '').slice(0, 320)
+        }))
+      } : null,
       reportPath: result.general.reportPath
     } : null,
     jointIdentify: result.jointIdentify ? {
@@ -1045,7 +1133,7 @@ const modelService = createModelService({
   listReports,
   readReport: (id) => {
     const file = resolveReport(id);
-    return { id: rel(file), markdown: fs.readFileSync(file, 'utf8') };
+    return { id: dataRel(file), markdown: fs.readFileSync(file, 'utf8') };
   },
   redactIps
 });
@@ -1222,7 +1310,7 @@ async function handleApi(req, res, url) {
     const stat = fs.statSync(target);
     sendJson(res, 200, {
       ok: true,
-      id: rel(target),
+      id: dataRel(target),
       markdown,
       mtime: stat.mtimeMs,
       size: stat.size
@@ -1241,8 +1329,8 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && pathname === '/api/image') {
     const target = normalizePathInput(url.searchParams.get('path'), [
-      path.join(REPO, 'diagnosis', 'images'),
-      path.join(REPO, 'calibration', 'captures')
+      dataPath('diagnosis', 'images'),
+      dataPath('calibration', 'captures')
     ]);
     if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
       sendError(res, 404, '图片不存在');
@@ -1266,8 +1354,8 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && pathname === '/api/artifact') {
     const target = normalizePathInput(url.searchParams.get('path'), [
-      path.join(REPO, 'calibration'),
-      path.join(REPO, 'diagnosis')
+      dataPath('calibration'),
+      dataPath('diagnosis')
     ]);
     if (!target || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
       sendError(res, 404, '文件不存在');
@@ -1279,7 +1367,7 @@ async function handleApi(req, res, url) {
       return true;
     }
     const text = fs.readFileSync(target, 'utf8');
-    sendJson(res, 200, { ok: true, path: rel(target), text, size: stat.size, mtime: stat.mtimeMs });
+    sendJson(res, 200, { ok: true, path: dataRel(target), text, size: stat.size, mtime: stat.mtimeMs });
     return true;
   }
 
@@ -1299,10 +1387,38 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/connect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
+    if (activeRunId) {
+      throw Object.assign(new Error('有机器人任务正在运行，不能切换连接地址'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
+    }
+    if (session.connecting) {
+      throw Object.assign(new Error('正在验证 SSH 连接，请稍候'), {
+        statusCode: 409,
+        code: 'CONNECT_IN_PROGRESS'
+      });
+    }
     const robot = validateRobot(body);
-    session.robot = robot;
-    session.lastPlan = null;
-    sendJson(res, 200, { ok: true, session: publicSession(session) });
+    session.connecting = true;
+    try {
+      if (CONNECT_CHECK) {
+        const checked = await verifyRobotConnection(robot);
+        robot.sshOk = true;
+        robot.sshCheckedAt = checked.checkedAt;
+        robot.sshLatencyMs = checked.sshLatencyMs;
+      } else {
+        // 仅供集成测试/离线演示：地址登记但未验证，界面会显示“SSH 待验证”。
+        robot.sshOk = null;
+        robot.sshCheckedAt = null;
+        robot.sshLatencyMs = null;
+      }
+      session.robot = robot;
+      session.lastPlan = null;
+      sendJson(res, 200, { ok: true, session: publicSession(session) });
+    } finally {
+      session.connecting = false;
+    }
     return true;
   }
 
@@ -1428,13 +1544,13 @@ async function handleApi(req, res, url) {
     const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const base = String(body.name || 'image').replace(/\.[^.]+$/, '').replace(/[^\w一-龥-]+/g, '-').slice(0, 40) || 'image';
-    const dir = path.join(REPO, 'diagnosis', 'images');
+    const dir = dataPath('diagnosis', 'images');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `ui-${stamp}-${base}.${ext}`);
     fs.writeFileSync(file, buffer);
     sendJson(res, 200, {
       ok: true,
-      path: rel(file),
+      path: dataRel(file),
       name: path.basename(file),
       bytes: buffer.length
     });
@@ -1448,12 +1564,12 @@ async function handleApi(req, res, url) {
       sendError(res, 400, 'observations 必须是 JSON 对象');
       return true;
     }
-    const dir = path.join(REPO, 'diagnosis');
+    const dir = dataPath('diagnosis');
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const file = path.join(dir, `vision-observations.ui-${stamp}.json`);
     fs.writeFileSync(file, JSON.stringify(observations, null, 2) + '\n', 'utf8');
-    sendJson(res, 200, { ok: true, path: rel(file) });
+    sendJson(res, 200, { ok: true, path: dataRel(file) });
     return true;
   }
 
@@ -1529,7 +1645,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     // model.js 的 httpError 使用 status，历史服务端代码使用 statusCode；两者都要尊重。
     const status = Number(error.statusCode || error.status) || 500;
-    if (status >= 500) {
+    if (status >= 500 && !error.expected) {
       console.error('[client]', error.stack || error.message);
     }
     if (!res.headersSent) {
@@ -1540,29 +1656,113 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, BIND, () => {
+let serverStarted = false;
+let startPromise = null;
+
+function logStartup(actualPort, host) {
   const info = loadRulesInfo();
   const model = modelService.status();
-  const address = server.address();
-  const actualPort = address && typeof address === 'object' ? address.port : PORT;
+  const shownHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   console.log('');
   console.log('  RobanLab Console');
-  console.log(`  http://${BIND === '0.0.0.0' ? '127.0.0.1' : BIND}:${actualPort}`);
+  console.log(`  http://${shownHost}:${actualPort}`);
   console.log(`  repo: ${REPO}`);
   console.log(`  safety: ${info.ok ? 'ATTENTION 已加载 ' + String(info.sha256 || '').slice(0, 12) : 'ATTENTION 不可读取，执行将被阻止'}`);
   console.log(`  model: ${model.configured ? `${model.provider} · ${model.model} (${model.source})` : '未配置（客户端可输入 API Key）'}`);
-  if (BIND === '0.0.0.0') {
+  if (host === '0.0.0.0') {
     console.log('  警告：正在监听所有网卡。客户端没有登录鉴权，只应在可信局域网使用。');
   }
   console.log('  提示：机器人 IP 只保存在本次进程内存，不会写入磁盘或知识库。');
   console.log('');
-});
+}
 
-server.on('error', (error) => {
-  if (error.code === 'EADDRINUSE') {
-    console.error(`[fatal] 端口 ${PORT} 已被占用。可用 CLIENT_PORT=8791 node client/server.js 指定其他端口。`);
-  } else {
-    console.error('[fatal]', error.message);
-  }
-  process.exit(1);
-});
+function serverInfo() {
+  const address = server.address();
+  const actualPort = address && typeof address === 'object' ? address.port : PORT;
+  const host = BIND;
+  return {
+    server,
+    host,
+    port: actualPort,
+    url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${actualPort}`,
+    close: stopServer
+  };
+}
+
+function startServer({ port = PORT, host = BIND, quiet = false } = {}) {
+  if (serverStarted) return Promise.resolve(serverInfo());
+  if (startPromise) return startPromise;
+  startPromise = new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.removeListener('listening', onListening);
+      startPromise = null;
+      reject(error);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      serverStarted = true;
+      listenStartedAt = Date.now();
+      const address = server.address();
+      const actualPort = address && typeof address === 'object' ? address.port : port;
+      if (!quiet) logStartup(actualPort, host);
+      resolve({
+        server,
+        host,
+        port: actualPort,
+        url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${actualPort}`,
+        close: stopServer
+      });
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+  return startPromise;
+}
+
+function stopServer() {
+  return new Promise((resolve) => {
+    try {
+      for (const run of runs.values()) {
+        if (run.child && !run.child.killed) {
+          try { run.child.kill(); } catch (_) { /* ignore */ }
+        }
+      }
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    } catch (_) { /* ignore */ }
+    if (!server.listening) {
+      serverStarted = false;
+      startPromise = null;
+      resolve();
+      return;
+    }
+    server.close(() => {
+      serverStarted = false;
+      startPromise = null;
+      resolve();
+    });
+    setTimeout(resolve, 1200).unref?.();
+  });
+}
+
+function runtimeStatus() {
+  const run = activeRunId ? runs.get(activeRunId) : null;
+  return {
+    activeRun: run
+      ? { id: run.id, label: run.label, status: run.status, startedAt: run.startedAt }
+      : null
+  };
+}
+
+module.exports = { startServer, stopServer, runtimeStatus, server };
+
+if (require.main === module) {
+  startServer().catch((error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`[fatal] 端口 ${PORT} 已被占用。可用 CLIENT_PORT=8791 node client/server.js 指定其他端口。`);
+    } else {
+      console.error('[fatal]', error.message);
+    }
+    process.exit(1);
+  });
+}

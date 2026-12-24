@@ -53,6 +53,35 @@ function normalizeInput(input) {
   return input == null ? '' : String(input).replace(/\r\n?/g, '\n');
 }
 
+function sshBinary() {
+  // 桌面版可用 ROBAN_SSH_BIN 指定 Git for Windows 等兼容的 OpenSSH；
+  // 默认仍使用系统 PATH 里的 ssh。
+  return process.env.ROBAN_SSH_BIN || 'ssh';
+}
+
+function failureHint(stderr) {
+  const text = String(stderr || '').toLowerCase();
+  if (/timed out|timeout|operation timed out|connection timed out/.test(text)) {
+    return '连接超时：检查机器人是否开机、IP 是否为当前地址、电脑与机器人是否在同一网络';
+  }
+  if (/connection refused/.test(text)) {
+    return '连接被拒绝：检查机器人 sshd 是否运行、SSH 端口是否正确';
+  }
+  if (/permission denied|no supported authentication|publickey/.test(text)) {
+    return '认证失败：检查 SSH 用户、私钥和机器人 authorized_keys';
+  }
+  if (/host key verification failed|remote host identification has changed/.test(text)) {
+    return '主机密钥校验失败：机器人可能重装或该 IP 已被其它设备占用，请人工核对 known_hosts';
+  }
+  if (/could not resolve hostname|name or service not known/.test(text)) {
+    return '无法解析主机名：请填写当前机器人 IP';
+  }
+  if (/no matching host key|no matching key exchange|kex_exchange_identification|algorithm negotiation/.test(text)) {
+    return 'SSH 算法/握手不兼容：确认端口是 SSH，必要时改用兼容的 OpenSSH 客户端';
+  }
+  return '';
+}
+
 async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
   if (!command) throw new Error('ssh-run 需要 command');
   if (!ctx || !ctx.remote) throw new Error('ctx.remote 未配置');
@@ -63,11 +92,13 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
     `[safety] ATTENTION ${rules.path} sha256=${rules.sha256.slice(0, 12)} ` +
     `at=${rules.loadedAt}`
   );
+  const bin = sshBinary();
   ctx.log(`[ssh] ${String(command).slice(0, 120)}`);
   const stdin = normalizeInput(input);
   return new Promise((resolve, reject) => {
-    const child = spawn('ssh', sshArgs(ctx.remote, command), {
-      stdio: ['pipe', 'pipe', 'pipe']
+    const child = spawn(bin, sshArgs(ctx.remote, command), {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
     });
     let stdout = '';
     let stderr = '';
@@ -78,7 +109,10 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
 
     child.stdout.on('data', (d) => { stdout += d.toString(); });
     child.stderr.on('data', (d) => { stderr += d.toString(); });
-    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`无法启动 SSH 客户端（${bin}）：${err.message}`));
+    });
     child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
@@ -97,4 +131,7 @@ async function must(ctx, command, opts = {}) {
   return res.stdout;
 }
 
-module.exports = { id, title, description, inputs, run, must, shQuote, normalizeInput };
+module.exports = {
+  id, title, description, inputs, run, must,
+  shQuote, normalizeInput, sshBinary, failureHint
+};

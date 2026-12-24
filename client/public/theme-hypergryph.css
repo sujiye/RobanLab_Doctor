@@ -500,6 +500,12 @@ a:hover {
   color: var(--accent-ink);
 }
 
+.chip-robot.is-error {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+
 .chip-safe {
   border-color: var(--line-strong);
   color: var(--text);

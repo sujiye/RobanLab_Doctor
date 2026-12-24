@@ -27,11 +27,13 @@ export function latestRunOf(state, session) {
   return null;
 }
 
-export function latestProbeOf(state, session) {
+export function latestProbeOf(state, session, { includeDemo = false } = {}) {
   if (!session || !session.runIds) return null;
   for (let i = session.runIds.length - 1; i >= 0; i -= 1) {
     const run = state.runs.get(session.runIds[i]);
     if (!run) continue;
+    // 演示证据是合成的，不能用来宣称已连上真实机器人。
+    if (!includeDemo && run.demo === true) continue;
     if (run.result && run.result.probe) return run.result.probe;
     if (run.patch && run.patch.probe) return run.patch.probe;
   }
@@ -53,13 +55,16 @@ function runStateClass(run) {
 function robotStateLabel(session, state) {
   const probe = latestProbeOf(state, session);
   if (!session || !session.robot) return '未连接';
+  if (probe && probe.sshOk === false) return 'SSH 失败';
+  if (session.robot.sshOk === false) return 'SSH 失败';
   if (probe && probe.bodyhubState) return probe.bodyhubState;
-  return '已连接';
+  if (session.robot.sshOk === true) return 'SSH 已验证';
+  return '待验证';
 }
 
 function bodyhubDotClass(label) {
-  if (['preReady', 'pause'].includes(label)) return 'ok';
-  if (['error'].includes(label)) return 'fail';
+  if (['preReady', 'pause', 'SSH 已验证'].includes(label)) return 'ok';
+  if (['error', 'SSH 失败'].includes(label)) return 'fail';
   if (label === '未连接') return '';
   return 'warn';
 }
@@ -108,6 +113,15 @@ export function renderSidebar(state) {
 
   const robotLabel = robotStateLabel(session, state);
   const robotHost = session && session.robot ? session.robot.host : null;
+  const robotTitle = !robotHost
+    ? 'Roban 未连接'
+    : robotLabel === 'SSH 失败'
+      ? 'SSH 未连通'
+      : robotLabel === '待验证'
+        ? 'SSH 待验证'
+        : robotLabel === 'SSH 已验证'
+          ? 'SSH 已验证'
+          : 'Roban 已连接';
   const theme = state.settings.theme;
 
   return `<div class="sidebar-inner">
@@ -133,7 +147,7 @@ export function renderSidebar(state) {
       <button class="robot-mini" data-action="connect" title="${robotHost ? '更换本次会话的机器人地址' : '登记机器人地址'}">
         <span class="robot-mini-icon">${icon('robot')}</span>
         <span class="robot-mini-text">
-          <span class="robot-mini-title">${robotHost ? 'Roban 已连接' : 'Roban 未连接'}<span class="chip-dot ${bodyhubDotClass(robotLabel)}"></span></span>
+          <span class="robot-mini-title">${robotTitle}<span class="chip-dot ${bodyhubDotClass(robotLabel)}"></span></span>
           <span class="robot-mini-sub">${robotHost ? `${esc(robotHost)} · ${esc(robotLabel)}` : '点击登记 IP（仅本次会话）'}</span>
         </span>
       </button>
@@ -168,9 +182,19 @@ export function renderTopbar(state) {
   const attention = attentionOk(state);
   const running = state.run && state.run.status === 'running';
   const demo = running && state.run.demo;
+  const sshFailed = Boolean(robot && ((probe && probe.sshOk === false) || robot.sshOk === false));
+  const sshVerified = Boolean(robot && ((probe && probe.sshOk === true) || robot.sshOk === true));
+  const connection = !robot
+    ? '未连接机器人'
+    : sshFailed
+      ? `SSH 连接失败 · ${robot.host}`
+      : sshVerified
+        ? `SSH 已验证 · ${robot.host}`
+        : `已登记 IP · ${robot.host}`;
+  const bodyhubText = robot && !sshFailed && probe && probe.bodyhubState ? ` · ${probe.bodyhubState}` : '';
 
   const sub = isChat
-    ? `${robot ? '已连接 · ' + robot.host : '未连接机器人'} · ${attention ? 'ATTENTION 已加载' : 'ATTENTION 不可读取'}${robot && probe && probe.bodyhubState ? ' · ' + probe.bodyhubState : ''}`
+    ? `${connection} · ${attention ? 'ATTENTION 已加载' : 'ATTENTION 不可读取'}${bodyhubText}`
     : meta.sub;
 
   return `<button class="icon-btn menu-btn" data-action="toggle-sidebar" title="会话与导航">${icon('menu')}</button>
@@ -190,7 +214,7 @@ export function renderTopbar(state) {
         <span class="chip-model-name">${state.model && state.model.configured ? esc(state.model.provider || '模型') : '模型未配置'}</span>
         <span class="chip-dot ${state.model && state.model.configured ? 'ok' : 'warn'}"></span>
       </button>
-      <button class="chip chip-robot ${robot ? 'is-connected' : ''}" data-action="connect">
+      <button class="chip chip-robot ${robot ? (sshFailed ? 'is-error' : 'is-connected') : ''}" data-action="connect">
         ${icon(robot ? 'wifi' : 'link')}
         <span class="chip-host">${robot ? esc(robot.host) : '连接机器人'}</span>
         <span class="chip-dot ${bodyhubDotClass(robotState)}"></span>
@@ -277,7 +301,7 @@ export function renderWelcome(state, session) {
           <span>${esc(robot.host)}</span>
           <span class="faint">· ${esc(robot.user || settings.sshUser)}@${esc(robot.port || settings.sshPort)}</span>
           <span class="spacer"></span>
-          <span class="pill pill-accent">本次会话</span>
+          <span class="pill ${robot.sshOk === true ? 'pill-ok' : 'pill-accent'}">${robot.sshOk === true ? 'SSH 已验证' : '本次会话'}</span>
         </div>
         <div class="connect-row">
           <button class="btn btn-primary" data-action="quick-intent" data-intent="selfcheck">${icon('stethoscope')}开始只读自检</button>
@@ -292,7 +316,7 @@ export function renderWelcome(state, session) {
             <input class="input mono" id="welcome-host" name="host" placeholder="例如 192.0.2.10" autocomplete="off" spellcheck="false" required>
             <button class="btn btn-primary" type="submit">${icon('wifi')}连接并自检</button>
           </div>
-          <div class="hint">IP 只用于本次会话，不写入知识库或磁盘。SSH 用户 ${esc(settings.sshUser)} · 端口 ${esc(settings.sshPort)} · <button type="button" class="linklike" data-action="open-settings">修改</button></div>
+          <div class="hint">确认后立即 SSH 验证，再采集只读基线。IP 只用于本次会话，不写入知识库或磁盘。SSH 用户 ${esc(settings.sshUser)} · 端口 ${esc(settings.sshPort)} · <button type="button" class="linklike" data-action="open-settings">修改</button></div>
         </div>
       </form>`;
 
@@ -818,9 +842,24 @@ function inspectorRobotTab(state, session) {
   }
   const probe = latestProbeOf(state, session);
   if (!probe) {
+    const verified = session.robot.sshOk === true;
     return `<div class="inspector-card">
-      <div class="inspector-card-head">${icon('robot')}<span>${esc(session.robot.host)}</span><span class="spacer"></span><span class="pill pill-muted">已登记</span></div>
-      <div class="inspector-empty">还没有只读基线。运行一次自检后，这里会显示 BodyHub、电池、相机与节点状态。</div>
+      <div class="inspector-card-head">${icon('robot')}<span>${esc(session.robot.host)}</span><span class="spacer"></span><span class="pill ${verified ? 'pill-ok' : 'pill-muted'}">${verified ? 'SSH 已验证' : '待验证'}</span></div>
+      <div class="inspector-empty">${verified
+        ? 'SSH 已连通。运行一次只读自检后，这里会显示 BodyHub、电池、相机与节点状态。'
+        : '地址已登记，但还没有完成 SSH 验证。点击“连接并自检”采集只读基线。'}</div>
+    </div>`;
+  }
+  if (probe.sshOk === false) {
+    const stderr = (probe.stderrTail || []).filter(Boolean).join('\n');
+    return `<div class="inspector-card">
+      <div class="inspector-card-head">${icon('robot')}<span>${esc(session.robot.host)}</span><span class="spacer"></span><span class="pill pill-fail">SSH 失败</span></div>
+      <div class="inspector-empty">
+        <div>SSH 未连通，本次没有取得任何远程数据。</div>
+        <div style="margin-top:8px">检查机器人电源、当前 IP、网络，以及 SSH 用户/端口。</div>
+        ${stderr ? `<pre class="mono small" style="white-space:pre-wrap;text-align:left;max-height:180px;overflow:auto;margin-top:10px">${esc(stderr)}</pre>` : ''}
+        <button class="btn btn-secondary btn-sm" data-action="quick-intent" data-intent="selfcheck" style="margin-top:12px">${icon('refresh')}重新自检</button>
+      </div>
     </div>`;
   }
   const rates = probe.rates || {};
