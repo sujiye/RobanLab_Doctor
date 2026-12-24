@@ -207,6 +207,7 @@ extension AppState {
                 }
             }
         case "proposal":
+            let params = event.params?.objectValue
             updateModelMessage(id: messageID) { message in
                 message.proposal = ProposalInfo(
                     action: event.action ?? "",
@@ -214,7 +215,9 @@ extension AppState {
                     button: event.button,
                     safe: event.safe,
                     reason: event.reason,
-                    description: event.params?.objectValue?["description"]?.stringValue
+                    description: params?["description"]?.stringValue,
+                    targetPath: params?["targetPath"]?.stringValue,
+                    edits: CodeEdit.list(from: params?["edits"])
                 )
             }
         case "notice":
@@ -240,6 +243,8 @@ extension AppState {
             await _startActionRun(action: "workflow", mode: "auto", params: nil, approval: nil, scenario: nil)
         case "repair_confirm":
             requestApproval()
+        case "code_repair":
+            await openCodeRepair(proposal)
         case "calibration":
             goCalibration(.calibrate)
         case "identify":

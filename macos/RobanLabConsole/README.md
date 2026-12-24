@@ -41,19 +41,31 @@ node client/server.js        # 或 npm run client
 - 不同：原生窗口、原生文件选择器、原生菜单（⌘N 新会话、⌘K 聚焦输入、⌘R 刷新）。
 - 会话、机器人 IP 依然只存进程内存；偏好（主题 / SSH 默认 / 并发 / 服务地址）存 UserDefaults，不存机器人地址。
 
+### 模型权限与受控修复（与 `client/model.js` 同步）
+
+- 模型新增只读工具 `list_motion_tests`、`get_motion_result`、`inspect_student_script`，工具轨迹在对话里按服务端标签直接显示；
+- 模型可提议 `code_repair` 动作卡（`targetPath` + 最小替换 `edits`）；点击后先调用 `/api/code/preview`
+  展示 Unified Diff 与语法预检，再明确「确认写入并静态复测」调用 `/api/code/apply`（`confirm=true`、一次性
+  `planId`、`expectedBaseHash`），写入前自动备份，写入后只做静态复测，绝不自动运行脚本；
+- 弹窗内可查看本会话备份并二次确认 `/api/code/rollback` 回滚；
+- 连接地址由服务端在 `/api/connect` 先做一次只读 SSH 验证，失败不登记地址并保留连接弹窗。
+
 ## 测试
 
 ```bash
-swift test   # 18 个测试
+swift test   # 26 个测试
 ```
 
-- 单元：意图解析、Markdown 表格、JSONValue、RunData 增量合并、计划快照门禁、斜杠命令匹配；
+- 单元：意图解析、Markdown 表格、JSONValue、RunData 增量合并、计划快照门禁、斜杠命令匹配、
+  `code_repair` 动作卡参数与 `/api/code/*` 响应模型解码；
 - 端到端：自动启动真实的 `client/server.js`（随机端口），验证 PLAN_REQUIRED 428、
-  CONTROL_APPROVAL_REQUIRED 428、文档路径读取与 demo 运行的 NDJSON→SSE 全链路；
-- 渲染冒烟：用 `ImageRenderer` 离屏渲染欢迎页、RootView、结果卡片与视觉/标定卡片，
+  CONTROL_APPROVAL_REQUIRED 428、文档路径读取、demo 运行的 NDJSON→SSE 全链路，以及
+  学生脚本 preview → apply（一次性 planId）→ backups → rollback 与 Swift 状态机完整闭环；
+- 渲染冒烟：用 `ImageRenderer` 离屏渲染欢迎页、RootView、结果卡片、视觉/标定卡片与代码修复弹窗，
   快照写到 `/tmp/robanlab-render-*.png` 便于人工检查；
 - 生命周期：关窗即退出（`applicationShouldTerminateAfterLastWindowClosed`），退出时真正终止
-  由 App 启动的 node 服务（测试会实际拉起并确认端口被释放）。
+  由 App 启动的 node 服务（测试会实际拉起并确认端口被释放）；SSH 不可达时连接被拒绝且保留弹窗，
+  验证成功时登记地址、关闭弹窗且不再额外启动探测运行。
 
 SSE 解析是字节级手写的：`URLSession.AsyncBytes.lines` 不保留空行，会把相邻帧的 JSON
 拼在一起，因此不能用于本协议。

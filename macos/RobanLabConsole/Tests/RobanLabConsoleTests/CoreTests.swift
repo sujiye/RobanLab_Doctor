@@ -70,4 +70,111 @@ final class CoreTests: XCTestCase {
         let expired = PlanSnapshot(at: Date().addingTimeInterval(-21 * 60), host: nil, runID: "r1", plans: [plan], planSummary: summary, recurrences: [], safety: nil)
         XCTAssertFalse(expired.isFresh)
     }
+
+    /// 模型权限更新：code_repair 动作卡应解析 targetPath / edits。
+    func testProposalParamsCodeRepair() throws {
+        let json = """
+        {
+          "type": "proposal",
+          "action": "code_repair",
+          "label": "学生代码受控修复",
+          "button": "预览代码补丁",
+          "safe": false,
+          "reason": "修正下巴相机话题名",
+          "params": {
+            "targetPath": "/home/lemon/student_ws/camera.py",
+            "edits": [
+              {"oldText": "TOPIC = \\"/chin_cam/image\\"", "newText": "TOPIC = \\"/chin_camera/image\\""}
+            ]
+          }
+        }
+        """
+        let event = try JSONDecoder().decode(ChatEvent.self, from: Data(json.utf8))
+        let params = event.params?.objectValue
+        XCTAssertEqual(event.action, "code_repair")
+        XCTAssertEqual(event.safe, false)
+        XCTAssertEqual(params?["targetPath"]?.stringValue, "/home/lemon/student_ws/camera.py")
+        let edits = CodeEdit.list(from: params?["edits"])
+        XCTAssertEqual(edits?.count, 1)
+        XCTAssertEqual(edits?.first?.oldText, "TOPIC = \"/chin_cam/image\"")
+        XCTAssertEqual(edits?.first?.newText, "TOPIC = \"/chin_camera/image\"")
+        XCTAssertNil(CodeEdit.list(from: params?["missing"]))
+    }
+
+    /// 服务端 /api/code/preview 与 /api/code/apply 的响应模型可完整解码。
+    func testCodePreviewResponseDecode() throws {
+        let json = """
+        {
+          "ok": true,
+          "planId": "plan-1",
+          "expiresAt": 1790000000000,
+          "preview": {
+            "ok": true,
+            "operation": "preview",
+            "status": "ready",
+            "canApply": true,
+            "mode": "local",
+            "targetPath": "/tmp/student_cam.py",
+            "baseHash": "abcdef0123456789",
+            "proposedHash": "fedcba9876543210",
+            "diff": {"unified": "--- a/x\\n+++ b/x\\n@@ -1 +1 @@\\n-old\\n+new", "added": 1, "removed": 1, "hunks": 1},
+            "preflightSyntax": {"ok": true, "errorType": null, "line": null, "message": null},
+            "motionRisk": {"involvesMotion": false, "hits": [], "newForbiddenHits": []},
+            "warnings": [],
+            "beforeSummary": {"status": "FAIL", "blockingCount": 1, "warningCount": 0, "totalFindings": 1, "involvesMotion": false}
+          }
+        }
+        """
+        let response = try JSONDecoder().decode(CodePreviewResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.planId, "plan-1")
+        XCTAssertEqual(response.preview?.canApply, true)
+        XCTAssertEqual(response.preview?.diff?.added, 1)
+        XCTAssertEqual(response.preview?.preflightSyntax?.ok, true)
+        XCTAssertEqual(response.preview?.beforeSummary?.blockingCount, 1)
+    }
+
+    func testCodeApplyAndBackupsDecode() throws {
+        let applyJSON = """
+        {
+          "ok": true,
+          "apply": {
+            "ok": true,
+            "operation": "apply",
+            "status": "applied",
+            "mode": "local",
+            "targetPath": "/tmp/student_cam.py",
+            "baseHash": "oldhash",
+            "newHash": "newhash",
+            "backupPath": "/tmp/.roban-doctor-backups/student_cam.py.2026.bak",
+            "verificationStatus": "static_verified",
+            "autoRolledBack": false,
+            "delta": {
+              "beforeBlockingCount": 1,
+              "afterBlockingCount": 0,
+              "fixedFindings": [{"id": "f1", "message": "ROS 话题拼写"}],
+              "remainingBlocking": [],
+              "newFindings": []
+            },
+            "warnings": []
+          },
+          "backup": {
+            "id": "b1",
+            "appliedAt": "2026-12-24T00:00:00.000Z",
+            "mode": "local",
+            "targetPath": "/tmp/student_cam.py",
+            "backupPath": "/tmp/.roban-doctor-backups/student_cam.py.2026.bak",
+            "verificationStatus": "static_verified",
+            "rolledBackAt": null
+          }
+        }
+        """
+        let response = try JSONDecoder().decode(CodeApplyResponse.self, from: Data(applyJSON.utf8))
+        XCTAssertEqual(response.apply?.verificationStatus, "static_verified")
+        XCTAssertEqual(response.apply?.delta?.afterBlockingCount, 0)
+        XCTAssertEqual(response.backup?.id, "b1")
+
+        let backupsJSON = #"{"ok":true,"backups":[{"id":"b1","backupPath":"/tmp/x.bak"}]}"#
+        let backups = try JSONDecoder().decode(CodeBackupsResponse.self, from: Data(backupsJSON.utf8))
+        XCTAssertEqual(backups.backups?.count, 1)
+    }
 }

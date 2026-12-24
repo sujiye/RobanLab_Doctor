@@ -52,6 +52,11 @@ enum JSONValue: Codable, Equatable {
         return nil
     }
 
+    var arrayValue: [JSONValue]? {
+        if case .array(let value) = self { return value }
+        return nil
+    }
+
     var compact: String {
         switch self {
         case .null: return "null"
@@ -166,6 +171,10 @@ struct RobotInfo: Codable, Equatable {
     var port: Int
     var proxy: String?
     var connectedAt: Double?
+    /// 服务端 /api/connect 会先做只读 SSH 验证，成功后才登记地址。
+    var sshOk: Bool? = nil
+    var sshCheckedAt: String? = nil
+    var sshLatencyMs: Double? = nil
 }
 
 struct ServerSession: Decodable {

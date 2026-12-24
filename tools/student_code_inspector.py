@@ -213,9 +213,19 @@ def cmd_inspect():
     log_b64 = None
     log_err = None
     if log_path:
-        if os.path.isfile(log_path):
+        real_log = os.path.realpath(log_path)
+        allowed_log = (
+            within_allowed_roots(real_log, allowed_roots)
+            or real_log == "/tmp"
+            or real_log.startswith("/tmp/")
+        )
+        if os.path.islink(log_path):
+            log_err = "日志文件是符号链接，拒绝读取: " + log_path
+        elif not allowed_log:
+            log_err = "日志文件真实路径超出允许目录: " + real_log
+        elif os.path.isfile(real_log):
             try:
-                with open(log_path, "rb") as lf:
+                with open(real_log, "rb") as lf:
                     log_raw = lf.read(131072)
                 log_b64 = base64.b64encode(log_raw).decode("ascii")
             except Exception as exc:
@@ -253,6 +263,10 @@ def cmd_apply():
 
     if not target or not os.path.isfile(target):
         fail("FILE_NOT_FOUND", "目标文件不存在: " + target)
+    if os.path.islink(target):
+        fail("SYMLINK_TARGET", "目标文件是符号链接，拒绝写入: " + target)
+    if os.path.islink(backup):
+        fail("INVALID_BACKUP_PATH", "备份路径是符号链接，拒绝使用: " + backup)
     real_target = os.path.realpath(target)
     if not within_allowed_roots(real_target, allowed_roots):
         fail("SYMLINK_ESCAPE", "目标文件真实路径超出允许目录: " + real_target)
@@ -299,6 +313,10 @@ def cmd_rollback():
 
     if not backup or not os.path.isfile(backup):
         fail("BACKUP_NOT_FOUND", "备份文件不存在: " + backup)
+    if os.path.islink(backup):
+        fail("INVALID_BACKUP_PATH", "备份路径是符号链接，拒绝使用: " + backup)
+    if target and os.path.islink(target):
+        fail("SYMLINK_TARGET", "目标路径是符号链接，拒绝回滚: " + target)
     real_target = os.path.realpath(target) if os.path.exists(target) else target
     if not within_allowed_roots(real_target, allowed_roots):
         fail("SYMLINK_ESCAPE", "目标路径超出允许目录: " + real_target)

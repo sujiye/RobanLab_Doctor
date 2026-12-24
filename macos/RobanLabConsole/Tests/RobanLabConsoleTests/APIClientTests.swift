@@ -5,6 +5,7 @@ import XCTest
 final class APIClientTests: XCTestCase {
     static var process: Process?
     static var baseURL = URL(string: "http://127.0.0.1:8790")!
+    static var codeSandboxDir = ""
 
     override class func setUp() {
         super.setUp()
@@ -18,6 +19,9 @@ final class APIClientTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: serverJS.path) else {
             return
         }
+        let sandbox = NSTemporaryDirectory() + "roban-swift-code-\(ProcessInfo.processInfo.processIdentifier)"
+        try? FileManager.default.createDirectory(atPath: sandbox, withIntermediateDirectories: true)
+        Self.codeSandboxDir = sandbox
         let port = 20000 + Int(ProcessInfo.processInfo.processIdentifier) % 20000
         Self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
         let process = Process()
@@ -27,9 +31,14 @@ final class APIClientTests: XCTestCase {
         var environment = ProcessInfo.processInfo.environment
         environment["CLIENT_PORT"] = String(port)
         environment["CLIENT_HOST"] = "127.0.0.1"
+        environment["ROBAN_CONNECT_CHECK"] = "0"
+        environment["CLIENT_CODE_LOCAL_ROOTS"] = sandbox
+        environment["CLIENT_CODE_NO_REPORT"] = "1"
         environment["ROBAN_MODEL_API_KEY"] = ""
+        environment["DEEPSEEK_API_KEY"] = ""
         environment["ANTHROPIC_AUTH_TOKEN"] = ""
         environment["ANTHROPIC_API_KEY"] = ""
+        environment["api_key"] = ""
         process.environment = environment
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -51,6 +60,9 @@ final class APIClientTests: XCTestCase {
     override class func tearDown() {
         Self.process?.terminate()
         Self.process = nil
+        if !Self.codeSandboxDir.isEmpty {
+            try? FileManager.default.removeItem(atPath: Self.codeSandboxDir)
+        }
         super.tearDown()
     }
 
@@ -186,5 +198,137 @@ final class APIClientTests: XCTestCase {
         } catch let error as APIError {
             XCTAssertEqual(error.status, 400)
         }
+    }
+
+    /// 学生的代码受控修复链路：preview（只读 Diff）→ apply（confirm + planId）→ backups → rollback。
+    func testCodeRepairPreviewApplyRollback() async throws {
+        let api = makeAPI()
+        let scriptPath = Self.codeSandboxDir + "/student_cam.py"
+        let original = "import json\nCAM_TOPIC = \"/chin_cam/image\"\ndef get_topic():\n    return CAM_TOPIC\n"
+        try original.write(toFile: scriptPath, atomically: true, encoding: .utf8)
+
+        let created: ServerSessionPayload = try await api.post(
+            "/api/sessions",
+            body: CreateSessionBody(title: "swift-code")
+        )
+        let sessionId = try XCTUnwrap(created.session?.id)
+        // 会话存在性校验接口（客户端在服务端重启/过期后据此重建会话）。
+        let fetched: ServerSessionPayload = try await api.get("/api/sessions/\(sessionId)")
+        XCTAssertEqual(fetched.session?.id, sessionId)
+        do {
+            let _: ServerSessionPayload = try await api.get("/api/sessions/not-a-real-session")
+            XCTFail("不存在的会话应返回 404")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 404)
+        }
+        let edits = [CodeEdit(
+            oldText: "CAM_TOPIC = \"/chin_cam/image\"",
+            newText: "CAM_TOPIC = \"/chin_camera/image\"",
+            replaceAll: nil
+        )]
+
+        let preview: CodePreviewResponse = try await api.post("/api/code/preview", body: CodePreviewBody(
+            sessionId: sessionId,
+            targetPath: scriptPath,
+            mode: "local",
+            edits: edits,
+            reason: "修正下巴相机话题名"
+        ))
+        XCTAssertEqual(preview.preview?.status, "ready")
+        XCTAssertEqual(preview.preview?.canApply, true)
+        XCTAssertTrue((preview.preview?.diff?.unified ?? "").contains("+CAM_TOPIC = \"/chin_camera/image\""))
+        XCTAssertEqual(try String(contentsOfFile: scriptPath, encoding: .utf8), original, "预览不得写文件")
+
+        let planId = try XCTUnwrap(preview.planId)
+        let apply: CodeApplyResponse = try await api.post("/api/code/apply", body: CodeApplyBody(
+            sessionId: sessionId,
+            planId: planId,
+            expectedBaseHash: preview.preview?.baseHash,
+            confirm: true,
+            autoRollbackOnVerifyFail: nil
+        ))
+        XCTAssertEqual(apply.apply?.verificationStatus, "static_verified")
+        XCTAssertEqual(apply.apply?.delta?.afterBlockingCount, 0)
+        XCTAssertTrue(try String(contentsOfFile: scriptPath, encoding: .utf8).contains("/chin_camera/image"))
+
+        // 两次提交同一 planId 必须被拒绝（一次性消费）。
+        do {
+            _ = try await api.post("/api/code/apply", body: CodeApplyBody(
+                sessionId: sessionId,
+                planId: planId,
+                expectedBaseHash: preview.preview?.baseHash,
+                confirm: true,
+                autoRollbackOnVerifyFail: nil
+            )) as CodeApplyResponse
+            XCTFail("已消费的 planId 不应再次生效")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 428)
+            XCTAssertEqual(error.code, "PLAN_REQUIRED")
+        }
+
+        let backups: CodeBackupsResponse = try await api.get("/api/code/backups", query: [
+            URLQueryItem(name: "sessionId", value: sessionId),
+            URLQueryItem(name: "targetPath", value: scriptPath)
+        ])
+        XCTAssertEqual(backups.backups?.count, 1)
+        let backupPath = try XCTUnwrap(backups.backups?.first?.backupPath)
+
+        let rollback: CodeRollbackResponse = try await api.post("/api/code/rollback", body: CodeRollbackBody(
+            sessionId: sessionId,
+            targetPath: scriptPath,
+            backupPath: backupPath,
+            mode: "local",
+            confirm: true
+        ))
+        XCTAssertEqual(rollback.rollback?.status, "rolled_back")
+        XCTAssertEqual(try String(contentsOfFile: scriptPath, encoding: .utf8), original)
+    }
+
+    /// Swift 端完整状态机：模型动作卡 → 预览 → 确认写入 → 备份 → 确认回滚。
+    @MainActor
+    func testCodeRepairStateFlow() async throws {
+        let scriptPath = Self.codeSandboxDir + "/state_flow.py"
+        let original = "import json\nTOPIC = \"/chin_cam/image\"\ndef run():\n    return TOPIC\n"
+        try original.write(toFile: scriptPath, atomically: true, encoding: .utf8)
+
+        let app = AppState()
+        app.api.updateBaseURL(Self.baseURL)
+        let proposal = ProposalInfo(
+            action: "code_repair",
+            label: "学生代码受控修复",
+            button: "预览代码补丁",
+            safe: false,
+            reason: "修正下巴相机话题名",
+            description: nil,
+            targetPath: scriptPath,
+            edits: [CodeEdit(
+                oldText: "TOPIC = \"/chin_cam/image\"",
+                newText: "TOPIC = \"/chin_camera/image\"",
+                replaceAll: nil
+            )]
+        )
+
+        await app.openCodeRepair(proposal)
+        XCTAssertEqual(app.sheet, .codeRepair)
+        XCTAssertFalse(app.codeRepair.busy)
+        XCTAssertNil(app.codeRepair.error)
+        XCTAssertEqual(app.codeRepair.preview?.canApply, true)
+        XCTAssertEqual(app.codeRepair.preview?.mode, "local")
+        XCTAssertEqual(try String(contentsOfFile: scriptPath, encoding: .utf8), original, "打开预览不得写文件")
+
+        await app.applyCodeRepair()
+        XCTAssertNil(app.codeRepair.error)
+        XCTAssertEqual(app.codeRepair.apply?.verificationStatus, "static_verified")
+        XCTAssertTrue(try String(contentsOfFile: scriptPath, encoding: .utf8).contains("/chin_camera/image"))
+        XCTAssertEqual(app.codeRepair.backups.count, 1)
+
+        let backup = try XCTUnwrap(app.codeRepair.backups.first)
+        app.requestCodeRollback(backup)
+        XCTAssertNotNil(app.codeRepair.pendingRollback)
+        await app.confirmCodeRollback()
+        XCTAssertNil(app.codeRepair.error)
+        XCTAssertEqual(app.codeRepair.rollback?.status, "rolled_back")
+        XCTAssertEqual(try String(contentsOfFile: scriptPath, encoding: .utf8), original)
+        XCTAssertNil(app.codeRepair.pendingRollback)
     }
 }

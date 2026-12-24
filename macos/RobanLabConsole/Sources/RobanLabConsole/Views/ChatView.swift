@@ -226,6 +226,18 @@ struct ProposalCard: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(palette.text)
             }
+            if let target = proposal.targetPath, !target.isEmpty {
+                Text("目标脚本：\(target)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.muted)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+            }
+            if let edits = proposal.edits, !edits.isEmpty {
+                Text("模型建议 \(edits.count) 处替换（写入前会先展示 Diff 预览）")
+                    .font(.system(size: 10))
+                    .foregroundStyle(palette.faint)
+            }
             Button {
                 Task { await app.runProposal(proposal) }
             } label: {
@@ -235,7 +247,9 @@ struct ProposalCard: View {
                 }
             }
             .btn(proposal.safe == false ? .amber : .primary, small: true)
-            Text("按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。")
+            Text(proposal.action == "code_repair"
+                 ? "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
+                 : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。")
                 .font(.system(size: 9))
                 .foregroundStyle(palette.faint)
         }

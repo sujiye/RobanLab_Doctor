@@ -29,6 +29,8 @@ struct SheetHost: View {
                 ArtifactSheet()
             case .caseDetail:
                 CaseDetailSheet()
+            case .codeRepair:
+                CodeRepairSheet()
             }
         }
         .environment(\.palette, app.palette)
@@ -57,7 +59,10 @@ struct ConnectSheet: View {
                             Image(systemName: "wifi").foregroundStyle(palette.accent)
                             Text(robot.host).font(.system(size: 12, design: .monospaced))
                             Spacer()
-                            Pill(text: "已连接本次会话", tone: "accent")
+                            Pill(
+                                text: robot.sshOk == true ? "SSH 已验证" : "已连接本次会话",
+                                tone: robot.sshOk == true ? "ok" : "accent"
+                            )
                         }
                         .padding(9)
                         .background(palette.panelAlt, in: Radii.shape(Radii.control))
@@ -101,7 +106,7 @@ struct ConnectSheet: View {
                     Toggle(isOn: $app.connectAck) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("我确认这是机器人当前地址").font(.system(size: 11.5, weight: .semibold))
-                            Text("连接后先运行只读自检验证；不会自动执行修复。")
+                            Text("确认后先做只读 SSH 验证（hostname），成功才登记地址；不会自动执行修复。")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(palette.faint)
                         }
@@ -119,8 +124,9 @@ struct ConnectSheet: View {
                 Spacer()
                 Button("取消") { app.sheet = nil }
                     .btn(.secondary)
-                Button(connected ? "更新地址" : "连接") { app.connectRobot() }
+                Button(app.connectBusy ? "验证 SSH…" : (connected ? "更新地址" : "连接")) { app.connectRobot() }
                     .btn(.primary)
+                    .disabled(app.connectBusy)
                 Text("先只读，再决定")
                     .font(.system(size: 9))
                     .foregroundStyle(palette.faint)

@@ -1520,6 +1520,17 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  // 仅用于客户端校验内存会话是否仍有效（服务端重启/空闲过期后返回 404）。
+  if (req.method === 'GET' && pathname.startsWith('/api/sessions/')) {
+    const id = decodeURIComponent(pathname.slice('/api/sessions/'.length));
+    if (!sessions.has(id)) {
+      sendError(res, 404, '会话不存在或已过期');
+      return true;
+    }
+    sendJson(res, 200, { ok: true, session: publicSession(getSession(id)) });
+    return true;
+  }
+
   if (req.method === 'POST' && pathname === '/api/connect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);

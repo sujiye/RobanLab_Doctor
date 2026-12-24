@@ -6,7 +6,7 @@ import Darwin
 enum ServerLauncher {
     static var process: Process?
 
-    static func launch(repoPath: String, serverURL: String) throws {
+    static func launch(repoPath: String, serverURL: String, extraEnvironment: [String: String] = [:]) throws {
         let repoURL = URL(fileURLWithPath: repoPath)
         let serverJS = repoURL.appendingPathComponent("client/server.js")
         guard FileManager.default.fileExists(atPath: serverJS.path) else {
@@ -24,6 +24,9 @@ enum ServerLauncher {
         var environment = ProcessInfo.processInfo.environment
         environment["CLIENT_PORT"] = String(port)
         environment["CLIENT_HOST"] = "127.0.0.1"
+        for (key, value) in extraEnvironment {
+            environment[key] = value
+        }
 
         let process = Process()
         if let node = findNode() {

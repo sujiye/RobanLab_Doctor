@@ -92,9 +92,7 @@ struct TopbarView: View {
     }
 
     private var robotText: String {
-        if app.pendingConnectVerify {
-            return "验证中…"
-        }
+        if app.connectBusy { return "验证中…" }
         if let robot = app.activeSession?.robot {
             return robot.host
         }
@@ -102,7 +100,7 @@ struct TopbarView: View {
     }
 
     private var robotTone: String {
-        if app.pendingConnectVerify { return "warn" }
+        if app.connectBusy { return "warn" }
         return app.activeSession?.robot != nil ? "ok" : "muted"
     }
 }

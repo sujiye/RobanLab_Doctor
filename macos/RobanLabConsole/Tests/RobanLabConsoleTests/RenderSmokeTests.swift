@@ -66,6 +66,61 @@ final class RenderSmokeTests: XCTestCase {
         XCTAssertNotNil(image)
     }
 
+    func testCodeRepairSheetRenders() throws {
+        let app = AppState()
+        let previewJSON = """
+        {
+          "ok": true,
+          "operation": "preview",
+          "status": "ready",
+          "canApply": true,
+          "mode": "remote",
+          "targetPath": "/home/lemon/student_ws/student_cam.py",
+          "baseHash": "2f1c7a9b4c8e0d112233445566778899aabbccddeeff00112233445566778899",
+          "proposedHash": "9b8a7c6d5e4f302112233445566778899aabbccddeeff00112233445566778899",
+          "diff": {
+            "unified": "--- a/student_cam.py\\n+++ b/student_cam.py\\n@@ -1,4 +1,4 @@\\n import json\\n-CAM_TOPIC = \\"/chin_cam/image\\"\\n+CAM_TOPIC = \\"/chin_camera/image\\"\\n def get_topic():\\n     return CAM_TOPIC",
+            "added": 1, "removed": 1, "hunks": 1
+          },
+          "preflightSyntax": {"ok": true, "errorType": null, "line": null, "message": null},
+          "motionRisk": {"involvesMotion": false, "hits": [], "newForbiddenHits": []},
+          "warnings": [],
+          "beforeSummary": {"status": "FAIL", "blockingCount": 1, "warningCount": 0, "totalFindings": 1, "involvesMotion": false}
+        }
+        """
+        let preview = try JSONDecoder().decode(CodePreview.self, from: Data(previewJSON.utf8))
+        var state = CodeRepairState()
+        state.targetPath = "/home/lemon/student_ws/student_cam.py"
+        state.resolvedMode = "remote"
+        state.reason = "修正下巴相机话题名"
+        state.edits = [CodeEdit(
+            oldText: "CAM_TOPIC = \"/chin_cam/image\"",
+            newText: "CAM_TOPIC = \"/chin_camera/image\"",
+            replaceAll: nil
+        )]
+        state.planId = "plan-demo"
+        state.preview = preview
+        app.codeRepair = state
+
+        // ImageRenderer 不渲染 ScrollView 内容，这里用同一套 SheetHeader + CodeRepairBody 离屏预览。
+        let view = VStack(alignment: .leading, spacing: 0) {
+            SheetHeader(
+                title: "学生代码受控修复",
+                sub: "只读预览 Diff · 明确确认后备份写入 · 仅静态复测",
+                symbol: "chevron.left.forwardslash.chevron.right",
+                tone: "violet"
+            )
+            CodeRepairBody(scrollable: false)
+        }
+        .frame(width: 780, height: 700, alignment: .top)
+        .background(Palette.light.bg)
+        .environmentObject(app)
+        .environment(\.palette, .light)
+        let image = render(view, width: 780, height: 700)
+        save(image, "robanlab-render-code-repair")
+        XCTAssertNotNil(image)
+    }
+
     static let runSample = """
     {
       "summary": {"ok": 18, "warn": 2, "fail": 1, "unknown": 1},

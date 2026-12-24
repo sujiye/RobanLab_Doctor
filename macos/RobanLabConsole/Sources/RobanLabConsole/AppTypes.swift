@@ -107,6 +107,10 @@ struct ProposalInfo: Equatable {
     var safe: Bool?
     var reason: String?
     var description: String?
+    /// 仅 code_repair 使用：模型建议修改的目标学生脚本路径。
+    var targetPath: String?
+    /// 仅 code_repair 使用：模型建议的最小替换列表（仍需预览 Diff 后再次确认）。
+    var edits: [CodeEdit]?
 }
 
 // MARK: - 运行
@@ -240,7 +244,7 @@ struct ControlRequest: Identifiable {
 enum SheetKind: String, Identifiable {
     case connect, settings, model, approval, control
     case confirmStop, confirmDisconnect, confirmClearKey, confirmResetSettings
-    case artifact, caseDetail
+    case artifact, caseDetail, codeRepair
 
     var id: String { rawValue }
 }

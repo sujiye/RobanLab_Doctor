@@ -184,6 +184,20 @@ function isWithinPosixRoot(targetPosix, rootPosix) {
   return normTarget === normRoot || normTarget.startsWith(normRoot + '/');
 }
 
+/// 解析本地路径的真实位置（处理 macOS /var、/tmp 等符号链接），
+/// 文件尚不存在时回退为“真实父目录 + 文件名”，保证白名单比较双方口径一致。
+function resolveLocalRealPath(rawPath) {
+  const resolved = path.resolve(String(rawPath || ''));
+  try {
+    return fs.realpathSync(resolved);
+  } catch (_) { /* 不存在时继续尝试父目录 */ }
+  try {
+    return path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved));
+  } catch (_) {
+    return resolved;
+  }
+}
+
 function isWithinLocalRoot(targetPath, rootPath) {
   const base = path.resolve(rootPath);
   const child = path.resolve(targetPath);
@@ -246,7 +260,21 @@ function validateTargetPath(rawPath, opts = {}) {
   const roots = (Array.isArray(opts.allowedRoots) && opts.allowedRoots.length)
     ? opts.allowedRoots.map((r) => path.resolve(r))
     : getDefaultLocalAllowlist();
-  const allowed = roots.some((r) => isWithinLocalRoot(normalized, r));
+  // 白名单比较统一用真实路径，避免 macOS /var → /private/var 等符号链接误判；
+  // 对外仍返回原始规范化路径，保持 API 中的 targetPath 与调用方一致。
+  const realTarget = resolveLocalRealPath(normalized);
+  // 禁止经符号链接绕过敏感文件规则（如 notes.log -> offset.yaml / .env）。
+  checkForbiddenPath(realTarget);
+  if (purpose === 'patch') {
+    try {
+      if (fs.lstatSync(normalized).isSymbolicLink()) {
+        throw makeError('目标脚本是符号链接，拒绝补丁写入/回滚', 'SYMLINK_TARGET', 403);
+      }
+    } catch (err) {
+      if (err && err.code === 'SYMLINK_TARGET') throw err;
+    }
+  }
+  const allowed = roots.some((r) => isWithinLocalRoot(realTarget, resolveLocalRealPath(r)));
   if (!allowed) {
     throw makeError(
       `本地路径不在允许的实验目录白名单内：${normalized}`,
@@ -293,11 +321,20 @@ function validateBackupPath(targetNormalized, rawBackupPath, mode = 'local', use
   const expectedDir = path.join(path.dirname(targetNormalized), BACKUP_DIR_NAME);
   const targetBase = path.basename(targetNormalized);
   const backupBase = path.basename(normalized);
+  const actualDir = resolveLocalRealPath(path.dirname(normalized));
+  const realExpectedDir = resolveLocalRealPath(expectedDir);
   const dirMatches = process.platform === 'win32'
-    ? path.dirname(normalized).toLowerCase() === expectedDir.toLowerCase()
-    : path.dirname(normalized) === expectedDir;
+    ? actualDir.toLowerCase() === realExpectedDir.toLowerCase()
+    : actualDir === realExpectedDir;
   if (!dirMatches || !backupBase.startsWith(`${targetBase}.`) || !backupBase.endsWith('.bak')) {
     throw makeError('backupPath 不是目标文件对应的合法受控备份文件', 'INVALID_BACKUP_PATH', 403);
+  }
+  try {
+    if (fs.lstatSync(normalized).isSymbolicLink()) {
+      throw makeError('备份路径是符号链接，拒绝使用', 'INVALID_BACKUP_PATH', 403);
+    }
+  } catch (err) {
+    if (err && err.code === 'INVALID_BACKUP_PATH') throw err;
   }
   return normalized;
 }

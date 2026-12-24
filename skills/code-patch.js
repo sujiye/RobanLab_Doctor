@@ -296,6 +296,16 @@ async function run(ctx, input = {}) {
   if (patchedContent === inspectBefore.content) {
     throw common.makeError('补丁内容与原文件完全一致，没有需要应用的改动', 'NO_CHANGES', 400);
   }
+  // 写入后复测会按 MAX_CODE_BYTES 拒收超大文件；必须在预览/写入前就拦住，
+  // 否则 apply 会先落盘再因复测 413 失败，留下未登记的改动。
+  const patchedBytes = Buffer.byteLength(patchedContent, 'utf8');
+  if (patchedBytes > common.MAX_CODE_BYTES) {
+    throw common.makeError(
+      `补丁后内容超过大小上限（${patchedBytes} > ${common.MAX_CODE_BYTES} bytes）`,
+      'PATCH_TOO_LARGE',
+      413
+    );
+  }
 
   const fileLabel = mode === 'remote' ? path.posix.basename(pathCheck.normalized) : path.basename(pathCheck.normalized);
   const diff = common.createUnifiedDiff(inspectBefore.content, patchedContent, fileLabel);

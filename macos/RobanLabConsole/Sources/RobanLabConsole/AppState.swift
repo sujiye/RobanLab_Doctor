@@ -46,7 +46,7 @@ final class AppState: ObservableObject {
     @Published var connectPort = ""
     @Published var connectProxy = ""
     @Published var connectAck = false
-    @Published var pendingConnectVerify = false
+    @Published var connectBusy = false
 
     // 审批 / 控制读
     @Published var approvalForm = ApprovalFormState()
@@ -68,6 +68,9 @@ final class AppState: ObservableObject {
     @Published var identifyJoint = ""
     @Published var diagnosis = DiagnosisFormState()
 
+    // 学生代码受控修复（模型动作 code_repair）
+    @Published var codeRepair = CodeRepairState()
+
     // 模型
     @Published var modelBusy = false
 
@@ -78,6 +81,8 @@ final class AppState: ObservableObject {
     var streamingModelMessageID: String?
     var connectIntent: Intent?
     var didAutoStartServer = false
+    /// 代码修复异步请求代次：新提议/重新预览会递增，过期响应不得覆盖新状态。
+    var codeRepairGeneration = 0
 
     init() {
         let loaded = AppSettings.load()
@@ -392,6 +397,7 @@ final class AppState: ObservableObject {
     }
 
     private func _connectRobot() async {
+        guard !connectBusy else { return }
         guard let idx = activeSessionIndex else { return }
         let host = connectHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else {
@@ -411,22 +417,40 @@ final class AppState: ObservableObject {
             return
         }
         let proxy = connectProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        connectBusy = true
+        defer { connectBusy = false }
         do {
             var session = sessions[idx]
-            if session.serverId == nil {
+            let connectBody = ConnectBody(sessionId: "", host: host, user: user, port: port, proxy: proxy.isEmpty ? nil : proxy)
+            func ensureServerId() async throws -> String {
+                if let existing = session.serverId { return existing }
                 let created: ServerSessionPayload = try await api.post(
                     "/api/sessions",
                     body: CreateSessionBody(title: session.title)
                 )
-                session.serverId = created.session?.id
+                guard let id = created.session?.id else {
+                    throw APIError(message: "服务端未返回会话", status: nil, code: nil)
+                }
+                session.serverId = id
+                session.serverConnectKey = nil
+                return id
             }
-            guard let serverId = session.serverId else {
-                throw APIError(message: "服务端未返回会话", status: nil, code: nil)
+            func connect(_ sessionId: String) async throws -> ServerSessionPayload {
+                var body = connectBody
+                body.sessionId = sessionId
+                return try await api.post("/api/connect", body: body)
             }
-            let payload: ServerSessionPayload = try await api.post(
-                "/api/connect",
-                body: ConnectBody(sessionId: serverId, host: host, user: user, port: port, proxy: proxy.isEmpty ? nil : proxy)
-            )
+            var serverId = try await ensureServerId()
+            var payload: ServerSessionPayload
+            do {
+                payload = try await connect(serverId)
+            } catch let error as APIError where error.status == 404 && error.code == nil {
+                // 服务端重启或会话过期：重建一次服务端会话后再连接。
+                session.serverId = nil
+                session.serverConnectKey = nil
+                serverId = try await ensureServerId()
+                payload = try await connect(serverId)
+            }
             if let robot = payload.session?.robot {
                 session.robot = robot
             } else {
@@ -447,25 +471,12 @@ final class AppState: ObservableObject {
                 connectIntent = nil
                 await handle(intent)
             } else {
-                // 登记完立即验证：只读探测一次，确认 SSH 真的可达。
-                await verifyConnectionAfterRegister(host)
+                // /api/connect 已在服务端完成只读 SSH 验证，成功后才登记地址。
+                toast("SSH 已验证", "\(host) · 地址只保存在本次会话内存", tone: "ok")
             }
         } catch {
             toast("连接失败", error.localizedDescription, tone: "fail")
         }
-    }
-
-    private func verifyConnectionAfterRegister(_ host: String) async {
-        guard attention?.ok == true else {
-            toast("已登记地址", "ATTENTION 不可读取，未做连接验证", tone: "warn")
-            return
-        }
-        guard !hasRunningRun else {
-            toast("已登记地址", "已有任务在运行，未做连接验证", tone: "warn")
-            return
-        }
-        pendingConnectVerify = true
-        startActionRun(action: "workflow", mode: "probe")
     }
 
     func requestDisconnect() {

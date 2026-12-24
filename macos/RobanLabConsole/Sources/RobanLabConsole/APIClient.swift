@@ -19,8 +19,10 @@ final class APIClient {
     init(baseURL: URL) {
         self.baseURL = baseURL
         let jsonConfig = URLSessionConfiguration.ephemeral
-        jsonConfig.timeoutIntervalForRequest = 30
-        jsonConfig.timeoutIntervalForResource = 60
+        // 远端 /api/code/* 会串行执行多次 SSH（inspect/预检/写入/复检），单次可达 25s；
+        // 超时留足余量，避免服务端已完成写入而客户端提前报错。
+        jsonConfig.timeoutIntervalForRequest = 120
+        jsonConfig.timeoutIntervalForResource = 300
         jsonConfig.waitsForConnectivity = false
         jsonSession = URLSession(configuration: jsonConfig)
 
@@ -62,7 +64,12 @@ final class APIClient {
 
     private func parseError(_ data: Data, status: Int?) -> APIError {
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let message = (object["error"] as? String) ?? "请求失败（HTTP \(status ?? 0)）"
+            var message = (object["error"] as? String) ?? "请求失败（HTTP \(status ?? 0)）"
+            // /api/connect 的 SSH 失败会附带 stderrTail（已脱敏），与网页端一样拼进提示。
+            if let tail = object["stderrTail"] as? [String] {
+                let text = tail.filter { !$0.isEmpty }.joined(separator: " / ")
+                if !text.isEmpty { message += "（\(text)）" }
+            }
             let code = object["code"] as? String
             return APIError(message: message, status: status, code: code)
         }
@@ -76,6 +83,12 @@ final class APIClient {
             (data, response) = try await jsonSession.data(for: request)
         } catch let error as URLError where error.code == .cancelled {
             throw APIError(message: "请求已取消", status: nil, code: nil)
+        } catch let error as URLError where error.code == .timedOut {
+            throw APIError(
+                message: "请求超时：本地服务可能仍在执行，请稍后刷新确认，不要重复提交",
+                status: nil,
+                code: "CLIENT_TIMEOUT"
+            )
         } catch {
             throw APIError(message: "无法连接本地客户端服务，请确认 node client/server.js 仍在运行", status: nil, code: nil)
         }

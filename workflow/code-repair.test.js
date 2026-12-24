@@ -810,3 +810,73 @@ test('只有 DeepSeek 环境密钥时默认使用 OpenAI，显式 Anthropic 地�
     [true, 'https://api.deepseek.com/anthropic', 'anthropic', 'deepseek-flash[1m]']
   ]);
 });
+
+test('补丁安全边界：超大补丁在预览/写入前被 413 拒绝，符号链接目标与日志被拦截', async (t) => {
+  if (process.platform === 'win32') { t.skip('symlink 测试仅 POSIX'); return; }
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'x.py');
+  fs.writeFileSync(target, 'x=1\n');
+  await assert.rejects(
+    () => codePatch.run(makeLocalCtx([dir]), {
+      operation: 'preview', targetPath: target, mode: 'local',
+      newContent: 'x=1\n' + '#'.repeat(300 * 1024)
+    }),
+    (err) => err.code === 'PATCH_TOO_LARGE' && err.statusCode === 413
+  );
+  const real = path.join(dir, 'real.py');
+  fs.writeFileSync(real, 'y = 2\n');
+  const link = path.join(dir, 'link.py');
+  fs.symlinkSync(real, link);
+  assert.throws(
+    () => codeCommon.validateTargetPath(link, { mode: 'local', purpose: 'patch', allowedRoots: [dir] }),
+    (err) => err.code === 'SYMLINK_TARGET'
+  );
+  const secret = path.join(dir, 'offset.yaml');
+  fs.writeFileSync(secret, 'secret: 1\n');
+  const notes = path.join(dir, 'notes.log');
+  fs.symlinkSync(secret, notes);
+  await assert.rejects(
+    () => codeInspect.run(makeLocalCtx([dir]), { targetPath: target, mode: 'local', allowedRoots: [dir], logPath: notes }),
+    (err) => err.code === 'FORBIDDEN_PATH'
+  );
+  assert.equal(fs.readFileSync(secret, 'utf8'), 'secret: 1\n');
+});
+
+test('Python 执行器拒绝符号链接写入/回滚与 symlink 日志读取', (t) => {
+  if (process.platform === 'win32') { t.skip('symlink 测试仅 POSIX'); return; }
+  const dir = makeTempDir();
+  try {
+    const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+    const real = path.join(dir, 'real.py');
+    fs.writeFileSync(real, 'x = 1\n');
+    const link = path.join(dir, 'link.py');
+    fs.symlinkSync(real, link);
+    const backup = path.join(dir, 'real.py.2026.bak');
+    fs.writeFileSync(backup, 'x = 0\n');
+    const rollback = spawnSync(pyBin, [codeInspect.INSPECTOR_PY_PATH, 'rollback'], {
+      encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, TARGET_PATH: link, BACKUP_PATH: backup, ALLOWED_ROOTS_JSON: JSON.stringify([dir]) }
+    });
+    assert.equal(JSON.parse(rollback.stdout).code, 'SYMLINK_TARGET');
+    assert.equal(fs.readFileSync(real, 'utf8'), 'x = 1\n');
+
+    const secret = path.join(dir, 'offset.yaml');
+    fs.writeFileSync(secret, 'SECRET_OFFSET\n');
+    const notes = path.join(dir, 'notes.log');
+    fs.symlinkSync(secret, notes);
+    const inspect = spawnSync(pyBin, [codeInspect.INSPECTOR_PY_PATH, 'inspect'], {
+      encoding: 'utf8', timeout: 10000,
+      env: {
+        ...process.env, TARGET_PATH: real, LOG_PATH: notes,
+        ALLOWED_ROOTS_JSON: JSON.stringify([dir]), MAX_BYTES: '262144'
+      }
+    });
+    const out = JSON.parse(inspect.stdout);
+    assert.equal(out.ok, true);
+    assert.equal(out.logB64, null);
+    assert.match(out.logError || '', /符号链接/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -10,6 +10,29 @@ extension AppState {
             throw APIError(message: "本地会话不存在", status: nil, code: nil)
         }
         var session = sessions[idx]
+        if let existing = session.serverId {
+            // 服务端重启或空闲过期后 sessions 清空；先校验，避免后续 /api/chat 用失效 id
+            // 导致 inspect_student_script 等工具拿不到机器人连接上下文。
+            do {
+                let payload: ServerSessionPayload = try await api.get("/api/sessions/\(existing)")
+                if let serverSession = payload.session {
+                    if let localRobot = session.robot {
+                        let serverRobot = serverSession.robot
+                        if serverRobot == nil || serverRobot?.host != localRobot.host || serverRobot?.port != localRobot.port {
+                            session.serverConnectKey = nil
+                        }
+                    }
+                } else {
+                    session.serverId = nil
+                    session.serverConnectKey = nil
+                }
+            } catch let error as APIError where error.status == 404 {
+                session.serverId = nil
+                session.serverConnectKey = nil
+            } catch {
+                // 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
+            }
+        }
         if session.serverId == nil {
             let created: ServerSessionPayload = try await api.post(
                 "/api/sessions",
@@ -292,22 +315,6 @@ extension AppState {
     func finalize(runID: String, sessionLocalID: String) {
         guard let run = runs[runID] else { return }
         setSessionStatus(sessionLocalID, run.status == "completed" ? "completed" : "failed")
-        if pendingConnectVerify {
-            pendingConnectVerify = false
-            let canceled = (run.error ?? "").contains("取消")
-            if run.status == "completed", run.result?.probe?.sshOk != false {
-                toast("连接成功", "SSH 可达，机器人已登记", tone: "ok")
-            } else if canceled {
-                toast("已取消连接验证", "", tone: "warn")
-            } else {
-                if let idx = sessionIndex(sessionLocalID) {
-                    sessions[idx].robot = nil
-                    sessions[idx].serverConnectKey = nil
-                    sessions[idx].status = "idle"
-                }
-                toast("连接失败", "无法通过 SSH 到达机器人；请检查 IP、供电与网络后重试", tone: "fail")
-            }
-        }
         switch run.action {
         case "visual":
             if let result = run.result {
