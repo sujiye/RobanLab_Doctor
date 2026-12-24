@@ -32,6 +32,27 @@ INIT = [0, -1.81067, 19.2848, -34.5006, -15.2158, -1.81067,
         0, -70, -15, 0, 70, 15, 0, 0, 0, 0]
 
 
+# Independent mechanical envelope (minimum, maximum, peak speed).
+BOUNDS = [(-35, 35, 18), (-30, 15, 18), (-5, 65, 25), (-102, 2, 30), (-45, 5, 25), (-25, 25, 18),
+          (-35, 35, 18), (-15, 30, 18), (-65, 5, 25), (-2, 102, 30), (-5, 45, 25), (-25, 25, 18),
+          (-120, 60, 30), (-78, 10, 25), (-95, 5, 25), (-60, 120, 30), (-10, 78, 25), (-5, 95, 25),
+          (-40, 10, 20), (-10, 40, 20), (-55, 55, 25), (-17, 42, 25)]
+
+
+def symmetry(p, angles):
+    return [dict(jointIds=[a, b], sign=sign, residualDeg=abs(angles[a-1]-sign*angles[b-1]))
+            for a, b, sign in p.get('mirrorPairs', [])]
+
+
+def check_chain(p, q):
+    if p['testId'] == 'CP-LEGS-SQUAT-STAND':
+        check(abs(q['3']+q['4']-q['5']) < 1e-6 and
+              all(abs(q[str(i)]+q[str(i+6)]) < 1e-6 for i in (3, 4, 5)), 'KINEMATIC_CONSTRAINT')
+    elif p['testId'] == 'CP-LEGS-SWAY-STAND':
+        offsets = [q[str(i)]-INIT[i-1] for i in (2, 6, 8, 12)]
+        check(max(offsets)-min(offsets) < 1e-6, 'KINEMATIC_CONSTRAINT')
+
+
 def check(condition, message):
     if not condition:
         raise ValueError(message)
@@ -41,7 +62,15 @@ def finite(x):
     return type(x) in (int, float) and not math.isnan(x) and not math.isinf(x)
 
 
+def start_epoch(out):
+    epoch = clock()
+    out.update(startedEpochMs=int(time.time() * 1000),
+               startedWallClockIso=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+    return epoch
+
+
 def validate(p):
+    check(isinstance(p.get('debug', False), bool), 'INVALID_DEBUG')
     ids, samples = p['jointIds'], p['samples']
     check(p['executionId'] and p['testId'] and p['version'], 'IDENTITY')
     check(ids and all(type(i) is int and 1 <= i <= 22 for i in ids)
@@ -49,15 +78,14 @@ def validate(p):
     check(p.get('ctlId', 98) == 98 and (p['transport'] == 'jointControl' or
           (p['transport'] == 'headPosition' and ids == [21, 22])), 'TRANSPORT')
     speed = p['maxSpeedDegPerSec']
-    check(finite(speed) and 0 < speed <= (12 if min(ids) <= 12 else 25), 'SPEED')
+    check(finite(speed) and 0 < speed <= min(BOUNDS[i-1][2] for i in ids), 'SPEED_EXCEEDED')
     check(finite(p['startPoseToleranceDeg']) and 0 <= p['startPoseToleranceDeg'] <= 5, 'TOLERANCE')
-    check(finite(p['timeoutSec']) and 0 < p['timeoutSec'] <= 65 and 2 <= len(samples) <= 6000, 'TIMEOUT')
+    check(finite(p['timeoutSec']) and 0 < p['timeoutSec'] <= 120 and 2 <= len(samples) <= 12000, 'TIMEOUT')
     keys = set(map(str, ids))
     for i in ids:
         lo, hi = p['softLimits'][str(i)]
-        r = 15 if i <= 12 else 30 if i <= 18 else 25
-        q = INIT[i-1]
-        check(finite(lo) and finite(hi) and q-r-1e-6 <= lo < hi <= q+r+1e-6, 'LIMIT_EXCEEDED')
+        lower, upper, _ = BOUNDS[i-1]
+        check(finite(lo) and finite(hi) and lower <= lo < hi <= upper, 'LIMIT_EXCEEDED')
     prev = None
     for sample in samples:
         t, targets = sample['t'], sample['targets']
@@ -65,11 +93,12 @@ def validate(p):
         check(set(targets) == keys, 'JOINT_SET')
         for k, q in targets.items():
             lo, hi = p['softLimits'][k]
-            check(finite(q) and lo <= q <= hi, 'LIMIT_EXCEEDED')
+            check(finite(q) and lo < q < hi, 'LIMIT_EXCEEDED')
             if prev:
                 check(abs(q-prev['targets'][k]) <= speed*(t-prev['t'])+1e-7, 'SPEED_EXCEEDED')
             else:
                 check(abs(q-INIT[int(k)-1]) < 1e-6, 'START_POSE')
+        check_chain(p, targets)
         prev = sample
     check(t < p['timeoutSec'] and targets == samples[0]['targets'], 'RETURN_REQUIRED')
 
@@ -79,11 +108,17 @@ def simulate(p, out, fault):
     busy = fault == 'precondition_busy'
     out['preflight'] = dict(status='running' if busy else 'preReady',
                             masterId=7 if busy else 0, maxTemperature=75 if fault == 'over_temp' else 36)
+    out['preflight']['angles'] = INIT
+    out['startSymmetry'] = symmetry(p, INIT)
+    out['imuSummary'].update(available=True, sampleCount=len(p['samples']), baselineRollDeg=0,
+                             baselinePitchDeg=0, maxRollDriftDeg=7 if fault == 'torso_tilt' else .1,
+                             maxPitchDriftDeg=.2)
     out['postState'] = dict(out['preflight'])
     check(not busy, 'BUSY')
     check(fault != 'over_temp', 'OVER_TEMP')
     start = p['samples'][0]['targets']
     actual = dict(start)
+    start_epoch(out)
     for s in p['samples']:
         out['targetSeries'].append(s)
         for k, q in s['targets'].items():
@@ -91,8 +126,13 @@ def simulate(p, out, fault):
                 continue
             goal = start[k] + (q-start[k])*(1.6 if fault == 'overshoot' else 1)
             actual[k] += (goal-actual[k])*(.035 if fault == 'tracking_lag' else .55)
-        out['feedbackSeries'].append(dict(t=s['t'], angles=dict(actual),
-                                          ageMs=500 if fault == 'stale_feedback' else 0))
+        frame = dict(t=s['t'], angles=dict(actual), ageMs=500 if fault == 'stale_feedback' else 0)
+        if p.get('debug'):
+            angles = list(INIT)
+            for key, value in actual.items():
+                angles[int(key)-1] = value
+            frame.update(allAngles=angles, wallMs=int(time.time() * 1000))
+        out['feedbackSeries'].append(frame)
     out.update(stoppedSafely=True, durationMs=int(s['t']*1000))
 
 
@@ -183,8 +223,25 @@ def ros_run(p, out):
 
     def receive(msg):
         if streaming.is_set() and len(msg.angle) == 22 and all(finite(x) for x in msg.angle):
-            out['feedbackSeries'].append(dict(t=clock()-epoch, ageMs=0,
-                angles=dict((str(i), msg.angle[i-1]) for i in ids)))
+            frame = dict(t=clock()-epoch, ageMs=0, angles=dict((str(i), msg.angle[i-1]) for i in ids))
+            if p.get('debug'):
+                frame.update(allAngles=list(msg.angle), wallMs=int(time.time() * 1000))
+            out['feedbackSeries'].append(frame)
+
+    def receive_imu(msg):
+        if not streaming.is_set() or len(msg.data) < 9:
+            return
+        roll, pitch = msg.data[6:8]
+        if not (finite(roll) and finite(pitch)):
+            return
+        imu = out['imuSummary']
+        if not imu['available']:
+            imu.update(available=True, baselineRollDeg=roll, baselinePitchDeg=pitch)
+        imu['sampleCount'] += 1
+        for axis, value in [('Roll', roll), ('Pitch', pitch)]:
+            drift = abs(value-imu['baseline'+axis+'Deg'])
+            key = 'max'+axis+'DriftDeg'
+            imu[key] = max(imu[key], drift)
 
     def interrupt(signum, frame):
         cancelled.set()
@@ -196,6 +253,12 @@ def ros_run(p, out):
     pub = rospy.Publisher(root+('HeadPosition' if head else 'jointControl'),
                           JointControlPoint if head else JointState, queue_size=1)
     sub = rospy.Subscriber(root+'ServoPositions', ServoPositionAngle, receive, queue_size=1)
+    try:
+        from std_msgs.msg import Float64MultiArray
+        imu_sub = rospy.Subscriber('/imu/Torso', Float64MultiArray, receive_imu, queue_size=1)
+    except Exception:
+        pass  # Optional telemetry. Never wait for an IMU publisher.
+
     def watchdog():
         out['errors'].append('WATCHDOG')
         cleanup()
@@ -216,6 +279,7 @@ def ros_run(p, out):
             guard()
             time.sleep(.02)
         pre['angles'] = cache()
+        out['startSymmetry'] = symmetry(p, pre['angles'])
         first = p['samples'][0]['targets']
         delta = dict((str(i), pre['angles'][i-1]-first[str(i)]) for i in ids)
         check(max(map(abs, delta.values())) <= p['startPoseToleranceDeg'], 'START_POSE')
@@ -224,7 +288,8 @@ def ros_run(p, out):
             for k, d in delta.items():
                 sample['targets'][k] += d
                 lo, hi = p['softLimits'][k]
-                check(lo <= sample['targets'][k] <= hi, 'LIMIT_EXCEEDED')
+                check(lo < sample['targets'][k] < hi, 'LIMIT_EXCEEDED')
+            check_chain(p, dict((k, sample['targets'][k] - d) for k, d in delta.items()))
         current = status()
         check(current.data == 'preReady' and master() == 0 and
               current.jointQueueSize == 0 and current.poseQueueSize == 0 and
@@ -233,7 +298,7 @@ def ros_run(p, out):
             guard()
             acquired.set()
             check(jump('setStatus') == 22 and master() == 98, 'ACQUIRE_FAILED')
-        epoch = clock()
+        epoch = start_epoch(out)
         streaming.set()
         for n, s in enumerate(p['samples']):
             if n % 25 == 0:
@@ -281,9 +346,11 @@ def main():
     mode.add_argument('--ros', action='store_true')
     parser.add_argument('--plan')
     parser.add_argument('--fault', default='normal', choices=['normal', 'tracking_lag', 'stuck_joint',
-                        'overshoot', 'stale_feedback', 'precondition_busy', 'over_temp'])
+                        'overshoot', 'stale_feedback', 'precondition_busy', 'over_temp', 'torso_tilt'])
     args = parser.parse_args()
-    out = dict(preflight={}, targetSeries=[], feedbackSeries=[], feedbackSource=None,
+    imu = dict(available=False, sampleCount=0, baselineRollDeg=None, baselinePitchDeg=None,
+               maxRollDriftDeg=0, maxPitchDriftDeg=0)
+    out = dict(imuSummary=imu, startSymmetry=[], preflight={}, targetSeries=[], feedbackSeries=[], feedbackSource=None,
                postState={}, stoppedSafely=False, errors=[])
     begin = clock()
     stdout = sys.stdout

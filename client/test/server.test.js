@@ -608,6 +608,13 @@ test('标准运动 HTTP 预演、一次性审批、观察与机器人切换', as
     workspaceClear:true,supportConfirmed:true,mode:'simulate'};
   assert.equal((await post('prepare',{testId:'SJ-21',params:{amplitudeDeg:100}})).status,400);
   assert.equal((await post('execute',approved)).status,428);
+  const arms = {testId:'CP-ARMS-FULL',params:{scale:.5}};
+  assert.equal((await post('prepare',{...arms,disabledJointIds:[14]})).status,409);
+  const half = (await post('prepare',arms)).data;
+  assert.equal(half.plan.scale,.5);
+  const attempt = {...approved,motionPlanId:half.motionPlanId};
+  assert.equal((await post('execute',{...attempt,disabledJointIds:[14]})).status,409);
+  assert.equal((await post('execute',{...attempt,params:{scale:1}})).status,409);
   const leg = (await post('prepare',{testId:'SJ-01'})).data;
   assert.equal((await post('execute',{...approved,motionPlanId:leg.motionPlanId})).status,428);
   const {motionPlanId} = (await post('prepare',{testId:'SJ-21'})).data;

@@ -4,10 +4,11 @@
 const flow = require('./motion-test-workflow');
 const fs = require('node:fs');
 async function main() {
-  const [action = 'list', testId] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [action = 'list', testId] = args.filter(arg => arg !== '--debug');
   if (action === 'list') return flow.list({});
   const input = JSON.parse(process.stdin.isTTY ? '{}' : fs.readFileSync(0,'utf8').trim() || '{}');
-  const ctx = {remote:input.remote,log:msg => console.error(msg)};
+  const ctx = {debug:args.includes('--debug'),remote:input.remote,disabledJointIds:input.disabledJointIds,log:msg => console.error(msg)};
   if (testId) input.testId = testId;
   if (action === 'prepare') return flow.prepare(ctx,input);
   if (action === 'execute') {

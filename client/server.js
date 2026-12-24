@@ -1252,7 +1252,7 @@ async function handleApi(req, res, url) {
     if (req.method === 'POST' && ['prepare','execute','observe'].includes(action)) {
       const body = await readJson(req);
       const session = getSession(body.sessionId);
-      const ctx = makeCodeCtx(session,'remote');
+      const ctx = { ...makeCodeCtx(session,'remote'), debug:body.debug === true, disabledJointIds:body.disabledJointIds };
       const plans = session.motionPlans;
       for (const [id,p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
       if (action === 'prepare') {

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "joints": [
     {
       "id": 1,
@@ -9,10 +9,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -12,
-        12
+        -35,
+        35
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -38,10 +38,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -13.81067,
-        10.18933
+        -30,
+        15
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -67,10 +67,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        7.2848,
-        31.2848
+        -5,
+        65
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -96,10 +96,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -46.5006,
-        -22.5006
+        -102,
+        2
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 30,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -125,10 +125,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -27.2158,
-        -3.2158
+        -45,
+        5
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -154,10 +154,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -13.81067,
-        10.18933
+        -25,
+        25
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -183,10 +183,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -12,
-        12
+        -35,
+        35
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -212,10 +212,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -10.18933,
-        13.81067
+        -15,
+        30
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -241,10 +241,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -31.2848,
-        -7.2848
+        -65,
+        5
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -270,10 +270,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        22.5006,
-        46.5006
+        -2,
+        102
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 30,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -299,10 +299,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        3.2158,
-        27.2158
+        -5,
+        45
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -328,10 +328,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -10.18933,
-        13.81067
+        -25,
+        25
       ],
-      "maxSpeedDegPerSec": 10,
+      "maxSpeedDegPerSec": 18,
       "requiresSuspension": true,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -357,10 +357,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -30,
-        30
+        -120,
+        60
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 30,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -386,10 +386,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -100,
-        -40
+        -78,
+        10
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -415,10 +415,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -45,
-        15
+        -95,
+        5
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -444,10 +444,10 @@
       "motorType": "medium",
       "alpha": 12.8,
       "provisionalSoftLimitsDeg": [
-        -30,
-        30
+        -60,
+        120
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 30,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -473,10 +473,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        40,
-        100
+        -10,
+        78
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -502,10 +502,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -15,
-        45
+        -5,
+        95
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -531,8 +531,8 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -20,
-        20
+        -40,
+        10
       ],
       "maxSpeedDegPerSec": 20,
       "requiresSuspension": false,
@@ -560,8 +560,8 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -20,
-        20
+        -10,
+        40
       ],
       "maxSpeedDegPerSec": 20,
       "requiresSuspension": false,
@@ -589,10 +589,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -25,
-        25
+        -55,
+        55
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -618,10 +618,10 @@
       "motorType": "small",
       "alpha": 18.61,
       "provisionalSoftLimitsDeg": [
-        -16,
-        25
+        -17,
+        42
       ],
-      "maxSpeedDegPerSec": 20,
+      "maxSpeedDegPerSec": 25,
       "requiresSuspension": false,
       "mappingStatus": "pending_hardware_check",
       "skeleton": {
@@ -639,5 +639,57 @@
         "length": 0.03
       }
     }
+  ],
+  "mirrorPairs": [
+    [
+      1,
+      7,
+      -1
+    ],
+    [
+      2,
+      8,
+      -1
+    ],
+    [
+      3,
+      9,
+      -1
+    ],
+    [
+      4,
+      10,
+      -1
+    ],
+    [
+      5,
+      11,
+      -1
+    ],
+    [
+      6,
+      12,
+      -1
+    ],
+    [
+      13,
+      16,
+      -1
+    ],
+    [
+      14,
+      17,
+      -1
+    ],
+    [
+      15,
+      18,
+      -1
+    ],
+    [
+      19,
+      20,
+      -1
+    ]
   ]
 }

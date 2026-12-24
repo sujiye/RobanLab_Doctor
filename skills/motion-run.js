@@ -38,6 +38,7 @@ function simulate(plan, fault = 'normal') {
 }
 async function run(ctx, input) {
   const { plan } = gate.run(ctx,input);
+  if (input.debug === true) plan.debug = true;
   plan.executionId = input.executionId;
   const remote = input.approval.mode === 'remote';
   try {

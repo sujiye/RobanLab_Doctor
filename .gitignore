@@ -23,6 +23,7 @@ release/
 
 # 运行时产物
 reports/*.tmp
+reports/motion-debug/
 *.log
 
 # 本地 SSH 主机密钥（推送用，不入库）

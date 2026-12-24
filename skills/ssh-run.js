@@ -4,7 +4,7 @@
  *
  * 约定：
  *   ctx.remote = { host, user='lemon', port=22, proxy? }
- *   ctx.log(msg, data?)
+ *   ctx.log(msg, data?) 可选
  *
  * 用法：
  *   await sshRun.run(ctx, { command: 'hostname' });
@@ -88,12 +88,12 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
 
   // 每次真正发起远程命令前都重新读取 ATTENTION；缺失/为空会直接抛错。
   const rules = safety.loadRules(ctx);
-  ctx.log(
+  if (typeof ctx.log === 'function') ctx.log(
     `[safety] ATTENTION ${rules.path} sha256=${rules.sha256.slice(0, 12)} ` +
     `at=${rules.loadedAt}`
   );
   const bin = sshBinary();
-  ctx.log(`[ssh] ${String(command).slice(0, 120)}`);
+  if (typeof ctx.log === 'function') ctx.log(`[ssh] ${String(command).slice(0, 120)}`);
   const stdin = normalizeInput(input);
   return new Promise((resolve, reject) => {
     const child = spawn(bin, sshArgs(ctx.remote, command), {

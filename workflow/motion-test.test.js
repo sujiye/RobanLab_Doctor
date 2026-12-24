@@ -14,8 +14,8 @@ const prepare = (testId = 'SJ-21',params) => flow.prepare({},{testId,params});
 
 test('22 joint identities, coverage and all trajectories through standalone Python',async () => {
   const { joints,cases,coverage } = flow.list({});
-  assert.equal(cases.length,35);
-  assert.equal(new Set(cases.map(c => c.testId)).size,35);
+  assert.equal(cases.length,43);
+  assert.equal(new Set(cases.map(c => c.testId)).size,43);
   assert.deepEqual(coverage,{structureCoverage:1,definitionCoverage:1,hardwareApprovedCoverage:0,modeCoverage:0});
   assert.deepEqual(joints.map(j => j.id),Array.from({length:22},(_,i) => i+1));
   for (const j of joints) {
@@ -44,9 +44,9 @@ test('bounds and Python revalidation even when JS is bypassed',async () => {
   const p = prepare();
   assert.equal(p.trajectoryHash,prepare().trajectoryHash);
   assert.notEqual(p.trajectoryHash,prepare('SJ-21',{amplitudeDeg:3}).trajectoryHash);
-  for (const params of [{amplitudeDeg:25},{speedDegPerSec:21},{speedDegPerSec:0},{amplitudeDeg:NaN}])
+  for (const params of [{amplitudeDeg:55},{speedDegPerSec:21},{speedDegPerSec:0},{amplitudeDeg:NaN}])
     assert.throws(() => prepare('SJ-21',params),/LIMIT_EXCEEDED/);
-  for (const [q,reason] of [[26,'LIMIT_EXCEEDED'],[2,'SPEED_EXCEEDED']]) {
+  for (const [q,reason] of [[55,'LIMIT_EXCEEDED'],[2,'SPEED_EXCEEDED']]) {
     p.plan.samples[1].targets[21] = q;
     const out = JSON.parse((await runner.simulate({...p.plan,executionId:'x'})).stdout);
     assert.deepEqual(out.errors,[reason]);
@@ -122,6 +122,10 @@ fault = sys.argv[1]
 sys.argv = ['motion_executor.py', '--ros']
 for name in ['bodyhub','sensor_msgs','bodyhub.msg','sensor_msgs.msg','bodyhub.srv','rospy']:
     sys.modules[name] = types.ModuleType(name)
+if fault == 'imu':
+    sys.modules['std_msgs'] = types.ModuleType('std_msgs')
+    sys.modules['std_msgs.msg'] = types.ModuleType('std_msgs.msg')
+    sys.modules['std_msgs.msg'].Float64MultiArray = Obj
 import rospy, bodyhub
 bodyhub.srv = sys.modules['bodyhub.srv']
 for name in ['SrvString','SrvTLSstring','SrvServoAllRead','SrvState','SrvPresentTemperature']:
@@ -154,6 +158,9 @@ def proxy(path, kind):
     return handle
 
 def subscribe(path, kind, callback, **kwargs):
+    if path == '/imu/Torso':
+        state.imu = callback
+        return Obj(get_num_connections=lambda: 0)
     assert path.endswith('/ServoPositions')
     state.callback = callback
     return Obj(get_num_connections=lambda: 1)
@@ -166,13 +173,15 @@ def publish(msg):
         signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
     state.angles[20] = msg.position[0]
     state.callback(Obj(angle=state.angles))
+    if fault == 'imu':
+        state.imu(Obj(data=[0]*6+[2+msg.position[0]*100, -3, 0]))
 
 rospy.ServiceProxy = proxy
 rospy.Subscriber = subscribe
 rospy.Publisher = lambda *a, **kw: Obj(get_num_connections=lambda: 1,publish=publish)
 exec(compile(sys.stdin.read(), 'motion_executor.py', 'exec'))
 `;
-  for (const fault of ['ok','busy','hot','publish','signal']) {
+  for (const fault of ['ok','imu','busy','hot','publish','signal']) {
     const res = spawnSync(process.platform === 'win32' ? 'python':'python3',['-c',mock,fault],
       {input:script,encoding:'utf8',timeout:8000});
     assert.equal(res.status,0,res.stderr);
@@ -184,10 +193,159 @@ exec(compile(sys.stdin.read(), 'motion_executor.py', 'exec'))
       assert.deepEqual(res.stderr.trim().split(/\s+/),['setStatus','stop','reset']);
       assert.equal(result.stoppedSafely,true);
       assert.equal(result.postState.masterId,0);
-      if (fault === 'ok') {
+      if (fault === 'ok' || fault === 'imu') {
+        assert.equal(result.imuSummary.available,fault === 'imu');
+        if (fault === 'imu') assert.deepEqual(result.imuSummary,{available:true,sampleCount:3,
+          baselineRollDeg:2,baselinePitchDeg:-3,maxRollDriftDeg:2,maxPitchDriftDeg:0});
         assert.deepEqual(result.errors,[]);
         assert.equal(result.feedbackSeries.length,3);
       } else assert.deepEqual(result.errors,[fault === 'signal' ? 'CANCELLED':'PUBLISH_FAILED']);
     }
   }
+});
+
+test('arm pitch and flexion keep clearance before the separate lateral spread',() => {
+  for (const scale of [.25,.5,1]) for (const id of ['CP-ARM-LEFT-FULL','CP-ARMS-FULL']) {
+    const p = prepare(id,{scale});
+    const q = p.plan.holds.map(h => h.targets);
+    assert.equal(q[0][17],45);
+    assert.deepEqual(q.slice(1,4).map(t => t[16]),[75*scale,-30*scale,0]);
+    assert.equal(q[5][18],15+60*scale);
+    assert.equal(q[5][16],30*scale);
+    assert.equal(q.at(-3)[17],45-35*scale);
+    for (const {targets:t} of p.plan.samples) {
+      if (t[16] || t[18] !== 15) assert.equal(t[17],45);
+      assert.ok(t[17] >= 10);
+      if (id === 'CP-ARMS-FULL') for (const j of [13,14,15]) assert.equal(t[j]+t[j+3],0);
+    }
+    assert.deepEqual(q.at(-2),p.stagingPoseDeg);
+    assert.deepEqual(q.at(-1),p.plan.samples[0].targets);
+  }
+  const g = prepare('CP-GRIPPERS-SYNC').plan;
+  assert.equal(g.maxSpeedDegPerSec,18);
+  assert.deepEqual(g.holds.map(h => h.targets[13]),[-25,-25,-25,-25,-25,0]);
+  assert.deepEqual(g.holds.map(h => h.targets[16]),[25,25,25,25,25,0]);
+  assert.deepEqual(g.holds.map(h => h.targets[19]),[0,-30,0,-30,0,0]);
+  assert.deepEqual(g.holds.map(h => h.targets[20]),[0,30,0,30,0,0]);
+  assert.ok(g.holds.every(h => Math.abs(h.end-h.start-.5)<1e-9));
+  for (const params of [{scale:0},{scale:1.1},{scale:'1'},{amplitudeDeg:2},{other:0}])
+    assert.throws(() => prepare('CP-ARMS-FULL',params),/LIMIT|INVALID/);
+  assert.throws(() => prepare('SJ-14',{scale:.5}),/INVALID_PARAMS/);
+  for (const [id,expected] of [[14,[-45,-70]],[17,[45,70]],[15,[-35,-5,-15]],[18,[35,5,15]],
+    [19,[-20,0]],[20,[20,0]]])
+    assert.deepEqual(prepare('SJ-'+id).plan.holds.map(h => h.targets[id]),expected);
+});
+
+test('standing constraints hold throughout interpolation and holds',() => {
+  for (const scale of [.25,.5,1]) {
+    const squat = prepare('CP-LEGS-SQUAT-STAND',{scale}).plan;
+    for (const {targets:q} of squat.samples) {
+      assert.ok(Math.abs(q[3]+q[4]-q[5]) < 1e-10);
+      for (const i of [3,4,5]) assert.equal(q[i+6],-q[i]);
+    }
+    const sway = prepare('CP-LEGS-SWAY-STAND',{scale}).plan;
+    assert.equal(sway.maxSpeedDegPerSec,6);
+    assert.ok(sway.holds.every(h => Math.abs(h.end-h.start-.6)<1e-9));
+    for (const [i,d] of [9,-9,0].entries())
+      assert.ok(Math.abs(sway.holds[i].targets[2]+1.81067-d*scale)<1e-9);
+    for (const {targets:q} of sway.samples) {
+      const deltas = sway.jointIds.map(i => q[i]-sway.samples[0].targets[i]);
+      assert.ok(Math.max(...deltas)-Math.min(...deltas) < 1e-10);
+    }
+  }
+});
+
+test('isolation applies at preview and execute, standing approval never exempts suspended cases',async () => {
+  const ctx = {remote:{host:'example.invalid'},disabledJointIds:[14]};
+  assert.throws(() => flow.prepare(ctx,{testId:'CP-ARMS-FULL',disabledJointIds:[]}),{code:'JOINT_DISABLED',statusCode:409});
+  await assert.rejects(flow.execute({},prepare('CP-ARMS-FULL'),{...approval,disabledJointIds:[14]}),/JOINT_DISABLED/);
+  for (const testId of ['CP-ARM-LEFT-FULL','CP-HEAD-SWEEP','CP-LEGS-SQUAT-STAND','CP-LEGS-SWAY-STAND']) {
+    const prepared = flow.prepare(ctx,{testId,mode:'remote',params:{scale:.5}});
+    const a = {...approval,mode:'remote',commissioningApproved:true,trajectoryHash:prepared.trajectoryHash};
+    gate.run(ctx,{prepared,approval:a});
+    for (const key of ['commissioningApproved','trajectoryHash','supportConfirmed'])
+      assert.throws(() => gate.run(ctx,{prepared,approval:{...a,[key]:undefined}}));
+  }
+  for (const id of ['SJ-04','CP-LEGS-ROLL-SPREAD','CP-LEGS-YAW-STAGED']) {
+    const prepared = prepare(id);
+    for (const k of gate.suspensionKeys)
+      assert.throws(() => gate.run({},{prepared,approval:{...approval,suspensionChecklist:{...suspensionChecklist,[k]:false}}}),/SUSPENSION/);
+  }
+});
+
+test('symmetry accounts for commanded sway and optional IMU flags standing drift',async () => {
+  const r = await flow.execute({},prepare('CP-LEGS-SWAY-STAND'),{...approval,fault:'torso_tilt'});
+  assert.equal(r.verdict,'abnormal');
+  assert.equal(r.result.startSymmetry.length,2);
+  assert.ok(r.evaluation.symmetry.every(pair => pair.startAsymmetryDeg === 0 && pair.maxTrackingResidualDeg < .5));
+  Object.assign(r.result.imuSummary,{maxRollDriftDeg:6,maxPitchDriftDeg:8});
+  assert.equal(flow.observe({},r,good).verdict,'pass');
+  r.result.imuSummary.maxPitchDriftDeg = 9;
+  assert.equal(flow.observe({},r,good).verdict,'abnormal');
+  r.result.imuSummary.available = false;
+  r.result.preflight.angles[1] += 2;
+  assert.equal(flow.observe({},r,good).verdict,'pass');
+  assert.equal(r.evaluation.symmetry[0].startAsymmetryDeg,2);
+});
+
+test('debug bundle aligns all joints, phases and schematic poses without leaking addresses',async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const debugDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'motion-test-'));
+  t.after(() => fs.rmSync(debugDir,{recursive:true,force:true}));
+  const p = prepare('CP-ARMS-FULL');
+  const hash = registry.hash(p.plan);
+  const r = await flow.execute({debugDir},p,{...approval,debug:true});
+  assert.equal(registry.hash(p.plan),hash);
+  assert.equal(r.debugError,undefined);
+  const {jsonPath,csvPath,summaryPath,dir} = r.debugArtifacts;
+  assert.equal(path.dirname(dir),debugDir);
+  const [json,csv,md] = [jsonPath,csvPath,summaryPath].map(file => {
+    const content = fs.readFileSync(file,'utf8');
+    assert.ok(!content.includes('192.0.2.3'));
+    return content;
+  });
+  const trace = JSON.parse(json);
+  assert.match(trace.startedWallClockIso,/^\d{4}-.*Z$/);
+  assert.ok(Math.abs(Date.parse(trace.startedWallClockIso)-trace.startedEpochMs)<1000);
+  assert.deepEqual(trace.phaseTimeline,p.phaseTimeline);
+  assert.equal(trace.schematicKeyframes.length,p.phaseTimeline.length+2);
+  assert.ok(trace.schematicKeyframes.every(f => f.actual.joints.length === 22 && Number.isFinite(f.target.endEffectors[20].z)));
+  assert.ok(trace.feedbackSeries.every(f => f.allAngles.length === 22 && Number.isInteger(f.wallMs)));
+  const [header,...rows] = csv.trim().split('\n');
+  assert.equal(rows.length,trace.feedbackSeries.length);
+  assert.deepEqual(header.split(','),['t_sec','wall_ms','phase','label',
+    ...['target','actual'].flatMap(k => Array.from({length:22},(_,i) => 'J'+(i+1)+'_'+k)),'max_err_deg']);
+  assert.ok(rows.every(row => row.split(',').slice(4).every(x => x && Number.isFinite(Number(x)))));
+  for (const {label} of p.phaseTimeline) assert.ok(csv.includes(label) && md.includes(label));
+  assert.match(json,/REDACTED_IP/);
+  const normal = await flow.execute({debugDir},prepare(),approval);
+  if (process.env.ROBAN_MOTION_DEBUG !== '1') {
+    assert.equal(normal.debugArtifacts,null);
+    assert.ok(!('allAngles' in normal.result.feedbackSeries[0]));
+  }
+  assert.ok(normal.result.startedEpochMs);
+});
+
+test('ssh without logger reaches host validation without opening a connection',async () => {
+  await assert.rejects(require('../skills/ssh-run').run({remote:{}},{command:'hostname'}),/ctx\.remote\.host/);
+});
+
+test('CSV interpolates issued targets at off-grid feedback times',async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const debugDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'motion-interpolation-'));
+  t.after(() => fs.rmSync(debugDir,{recursive:true,force:true}));
+  const p = prepare('SJ-21');
+  const actual = registry.list().joints.map(j => j.initPoseDeg);
+  actual[20] = 4;
+  t.mock.method(runner,'run',async () => ({
+    errors:[],stoppedSafely:true,preflight:{},postState:{},
+    targetSeries:[{t:0,targets:{21:2}},{t:.02,targets:{21:8}}],
+    feedbackSeries:[{t:.01,wallMs:123,angles:{21:4},allAngles:actual}]
+  }));
+  const r = await flow.execute({debugDir,debug:true},p,approval);
+  const row = fs.readFileSync(r.debugArtifacts.csvPath,'utf8').trim().split('\n')[1].split(',');
+  assert.equal(Number(row[5]),actual[1]);
+  assert.equal(Number(row[24]),5);
+  assert.equal(Number(row[46]),4);
+  assert.equal(Number(row[48]),1);
 });

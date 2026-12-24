@@ -38,14 +38,39 @@ function metrics(id, result, plan, limits) {
     withinThresholds:responseDelayMs !== null && responseDelayMs <= limits.maxResponseDelayMs &&
       Object.entries(values).every(([key,value]) => value <= limits[key]) };
 }
+function symmetryMetrics(plan, result, joints) {
+  const start = result.preflight?.angles;
+  return (plan.mirrorPairs ?? []).map(([a,b,sign]) => {
+    const pair = { jointIds:[a,b], sign, startAsymmetryDeg:null, maxTrackingResidualDeg:null };
+    if (Number.isFinite(start?.[a-1]) && Number.isFinite(start?.[b-1]))
+      pair.startAsymmetryDeg = abs(start[a-1]-sign*start[b-1]);
+    if (joints.some(j => pair.jointIds.includes(j.id) && j.dataQuality !== 'valid')) return pair;
+    // Subtract commanded asymmetry, including intentional same-direction lateral sway.
+    const targets = result.targetSeries;
+    const residual = q => q[a]-sign*q[b];
+    let i = 0, peak = 0;
+    for (const {t,angles} of result.feedbackSeries) {
+      while (targets[i+1]?.t <= t) i++;
+      const x = targets[i], y = targets[i+1];
+      const u = y ? Math.max(0,(t-x.t)/(y.t-x.t)) : 0;
+      const expected = (1-u)*residual(x.targets) + (y ? u*residual(y.targets) : 0);
+      peak = Math.max(peak,abs(residual(angles)-expected));
+    }
+    return { ...pair, maxTrackingResidualDeg:peak };
+  });
+}
 function run(ctx, { prepared, result, observation:o = {} }) {
   safety.assertActionAllowed(ctx,'motion-evaluate');
   const { testCase:c, plan } = prepared;
   const joints = c.jointIds.map(id => metrics(id,result,plan,c.thresholds));
-  const summary = { joints, baselineStatus:c.thresholds.baselineStatus, feedbackSource:result.feedbackSource,
+  const imuSummary = result.imuSummary ?? {available:false,sampleCount:0};
+  const summary = { joints, imuSummary, symmetry:symmetryMetrics(plan,result,joints), baselineStatus:c.thresholds.baselineStatus, feedbackSource:result.feedbackSource,
     independentMeasurement:false, scope:'仅限当前用例与工况，软件缓存或仿真不能证明实体状态。' };
   function decide(verdict,triage = 'insufficient_evidence') { return {...summary, verdict, triage}; }
   if (result.errors.length || result.stoppedSafely !== true) return decide('aborted');
+  if (c.supportProfile === 'flat_ground_standing_guarded' && c.kinematicConstraint && imuSummary.available &&
+      (imuSummary.maxRollDriftDeg > 6 || imuSummary.maxPitchDriftDeg > 8))
+    return decide('abnormal','suspected_device');
   if (joints.some(j => j.dataQuality !== 'valid') || c.thresholds.baselineStatus === 'not_applicable' ||
       !['ServoPositions_topic','simulated_kinematics'].includes(result.feedbackSource)) return decide('inconclusive');
   if (joints.some(j => !j.withinThresholds) || o.unusualNoiseOrSlip === true || o.inabilityToHold === true)

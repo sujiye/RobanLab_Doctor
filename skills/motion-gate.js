@@ -7,19 +7,34 @@ function binding(ctx) {
   const r = ctx.remote || {};
   return r.host ? hash([r.host,r.user,r.port,r.proxy]) : null;
 }
+function checkDisabled(c, ...sources) {
+  const ids = new Set();
+  for (const list of sources) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.some(i => !Number.isInteger(i) || i < 1 || i > 22))
+      fail('INVALID_DISABLED_JOINTS',400);
+    for (const id of list) ids.add(id);
+  }
+  if (c.jointIds.some(id => ids.has(id))) fail('JOINT_DISABLED',409);
+  return [...ids];
+}
 function checkLifecycle(c, params, a) {
-  if (c.requiresSuspension || c.jointIds.some(id => id <= 12)) {
+  const standing = c.requiresSuspension === false && c.supportProfile === 'flat_ground_standing_guarded' &&
+    c.mode === 'coupled' && ['closed_chain_squat','parallelogram_lateral_sway'].includes(c.kinematicConstraint);
+  if (c.requiresSuspension || (!standing && c.jointIds.some(id => id <= 12))) {
     if (!suspensionKeys.every(k => a.suspensionChecklist?.[k] === true)) fail('SUSPENSION_REQUIRED');
     if (a.mode === 'remote' && !approved(c)) fail('CASE_NOT_APPROVED');
   }
   if (a.mode !== 'remote') return;
   if (approved(c)) {
-    if (params.amplitudeDeg !== c.trajectorySpec.amplitudeDeg ||
+    if ((c.trajectorySpec.targetWaypoints && params.scale !== 1) || params.amplitudeDeg !== c.trajectorySpec.amplitudeDeg ||
         params.speedDegPerSec !== c.trajectorySpec.maxSpeedDegPerSec) fail('REVALIDATION_REQUIRED');
     return;
   }
   if (!(c.lifecycle === 'simulation_checked' && c.allowCommissioning && a.commissioningApproved === true &&
-        params.amplitudeDeg <= 20 && params.speedDegPerSec <= 20)) fail('CASE_NOT_APPROVED');
+        (c.trajectorySpec.targetWaypoints
+          ? params.scale >= .25 && params.scale <= 1 && params.speedDegPerSec <= c.trajectorySpec.maxSpeedDegPerSec
+          : params.amplitudeDeg <= 20 && params.speedDegPerSec <= 20))) fail('CASE_NOT_APPROVED');
 }
 function run(ctx, { prepared, approval: a }) {
   if (!prepared || !a || !['remote','simulate'].includes(a.mode)) fail('PLAN_REQUIRED');
@@ -27,6 +42,7 @@ function run(ctx, { prepared, approval: a }) {
     fail('PLAN_REQUIRED');
   if (prepared.robotBinding !== binding(ctx) || (a.mode === 'remote' && !ctx.remote?.host)) fail('ROBOT_CHANGED',409);
   const fresh = prepare(prepared.testCase.testId, prepared.params);
+  checkDisabled(fresh.testCase,ctx.disabledJointIds,prepared.disabledJointIds,a.disabledJointIds);
   if (fresh.trajectoryHash !== prepared.trajectoryHash || hash(fresh.plan) !== hash(prepared.plan) ||
       (a.testId !== undefined && a.testId !== fresh.testCase.testId) ||
       (a.trajectoryHash !== undefined && a.trajectoryHash !== fresh.trajectoryHash) ||
@@ -38,4 +54,4 @@ function run(ctx, { prepared, approval: a }) {
   checkLifecycle(fresh.testCase, fresh.params, a);
   return fresh;
 }
-module.exports = { id:'motion-gate', title:'运动审批检查', description:'复核设备、轨迹版本、逐次审批及支撑条件', inputs:{prepared:'object',approval:'object'}, level:'L0', run, binding, suspensionKeys, checkLifecycle };
+module.exports = { id:'motion-gate', title:'运动审批检查', description:'复核设备、轨迹版本、逐次审批及支撑条件', inputs:{prepared:'object',approval:'object'}, level:'L0', run, binding, checkDisabled, suspensionKeys, checkLifecycle };
