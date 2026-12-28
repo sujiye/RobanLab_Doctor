@@ -3,6 +3,7 @@
  * report —— 把探测、检查、诊断、修复和复检汇总成一份 Markdown 报告。
  */
 
+const crypto = require('crypto');
 const fsDefault = require('fs');
 const path = require('path');
 const safetySkill = require('./safety.js');
@@ -386,11 +387,22 @@ async function run(ctx, input = {}) {
   const dir = ctx.reportDir || path.join(process.cwd(), 'reports');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const idPart = robotId ? `${String(robotId).replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}-` : '';
-  const filePath = path.join(dir, `roban-selfcheck-${idPart}${stamp}.md`);
+  const baseName = `roban-selfcheck-${idPart}${stamp}`;
+  let filePath = path.join(dir, `${baseName}-${crypto.randomBytes(3).toString('hex')}.md`);
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, markdown, 'utf8');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const candidate = path.join(dir, `${baseName}-${crypto.randomBytes(3).toString('hex')}.md`);
+      try {
+        fs.writeFileSync(candidate, markdown, { encoding: 'utf8', flag: 'wx' });
+        filePath = candidate;
+        break;
+      } catch (err) {
+        if (err && err.code === 'EEXIST' && attempt < 4) continue;
+        throw err;
+      }
+    }
   } catch (_) {
     // 报告文件写不进去时仍然返回 markdown，由调用方打印。
   }

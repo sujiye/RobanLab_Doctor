@@ -8,6 +8,7 @@
  * 只写本地报告，不动机器人、不写知识库。
  */
 
+const crypto = require('crypto');
 const fsDefault = require('fs');
 const path = require('path');
 const safety = require('./safety.js');
@@ -310,11 +311,22 @@ async function run(ctx, input = {}) {
   const markdown = buildMarkdown({ ...input, preserveRobotIdentity });
   const dir = (ctx && ctx.reportDir) || path.join(process.cwd(), 'reports');
   const stamp = stampNow();
-  const filePath = path.join(dir, `roban-dual-${stamp}.md`);
+  const baseName = `roban-dual-${stamp}`;
+  let filePath = path.join(dir, `${baseName}-${crypto.randomBytes(3).toString('hex')}.md`);
   const fs = (ctx && ctx.fs) || fsDefault;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, markdown, 'utf8');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const candidate = path.join(dir, `${baseName}-${crypto.randomBytes(3).toString('hex')}.md`);
+      try {
+        fs.writeFileSync(candidate, markdown, { encoding: 'utf8', flag: 'wx' });
+        filePath = candidate;
+        break;
+      } catch (err) {
+        if (err && err.code === 'EEXIST' && attempt < 4) continue;
+        throw err;
+      }
+    }
     if (ctx && ctx.log) ctx.log(`[dual-report] ${filePath}`);
   } catch (err) {
     if (ctx && ctx.log) ctx.log(`[dual-report] 写报告失败：${err.message}`);
