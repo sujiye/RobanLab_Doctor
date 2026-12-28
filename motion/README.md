@@ -1,6 +1,6 @@
 # 22 关节标准运动测试
 
-本目录有 22 个单轴用例和 23 个扩展用例，共 45 项。结构覆盖和定义覆盖按关节数除以 22 计算。已验收覆盖只统计 hardware_approved 和 enabled，模式覆盖统计这些用例的不同动作模式数。当前实机验收数为零。轴向、正负号、软限位、速度及误差阈值均待现场核验。骨架以 0 表示躯干，偏移与长度单位为米，仅供示意。
+本目录定义 22 关节映射与 45 项基础标准轨迹，并由 `skills/motion-registry.js` 按镜像模板确定性展开 26 项单侧与中间关节损坏降级用例（共 71 项）。`skills/motion-degrade.js` 提供确定性降级决策树，`skills/acceptance-report.js` 聚合静态自检与 22 轴实机运动结果生成单机综合验收报告（落盘至 `<DATA_ROOT>/reports/fleet/`）。
 
 ## 离线复现
 
@@ -8,20 +8,21 @@
 
 ```powershell
 npm run test:motion
+node --test workflow/motion-degrade.test.js
 npm run motion-test -- list
+npm run motion-test -- plan-suite
 npm run motion-test -- prepare SJ-21
-'{"mode":"simulate","confirm":true,"motionApproved":true,"stopPlan":"仅离线仿真，结束本地进程","operatorPresent":true,"workspaceClear":true,"supportConfirmed":true,"fault":"tracking_lag"}' | node workflow/motion-test-adapter.js execute SJ-21
 ```
 
-CLI 从标准输入读取 JSON。observe 接收 record 和 observation，report 接收 record，输出脱敏 Markdown。独立执行器从标准输入或 --plan 文件读取 prepare 返回的 plan 加 executionId，时间 t 单位为秒。--simulate 支持 normal、tracking_lag、stuck_joint、overshoot、stale_feedback、precondition_busy、over_temp、torso_tilt。--ros 是底层传输入口，现场使用应经过会话审批。
+CLI 从标准输入读取 JSON。`prepare` 将一次性计划保存至 `<DATA_ROOT>/fleet/motion-plans/`，`execute` 在 `remote` 模式下必须回传对应 `motionPlanId` 与 `trajectoryHash` 并原子消费销毁，避免重复执行。`--simulate` 支持 `normal`、`tracking_lag`、`stuck_joint`、`overshoot`、`stale_feedback`、`precondition_busy`、`over_temp`、`torso_tilt`。
 
 ## HTTP 约定
 
-1. GET /api/motion/registry 获取 joints、cases、coverage、suspensionKeys。GET /api/motion/case?id=SJ-21 只供预览。
-2. POST /api/motion/prepare 提交 sessionId、testId、mode 和可选 params。mode 默认 simulate。amplitudeDeg 表示相对初始角的幅度，speedDegPerSec 为峰值速度。两者下限均为 2，幅度严格位于软限位内，速度上限见用例。waypoints 按 jointIds 顺序给出幅度系数。previewFrames 的 anglesDeg 按 ID 1 至 22 排列。检查方向、范围、持续时间、支撑和 stopInstructions。响应同时给出 recommendedAlternatives（备用用例推荐，最多 4 个，避开禁用关节）；命中 disabledJointIds 时返回 409 JOINT_DISABLED，并附带 conflictingJointIds 与 recommendedAlternatives。
-3. POST /api/motion/execute 提交 sessionId、motionPlanId、相同 mode、trajectoryHash、逐项布尔确认 confirm、motionApproved、operatorPresent、workspaceClear、supportConfirmed 及具体 stopPlan。计划 20 分钟内有效，开始执行即消耗，切换连接后失效。客户端无法下发任意轨迹。fault 只用于仿真。
-4. POST /api/motion/observe 提交 sessionId、executionId 和 observation。观察字段为 physicalMotionMatchesPreview、directionCorrect、visiblePoseOffset、unusualNoiseOrSlip、inabilityToHold 和 notes。未知项可省略。每次提交替换本次观察。GET /api/motion/executions?sessionId=... 返回会话内最近 20 次记录，含原始序列、指标和报告。服务重启后内存记录失效。
-5. Agent 仅有 list_motion_tests 与 get_motion_result 两个只读工具。
+1. `GET /api/motion/registry` 获取 `joints`、`cases`、`coverage`、`suspensionKeys`。`GET /api/motion/case?id=SJ-21` 返回预演轨迹与 `schematicFrames` 3D 骨架坐标。
+2. `POST /api/motion/plan-suite` 提交 `sessionId` / `robotId`、`disabledJointIds`、`supportMode`（`standing` / `suspended` / `ground_then_suspended`），自动合并台账中的已知故障关节并返回标准/降级验机队列与决策树。
+3. `POST /api/motion/prepare` 与 `POST /api/motion/execute` 自动合并台账与请求中的 `disabledJointIds`；命中隔离轴或平地承重轴时返回 `409 JOINT_DISABLED` 并附带 `blockedJointIds`、`conflictingJointIds`、`recommendedAlternatives`、`decisionReason`、`needsSuspension`。
+4. `POST /api/motion/execute` 完成后，实机记录自动按 `robotId` 持久化至 `<DATA_ROOT>/fleet/motion-history/` 并更新台账；`POST /api/motion/observe` 同步更新持久化记录并支持服务重启后补录观察。
+5. `POST /api/fleet/report` 与 `GET /api/fleet/report?robotId=...` 生成并读取单机综合验收报告（写入 `reports/fleet/`，自动纳入 `GET /api/reports` 与 `GET /api/fleet/export`）。
 
 ## 分段轨迹与隔离
 

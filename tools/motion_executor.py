@@ -280,6 +280,20 @@ def ros_run(p, out):
             time.sleep(.02)
         pre['angles'] = cache()
         out['startSymmetry'] = symmetry(p, pre['angles'])
+        disabled_ids = p.get('disabledJointIds') or []
+        if disabled_ids and not p.get('allowOffsetDisabledJoints'):
+            same_region = []
+            has_leg = any(i <= 12 for i in ids)
+            has_arm = any(13 <= i <= 20 for i in ids)
+            has_head = any(i >= 21 for i in ids)
+            for d in disabled_ids:
+                if (has_leg and d <= 12) or (has_arm and 13 <= d <= 20) or (has_head and d >= 21):
+                    same_region.append(d)
+            tol = p.get('disabledPoseToleranceDeg', 5)
+            offset_disabled = [d for d in same_region if abs(pre['angles'][d - 1] - INIT[d - 1]) > tol]
+            if offset_disabled:
+                pre['offsetDisabledJointIds'] = offset_disabled
+                check(False, 'DISABLED_JOINT_OFFSET')
         first = p['samples'][0]['targets']
         delta = dict((str(i), pre['angles'][i-1]-first[str(i)]) for i in ids)
         check(max(map(abs, delta.values())) <= p['startPoseToleranceDeg'], 'START_POSE')
@@ -291,9 +305,24 @@ def ros_run(p, out):
                 check(lo < sample['targets'][k] < hi, 'LIMIT_EXCEEDED')
             check_chain(p, dict((k, sample['targets'][k] - d) for k, d in delta.items()))
         current = status()
+        has_head_queue_srv = True
+        if hasattr(rospy, 'get_master'):
+            try:
+                code, _, state = rospy.get_master().getSystemState()
+                if code == 1 and isinstance(state, (list, tuple)) and len(state) >= 3:
+                    srv_names = set(item[0] for item in state[2] if item)
+                    has_head_queue_srv = (root + 'GetHeadQueueSize') in srv_names
+            except Exception:
+                # Never skip head queue check when ROS master query fails.
+                has_head_queue_srv = True
+        pre['hasHeadQueueService'] = has_head_queue_srv
+        head_queue_zero = (
+            call('GetHeadQueueSize', srv.SrvString, 'get_head_status').poseQueueSize == 0
+            if (has_head_queue_srv or head) else True
+        )
         check(current.data == 'preReady' and master() == 0 and
               current.jointQueueSize == 0 and current.poseQueueSize == 0 and
-              call('GetHeadQueueSize', srv.SrvString, 'get_head_status').poseQueueSize == 0, 'BUSY')
+              head_queue_zero, 'BUSY')
         with lock:
             guard()
             acquired.set()

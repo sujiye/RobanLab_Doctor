@@ -204,22 +204,27 @@ function exportLedgerMarkdown(dataRoot) {
     `- 导出时间：${new Date().toISOString()}`,
     `- 登记总台数：${summary.total}（已检 ${summary.checked} / 正常 ${summary.healthy} / 警告 ${summary.warn} / 异常 ${summary.fail} / 不可达 ${summary.unreachable} / 含坏损关节 ${summary.withDisabledJoints}）`,
     '',
-    '| 编号 | 名称 | IP | 主机名 | 机型 | 自检结论 | OK/WARN/FAIL/UNK | 已知坏损/屏蔽关节 | 运动检测 | 最近报告 | 备注 |',
-    '|---|---|---|---|---|---|---|---|---|---|---|'
+    '| 编号 | 名称 | IP | 主机名 | 机型 | 自检结论 | OK/WARN/FAIL/UNK | 已知坏损/屏蔽关节 | 运动覆盖 | 运动结论 | 综合验收报告 | 备注 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|'
   ];
   for (const r of robots) {
     const sc = r.lastSelfcheck;
+    const lm = r.lastMotion;
     const sumStr = sc && sc.summary
       ? `${sc.summary.ok || 0}/${sc.summary.warn || 0}/${sc.summary.fail || 0}/${sc.summary.unknown || 0}`
       : '—';
     const disabledStr = (r.disabledJointIds && r.disabledJointIds.length)
       ? r.disabledJointIds.map((j) => `J${j}`).join(',')
       : '无';
-    const motionStr = r.lastMotion ? `${r.lastMotion.verdict || '已测'}` : '待测';
+    const coverageStr = lm && Number.isFinite(lm.healthyCount)
+      ? `${lm.passedCount ?? 0}/${lm.healthyCount}（已测 ${lm.testedCount ?? 0}）`
+      : '—';
+    const motionStr = lm ? (lm.verdictLabel || lm.verdict || '已测') : '待测';
+    const reportRef = (lm && lm.reportPath) || (sc && sc.reportPath) || '—';
     lines.push(
       `| ${escMd(r.id)} | ${escMd(r.name)} | ${escMd(r.host)} | ${escMd(sc && sc.hostname || '—')} | ` +
       `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(sc ? sc.status : '未检')} | ${sumStr} | ` +
-      `${escMd(disabledStr)} | ${escMd(motionStr)} | ${escMd(sc && sc.reportPath || '—')} | ${escMd(r.notes || '')} |`
+      `${escMd(disabledStr)} | ${escMd(coverageStr)} | ${escMd(motionStr)} | ${escMd(reportRef)} | ${escMd(r.notes || '')} |`
     );
   }
   lines.push('');
@@ -228,10 +233,16 @@ function exportLedgerMarkdown(dataRoot) {
 
 function exportLedgerCsv(dataRoot) {
   const { robots } = list(dataRoot);
-  const header = ['id', 'name', 'host', 'hostname', 'model', 'selfcheck_status', 'ok', 'warn', 'fail', 'unknown', 'disabled_joints', 'motion_verdict', 'report_path', 'notes', 'checked_at'];
+  const header = [
+    'id', 'name', 'host', 'hostname', 'model', 'selfcheck_status',
+    'ok', 'warn', 'fail', 'unknown', 'disabled_joints',
+    'motion_verdict', 'motion_healthy_count', 'motion_tested_count', 'motion_passed_count', 'motion_abnormal_joints',
+    'report_path', 'acceptance_report_path', 'notes', 'checked_at'
+  ];
   const rows = [header.join(',')];
   for (const r of robots) {
     const sc = r.lastSelfcheck || {};
+    const lm = r.lastMotion || {};
     const s = sc.summary || {};
     rows.push([
       r.id,
@@ -245,8 +256,13 @@ function exportLedgerCsv(dataRoot) {
       s.fail ?? '',
       s.unknown ?? '',
       (r.disabledJointIds || []).join(';'),
-      (r.lastMotion && r.lastMotion.verdict) || '',
+      lm.verdict || '',
+      lm.healthyCount ?? '',
+      lm.testedCount ?? '',
+      lm.passedCount ?? '',
+      (lm.abnormalJointIds || []).join(';'),
       sc.reportPath || '',
+      lm.reportPath || '',
       r.notes || '',
       sc.at || ''
     ].map(escCsv).join(','));

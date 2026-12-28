@@ -10,8 +10,11 @@ function remoteScript(plan) {
   const source = fs.readFileSync(file,'utf8').replace(/\r\n?/g,'\n');
   // Keep large plans off argv. The here-document delimiter cannot occur in base64.
   return [
-    'for setup in /opt/ros/{kinetic,melodic,noetic}/setup.bash "$HOME/robot_ros_application/catkin_ws/devel/setup.bash"; do',
-    '  if [ -f "$setup" ]; then . "$setup" >&2 || exit 1; fi',
+    'for setup in /opt/ros/kinetic/setup.bash /opt/ros/melodic/setup.bash /opt/ros/noetic/setup.bash; do',
+    '  if [ -f "$setup" ]; then . "$setup" >&2 || exit 1; break; fi',
+    'done',
+    'for ws in "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" "$HOME/robot_ros_application_newest/catkin_ws/devel/setup.bash"; do',
+    '  if [ -f "$ws" ]; then . "$ws" >&2 || exit 1; break; fi',
     'done',
     'py=python; if [ "${ROS_PYTHON_VERSION:-}" = 3 ]; then py=python3; fi',
     'exec "$py" - --ros <<\'ROBAN_EXECUTOR\'',
@@ -40,6 +43,9 @@ async function run(ctx, input) {
   const { plan } = gate.run(ctx,input);
   if (input.debug === true) plan.debug = true;
   plan.executionId = input.executionId;
+  const disabled = gate.collectDisabled(ctx.disabledJointIds, input.prepared?.disabledJointIds, input.approval?.disabledJointIds);
+  if (disabled.length > 0) plan.disabledJointIds = disabled;
+  if (input.approval?.allowOffsetDisabledJoints === true) plan.allowOffsetDisabledJoints = true;
   const remote = input.approval.mode === 'remote';
   try {
     const res = remote ? await (ctx.sshRun || ssh).run(ctx, {

@@ -59,25 +59,50 @@ function symmetryMetrics(plan, result, joints) {
     return { ...pair, maxTrackingResidualDeg:peak };
   });
 }
-function run(ctx, { prepared, result, observation:o = {} }) {
-  safety.assertActionAllowed(ctx,'motion-evaluate');
-  const { testCase:c, plan } = prepared;
-  const joints = c.jointIds.map(id => metrics(id,result,plan,c.thresholds));
-  const imuSummary = result.imuSummary ?? {available:false,sampleCount:0};
-  const summary = { joints, imuSummary, symmetry:symmetryMetrics(plan,result,joints), baselineStatus:c.thresholds.baselineStatus, feedbackSource:result.feedbackSource,
-    independentMeasurement:false, scope:'仅限当前用例与工况，软件缓存或仿真不能证明实体状态。' };
-  function decide(verdict,triage = 'insufficient_evidence') { return {...summary, verdict, triage}; }
-  if (result.errors.length || result.stoppedSafely !== true) return decide('aborted');
-  if (c.supportProfile === 'flat_ground_standing_guarded' && c.kinematicConstraint && imuSummary.available &&
-      (imuSummary.maxRollDriftDeg > 6 || imuSummary.maxPitchDriftDeg > 8))
-    return decide('abnormal','suspected_device');
-  if (joints.some(j => j.dataQuality !== 'valid') || c.thresholds.baselineStatus === 'not_applicable' ||
-      !['ServoPositions_topic','simulated_kinematics'].includes(result.feedbackSource)) return decide('inconclusive');
-  if (joints.some(j => !j.withinThresholds) || o.unusualNoiseOrSlip === true || o.inabilityToHold === true)
-    return decide('abnormal','suspected_device');
-  if (o.physicalMotionMatchesPreview === false || o.directionCorrect === false || o.visiblePoseOffset === true)
-    return decide('abnormal','zero_offset_or_mapping');
-  return o.physicalMotionMatchesPreview === true && o.directionCorrect === true ?
-    decide('pass','student_software') : decide('inconclusive');
+function evaluateWithObservation(softwareStatus, o = {}) {
+  if (softwareStatus === 'aborted') return { verdict: 'aborted', triage: 'insufficient_evidence' };
+  if (softwareStatus === 'abnormal') return { verdict: 'abnormal', triage: 'suspected_device' };
+  if (softwareStatus === 'insufficient_evidence') return { verdict: 'inconclusive', triage: 'insufficient_evidence' };
+  if (o.unusualNoiseOrSlip === true || o.inabilityToHold === true) {
+    return { verdict: 'abnormal', triage: 'suspected_device' };
+  }
+  if (o.physicalMotionMatchesPreview === false || o.directionCorrect === false || o.visiblePoseOffset === true) {
+    return { verdict: 'abnormal', triage: 'zero_offset_or_mapping' };
+  }
+  return o.physicalMotionMatchesPreview === true && o.directionCorrect === true
+    ? { verdict: 'pass', triage: 'student_software' }
+    : { verdict: 'inconclusive', triage: 'insufficient_evidence' };
 }
-module.exports = { id:'motion-evaluate', title:'运动证据评估', description:'对齐目标与反馈并结合操作员观察分流', inputs:{prepared:'object',result:'object',observation:'object'}, level:'L0', run };
+
+function run(ctx, { prepared, result, observation: o = {} }) {
+  safety.assertActionAllowed(ctx, 'motion-evaluate');
+  const { testCase: c, plan } = prepared;
+  const joints = c.jointIds.map(id => metrics(id, result, plan, c.thresholds));
+  const imuSummary = result.imuSummary ?? { available: false, sampleCount: 0 };
+  let softwareStatus = 'ok';
+  if (result.errors.length || result.stoppedSafely !== true) {
+    softwareStatus = 'aborted';
+  } else if (c.supportProfile === 'flat_ground_standing_guarded' && c.kinematicConstraint && imuSummary.available &&
+      (imuSummary.maxRollDriftDeg > 6 || imuSummary.maxPitchDriftDeg > 8)) {
+    softwareStatus = 'abnormal';
+  } else if (joints.some(j => j.dataQuality !== 'valid') || c.thresholds.baselineStatus === 'not_applicable' ||
+      !['ServoPositions_topic', 'simulated_kinematics'].includes(result.feedbackSource)) {
+    softwareStatus = 'insufficient_evidence';
+  } else if (joints.some(j => !j.withinThresholds)) {
+    softwareStatus = 'abnormal';
+  }
+  const decision = evaluateWithObservation(softwareStatus, o);
+  return {
+    joints,
+    imuSummary,
+    symmetry: symmetryMetrics(plan, result, joints),
+    baselineStatus: c.thresholds.baselineStatus,
+    feedbackSource: result.feedbackSource,
+    independentMeasurement: false,
+    softwareStatus,
+    scope: '限当前用例与工况，需结合现场肉眼观察确认机械状态。',
+    verdict: decision.verdict,
+    triage: decision.triage
+  };
+}
+module.exports = { id: 'motion-evaluate', title: '运动证据评估', description: '对齐目标与反馈并结合操作员观察分流', inputs: { prepared: 'object', result: 'object', observation: 'object' }, level: 'L0', run, evaluateWithObservation };

@@ -27,7 +27,9 @@
           1,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": 1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -85,7 +87,9 @@
           0,
           0
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -114,7 +118,9 @@
           0,
           0
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -143,7 +149,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": 1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -172,7 +180,9 @@
           0,
           1
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -317,7 +327,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -346,7 +358,9 @@
           0,
           1
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -375,7 +389,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": 1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -404,7 +420,9 @@
           0,
           1
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": 1,
+        "visualZeroDeg": -90
       }
     },
     {
@@ -433,7 +451,9 @@
           0,
           0
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": 1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -462,7 +482,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -491,7 +513,9 @@
           0,
           1
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": 1,
+        "visualZeroDeg": 90
       }
     },
     {
@@ -520,7 +544,9 @@
           0,
           0
         ],
-        "length": 0.15
+        "length": 0.15,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -549,7 +575,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": 1,
+        "visualZeroDeg": 0
       }
     },
     {
@@ -578,7 +606,9 @@
           0,
           0
         ],
-        "length": 0.03
+        "length": 0.03,
+        "visualSign": -1,
+        "visualZeroDeg": 0
       }
     },
     {

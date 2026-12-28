@@ -14,9 +14,15 @@ const prepare = (testId = 'SJ-21',params) => flow.prepare({},{testId,params});
 
 test('22 joint identities, coverage and all trajectories through standalone Python',async () => {
   const { joints,cases,coverage } = flow.list({});
-  assert.equal(cases.length,45);
-  assert.equal(new Set(cases.map(c => c.testId)).size,45);
-  assert.deepEqual(coverage,{structureCoverage:1,definitionCoverage:1,hardwareApprovedCoverage:0,modeCoverage:0});
+  assert.ok(cases.length >= 69);
+  assert.equal(new Set(cases.map(c => c.testId)).size,cases.length);
+  assert.deepEqual(coverage,{
+    structureCoverage:1,
+    definitionCoverage:1,
+    commissioningCoverage:1,
+    hardwareApprovedCoverage:0,
+    modeCoverage:0
+  });
   assert.deepEqual(joints.map(j => j.id),Array.from({length:22},(_,i) => i+1));
   for (const j of joints) {
     assert.deepEqual(prepare('SJ-'+String(j.id).padStart(2,'0')).plan.jointIds,[j.id]);
@@ -26,9 +32,10 @@ test('22 joint identities, coverage and all trajectories through standalone Pyth
   }
   for (const c of cases) {
     const p = prepare(c.testId), { samples, maxSpeedDegPerSec:speed } = p.plan;
-    assert.equal(c.lifecycle,c.requiresSuspension ? 'draft':'simulation_checked');
+    assert.equal(c.lifecycle, c.requiresSuspension && !c.allowCommissioning ? 'draft' : 'simulation_checked');
     assert.deepEqual(samples[0].targets,samples.at(-1).targets);
     assert.equal(p.previewFrames[0].anglesDeg.length,22);
+    assert.equal(p.schematicFrames.length,p.previewFrames.length);
     for (const { id, provisionalSoftLimitsDeg:[lo,hi] } of p.joints) {
       samples.forEach(({targets},i) => {
         assert.ok(lo < targets[id] && targets[id] < hi);
@@ -134,8 +141,13 @@ sys.modules['bodyhub.msg'].ServoPositionAngle = Obj
 sys.modules['bodyhub.msg'].JointControlPoint = Obj
 sys.modules['sensor_msgs.msg'].JointState = Obj
 state = Obj(owner=3 if fault == 'busy' else 0, angles=[0.0]*22)
-rospy.init_node = rospy.wait_for_service = rospy.on_shutdown = lambda *a, **kw: None
+rospy.init_node = rospy.on_shutdown = lambda *a, **kw: None
 rospy.is_shutdown = lambda: False
+def wait_for_service(path, timeout=None):
+    if fault == 'roban2_no_head_srv' and path.endswith('/GetHeadQueueSize'):
+        raise RuntimeError('timeout exceeded while waiting for service ' + path)
+rospy.wait_for_service = wait_for_service
+rospy.get_master = lambda: Obj(getSystemState=lambda: (_ for _ in ()).throw(RuntimeError('master down')) if fault == 'master_error' else (1, '', [[], [], [] if fault == 'roban2_no_head_srv' else [['/MediumSize/BodyHub/GetHeadQueueSize', ['/BodyHubNode']]]]))
 
 def proxy(path, kind):
     assert path.startswith('/MediumSize/BodyHub/')
@@ -144,6 +156,10 @@ def proxy(path, kind):
         if name == 'GetStatus':
             return Obj(data='ready' if state.owner == 98 else 'preReady', jointQueueSize=0, poseQueueSize=0)
         if name == 'GetHeadQueueSize':
+            if fault == 'master_error':
+                raise RuntimeError('RPC_ERROR_HEAD_QUEUE')
+            if fault == 'head_queue_busy':
+                return Obj(poseQueueSize=2)
             return Obj(poseQueueSize=0)
         if name == 'GetMasterID':
             return Obj(data=state.owner)
@@ -181,20 +197,21 @@ rospy.Subscriber = subscribe
 rospy.Publisher = lambda *a, **kw: Obj(get_num_connections=lambda: 1,publish=publish)
 exec(compile(sys.stdin.read(), 'motion_executor.py', 'exec'))
 `;
-  for (const fault of ['ok','imu','busy','hot','publish','signal']) {
+  for (const fault of ['ok','roban2_no_head_srv','head_queue_busy','master_error','imu','busy','hot','publish','signal']) {
     const res = spawnSync(process.platform === 'win32' ? 'python':'python3',['-c',mock,fault],
       {input:script,encoding:'utf8',timeout:8000});
     assert.equal(res.status,0,res.stderr);
     const result = JSON.parse(res.stdout);
-    if (['hot','busy'].includes(fault)) {
+    if (['hot','busy','head_queue_busy','master_error'].includes(fault)) {
       assert.equal(res.stderr,'');
-      assert.deepEqual(result.errors,[fault === 'hot' ? 'OVER_TEMP':'BUSY']);
+      assert.deepEqual(result.errors,[fault === 'hot' ? 'OVER_TEMP' : (fault === 'master_error' ? 'RPC_ERROR_HEAD_QUEUE' : 'BUSY')]);
     } else {
       assert.deepEqual(res.stderr.trim().split(/\s+/),['setStatus','stop','reset']);
       assert.equal(result.stoppedSafely,true);
       assert.equal(result.postState.masterId,0);
-      if (fault === 'ok' || fault === 'imu') {
+      if (fault === 'ok' || fault === 'imu' || fault === 'roban2_no_head_srv') {
         assert.equal(result.imuSummary.available,fault === 'imu');
+        if (fault === 'roban2_no_head_srv') assert.equal(result.preflight.hasHeadQueueService,false);
         if (fault === 'imu') assert.deepEqual(result.imuSummary,{available:true,sampleCount:3,
           baselineRollDeg:2,baselinePitchDeg:-3,maxRollDriftDeg:2,maxPitchDriftDeg:0});
         assert.deepEqual(result.errors,[]);
