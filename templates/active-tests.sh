@@ -69,7 +69,7 @@ if has_test camera_chin || has_test camera_realsense; then
   echo "LIVE_USB_CAM=$([ -e /dev/usb_cam ] && echo OK || echo MISSING)"
   echo "LIVE_VIDEO_NODES=$(ls /dev/video* 2>/dev/null | wc -l | tr -d ' ')"
   LSUSB="$(lsusb 2>/dev/null)"
-  echo "LIVE_REALSENSE_USB=$(printf '%s' "$LSUSB" | grep -iqE 'RealSense|8086:0b07|8086:0ad[0-9a-f]|8086:0b[0-9a-f]{2}' && echo OK || echo MISSING)"
+  echo "LIVE_REALSENSE_USB=$(printf '%s' "$LSUSB" | grep -iqE 'RealSense|8086:0ad[1-6a-f]|8086:0b0[037]|8086:0b3a|8086:0b5[bc]' && echo OK || echo MISSING)"
   echo "LIVE_CAM_NODES=$(timeout 5 rosnode list 2>/dev/null | grep -iE 'cam|image' | head -8 | tr '\n' ',' | sed 's/,$//')"
 fi
 

@@ -5,7 +5,7 @@
 //   模型：读取本文件内容，调用 workflow 工具：
 //     meta = { name: 'roban-auto-repair', description: '...' }
 //     script = 本文件内容
-//     args = { host: '<用户提供的 IP>', confirm: false, motionApproved: false, stopPlan: '' }
+//     args = { host: '<用户提供的 IP>', cwd: '/path/to/RobanLab_Doctor', confirm: false, motionApproved: false, stopPlan: '' }
 //
 // 说明：workflow 脚本本身不能执行 shell/读文件，所有命令都交给子代理执行。
 // 检测/修复的确定性逻辑仍在 Node workflow（workflow/harness-adapter.example.js），
@@ -83,21 +83,39 @@ function errorOf(raw) {
 }
 
 function isFailurePayload(raw, parsed) {
-  if (raw == null) return true;
+  if (raw == null || raw === false) return true;
+  if (typeof raw === 'string' && !raw.trim()) return true;
   if (typeof raw === 'object' && (raw.ok === false || raw.approved === false || Boolean(raw.error))) return true;
   if (parsed && typeof parsed === 'object' && (parsed.ok === false || parsed.approved === false || Boolean(parsed.error))) return true;
-  if (typeof raw === 'string' && /^\s*(error|fatal|failed)\b/i.test(raw)) return true;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (/^(error|fatal|failed)\b/i.test(s)) return true;
+    if (/(未能读取|无法读取|读取失败|文件缺失|不可读|安全审查失败|检查失败|规则缺失|拒绝执行)/.test(s)) return true;
+  }
+  return false;
+}
+
+function isSafetyConfirmed(raw, parsed) {
+  if (isFailurePayload(raw, parsed)) return false;
+  if (parsed && typeof parsed === 'object') {
+    if (parsed.ok === true || parsed.approved === true) return true;
+    if (typeof parsed.path === 'string' && /ATTENTION\.md/i.test(parsed.path)) return true;
+    return false;
+  }
+  if (typeof raw === 'string') {
+    return /ATTENTION/i.test(raw);
+  }
   return false;
 }
 
 const safetyParsed = parseJson(safetyReport);
-if (isFailurePayload(safetyReport, safetyParsed)) {
+if (!isSafetyConfirmed(safetyReport, safetyParsed)) {
   return {
     host: HOST,
     confirm: CONFIRM,
     abortedAt: 'safety',
     error: 'safety_failed',
-    message: '安全规则审查失败，已立即中止后续检测与修复。',
+    message: '安全规则审查未通过或缺少明确的 ATTENTION 读取确认，已立即中止后续检测与修复。',
     safety: safetyReport
   };
 }
@@ -197,9 +215,37 @@ const analyses = await parallel([
 phase('apply');
 let repair = detect;
 let repairJson = null;
-const hasReadyPlan = Boolean(detect.planSummary && detect.planSummary.ready > 0);
-const safetyApproved = !(detect.safety && detect.safety.approved === false);
-if (CONFIRM && hasReadyPlan && safetyApproved) {
+let applied = false;
+const rawPlans = Array.isArray(detect.plans) ? detect.plans : [];
+const readyPlans = rawPlans.filter(
+  (p) => p && p.status === 'ready' && Array.isArray(p.playbook) && p.playbook.length > 0
+);
+const declaredReady = Number((detect.planSummary && detect.planSummary.ready) || 0);
+const planConsistent =
+  Array.isArray(detect.plans) &&
+  declaredReady === readyPlans.length &&
+  readyPlans.length > 0;
+const safetyApproved = !(detect.safety && (detect.safety.approved === false || (Array.isArray(detect.safety.violations) && detect.safety.violations.length > 0)));
+if (CONFIRM && declaredReady > 0 && !planConsistent) {
+  return {
+    host: HOST,
+    confirm: CONFIRM,
+    abortedAt: 'apply',
+    error: 'plan_inconsistent',
+    message: `计划摘要（ready=${declaredReady}）与实际可执行计划列表（${readyPlans.length}）不一致，已阻止派发修复。`,
+    safety: safetyReport,
+    detect: {
+      summary: detect.summary || null,
+      planSummary: detect.planSummary || null,
+      plans: rawPlans,
+      kbLookups: detect.kbLookups || [],
+      recurrences: detect.recurrences || [],
+      error: 'plan_inconsistent'
+    }
+  };
+}
+if (CONFIRM && planConsistent && safetyApproved) {
+  applied = true;
   log('用户已确认：执行白名单修复 + 复检 + 写回知识库');
   const repairRaw = await agent(
     [
@@ -260,7 +306,8 @@ return {
     knowledgeBase: analyses[1]
   },
   repair: {
-    mode: (repair.repairParallel && repair.repairParallel.mode) || (CONFIRM ? 'apply' : 'dry_run'),
+    mode: (repair.repairParallel && repair.repairParallel.mode) || (applied ? 'apply' : 'dry_run'),
+    applied,
     summary: (repair.repairParallel && repair.repairParallel.summary) || null,
     verify: repair.verify || null,
     kbWrite: repair.kbWrite || null,

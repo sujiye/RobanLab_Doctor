@@ -20,11 +20,17 @@ test('远端代码检查脚本不在 source ROS 前启用 set -u，且 ROS Kinet
   assert.match(script, /robot_ros_application_newest/);
 });
 
-test('probe.sh 与 active-tests.sh 同时识别 RealSense 字面量与 D435 设备号 8086:0b07', () => {
+test('probe.sh 与 active-tests.sh 精准识别 RealSense 字面量与 D435 设备号 8086:0b07，不误匹配 8086:0bff', () => {
   const probeSh = fs.readFileSync(path.join(REPO, 'templates', 'probe.sh'), 'utf8');
   const activeSh = fs.readFileSync(path.join(REPO, 'templates', 'active-tests.sh'), 'utf8');
-  assert.match(probeSh, /8086:0b07/);
-  assert.match(activeSh, /8086:0b07/);
+  for (const text of [probeSh, activeSh]) {
+    const m = text.match(/grep -iqE '([^']+)'/);
+    assert.ok(m, '应存在 grep -iqE 规则');
+    const re = new RegExp(m[1], 'i');
+    assert.equal(re.test('Bus 002 Device 002: ID 8086:0b07 Intel Corp.'), true);
+    assert.equal(re.test('Intel RealSense D435'), true);
+    assert.equal(re.test('Bus 002 Device 002: ID 8086:0bff Intel Corp.'), false);
+  }
 });
 
 test('泛用视觉诊断红旗症状短路跳过 env-probe 与 active-probe', async () => {
@@ -77,6 +83,63 @@ test('dsh-workflow 缺少 cwd、安全失败或检测失败时立即中止，不
   );
   assert.equal(detectFail.error, 'detect_failed');
   assert.deepEqual(calls2, ['safety', 'detect']);
+
+  // 4) 安全返回空字符串、false、中文失败文案均必须立即中止
+  for (const badSafety of ['', false, '未能读取安全文件']) {
+    const c = [];
+    const r = await runDsh(
+      { host: '127.0.0.1', cwd: REPO, confirm: true },
+      () => {},
+      () => {},
+      async (prompt, meta) => {
+        c.push(meta.phase);
+        if (meta.phase === 'safety') return badSafety;
+        return JSON.stringify({ summary: { ok: 1 }, checks: [], planSummary: { ready: 1 }, plans: [{ status: 'ready', playbook: [{ action: 'restart-chin-camera' }] }] });
+      },
+      async () => []
+    );
+    assert.equal(r.error, 'safety_failed');
+    assert.deepEqual(c, ['safety']);
+  }
+
+  // 5) planSummary.ready 与实际 plans 矛盾时必须拒绝派发 apply
+  const cMismatch = [];
+  const rMismatch = await runDsh(
+    { host: '127.0.0.1', cwd: REPO, confirm: true },
+    () => {},
+    () => {},
+    async (prompt, meta) => {
+      cMismatch.push(meta.phase);
+      if (meta.phase === 'safety') return '已完整读取 ATTENTION.md 规则。';
+      if (meta.phase === 'detect') {
+        return JSON.stringify({ summary: { ok: 1, fail: 1 }, checks: [], planSummary: { ready: 1 }, plans: [] });
+      }
+      return 'ok';
+    },
+    async () => ['a', 'b']
+  );
+  assert.equal(rMismatch.error, 'plan_inconsistent');
+  assert.ok(!cMismatch.includes('apply'));
+
+  // 6) confirm=true 但 ready=0 未派发 apply 时，repair.mode 不得误标为 apply
+  const cDry = [];
+  const rDry = await runDsh(
+    { host: '127.0.0.1', cwd: REPO, confirm: true },
+    () => {},
+    () => {},
+    async (prompt, meta) => {
+      cDry.push(meta.phase);
+      if (meta.phase === 'safety') return '已完整读取 ATTENTION.md 规则。';
+      if (meta.phase === 'detect') {
+        return JSON.stringify({ summary: { ok: 1 }, checks: [], planSummary: { ready: 0 }, plans: [] });
+      }
+      return 'ok';
+    },
+    async () => ['a', 'b']
+  );
+  assert.ok(!cDry.includes('apply'));
+  assert.equal(rDry.repair.mode, 'dry_run');
+  assert.equal(rDry.repair.applied, false);
 });
 
 test('student_code_inspector.py 非法 MAX_BYTES 返回结构化 UTF-8 JSON 而非未捕获异常', () => {
@@ -154,11 +217,15 @@ test('client/server.js 修复项：port=0 拒绝、伪图片拦截、同秒上�
     const c1 = await j('POST', '/api/connect', { sessionId: s, host: '127.0.0.1' });
     assert.equal(c1.status, 200);
 
-    // 2) Fake PNG text rejected with 400
+    // 2) Fake PNG text & truncated 8-byte PNG signature both rejected with 400
     const fakePng = await j('POST', '/api/uploads', {
       name: 'fake.png', mime: 'image/png', data: Buffer.from('not a png').toString('base64')
     });
     assert.equal(fakePng.status, 400);
+    const truncPng = await j('POST', '/api/uploads', {
+      name: 'trunc.png', mime: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
+    });
+    assert.equal(truncPng.status, 400);
 
     // 3) Same-second duplicate uploads produce unique filenames
     const [u1, u2] = await Promise.all([

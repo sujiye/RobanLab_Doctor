@@ -27,6 +27,25 @@ const readline = require('readline');
 const REPO = path.join(__dirname, '..', '..');
 const MODEL_TEST_KEY = 'sk-integration-test-should-never-leak-0123456789';
 const CODE_SANDBOX_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-client-code-test-'));
+const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-client-data-test-'));
+
+function copyDirRecursive(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, entry.name);
+    const d = path.join(dst, entry.name);
+    if (entry.isDirectory()) copyDirRecursive(s, d);
+    else if (entry.isFile()) fs.copyFileSync(s, d);
+  }
+}
+
+copyDirRecursive(path.join(REPO, 'kb'), path.join(TEST_DATA_DIR, 'kb'));
+fs.mkdirSync(path.join(TEST_DATA_DIR, 'reports'), { recursive: true });
+fs.writeFileSync(
+  path.join(TEST_DATA_DIR, 'reports', 'roban-selfcheck-sample.md'),
+  '# Roban 自检报告（测试样例）\n\n- 状态：OK\n',
+  'utf8'
+);
 let child = null;
 let base = '';
 let stderr = '';
@@ -53,6 +72,7 @@ before(async () => {
       CLIENT_HOST: '127.0.0.1',
       // 单元测试不发起真实 SSH；连接验证由桌面/真实环境验收。
       ROBAN_CONNECT_CHECK: '0',
+      ROBAN_DATA_DIR: TEST_DATA_DIR,
       CLIENT_CODE_LOCAL_ROOTS: CODE_SANDBOX_DIR,
       CLIENT_CODE_NO_REPORT: '1',
       ROBAN_MODEL_BASE_URL: 'https://api.deepseek.com/anthropic',
@@ -94,6 +114,7 @@ after(() => {
     try { child.kill(); } catch (_) { /* ignore */ }
   }
   try { fs.rmSync(CODE_SANDBOX_DIR, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+  try { fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true }); } catch (_) { /* ignore */ }
 });
 
 test('静态页面与安全规则 API 可用', async () => {

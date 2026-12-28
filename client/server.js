@@ -1758,16 +1758,35 @@ async function handleApi(req, res, url) {
       sendError(res, 413, '图片为空或过大');
       return true;
     }
+    const declaredExt = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
     let detectedExt = null;
-    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    if (
+      buffer.length >= 33 &&
+      buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+      buffer.subarray(12, 16).toString('ascii') === 'IHDR' &&
+      buffer.readUInt32BE(16) > 0 &&
+      buffer.readUInt32BE(20) > 0 &&
+      buffer.indexOf(Buffer.from('IEND', 'ascii'), 25) !== -1
+    ) {
       detectedExt = 'png';
-    } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    } else if (
+      buffer.length >= 16 &&
+      buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff &&
+      buffer.indexOf(Buffer.from([0xff, 0xd9]), 3) !== -1
+    ) {
       detectedExt = 'jpg';
-    } else if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    } else if (
+      buffer.length >= 20 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP' &&
+      ['VP8 ', 'VP8L', 'VP8X'].includes(buffer.subarray(12, 16).toString('ascii')) &&
+      buffer.readUInt32LE(4) >= 12 &&
+      buffer.readUInt32LE(4) + 8 <= buffer.length
+    ) {
       detectedExt = 'webp';
     }
-    if (!detectedExt) {
-      sendError(res, 400, '文件内容不是有效的 PNG / JPEG / WebP 图片');
+    if (!detectedExt || detectedExt !== declaredExt) {
+      sendError(res, 400, '文件内容不是完整有效的 PNG / JPEG / WebP 图片，或与声明的 MIME 类型不符');
       return true;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);

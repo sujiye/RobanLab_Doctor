@@ -581,8 +581,18 @@ async function runJointIdentify(flags) {
     expectedZero: num(flags['expected-zero'], 0),
     stateDir: path.join(ctx.calibrationDir, 'state')
   });
-  const failedStatuses = new Set(['failed', 'blocked', 'release_failed', 'refresh_failed']);
-  const isFailure = failedStatuses.has(out && out.status);
+  const nonFailureStatuses = new Set([
+    'baseline_saved',
+    'identified',
+    'zero_captured',
+    'need_baseline',
+    'need_identification',
+    'no_clear_motion',
+    'ambiguous'
+  ]);
+  const failedStatuses = new Set(['failed', 'blocked', 'release_failed', 'refresh_failed', 'read_failed']);
+  const statusVal = out && out.status;
+  const isFailure = !statusVal || failedStatuses.has(statusVal) || !nonFailureStatuses.has(statusVal);
   emit({
     type: 'phase',
     id: 'control-read',
