@@ -274,8 +274,9 @@ test('server.js Wave 2 复测回归：robotIds 参数校验、忙碌目标拒绝
     await j('POST', '/api/fleet/robot', { id: 'R-B', name: 'B', host: '198.51.100.11' });
     await j('POST', '/api/fleet/robot', { id: 'R-C', name: 'C', host: '198.51.100.12' });
 
-    // 1) robotIds 传空数组或非数组字符串返回 400
+    // 1) robotIds 传空数组、null 或非数组字符串返回 400
     assert.equal((await j('POST', '/api/fleet/selfcheck', { robotIds: [] })).status, 400);
+    assert.equal((await j('POST', '/api/fleet/selfcheck', { robotIds: null })).status, 400);
     assert.equal((await j('POST', '/api/fleet/selfcheck', { robotIds: 'R-A' })).status, 400);
 
     // 2) 批量验机写入 reports/fleet/ 默认保留编号与固定 IP，显式传 false 时脱敏

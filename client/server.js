@@ -1828,7 +1828,7 @@ async function handleApi(req, res, url) {
     }
     const allRobots = fleetRegistry.list(DATA_ROOT).robots;
     let requestedIds = null;
-    if (body.robotIds !== undefined && body.robotIds !== null) {
+    if (body.robotIds !== undefined) {
       if (!Array.isArray(body.robotIds) || !body.robotIds.length ||
           body.robotIds.some((id) => typeof id !== 'string' || !id.trim())) {
         sendError(res, 400, 'robotIds 必须是非空字符串数组；不传该字段则体检全部台账设备');
