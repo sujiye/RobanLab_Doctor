@@ -2,7 +2,7 @@
 /**
  * 双机对照的单元测试（零依赖，node:test）。
  *
- * 运行：node --test workflow/dual-check.test.js
+ * 运行：node --test tests/dual-check.test.js
  *
  * 覆盖：
  *   1) peer-compare：差异矩阵、共因项、unknown 不确认、关键数值离群；
@@ -22,8 +22,8 @@ const peerCompare = require('../skills/peer-compare.js');
 const repairPlanSkill = require('../skills/repair-plan.js');
 const repairParallelSkill = require('../skills/repair-parallel.js');
 const safetySkill = require('../skills/safety.js');
-const { runDualCheck } = require('./dual-check-workflow.js');
-const { parseArgs } = require('./dual-adapter.js');
+const { runDualCheck } = require('../workflow/dual-check-workflow.js');
+const { parseArgs } = require('../workflow/dual-adapter.js');
 
 const HOST_A = '10.0.0.1';
 const HOST_B = '10.0.0.2';

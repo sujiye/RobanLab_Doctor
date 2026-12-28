@@ -11,7 +11,7 @@ const gate = require('../skills/motion-gate');
 const degrade = require('../skills/motion-degrade');
 const fleetRegistry = require('../skills/fleet-registry');
 const acceptanceReport = require('../skills/acceptance-report');
-const flow = require('./motion-test-workflow');
+const flow = require('../workflow/motion-test-workflow');
 const { joints } = require('../motion/joint-map.json');
 
 const REPO = path.resolve(__dirname, '..');

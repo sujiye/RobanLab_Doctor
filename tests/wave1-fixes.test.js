@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 
 const REPO = path.resolve(__dirname, '..');
 const codeInspect = require('../skills/code-inspect.js');
-const generalWorkflow = require('./general-diagnosis-workflow.js');
+const generalWorkflow = require('../workflow/general-diagnosis-workflow.js');
 
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 

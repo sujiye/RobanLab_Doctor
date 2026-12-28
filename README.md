@@ -49,48 +49,25 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 
 ## 2. 目录结构
 
-```text
-RobanLab_Doctor/
-├── ATTENTION/ATTENTION.md          # 最高优先级安全规则，每次执行前必读
-├── agent/                          # README（技术说明） + USAGE（使用手册）
-├── client/                         # 本地诊断客户端（零依赖 Web + 可选模型层）
-│   ├── server.js                   # HTTP / SSE / 安全门禁
-│   ├── model.js                    # Anthropic Messages 兼容模型代理
-│   ├── public/                     # 原生 ES Modules + Hypergryph 式双主题 UI
-│   ├── test/server.test.js         # 客户端集成测试
-│   └── README.md / docs/DESIGN.md  # 使用说明 / 设计说明书
-├── desktop/                        # Electron 桌面外壳（复用 client，不复制业务逻辑）
-│   ├── main.js                     # 本地服务生命周期 / 窗口 / 菜单 / 退出警告
-│   ├── assets/icon.*               # 应用图标
-│   └── README.md                   # 运行、打包、数据目录与安全模型
-├── macos/RobanLabConsole/          # 原生 SwiftUI 客户端（同 HTTP/SSE 契约，无 WebView）
-├── windows/RobanLabConsole/        # Windows 原生客户端（PySide6 + Qt Quick/QML，同后端契约）
-├── .dsh/
-│   ├── commands/                   # DSH 斜杠命令（6 个 /roban-* 命令文档）
-│   └── skills/roban-auto-repair/   # DSH 项目级技能入口（SKILL.md）
-├── workflow/
-│   ├── workflow.js                 # roban-selfcheck / roban-auto-repair 编排
-│   ├── calibration-workflow.js     # 零位标定编排
-│   ├── general-diagnosis-workflow.js # 泛用视觉诊断编排
-│   ├── dual-check-workflow.js      # 双机对照编排（只修差异项）
-│   ├── harness-adapter.example.js  # 主 CLI + ctx 适配
-│   ├── calibrate-adapter.js        # 零位标定 CLI
-│   ├── joint-identify-adapter.js   # 关节 ID 识别 CLI
-│   ├── visual-diagnosis-adapter.js # 视觉诊断 CLI
-│   ├── dual-adapter.js             # 双机对照 CLI（--host-a / --host-b）
-│   ├── ui-adapter.js               # 面向客户端的 NDJSON 流式适配层
-│   ├── dsh-workflow.js             # DSH workflow 工具的多代理编排脚本体
-│   └── *.test.js                   # 六组 node:test 单测（含 ssh-run / dual-check）
-├── skills/                         # 25 个同构 skill + 辅助模块（安全、SSH、判定、修复、标定、KB、双机对照）
-├── kb/                             # 经验知识库：cases/*.json + events.jsonl（不含 IP）
-├── knowledge/                      # 官方手册知识库：12 份 PDF → 可搜索 Markdown + 索引/对照表
-├── tools/
-│   ├── phone-camera/               # 手机拍照测量页（零依赖本地 HTTP 服务）
-│   ├── extract_manuals.py / manual_search.py / render_manual_pages.py
-├── calibration/ diagnosis/ reports # 标定产物 / 诊断产物 / 报告输出
-├── docs/ docs_figures/             # 技术调研报告渲染脚本与架构图
-└── RobanLab_Doctor_技术调研报告_v1.0.docx
-```
+从[架构和维护指南](docs/architecture.md)查找功能入口、模块依赖、测试方法和打包范围。原有 npm 命令与客户端启动路径保留。单独调用原 `workflow/*.test.js` 测试文件时，请改用 `tests/` 下的同名文件。
+
+| 位置 | 主要职责 |
+|---|---|
+| `client/server.js`、`client/server/` | 启停服务、HTTP 路由、会话、SSE、任务与设备互斥 |
+| `client/model.js`、`client/model/` | 模型配置、消息协议、工具调用、流式对话 |
+| `client/public/` | Web 应用。交互逻辑在 `js/controllers/`，页面和组件在 `js/views/` |
+| `windows/RobanLabConsole/` | Windows 原生端。Python 状态控制器在 `py/console_state/`，界面在 `qml/` |
+| `macos/RobanLabConsole/`、`desktop/` | SwiftUI 原生端与 Electron 桌面外壳 |
+| `workflow/` | 工作流、CLI 入口、`ui/` 下的 NDJSON 适配器 |
+| `skills/` | 自检、诊断、知识检索、受控修改、安全门禁、修复和验收报告 |
+| `ATTENTION/`、`motion/`、`templates/`、`tools/` | 安全规则、用例数据、探测模板、手机测量及外部运行工具 |
+| `knowledge/`、`kb/` | 手册、课程、源码索引和经验案例 |
+| `calibration/`、`diagnosis/`、`reports/`、`fleet/` | 标定、诊断、验机报告与本机台账。独立客户端使用用户数据目录 |
+| `agent/`、`.dsh/` | 使用手册与 DSH 命令、技能入口 |
+| `tests/`、`client/test/`、原生端各自的测试目录 | 后端与工作流测试、HTTP 集成测试、原生端测试 |
+| `docs/` | 架构、验收、调研原稿和报告插图 |
+
+仅需在本地检查结构、模拟 HTTP 和多机对比时，使用 `npm run test:offline`。
 
 ## 3. 快速开始（纯 CLI）
 
@@ -133,9 +110,9 @@ ROBAN_HOST=<ROBOT_IP> node workflow/harness-adapter.example.js auto --confirm
 测试（不需要机器人）：
 
 ```bash
-node --test workflow/auto-repair.test.js workflow/safety.test.js \
-            workflow/calibration.test.js workflow/general-diagnosis.test.js \
-            workflow/dual-check.test.js
+node --test tests/auto-repair.test.js tests/safety.test.js \
+            tests/calibration.test.js tests/general-diagnosis.test.js \
+            tests/dual-check.test.js
 
 npm run test:ssh      # 远端 stdin 脚本 CRLF → LF 归一化
 npm run client:test   # 客户端集成测试（不调用真实模型）
@@ -255,7 +232,7 @@ SSH 默认、并发与服务地址。
 [workflow/dsh-workflow.js](workflow/dsh-workflow.js) 作为 `script`，传：
 
 ```json
-{ "host": "<用户提供的 IP>", "confirm": false, "motionApproved": false, "stopPlan": "" }
+{ "host": "<用户提供的 IP>", "cwd": "<当前仓库根目录的绝对路径>", "confirm": false, "motionApproved": false, "stopPlan": "" }
 ```
 
 编排链路：读取 ATTENTION → 检测代理 → 并行分析（根因 / 知识库）→ 修复代理（`confirm=true` 才真修）→ 报告代理。
@@ -266,9 +243,7 @@ SSH 默认、并发与服务地址。
 
 DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 报告提炼给用户。
 
-> **路径说明**：除新增的 `roban-dual-check.md` 外，其余 `.dsh/commands/*.md` 与
-> `workflow/dsh-workflow.js` 仍写死旧工作目录 `/Users/sujiye/Documents/大三上/智能交互机器人实验/final`。
-> 克隆到别处使用时，把这些路径换成本仓库根目录即可（`cd` 到仓库根后相对路径本身不变）。
+> **路径说明**　命令模板中的 `<REPO_ROOT>` 代表当前仓库根目录的绝对路径。DSH 工作流通过 args.cwd 接收这个位置。
 
 ## 6. 知识库
 

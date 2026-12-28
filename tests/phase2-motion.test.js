@@ -2,7 +2,7 @@
 /* 第二阶段（成员 1）运动体系回归：右臂备用路线、409 自动替代推荐、悬空腿部大幅度用例。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const flow = require('./motion-test-workflow');
+const flow = require('../workflow/motion-test-workflow');
 const gate = require('../skills/motion-gate');
 const registry = require('../skills/motion-registry');
 

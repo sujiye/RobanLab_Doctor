@@ -2,6 +2,9 @@
 description: Roban 零位标定（人工在环 + 手机测量），只生成候选 offset / 补丁 / apply 脚本，不写机器人
 argument-hint: "[机器人 IP] [joint=7] [expected=0] [actual=3.2 或 capture.json] [sign=1]"
 ---
+
+文中的 `<REPO_ROOT>` 取当前 RobanLab_Doctor 仓库根目录的绝对路径，使用前替换占位符。
+
 执行 Roban 零位标定工作流。它是**人工在环**流程：读取 offset、计算候选、生成备份/补丁/apply 脚本；不写机器人、不重启 BodyHub、不移动/卸力关节。
 
 步骤：
@@ -17,7 +20,7 @@ argument-hint: "[机器人 IP] [joint=7] [expected=0] [actual=3.2 或 capture.js
    - 手机打开页面，固定手机、拍包含基座参考线和连杆的照片，标两条线，提交；
    - 用生成的 `calibration/captures/capture-*.json` 作为 `--capture` 输入。
 3. 运行（把占位符换成用户输入）：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/calibrate-adapter.js calibrate --joint <ID> --layer pose --expected-angle <deg> (--actual-angle <deg> | --capture <capture.json>) --sign <1|-1> --note "<现场观察>"
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/calibrate-adapter.js calibrate --joint <ID> --layer pose --expected-angle <deg> (--actual-angle <deg> | --capture <capture.json>) --sign <1|-1> --note "<现场观察>"
 4. 读取 `calibration/reports/zero-calibration-*.md`，向用户解释：
    - 当前 offset → 候选 offset；
    - 偏差来源、sign、风险提示；

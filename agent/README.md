@@ -139,7 +139,7 @@ IP 必须由用户在当前对话中给出；不要从知识库、历史会话�
 跑测试（不需要机器人）：
 
 ```bash
-node --test workflow/auto-repair.test.js
+node --test tests/auto-repair.test.js
 ```
 
 报告写入 `final/reports/roban-selfcheck-<timestamp>.md`。可用模式：

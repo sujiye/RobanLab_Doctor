@@ -1,8 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createFleetCompare, compare } = require('./fleet-compare');
-const { groupLock, operations, fleetMarkdown } = require('./fleet-operations');
+const { createFleetCompare, compare } = require('../workflow/fleet-compare');
+const { groupLock, operations, fleetMarkdown } = require('../workflow/fleet-operations');
 
 const action = 'restart-chin-camera';
 const devices = n => Array.from({ length: n }, (_, i) => ({

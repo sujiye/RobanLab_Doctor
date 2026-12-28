@@ -2,6 +2,9 @@
 description: 通过手动转动关节识别 ID，再手动归零并生成零位 offset 补丁（人工在环，控制读需逐次批准）
 argument-hint: "[机器人 IP]"
 ---
+
+文中的 `<REPO_ROOT>` 取当前 RobanLab_Doctor 仓库根目录的绝对路径，使用前替换占位符。
+
 执行“手动转动识别关节 → 手动归零 → 生成候选 offset”的流程。
 
 0. 先完整读取 `ATTENTION/ATTENTION.md`；缺失/为空/无法读取就停止。
@@ -12,18 +15,18 @@ argument-hint: "[机器人 IP]"
    - 明确告诉用户：每次读取会短暂 `StateJump setStatus → reset`，不运动、不改扭矩；
    - **逐次询问用户是否允许这次控制读**，得到明确同意才加 `--control-approved`。
 2. 读取基线（用户批准后）：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js baseline --control-approved
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js baseline --control-approved
 3. 告诉用户：手动大幅转动**一个**关节（其他关节保持不动），转完告诉我。
 4. 用户确认转完后，读取并识别：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js diff --control-approved
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js diff --control-approved
    - 输出候选 ID 和变化量；
    - 如果 `ambiguous` 或 `no_clear_motion`，让用户只转一个关节/重新 baseline，不要猜。
 5. 把识别到的 ID 告诉用户确认；确认后让用户把该关节**手动**放到正确零点。
 6. 用户确认归零后，读取该关节在软件里的角度：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js zero --joint <ID> --control-approved
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/joint-identify-adapter.js zero --joint <ID> --control-approved
    记录 `zeroAngle`。
 7. 生成候选 offset（不写机器人）：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/calibrate-adapter.js calibrate --joint <ID> --layer pose --expected-angle 0 --actual-angle <zeroAngle> --sign -1 --note "手动转动识别 ID<ID> 后零点标定"
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/calibrate-adapter.js calibrate --joint <ID> --layer pose --expected-angle 0 --actual-angle <zeroAngle> --sign -1 --note "手动转动识别 ID<ID> 后零点标定"
 8. 读取 `calibration/reports/` 最新报告，向用户解释当前 offset → 候选 offset、补丁/apply 脚本路径。
 9. 明确告诉用户：
    - apply 脚本必须由用户手动运行；

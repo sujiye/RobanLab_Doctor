@@ -2,6 +2,9 @@
 description: 泛用视觉故障诊断：结合自然语言描述、现场图片和只读软件证据，输出候选原因与安全下一步
 argument-hint: "[机器人 IP（可选）] [故障描述]"
 ---
+
+文中的 `<REPO_ROOT>` 取当前 RobanLab_Doctor 仓库根目录的绝对路径，使用前替换占位符。
+
 执行 Roban 泛用故障诊断。核心原则：自然语言 + 图片 + 只读软件证据互相校验，不能只凭图片断言故障。
 
 0. 先完整读取 `ATTENTION/ATTENTION.md`；缺失/为空/无法读取就停止。
@@ -21,7 +24,7 @@ argument-hint: "[机器人 IP（可选）] [故障描述]"
    - 结构参考 `templates/vision-observations.example.json`；
    - 写到 `diagnosis/vision-observations.json`，不要编造关节内部状态、扭矩、编码器好坏。
 4. 运行诊断（有机器人 IP 时加 `ROBAN_HOST`，没有则只基于描述/图片）：
-   cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final" && ROBAN_HOST=<ROBOT_IP> node workflow/visual-diagnosis-adapter.js --description "<用户描述>" --part "<部位>" --since "<时间>" --recent "<最近变化>" --error "<报错>" --image <图片路径> --observations diagnosis/vision-observations.json
+   cd "<REPO_ROOT>" && ROBAN_HOST=<ROBOT_IP> node workflow/visual-diagnosis-adapter.js --description "<用户描述>" --part "<部位>" --since "<时间>" --recent "<最近变化>" --error "<报错>" --image <图片路径> --observations diagnosis/vision-observations.json
    注意：`--image` 可以重复；手机 capture JSON 用 `--capture <capture.json>`。
 5. 读取 `diagnosis/reports/general-diagnosis-*.md`，向用户解释：
    - 症状标签与风险等级；

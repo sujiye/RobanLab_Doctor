@@ -30,7 +30,7 @@
 离线检查命令如下。后端测试使用 Node 24，Qt 测试需要 PySide6 Essentials。两项均不启动客户端服务或连接机器人。
 
 ```powershell
-node --permission --allow-fs-read=* --allow-fs-write="$env:TEMP" workflow/fleet-compare.test.js
+node --permission --allow-fs-read=* --allow-fs-write="$env:TEMP" tests/fleet-compare.test.js
 python -B windows/RobanLabConsole/tests/fleet_offline.py
 ```
 

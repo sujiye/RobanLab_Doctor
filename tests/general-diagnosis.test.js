@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 泛用视觉诊断的单测（不连机器人）。
- * 运行：node --test workflow/general-diagnosis.test.js
+ * 运行：node --test tests/general-diagnosis.test.js
  */
 
 const test = require('node:test');

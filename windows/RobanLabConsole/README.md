@@ -10,7 +10,8 @@
 windows/RobanLabConsole/
 ├─ py/
 │  ├─ main.py              QMainWindow + QQuickWidget，菜单、窗口状态、关闭警告
-│  ├─ state.py             AppState：会话 / 运行 SSE / 审批 / 模型 / 标定 / 诊断 / 知识库 / 报告
+│  ├─ state.py             AppState 组合入口、信号、共享状态、UI 线程派发
+│  ├─ console_state/       会话、运行 SSE、审批、模型、标定、诊断、知识库、报告和多机对比
 │  ├─ api.py               APIClient：requests JSON + 字节级 SSE 解析
 │  ├─ server_launcher.py   本地 Node 服务启动与工作区播种（%APPDATA%\RobanLab Doctor\workspace）
 │  ├─ theme.py             Hypergryph 浅色/深色双主题调色板（QML 上下文属性 pal）

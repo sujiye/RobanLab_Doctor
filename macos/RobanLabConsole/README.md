@@ -4,6 +4,8 @@
 
 ## 构建
 
+SwiftPM 递归发现 `Sources/RobanLabConsole/` 中的源码。应用入口与 `BuildDefaults.swift` 保留在该目录，状态扩展、请求与响应类型、网络服务、格式化和视图分别位于 `State/`、`Models/`、`Services/`、`Presentation/` 和 `Views/`。结果卡与弹窗在 `Views/Cards/`、`Views/Sheets/` 中按功能查找。
+
 要求：macOS 13+，Xcode 15+（或 Command Line Tools）。
 
 ```bash

@@ -2,7 +2,7 @@
 /**
  * 自动修复 workflow 的单元测试（零依赖，node:test）。
  *
- * 运行：node --test workflow/auto-repair.test.js
+ * 运行：node --test tests/auto-repair.test.js
  *
  * 覆盖：
  *   1) 故障分组：同一根因的多条检查项合并成一个单元；
@@ -726,7 +726,7 @@ test('白名单校验：知识库剧本含未授权动作时不可用', async ()
 });
 
 test('dsh 旧流程兼容 & 复检目标合并', () => {
-  const { TASKS, STEPS, STEPS_AUTO, stepsForTask, verifyTargetsFromState } = require('./workflow.js');
+  const { TASKS, STEPS, STEPS_AUTO, stepsForTask, verifyTargetsFromState } = require('../workflow/workflow.js');
   assert.ok(TASKS['roban-selfcheck']);
   assert.ok(TASKS['roban-auto-repair']);
   assert.deepEqual(stepsForTask(TASKS['roban-selfcheck']).map((step) => step.id), STEPS.map((step) => step.id));

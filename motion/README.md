@@ -8,7 +8,7 @@
 
 ```powershell
 npm run test:motion
-node --test workflow/motion-degrade.test.js
+node --test tests/motion-degrade.test.js
 npm run motion-test -- list
 npm run motion-test -- plan-suite
 npm run motion-test -- prepare SJ-21

@@ -15,7 +15,7 @@ const codeCommon = require('../skills/code-common.js');
 const codeInspect = require('../skills/code-inspect.js');
 const codePatch = require('../skills/code-patch.js');
 const codeAgent = require('../skills/code-agent.js');
-const workflow = require('./code-repair-workflow.js');
+const workflow = require('../workflow/code-repair-workflow.js');
 const safety = require('../skills/safety.js');
 
 function makeTempDir() {

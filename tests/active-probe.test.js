@@ -1,7 +1,7 @@
 'use strict';
 /**
  * active-probe 单测（不连机器人）。
- * 运行：node --test workflow/active-probe.test.js
+ * 运行：node --test tests/active-probe.test.js
  */
 
 const test = require('node:test');

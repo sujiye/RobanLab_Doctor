@@ -50,10 +50,10 @@ ssh lemon@<ROBOT_IP> hostname
 
 ### 2.4 工作目录
 
-所有命令都在 `final/` 目录下执行：
+所有命令都从 RobanLab_Doctor 仓库根目录执行。将 `<REPO_ROOT>` 替换为本地仓库的绝对路径。
 
 ```bash
-cd "/Users/sujiye/Documents/大三上/智能交互机器人实验/final"
+cd "<REPO_ROOT>"
 ```
 
 ### 2.5 每次执行前必读
@@ -458,11 +458,11 @@ node tools/phone-camera/server.js
 ### 10.6 测试
 
 ```bash
-node --test workflow/auto-repair.test.js
-node --test workflow/safety.test.js
-node --test workflow/calibration.test.js
-node --test workflow/general-diagnosis.test.js
-node --test workflow/dual-check.test.js
+node --test tests/auto-repair.test.js
+node --test tests/safety.test.js
+node --test tests/calibration.test.js
+node --test tests/general-diagnosis.test.js
+node --test tests/dual-check.test.js
 ```
 
 `npm test` 只跑 `auto-repair.test.js`；全量请逐条运行上面五条。

@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 零位标定 workflow 的单元测试（不连机器人）。
- * 运行：node --test workflow/calibration.test.js
+ * 运行：node --test tests/calibration.test.js
  */
 
 const test = require('node:test');

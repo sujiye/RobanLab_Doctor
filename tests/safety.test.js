@@ -1,7 +1,7 @@
 'use strict';
 /**
  * safety / ATTENTION 规则的单元测试。
- * 运行：node --test workflow/safety.test.js
+ * 运行：node --test tests/safety.test.js
  */
 
 const test = require('node:test');

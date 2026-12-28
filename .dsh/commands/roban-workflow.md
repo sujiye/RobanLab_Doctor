@@ -2,6 +2,9 @@
 description: 用 dsh workflow 工具执行 Roban 完整修复流程（检测→知识库→并行修复→复检→写 KB），默认 dry-run
 argument-hint: "[机器人 IP] [confirm | dry-run | 补充说明]"
 ---
+
+文中的 `<REPO_ROOT>` 取当前 RobanLab_Doctor 仓库根目录的绝对路径，使用前替换占位符。
+
 调用 dsh 的 workflow 工具执行 Roban 完整修复 workflow，不要用 bash 直接跑 Node 流水线。
 
 1. 先完整读取 `ATTENTION/ATTENTION.md`，并确认：
@@ -9,12 +12,13 @@ argument-hint: "[机器人 IP] [confirm | dry-run | 补充说明]"
    - 本次没有未批准的运动、重启或关节断电动作；
    - 如果有运动动作，必须先取得用户逐次批准，并给出立即停止方式。
 2. 读取脚本全文：
-   /Users/sujiye/Documents/大三上/智能交互机器人实验/final/workflow/dsh-workflow.js
+   <REPO_ROOT>/workflow/dsh-workflow.js
 3. 调用 workflow 工具：
    meta = { "name": "roban-auto-repair", "description": "Roban 检测→知识库→并行修复→复检→报告（多代理编排）" }
    script = 第 2 步读到的文件内容（纯 JS body，原样传入）
    args = {
      "host": "<ROBOT_IP>",
+     "cwd": "<REPO_ROOT>",
      "confirm": <见第 4 步>,
      "motionApproved": <仅当用户逐次批准运动时为 true>,
      "stopPlan": "<运动前必须告知用户的立即停止方式>"

@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 """生成技术调研报告所需的三张示意图（PNG）。零依赖，仅用 Pillow。"""
 
+import os
+from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-FONT = "/System/Library/Fonts/Hiragino Sans GB.ttc"
-OUT = "/Users/sujiye/Documents/大三上/智能交互机器人实验/final/docs_figures"
+FONT = os.environ.get("ROBAN_REPORT_FONT", "msyh.ttc" if os.name == "nt" else "/System/Library/Fonts/Hiragino Sans GB.ttc")
+OUT = Path(__file__).resolve().parent
 
 INK = (30, 40, 55)
 MUTE = (102, 116, 132)

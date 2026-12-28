@@ -6,14 +6,16 @@
 """
 
 import re
+from pathlib import Path
 from docx import Document
 from docx.shared import Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 
-OUT = "/Users/sujiye/Documents/大三上/智能交互机器人实验/final/RobanLab_Doctor_技术调研报告_v1.0.docx"
-FIG = "/Users/sujiye/Documents/大三上/智能交互机器人实验/final/docs_figures/"
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "reference" / "RobanLab_Doctor_技术调研报告_v1.0.docx"
+FIG = HERE / "figures"
 
 INK = RGBColor(0x1F, 0x2A, 0x37)
 ACCENT = RGBColor(0x1F, 0x5A, 0x92)
@@ -143,7 +145,7 @@ def render(doc, md):
             continue
         if line.startswith("!["):
             m = re.match(r"!\[(.*?)\]\((.*?)\)", line)
-            add_figure(doc, FIG + m.group(2), m.group(1))
+            add_figure(doc, str(FIG / m.group(2)), m.group(1))
             i += 1
             continue
         if line.startswith("|"):

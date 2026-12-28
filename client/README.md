@@ -225,10 +225,10 @@ client/server.js（零依赖 HTTP）
 npm run client:test
 
 # 后端原有测试
-node --test workflow/auto-repair.test.js
-node --test workflow/safety.test.js
-node --test workflow/calibration.test.js
-node --test workflow/general-diagnosis.test.js
+node --test tests/auto-repair.test.js
+node --test tests/safety.test.js
+node --test tests/calibration.test.js
+node --test tests/general-diagnosis.test.js
 ```
 
 集成测试覆盖（10 项）：静态页面、ATTENTION、计划门禁（428 PLAN_REQUIRED）、控制读门禁、
@@ -244,13 +244,15 @@ DeepSeek 端点做了 UI 实测：保存/测试/清除 Key、流式回复、知�
 
 ```text
 client/
-├── server.js                  # 零依赖 HTTP + SSE + 安全门禁
-├── model.js                   # 可选模型代理：Key、工具、SSE、动作卡
+├── server.js                  # HTTP 启停与桌面端调用入口
+├── server/                    # 路由、会话、任务、设备互斥、Agent 服务与文件访问
+├── model.js                   # 模型服务入口与配置
+├── model/                     # 协议、工具目录、调用分派、流式消息和动作卡
 ├── public/
 │   ├── index.html             # 应用壳 + SVG 图标
 │   ├── styles.css             # 基础布局与组件
 │   ├── theme-hypergryph.css   # Hypergryph 式工业编辑视觉层（双主题）
-│   └── js/                    # api / store / intents / cards / pages / modals / app
+│   └── js/                    # app.js 启动，controllers/ 处理交互，views/ 生成页面
 ├── test/server.test.js        # node:test 集成测试
 ├── docs/
 │   ├── DESIGN.md              # 设计说明书

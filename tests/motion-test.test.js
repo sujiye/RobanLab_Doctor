@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const flow = require('./motion-test-workflow');
+const flow = require('../workflow/motion-test-workflow');
 const gate = require('../skills/motion-gate');
 const runner = require('../skills/motion-run');
 const registry = require('../skills/motion-registry');
