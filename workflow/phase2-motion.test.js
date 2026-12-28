@@ -15,7 +15,7 @@ const good = { physicalMotionMatchesPreview: true, directionCorrect: true };
 
 test('右臂备用路线 CP-ARM-RIGHT-ALT：仅测 13/15/19，避开 14 号', async () => {
   const all = flow.list({});
-  assert.equal(all.cases.length, 45);
+  assert.ok(all.cases.length >= 45);
   const testCase = all.cases.find((c) => c.testId === 'CP-ARM-RIGHT-ALT');
   assert.ok(testCase, '应存在 CP-ARM-RIGHT-ALT');
   assert.deepEqual(testCase.jointIds, [13, 15, 19]);

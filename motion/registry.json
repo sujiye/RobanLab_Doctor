@@ -2085,10 +2085,10 @@
         12
       ],
       "mode": "coupled",
-      "lifecycle": "draft",
+      "lifecycle": "simulation_checked",
       "requiresSuspension": true,
       "supportProfile": "approved_dynamic_suspension",
-      "allowCommissioning": false,
+      "allowCommissioning": true,
       "trajectorySpec": {
         "maxSpeedDegPerSec": 12,
         "holdMs": 400,
@@ -2144,10 +2144,10 @@
         8
       ],
       "mode": "coupled",
-      "lifecycle": "draft",
+      "lifecycle": "simulation_checked",
       "requiresSuspension": true,
       "supportProfile": "approved_dynamic_suspension",
-      "allowCommissioning": false,
+      "allowCommissioning": true,
       "trajectorySpec": {
         "maxSpeedDegPerSec": 12,
         "holdMs": 400,

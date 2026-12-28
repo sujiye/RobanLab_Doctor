@@ -59,7 +59,7 @@ async function execute(ctx, prepared, input, consume = () => {}) {
     fail('PLAN_MISMATCH',409);
   const approval = { mode, disabledJointIds:gate.checkDisabled(prepared.testCase,
     ctx.disabledJointIds,prepared.disabledJointIds,input.disabledJointIds) };
-  for (const k of ['confirm','motionApproved','stopPlan','operatorPresent','workspaceClear','supportConfirmed',
+  for (const k of ['confirm','motionApproved','previewConfirmed','allowOffsetDisabledJoints','stopPlan','operatorPresent','workspaceClear','supportConfirmed',
     'suspensionChecklist','commissioningApproved','trajectoryHash','testId','fault']) {
     if (input[k] !== undefined) approval[k] = input[k];
   }
