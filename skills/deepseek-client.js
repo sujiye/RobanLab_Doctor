@@ -1,109 +1,34 @@
 'use strict';
-const fsDefault = require('fs');
-const path = require('path');
-const safety = require('./safety.js');
 const common = require('./code-common.js');
+const knowledgeEngine = require('./knowledge-engine.js');
 
-const REPO_ROOT = path.resolve(__dirname, '..');
-const MANUALS_TEXT_DIR = path.join(REPO_ROOT, 'knowledge', 'manuals', 'text');
-const KB_CASES_DIR = path.join(REPO_ROOT, 'kb', 'cases');
-const PAGE_RE = /^<!--\s*page\s+(\d+)\s*-->$/;
 const DEFAULT_TIMEOUT_MS = 90000;
 /* --------------------------- Manual & KB Search ------------------------ */
 
-function stripMarkdown(line) {
-  return String(line || '')
-    .replace(/^#{1,6}\s*/, '')
-    .replace(/^>\s*/, '')
-    .replace(/^[-*]\s+/, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '[图]')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/^\d+\.\s+/, '')
-    .trim();
+function searchManualsLocal(query, opts = {}) {
+  return knowledgeEngine.searchManuals(query, {
+    doc: opts.doc || '',
+    limit: opts.limit || 6,
+    includeProjectDocs: opts.includeProjectDocs,
+    includeQuickIndex: opts.includeQuickIndex,
+    includeSourceDigests: opts.includeSourceDigests,
+    caller: opts.caller || 'searchManualsLocal',
+    domain: opts.domain,
+    kbDir: opts.kbDir,
+    usageFile: opts.usageFile,
+    recordTelemetry: opts.recordTelemetry
+  });
 }
 
-function searchManualsLocal(query, { doc = '', limit = 6 } = {}) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return { query: '', hits: [] };
-  if (!fsDefault.existsSync(MANUALS_TEXT_DIR)) return { query, hits: [] };
-
-  const files = fsDefault.readdirSync(MANUALS_TEXT_DIR)
-    .filter((f) => f.endsWith('.md'))
-    .sort();
-  const maxHits = Math.max(1, Math.min(15, Number(limit) || 6));
-  const hits = [];
-
-  for (const file of files) {
-    const stem = file.replace(/\.md$/i, '');
-    if (doc && !stem.toLowerCase().includes(String(doc).toLowerCase())) continue;
-    const lines = fsDefault.readFileSync(path.join(MANUALS_TEXT_DIR, file), 'utf8').split(/\r?\n/);
-    let page = null;
-    let inFence = false;
-    for (let i = 0; i < lines.length; i += 1) {
-      const raw = lines[i].trim();
-      const pageMatch = raw.match(PAGE_RE);
-      if (pageMatch) {
-        page = Number(pageMatch[1]);
-        continue;
-      }
-      if (raw.startsWith('```')) {
-        inFence = !inFence;
-        continue;
-      }
-      if (inFence) continue;
-      if (lines[i].toLowerCase().includes(q)) {
-        const lo = Math.max(0, i - 1);
-        const hi = Math.min(lines.length, i + 2);
-        const snippet = lines.slice(lo, hi)
-          .map(stripMarkdown)
-          .filter((t) => t && !t.startsWith('<!--') && t !== '---')
-          .join(' ')
-          .slice(0, 360);
-        hits.push({ doc: stem, page, line: i + 1, snippet: safety.redactIps(snippet) });
-        if (hits.length >= maxHits) return { query, hits };
-      }
-    }
-  }
-  return { query, hits };
-}
-
-function searchKbLocal(query) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q || !fsDefault.existsSync(KB_CASES_DIR)) return { query: q, matches: [] };
-  const tokens = q.split(/[\s,，。;；/]+/).filter((t) => t.length >= 2);
-  const files = fsDefault.readdirSync(KB_CASES_DIR).filter((f) => f.endsWith('.json')).sort();
-  const scored = [];
-  for (const file of files) {
-    try {
-      const item = JSON.parse(fsDefault.readFileSync(path.join(KB_CASES_DIR, file), 'utf8'));
-      const hay = [
-        item.id, item.title, item.component, item.notes,
-        ...(item.checkIds || []),
-        ...(item.caveats || []),
-        ...((item.playbook || []).map((s) => `${s.action || ''} ${s.note || ''}`))
-      ].join(' ').toLowerCase();
-      let score = hay.includes(q) ? 6 : 0;
-      for (const token of tokens) {
-        if (hay.includes(token)) score += 2;
-      }
-      if (score > 0) {
-        scored.push({
-          score,
-          item: safety.redactIps({
-            id: item.id,
-            title: item.title,
-            component: item.component,
-            autoRepairable: Boolean(item.autoRepairable),
-            degraded: Boolean(item.degraded),
-            notes: String(item.notes || '').slice(0, 600),
-            caveats: (item.caveats || []).slice(0, 4)
-          })
-        });
-      }
-    } catch (_) { /* ignore malformed */ }
-  }
-  scored.sort((a, b) => b.score - a.score);
-  return { query, matches: scored.slice(0, 5).map((s) => s.item) };
+function searchKbLocal(query, opts = {}) {
+  return knowledgeEngine.searchKbCases(query, {
+    limit: opts.limit || 5,
+    caller: opts.caller || 'searchKbLocal',
+    domain: opts.domain,
+    kbDir: opts.kbDir,
+    usageFile: opts.usageFile,
+    recordTelemetry: opts.recordTelemetry
+  });
 }
 
 /* --------------------- Dual-Protocol DeepSeek Client ------------------- */

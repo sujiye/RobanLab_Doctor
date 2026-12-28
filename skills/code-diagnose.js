@@ -254,11 +254,21 @@ async function run(ctx, input = {}) {
     }
 
     if (name === 'search_manuals') {
-      return searchManualsLocal(args.query, { doc: args.doc, limit: args.limit || 6 });
+      return searchManualsLocal(args.query, {
+        doc: args.doc,
+        limit: args.limit || 6,
+        caller: 'code-diagnose',
+        kbDir: safeCtx && safeCtx.kbDir,
+        recordTelemetry: safeCtx.recordTelemetry !== false
+      });
     }
 
     if (name === 'search_kb') {
-      return searchKbLocal(args.query);
+      return searchKbLocal(args.query, {
+        caller: 'code-diagnose',
+        kbDir: safeCtx && safeCtx.kbDir,
+        recordTelemetry: safeCtx.recordTelemetry !== false
+      });
     }
 
     if (name === 'get_last_selfcheck') {

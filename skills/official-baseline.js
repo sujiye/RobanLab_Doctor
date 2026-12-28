@@ -9,6 +9,8 @@
 
 const fsDefault = require('fs');
 const path = require('path');
+const telemetry = require('./knowledge-telemetry.js');
+const knowledgeEngine = require('./knowledge-engine.js');
 
 const id = 'official-baseline';
 const title = '官方基线对照（规格 / 版本 / 开机 / 零点 / 官方自检）';
@@ -297,10 +299,52 @@ async function run(ctx, { probe, checks, baselinePath } = {}) {
     `${topicMap.data ? '' : ' [无 topic 清单]'}`
   );
 
+  const robotProfile = knowledgeEngine.resolveRobotProfile({
+    robotModel: probe.robotModel || '',
+    osRelease: probe.osRelease || '',
+    rosDistro: probe.rosDistro || '',
+    caller: 'official-baseline',
+    recordTelemetry: ctx && ctx.recordTelemetry !== false,
+    kbDir: ctx && ctx.kbDir
+  });
+
+  const BASELINE_ITEM_DOMAIN = {
+    '机型识别': 'boot_system',
+    'ROS 版本与机型': 'bodyhub_ros',
+    '代码新鲜度': 'boot_system',
+    '关节数量': 'servo_joint',
+    '深度相机硬件': 'camera',
+    '开机宽限期': 'boot_system',
+    '零点备份': 'calibration',
+    '节点自启脚本': 'boot_system',
+    '磁盘占用': 'boot_system',
+    '电池电压': 'power_battery',
+    '官方常驻数据流': 'bodyhub_ros',
+    '官方事件式数据流': 'bodyhub_ros',
+    '官方 topic 清单': 'bodyhub_ros'
+  };
+
+  if (!ctx || ctx.recordTelemetry !== false) {
+    const events = mismatches.map((m) => ({
+      layer: 'K1',
+      sourceKind: 'official_baseline',
+      targetId: `baseline:${m.item}`,
+      targetTitle: `官方基线：${m.item}`,
+      section: m.citation || null,
+      domain: BASELINE_ITEM_DOMAIN[m.item] || telemetry.inferDomain({ targetTitle: m.item, query: `${m.item} ${m.statement || ''}` }),
+      caller: 'official-baseline',
+      query: m.item,
+      hit: m.status !== 'unknown',
+      score: m.status === 'fail' ? 1 : m.status === 'warn' ? 0.9 : m.status === 'ok' ? 0.8 : 0.4
+    }));
+    telemetry.recordBatch(events, { kbDir: ctx && ctx.kbDir });
+  }
+
   const baseline = {
     path: loaded.path,
     source: loaded.source,
     topicMapPath: topicMap.path,
+    robotProfile: robotProfile.profile,
     spec: loaded.data,
     mismatches,
     officialSelfCheck: steps,

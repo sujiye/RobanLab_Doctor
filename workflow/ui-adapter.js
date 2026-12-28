@@ -828,7 +828,7 @@ async function runDemo(flags) {
   currentPhase = 'plan';
   emit({ type: 'phase', id: 'plan', title: '故障分组 + 知识库检索 + 修复计划', label: '修复规划', status: 'start' });
   await sleep(800);
-  const plan = await repairPlanSkill.run(ctx, {
+  const plan = await repairPlanSkill.run({ ...ctx, demo: true, recordTelemetry: false }, {
     probe,
     checks: state.checks,
     findings: state.findings,

@@ -37,18 +37,30 @@ def stage_backend():
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc", "motion-debug"),
         )
-    # knowledge: 只带运行时需要的文件（手册 PDF 与 figures 不随客户端分发，保留轻量 text Markdown 供检索）
+    # knowledge: 只带运行时需要的文件（手册 PDF 与 figures 不随客户端分发，保留轻量 text Markdown、K1/K2 档案与源码摘要）
     (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)
-    for f in ("official-baseline.json", "CHEATSHEET.md", "CHECKMAP.md", "INDEX.md", "README.md"):
+    for f in (
+        "official-baseline.json",
+        "robot-profiles.json",
+        "experiment-profiles.json",
+        "CHEATSHEET.md",
+        "CHECKMAP.md",
+        "INDEX.md",
+        "README.md",
+    ):
         p = REPO / "knowledge" / f
         if p.is_file():
             shutil.copy2(p, backend / "knowledge" / f)
-    ts = REPO / "knowledge" / "manuals" / "topics-services.json"
-    if ts.is_file():
-        shutil.copy2(ts, backend / "knowledge" / "manuals" / "topics-services.json")
+    for mf in ("topics-services.json", "manifest.json", "pages.json"):
+        p = REPO / "knowledge" / "manuals" / mf
+        if p.is_file():
+            shutil.copy2(p, backend / "knowledge" / "manuals" / mf)
     mt = REPO / "knowledge" / "manuals" / "text"
     if mt.is_dir():
         shutil.copytree(mt, backend / "knowledge" / "manuals" / "text", dirs_exist_ok=True)
+    sd = REPO / "knowledge" / "source-digests"
+    if sd.is_dir():
+        shutil.copytree(sd, backend / "knowledge" / "source-digests", dirs_exist_ok=True)
     # tools/phone-camera 让手机测量页可用
     pc = REPO / "tools"
     if pc.is_dir():

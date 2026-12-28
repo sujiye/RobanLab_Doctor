@@ -407,7 +407,11 @@ async function run(ctx, input = {}) {
   }
 
   const rosRefs = pathCheck.ext === '.py' || pathCheck.ext === '.launch' || pathCheck.ext === '.yaml' || pathCheck.ext === '.yml'
-    ? common.analyzeRosReferences(content)
+    ? common.analyzeRosReferences(content, {
+        caller: 'code-inspect',
+        kbDir: safeCtx && safeCtx.kbDir,
+        recordTelemetry: !safeCtx || safeCtx.recordTelemetry !== false
+      })
     : [];
   const motionRisk = common.scanMotionRisk(content);
   const combinedLog = [logText, input.errorText || ''].filter(Boolean).join('\n');

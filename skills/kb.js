@@ -16,6 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const repair = require('./repair.js');
 const safety = require('./safety.js');
+const telemetry = require('./knowledge-telemetry.js');
 
 const DEFAULT_DIR = path.join(__dirname, '..', 'kb');
 const CASE_SUBDIR = 'cases';
@@ -316,8 +317,25 @@ function evaluatePreconditions(preconditions, probe) {
  *   blocked —— 安全前置条件不满足，禁止执行
  *   manual  —— 无自动修复路径，只给人工建议
  */
-function planForUnit(dir, unit, probe) {
+function planForUnit(dir, unit, probe, opts = {}) {
   const best = findBest(dir, unit, probe);
+  if (opts.recordTelemetry !== false) {
+    telemetry.recordUsage(
+      {
+        layer: 'K4',
+        sourceKind: 'kb_case',
+        targetId: best ? best.caseDef.id : `kb:miss:${unit.component || 'unknown'}`,
+        targetTitle: best ? best.caseDef.title : `经验未命中：${unit.title || unit.component || '未知单元'}`,
+        component: unit.component,
+        checkId: Array.isArray(unit.checks) && unit.checks.length ? unit.checks[0] : null,
+        caller: opts.caller || 'repair-plan',
+        query: unit.title || unit.component || '',
+        hit: Boolean(best),
+        score: best ? best.score : 0
+      },
+      { kbDir: resolveDir(dir) }
+    );
+  }
   const match = best
     ? {
         caseId: best.caseDef.id,

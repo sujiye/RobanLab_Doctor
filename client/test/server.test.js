@@ -657,3 +657,112 @@ test('标准运动 HTTP 预演、一次性审批、观察与机器人切换', as
     assert.equal((await post('execute',{...approved,motionPlanId:p.motionPlanId})).status,409);
   }
 });
+
+test('分层知识库 HTTP API：/api/knowledge/catalog、/search 与 /heatmap 闭环及参数校验', async () => {
+  const catalog = await readJson(await jsonRequest('/api/knowledge/catalog', 'GET'));
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.data.ok, true);
+  assert.equal(catalog.data.layers.length, 4);
+  assert.ok(catalog.data.K1.robotProfiles.length >= 2);
+  assert.ok(catalog.data.K2.experiments.length >= 7);
+  assert.ok(catalog.data.K3.officialManualsCount >= 10);
+  assert.ok(catalog.data.K3.sourceDigestsCount >= 4);
+
+  const missingQ = await readJson(await jsonRequest('/api/knowledge/search', 'GET'));
+  assert.equal(missingQ.status, 400);
+
+  const badLayer = await readJson(await jsonRequest('/api/knowledge/heatmap?layer=INVALID', 'GET'));
+  assert.equal(badLayer.status, 400);
+
+  const badDays = await readJson(await jsonRequest('/api/knowledge/heatmap?days=-3', 'GET'));
+  assert.equal(badDays.status, 400);
+
+  const floatDays = await readJson(await jsonRequest('/api/knowledge/heatmap?days=0.2', 'GET'));
+  assert.equal(floatDays.status, 400);
+
+  const badLayers = await readJson(await jsonRequest('/api/knowledge/search?q=BodyHub&layers=BAD', 'GET'));
+  assert.equal(badLayers.status, 400);
+
+  const badLimit = await readJson(await jsonRequest('/api/knowledge/search?q=BodyHub&limit=bad', 'GET'));
+  assert.equal(badLimit.status, 400);
+
+  const floatLimit = await readJson(await jsonRequest('/api/knowledge/search?q=BodyHub&limit=1.2', 'GET'));
+  assert.equal(floatLimit.status, 400);
+
+  const beforeMap = await readJson(await jsonRequest('/api/knowledge/heatmap', 'GET'));
+  assert.equal(beforeMap.status, 200);
+  const beforeCalls = beforeMap.data.totals.totalCalls;
+
+  // 带明文凭据（含中文 JSON 键、中文引号与转义引号）的 HTTP 搜索必须完整脱敏，热力图不得回显明文
+  const search1 = await readJson(await jsonRequest('/api/knowledge/search?q=' + encodeURIComponent('下巴相机 黑屏 password="DEMO secret" 密码：“CN_QUOTE_PASS” {"密码":"CnPass123","password":"Esc\\"PartTwo"}'), 'GET'));
+  assert.equal(search1.status, 200);
+  assert.equal(search1.data.domain, 'camera');
+  assert.ok(search1.data.layers.K3.length >= 1);
+  assert.ok(search1.data.layers.K4.length >= 1);
+
+  // limit=25 与底层 searchManuals 上限一致
+  const searchMax = await readJson(await jsonRequest('/api/knowledge/search?layers=K3&q=BodyHub&limit=25&recordTelemetry=0', 'GET'));
+  assert.equal(searchMax.status, 200);
+  assert.ok(searchMax.data.layers.K3.length > 20 && searchMax.data.layers.K3.length <= 25);
+
+  const search2 = await readJson(await jsonRequest('/api/knowledge/search?q=' + encodeURIComponent('GetServoPositionAll'), 'GET'));
+  assert.equal(search2.status, 200);
+  assert.ok(search2.data.layers.K1.length >= 1);
+  assert.ok(search2.data.layers.K3.some((h) => h.sourceKind === 'source_digest'));
+
+  const afterMap = await readJson(await jsonRequest('/api/knowledge/heatmap', 'GET'));
+  assert.equal(afterMap.status, 200);
+  assert.ok(afterMap.data.totals.totalCalls > beforeCalls);
+  assert.equal(afterMap.data.axes.rows.length, 4);
+  assert.equal(afterMap.data.axes.cols.length, 9);
+  assert.ok(afterMap.data.matrix.some((cell) => cell.colId === 'camera' && cell.calls > 0));
+  assert.ok(afterMap.data.recentCitations.length >= 2);
+  const mapJson = JSON.stringify(afterMap.data);
+  assert.ok(!mapJson.includes('DEMO secret'), '热力图不得回显带引号明文密码');
+  assert.ok(!mapJson.includes('CN_QUOTE_PASS'), '热力图不得回显中文引号密码');
+  assert.ok(!mapJson.includes('CnPass123'), '热力图不得回显中文 JSON 键密码');
+  assert.ok(!mapJson.includes('PartTwo'), '热力图不得回显含转义引号的密码');
+});
+
+test('ROBAN_KB_DIR 环境变量优先级高于 ROBAN_DATA_DIR/kb', async () => {
+  const customKb = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-custom-kb-'));
+  const customData = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-custom-data-'));
+  copyDirRecursive(path.join(REPO, 'kb', 'cases'), path.join(customKb, 'cases'));
+  let proc = null;
+  try {
+    proc = spawn(process.execPath, [path.join(REPO, 'client', 'server.js')], {
+      cwd: REPO,
+      env: {
+        ...process.env,
+        CLIENT_PORT: '0',
+        CLIENT_HOST: '127.0.0.1',
+        ROBAN_CONNECT_CHECK: '0',
+        ROBAN_DATA_DIR: customData,
+        ROBAN_KB_DIR: customKb
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const urlBase = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('子服务启动超时')), 10000);
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        const m = line.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+        if (m) {
+          clearTimeout(t);
+          rl.close();
+          resolve(`http://127.0.0.1:${m[1]}`);
+        }
+      });
+    });
+    const res = await fetch(`${urlBase}/api/knowledge/search?q=${encodeURIComponent('零点 备份')}`);
+    assert.equal(res.status, 200);
+    assert.equal(fs.existsSync(path.join(customKb, 'knowledge-usage.jsonl')), true);
+    assert.equal(fs.existsSync(path.join(customData, 'kb', 'knowledge-usage.jsonl')), false);
+  } finally {
+    if (proc && !proc.killed) {
+      try { proc.kill(); } catch (_) { /* ignore */ }
+    }
+    try { fs.rmSync(customKb, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+    try { fs.rmSync(customData, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+  }
+});

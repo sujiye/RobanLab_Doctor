@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const telemetry = require('./knowledge-telemetry.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const TOPICS_KNOWLEDGE_PATH = path.join(REPO_ROOT, 'knowledge', 'manuals', 'topics-services.json');
@@ -577,7 +578,7 @@ function findClosestRosName(candidate, allNames) {
   return best;
 }
 
-function analyzeRosReferences(source) {
+function analyzeRosReferences(source, opts = {}) {
   const catalog = loadRosCatalog();
   const allEntries = new Map([...catalog.topics.entries(), ...catalog.services.entries()]);
   const allNames = [...allEntries.keys()];
@@ -646,6 +647,32 @@ function analyzeRosReferences(source) {
     knownPrefixRe.lastIndex = 0;
     while ((m = knownPrefixRe.exec(codePart))) collect(m[2], 'string_literal');
   });
+
+  if (opts && opts.recordTelemetry !== false && opts.caller && refs.length > 0) {
+    const matched = refs.filter((r) => r.status === 'known' || r.status === 'suspected_typo');
+    if (matched.length > 0) {
+      const uniqueTargets = new Map();
+      for (const r of matched) {
+        const canonical = r.status === 'suspected_typo' && r.suggestion ? r.suggestion : r.name;
+        if (uniqueTargets.has(canonical)) continue;
+        uniqueTargets.set(canonical, {
+          layer: 'K1',
+          sourceKind: r.status === 'suspected_typo' ? 'ros_typo_correction' : 'topics_services',
+          targetId: `ros:${canonical}`,
+          targetTitle: r.status === 'suspected_typo'
+            ? `ROS 拼写纠错：${r.name} -> ${canonical}`
+            : `ROS 接口核对：${canonical}`,
+          section: r.purpose || null,
+          domain: telemetry.inferDomain({ query: `${canonical} ${r.purpose || ''}` }),
+          caller: opts.caller,
+          query: r.name,
+          hit: true,
+          score: r.status === 'suspected_typo' ? 1 : 0.85
+        });
+      }
+      telemetry.recordBatch([...uniqueTargets.values()].slice(0, 8), { kbDir: opts.kbDir, usageFile: opts.usageFile });
+    }
+  }
 
   return refs;
 }

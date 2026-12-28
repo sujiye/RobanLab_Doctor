@@ -11,7 +11,7 @@
 | `kb/` | 故障签名 → 修复剧本 → 复检判据（JSON） | 人工种子 + agent 自动习得 | 自动修复决策 |
 | `knowledge/` | 官方手册原文 + 转换出的 Markdown + 图示 PNG + 页码索引 | 从官方 PDF 抽取 | 查「官方怎么做 / 官方规格」 |
 
-## 目录结构
+## 目录结构（K1–K4 分层领域知识库）
 
 ```text
 knowledge/
@@ -19,14 +19,19 @@ knowledge/
 ├── INDEX.md                  # 问题 → 文档 → 页码（agent 首先读这个）
 ├── CHECKMAP.md               # 官方自检项 ↔ agent 自动检测项 对照表
 ├── CHEATSHEET.md             # 常用命令速查 + 安全分类（只读 / 非运动 / 运动 / 禁止）
-├── official-baseline.json    # 官方可判定基线（规格/版本/开机/零点/镜像），被 skills/official-baseline.js 读取
+├── official-baseline.json    # K1：官方可判定基线（规格/版本/开机/零点/镜像），被 skills/official-baseline.js 读取
+├── robot-profiles.json       # K1：机型结构化设备档案（Roban 1.0/2.0、BodyHub 状态机与接口副作用分级）
+├── experiment-profiles.json  # K2：课程实验档案（必需节点/检查项/话题/常见坑）
+├── source-digests/           # K3：核心备份源码与课程排查摘要（BodyHub、leju_lib_pkg、SensorHub、课程高频坑）
 └── manuals/
 │   ├── pdf/                  # 12 份 PDF 原件（10 份官方手册 + 本项目的产品方案 v2 修改版 / 技术调研报告 v1.0）
-│   ├── text/                 # 每份 PDF 转换出的 **Markdown 正文**（首选阅读/搜索对象），带 <!-- page N --> 标记
+│   ├── text/                 # K3：每份 PDF 转换出的 Markdown 正文（首选阅读/搜索对象），带 <!-- page N --> 标记
 │   ├── figures/              # 含图页/文本层很薄的页渲染成 PNG（gitignored，可重新生成）
 │   ├── pages.json            # 每页：doc / slug / page / chars / hasImages / needsLook / figure / preview
 │   ├── manifest.json         # 每文档：file / mdFile / title / pages / chars / images / imagePages / keywords
-│   └── topics-services.json  # ROS 节点、topic、service 结构化清单
+│   └── topics-services.json  # K1：ROS 节点、topic、service 结构化清单
+└── ../skills/knowledge-engine.js    # K1–K4 统一多关键词打分检索引擎与 Context Manager
+└── ../skills/knowledge-telemetry.js # K1–K4 调用埋点与热力图聚合（API: /api/knowledge/heatmap、/search、/catalog）
 └── ../tools/ 见 extract_manuals.py, render_manual_pages.py, manual_search.py
 ```
 

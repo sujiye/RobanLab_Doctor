@@ -1,0 +1,361 @@
+{
+  "schemaVersion": 1,
+  "name": "Roban K1 结构化机器人设备档案",
+  "purpose": "为自检、诊断、代码检查与上下文装配提供按机型匹配的设备真值、状态机语义、接口副作用分类与能力清单。",
+  "safetyBoundary": "受 ATTENTION/ATTENTION.md 约束。",
+  "stateMachine": {
+    "source": "roban_backup/src/bodyhub_new/include/bodyhub/bodyhubStatus.h & src/BodyHubNode.cpp",
+    "statusTopic": "/MediumSize/BodyHub/Status",
+    "statusTopicType": "std_msgs/UInt16",
+    "enums": {
+      "20": { "name": "init", "meaning": "BodyHub 节点正在初始化" },
+      "21": { "name": "preReady", "meaning": "空闲状态（masterID=0），等待上层占用，满足只读自检与白名单非运动修复前置条件" },
+      "22": { "name": "ready", "meaning": "已被上层控制节点独占占用（masterID!=0），等待指令" },
+      "23": { "name": "running", "meaning": "正在处理关节/头部控制队列中的运动指令" },
+      "24": { "name": "pause", "meaning": "上一段主要功能指令队列已处理完毕，等待下一次请求" },
+      "25": { "name": "stoping", "meaning": "执行 stop 正在清空运动队列；BodyHubNode.cpp 实际会在清空后切回 ready 并保留控制权，需再调用 reset 才会清零 masterID 并回到 preReady" },
+      "26": { "name": "error", "meaning": "BodyHub 状态机出错" },
+      "27": { "name": "directOperate", "meaning": "正在响应直接舵机读写等次要功能请求" },
+      "28": { "name": "walking", "meaning": "步态行走模式中" },
+      "29": { "name": "external_control", "meaning": "外部控制模式" }
+    },
+    "transitions": {
+      "stop": "running/pause/walking -> stoping -> ready（清空队列但保留当前 masterID）",
+      "reset": "非 stoping -> preReady（清零 currentControlId = 0，释放控制权）"
+    },
+    "safeRepairStates": ["preReady", "pause"],
+    "requiredFreeMasterId": 0
+  },
+  "interfaces": [
+    {
+      "name": "/MediumSize/BodyHub/GetStatus",
+      "kind": "service",
+      "type": "bodyhub/SrvString",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "bodyhub_state_machine",
+      "note": "只读查询当前状态机字符串及 poseQueueSize/jointQueueSize"
+    },
+    {
+      "name": "/MediumSize/BodyHub/GetMasterID",
+      "kind": "service",
+      "type": "bodyhub/SrvTLSstring",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "bodyhub_state_machine",
+      "note": "只读查询当前占用者 masterID，0 表示空闲"
+    },
+    {
+      "name": "/MediumSize/BodyHub/GetJointAngle",
+      "kind": "service",
+      "type": "bodyhub/SrvServoAllRead",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "software_cache",
+      "note": "返回 ServoStore.angle 软件缓存角，不是电机编码器直读；仅在 preReady 等特定时机刷新，不能独立证明机械运动正常"
+    },
+    {
+      "name": "/MediumSize/BodyHub/ScanServo",
+      "kind": "service",
+      "type": "bodyhub/SrvServoScan",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "servo_bus_scan",
+      "note": "扫描在线舵机 ID（正常应包含 1-22）"
+    },
+    {
+      "name": "/MediumSize/BodyHub/PresentTemperature",
+      "kind": "service",
+      "type": "bodyhub/SrvPresentTemperature",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "servo_telemetry",
+      "note": "读取舵机温度数组；返回 0 代表无温度读数，不是 0°C"
+    },
+    {
+      "name": "/MediumSize/BodyHub/FSR",
+      "kind": "service",
+      "type": "bodyhub/SrvFSR",
+      "sideEffectClass": "read_only_verified",
+      "riskLevel": "R0",
+      "dataSource": "foot_pressure_sensor",
+      "note": "读取左右脚底压感数组，悬空与站立基准不同"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/GetServoPositionAll",
+      "kind": "service",
+      "type": "bodyhub/SrvServoAllRead",
+      "sideEffectClass": "state_affecting",
+      "riskLevel": "R1",
+      "dataSource": "servo_encoder_or_sim",
+      "note": "源码 BodyHubNode.cpp 显示：当状态为 ready 时会主动切换至 directOperate；不得作为无条件 R0 静态检查盲调"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/GetServoLockStateAll",
+      "kind": "service",
+      "type": "bodyhub/SrvServoAllRead",
+      "sideEffectClass": "state_affecting",
+      "riskLevel": "R1",
+      "dataSource": "servo_torque_flag",
+      "note": "仅在 directOperate/external_control 下读取舵机力矩使能标志；力矩开启不等于机械输出力矩足够"
+    },
+    {
+      "name": "/MediumSize/BodyHub/StateJump",
+      "kind": "service",
+      "type": "bodyhub/SrvState",
+      "sideEffectClass": "state_affecting",
+      "riskLevel": "R2",
+      "dataSource": "bodyhub_state_machine",
+      "note": "切换 BodyHub 状态机（setStatus/stop/reset/walking）；仅允许受控流程或经逐次批准的控制读，且必须 trap reset 释放"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/SetServoLockState",
+      "kind": "service",
+      "type": "bodyhub/SrvServoWrite",
+      "sideEffectClass": "forbidden_auto",
+      "riskLevel": "R3_FORBIDDEN",
+      "dataSource": "servo_actuator",
+      "note": "禁止自动调用：卸力/断电会导致机器人跌落或失稳（ATTENTION 规则 3）"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/SetServoLockStateAll",
+      "kind": "service",
+      "type": "bodyhub/SrvServoAllWrite",
+      "sideEffectClass": "forbidden_auto",
+      "riskLevel": "R3_FORBIDDEN",
+      "dataSource": "servo_actuator",
+      "note": "禁止自动调用：全局卸力/上电（ATTENTION 规则 3）"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/SetServoTarPosition",
+      "kind": "service",
+      "type": "bodyhub/SrvServoWrite",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "servo_actuator",
+      "note": "直接设置舵机目标位置，禁止自动下发（ATTENTION 规则 2/3）"
+    },
+    {
+      "name": "/MediumSize/BodyHub/DirectMethod/SetServoTarPositionAll",
+      "kind": "service",
+      "type": "bodyhub/SrvServoAllWrite",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "servo_actuator",
+      "note": "直接设置全部舵机目标位置，禁止自动下发（ATTENTION 规则 2/3）"
+    },
+    {
+      "name": "/MediumSize/BodyHub/jointControl",
+      "kind": "topic",
+      "type": "sensor_msgs/JointState",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "motion_command",
+      "note": "指定关节列表下发目标角度，必须经过 3D 预演、环境确认与逐次批准"
+    },
+    {
+      "name": "/MediumSize/BodyHub/MotoPosition",
+      "kind": "topic",
+      "type": "bodyhub/JointControlPoint",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "motion_command",
+      "note": "全身关节动作队列控制话题，必须经过逐次批准"
+    },
+    {
+      "name": "/MediumSize/BodyHub/HeadPosition",
+      "kind": "topic",
+      "type": "bodyhub/JointControlPoint",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "motion_command",
+      "note": "头部 2 轴舵机控制话题，必须经过逐次批准"
+    },
+    {
+      "name": "/gaitCommand",
+      "kind": "topic",
+      "type": "std_msgs/Float64MultiArray",
+      "sideEffectClass": "motion_affecting",
+      "riskLevel": "R3",
+      "dataSource": "motion_command",
+      "note": "步态行走控制话题，受 ATTENTION 规则 2 严格约束"
+    }
+  ],
+  "jointGroups": {
+    "left_leg": [1, 2, 3, 4, 5, 6],
+    "right_leg": [7, 8, 9, 10, 11, 12],
+    "right_arm": [13, 14, 15],
+    "left_arm": [16, 17, 18],
+    "grippers": [19, 20],
+    "head": [21, 22]
+  },
+  "profiles": [
+    {
+      "profileId": "roban_1_0",
+      "robotModel": "Roban 1.0",
+      "reviewStatus": "verified_with_lab_unit",
+      "matchRules": {
+        "robotModelIncludes": ["Roban 1.0"],
+        "osReleaseIncludes": ["16.04", "xenial"],
+        "rosDistros": ["kinetic"]
+      },
+      "softwareBaseline": {
+        "os": "Ubuntu 16.04 LTS",
+        "rosDistro": "kinetic",
+        "preferredPython": "python",
+        "pythonVersions": ["2.7", "3.5"],
+        "pythonNote": "ROS Kinetic 的 rospy 绑定 Python 2.7（python），系统自带 python3 通常为 3.5 且不含 rospy。",
+        "codeCutoverDate": "2023-11-29",
+        "workspaceCandidates": [
+          "~/robot_ros_application",
+          "~/robot_ros_application_newest"
+        ],
+        "startupScript": "~/robot_ros_application/scripts/start.sh",
+        "zeroPointPaths": [
+          "~/.lejuconfig/offset.yaml",
+          "~/robot_ros_application/footstair/src/motion_interface/config/offset.yaml"
+        ]
+      },
+      "hardwareBaseline": {
+        "mainController": "Intel NUC8i3BEH (i3-8109U / 8G / 120G SSD)",
+        "expectedServoCount": 22,
+        "depthCamera": {
+          "model": "Intel RealSense D435",
+          "usbIds": ["8086:0b07", "8086:0b3a", "8086:0ad3"],
+          "usbNote": "Ubuntu 16.04 旧版 usb.ids 下 lsusb 常显示 8086:0b07 Intel Corp. 而无 RealSense 字样",
+          "colorTopic": "/camera/color/image_raw",
+          "depthTopic": "/camera/depth/image_rect_raw"
+        },
+        "chinCamera": {
+          "device": "/dev/usb_cam",
+          "topic": "/chin_camera/image",
+          "minHealthyHz": 5
+        },
+        "battery": {
+          "nominalV": 11.1,
+          "warnBelowV": 11.5,
+          "failBelowV": 10.8,
+          "topic": "/MediumSize/SensorHub/BatteryState",
+          "note": "以电压为准，percentage 常为 0 或未标定"
+        },
+        "bootLockSeconds": 40,
+        "bootGraceSeconds": 120
+      },
+      "capabilities": {
+        "motor_current": "unknown",
+        "motor_voltage": "unknown",
+        "hardware_fault_code": "unknown",
+        "continuous_encoder_feedback": "unverified_r0",
+        "software_joint_cache": "verified_r0",
+        "servo_temperature": "verified_r0_zero_means_no_reading"
+      },
+      "citations": [
+        "《ROBAN机器人使用入门》 p.6–12",
+        "《Roban机器人版本查询手册》 p.1–2",
+        "《Roban_教员培训手册_20220111》 p.4、p.24–27、p.59–60"
+      ]
+    },
+    {
+      "profileId": "roban_2_0",
+      "robotModel": "Roban 2.0",
+      "reviewStatus": "needs_hardware_spot_check",
+      "matchRules": {
+        "robotModelIncludes": ["Roban 2.0"],
+        "osReleaseIncludes": ["20.04", "focal"],
+        "rosDistros": ["noetic"]
+      },
+      "softwareBaseline": {
+        "os": "Ubuntu 20.04 LTS",
+        "rosDistro": "noetic",
+        "preferredPython": "python3",
+        "pythonVersions": ["3.8"],
+        "pythonNote": "ROS Noetic 原生绑定 Python 3（python3）。",
+        "codeCutoverDate": "2023-11-29",
+        "workspaceCandidates": [
+          "~/robot_ros_application",
+          "~/robot_ros_application_newest"
+        ],
+        "startupScript": "~/robot_ros_application/scripts/start.sh",
+        "zeroPointPaths": [
+          "~/.lejuconfig/offset.yaml",
+          "~/robot_ros_application/footstair/src/motion_interface/config/offset.yaml"
+        ]
+      },
+      "hardwareBaseline": {
+        "mainController": "Intel NUC (Ubuntu 20.04)",
+        "expectedServoCount": 22,
+        "depthCamera": {
+          "model": "Intel RealSense D435",
+          "usbIds": ["8086:0b07", "8086:0b3a", "8086:0ad3"],
+          "colorTopic": "/camera/color/image_raw",
+          "depthTopic": "/camera/depth/image_rect_raw"
+        },
+        "chinCamera": {
+          "device": "/dev/usb_cam",
+          "topic": "/chin_camera/image",
+          "minHealthyHz": 5
+        },
+        "battery": {
+          "nominalV": 11.1,
+          "warnBelowV": 11.5,
+          "failBelowV": 10.8,
+          "topic": "/MediumSize/SensorHub/BatteryState"
+        },
+        "bootLockSeconds": 40,
+        "bootGraceSeconds": 120
+      },
+      "capabilities": {
+        "motor_current": "unknown",
+        "motor_voltage": "unknown",
+        "hardware_fault_code": "unknown",
+        "continuous_encoder_feedback": "unverified_r0",
+        "software_joint_cache": "verified_r0",
+        "servo_temperature": "verified_r0_zero_means_no_reading"
+      },
+      "citations": [
+        "《Roban机器人版本查询手册》 p.2",
+        "《ROBAN机器人使用入门》 p.6–12"
+      ]
+    },
+    {
+      "profileId": "roban_unknown",
+      "robotModel": "UNKNOWN",
+      "reviewStatus": "unverified_fallback",
+      "matchRules": {
+        "robotModelIncludes": [],
+        "osReleaseIncludes": [],
+        "rosDistros": []
+      },
+      "softwareBaseline": {
+        "os": "unknown",
+        "rosDistro": "unknown",
+        "preferredPython": "python3",
+        "pythonVersions": [],
+        "pythonNote": "机型/ROS 发行版未识别时仅允许无副作用只读取证，不开放依赖未知状态机或限位的动作。",
+        "codeCutoverDate": "2023-11-29",
+        "workspaceCandidates": [
+          "~/robot_ros_application",
+          "~/robot_ros_application_newest"
+        ],
+        "startupScript": "~/robot_ros_application/scripts/start.sh",
+        "zeroPointPaths": [
+          "~/.lejuconfig/offset.yaml"
+        ]
+      },
+      "hardwareBaseline": {
+        "expectedServoCount": 22,
+        "bootLockSeconds": 40,
+        "bootGraceSeconds": 120
+      },
+      "capabilities": {
+        "motor_current": "unknown",
+        "motor_voltage": "unknown",
+        "hardware_fault_code": "unknown",
+        "continuous_encoder_feedback": "unknown"
+      },
+      "citations": [
+        "《Roban机器人版本查询手册》 p.2"
+      ]
+    }
+  ]
+}

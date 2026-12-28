@@ -43,7 +43,9 @@ async function run(ctx, { probe, checks, findings, repairCandidates, kbDir } = {
   const kbLookups = [];
 
   for (const unit of units) {
-    const plan = kb.planForUnit(dir, unit, probe);
+    const plan = kb.planForUnit(dir, unit, probe, {
+      recordTelemetry: !ctx || (ctx.recordTelemetry !== false && ctx.demo !== true)
+    });
     plans.push(plan);
     kbLookups.push({
       unitId: unit.id,
