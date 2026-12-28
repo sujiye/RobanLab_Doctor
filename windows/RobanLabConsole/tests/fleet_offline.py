@@ -1,5 +1,4 @@
 """Exercise only the fleet slot and QML against an in-memory API, offscreen."""
-import ast
 import os
 import sys
 from pathlib import Path
@@ -12,16 +11,11 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase, QFont
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtTest import QTest
-import json
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py"))
 from theme import Palette
-
-# Do not import the desktop launcher, HTTP client or robot services.
-tree = ast.parse((ROOT / "py/state.py").read_text(encoding="utf-8-sig"))
-method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "fleet_action")
-exec(compile(ast.Module(body=[method], type_ignores=[]), "fleet-slot", "exec"))
+from console_state.fleet import FleetMixin
 
 
 class FakeAPI:
@@ -53,9 +47,8 @@ class FakeAPI:
         return dict(robotId="R0", verified=True, recorded=True, targets=[dict(id="camera_chin", status="ok")])
 
 
-class MockApp(QObject):
+class MockApp(QObject, FleetMixin):
     stateChanged = Signal()
-    fleet_action = fleet_action
     s = {}
     api = FakeAPI()
 

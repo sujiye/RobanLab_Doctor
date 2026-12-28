@@ -1,0 +1,161 @@
+import base64
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlparse, unquote
+from PySide6.QtCore import Slot
+from api import APIError
+from .shared import new_id
+
+
+class VisualMixin:
+    @Slot()
+    def reset_diag_result(self):
+        self.s["diagnosis"]["result"] = None
+        self.s["diagnosis"]["runID"] = None
+        self.notify()
+
+    def _image_from_path(self, path):
+        p = str(path or "")
+        if p.startswith("file:"):
+            try:
+                p = unquote(urlparse(p).path)
+                if re.match(r"^/[A-Za-z]:", p):
+                    p = p[1:]
+            except Exception:
+                pass
+        p = os.path.abspath(p)
+        ext = Path(p).suffix.lower()
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(ext)
+        if not mime:
+            return None
+        try:
+            data = Path(p).read_bytes()
+        except Exception:
+            return None
+        b64 = base64.b64encode(data).decode("ascii")
+        return {"id": new_id(), "name": os.path.basename(p), "mime": mime,
+                "dataUrl": f"data:{mime};base64,{b64}"}
+
+    @Slot('QVariantList')
+    def add_pending_images(self, paths):
+        added = []
+        for p in paths or []:
+            item = self._image_from_path(p)
+            if item:
+                added.append(item)
+            else:
+                self.toast("读取图片失败", str(p), "fail")
+        if added:
+            self.s["pendingImages"].extend(added)
+            self.notify()
+
+    @Slot('QVariantList')
+    def add_diagnosis_images(self, paths):
+        added = []
+        for p in paths or []:
+            item = self._image_from_path(p)
+            if item:
+                added.append(item)
+            else:
+                self.toast("不支持的图片格式", "只支持 PNG / JPEG / WebP", "warn")
+        if added:
+            self.s["diagnosis"]["images"].extend(added)
+            self.notify()
+
+    @Slot(str)
+    def remove_pending_image(self, image_id):
+        self.s["pendingImages"] = [x for x in self.s["pendingImages"] if x.get("id") != image_id]
+        self.notify()
+
+    @Slot(str)
+    def remove_diagnosis_image(self, image_id):
+        self.s["diagnosis"]["images"] = [x for x in self.s["diagnosis"]["images"] if x.get("id") != image_id]
+        self.notify()
+
+    def _split_lines(self, text):
+        return [x.strip() for x in str(text or "").split("\n") if x.strip()]
+
+    def _observation_strings(self):
+        d = self.s["diagnosis"]
+        mapping = [
+            ("scene", "obsScene"), ("robotPose", "obsRobotPose"), ("affectedPart", "obsAffectedPart"),
+            ("cables", "obsCables"), ("connectors", "obsConnectors"), ("leds", "obsLeds"),
+            ("screenText", "obsScreenText"), ("damage", "obsDamage"),
+        ]
+        out = {}
+        for key, field in mapping:
+            val = str(d.get(field) or "").strip()
+            if val:
+                out[key] = val
+        return out
+
+    def _has_observations(self):
+        d = self.s["diagnosis"]
+        return bool(self._observation_strings()) or bool(self._split_lines(d.get("obsFacts"))) or bool(self._split_lines(d.get("obsUncertain")))
+
+    def _build_observations(self):
+        d = self.s["diagnosis"]
+        obs = dict(self._observation_strings())
+        facts = self._split_lines(d.get("obsFacts"))
+        if facts:
+            obs["visibleFacts"] = facts
+        uncertain = self._split_lines(d.get("obsUncertain"))
+        if uncertain:
+            obs["uncertainties"] = uncertain
+        return obs
+
+    @Slot()
+    def submit_visual_diagnosis(self):
+        d = self.s["diagnosis"]
+        if d.get("submitting"):
+            return
+        desc = str(d.get("description") or "").strip()
+        images = list(d.get("images") or [])
+        if not desc and not images:
+            self.toast("请填写描述或添加一张图片", "", "warn")
+            return
+        d["submitting"] = True
+        self.notify()
+
+        def work():
+            image_paths = []
+            try:
+                for img in images:
+                    payload = self.api.post("/api/uploads", {
+                        "name": img.get("name"), "mime": img.get("mime"), "data": img.get("dataUrl"),
+                    })
+                    if not payload.get("path"):
+                        raise APIError("上传未返回路径")
+                    image_paths.append(payload["path"])
+                obs_path = None
+                if self._has_observations():
+                    payload = self.api.post("/api/observations", {"observations": self._build_observations()})
+                    if not payload.get("path"):
+                        raise APIError("观察未返回路径")
+                    obs_path = payload["path"]
+            except APIError as e:
+                self.ui(lambda err=e.message: (self.s["diagnosis"].__setitem__("submitting", False),
+                                               self.notify(), self.toast("图片上传失败", err, "fail")))
+                return
+            params = {"part": d.get("part") or "arm"}
+            if desc:
+                params["description"] = desc
+            if d.get("since"):
+                params["since"] = d["since"]
+            if d.get("recent"):
+                params["recent"] = d["recent"]
+            if d.get("error"):
+                params["error"] = d["error"]
+            if image_paths:
+                params["images"] = image_paths
+            if obs_path:
+                params["observations"] = obs_path
+
+            def start():
+                self.s["diagnosis"]["submitting"] = False
+                self.notify()
+                self.start_action_run("visual", params=params)
+                self.load_calibration(True)
+            self.ui(start)
+        self.bg(work)

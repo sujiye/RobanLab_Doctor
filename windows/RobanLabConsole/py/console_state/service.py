@@ -1,0 +1,142 @@
+from pathlib import Path
+from PySide6.QtCore import Slot
+from api import APIError
+from server_launcher import ServerLauncher, resolve_repo_path
+
+
+class ServiceMixin:
+    def _status_sync(self, timeout=1.0):
+        try:
+            payload = self.api.get("/api/status", timeout=timeout)
+            return {"status": payload, "connected": True, "error": None}
+        except APIError as e:
+            return {"status": None, "connected": False, "error": e.message}
+        except Exception as e:
+            return {"status": None, "connected": False, "error": str(e)}
+
+    def _apply_status(self, res):
+        self.s["status"] = res.get("status")
+        self.s["connectedToServer"] = bool(res.get("connected"))
+        self.s["serverError"] = res.get("error")
+        status = res.get("status")
+        if isinstance(status, dict) and status.get("model"):
+            self.s["modelStatus"] = status["model"]
+        self.notify()
+
+    def _attention_sync(self):
+        try:
+            return self.api.get("/api/attention")
+        except Exception as e:
+            return {"ok": False, "path": "ATTENTION/ATTENTION.md", "markdown": "", "sha256": None,
+                    "bytes": None, "loadedAt": None, "error": str(e)}
+
+    def _model_sync(self):
+        try:
+            payload = self.api.get("/api/model")
+            return payload.get("model")
+        except Exception:
+            return None
+
+    def _refresh_all_sync(self):
+        status = self._status_sync()
+        if not status.get("connected"):
+            self.ui(lambda: self._apply_status(status))
+            return
+        attention = self._attention_sync()
+        model = self._model_sync()
+
+        def apply():
+            self._apply_status(status)
+            self.s["attention"] = attention
+            if model is not None:
+                self.s["modelStatus"] = model
+            self.notify()
+        self.ui(apply)
+
+    @Slot()
+    def refresh_all(self):
+        self.bg(self._refresh_all_sync)
+
+    @Slot()
+    def refresh_status(self):
+        self.bg(lambda: self.ui(lambda: self._apply_status(self._status_sync())))
+
+    @Slot()
+    def load_attention(self):
+        def work():
+            data = self._attention_sync()
+            self.ui(lambda: (self.s.__setitem__("attention", data), self.notify()))
+        self.bg(work)
+
+    @Slot()
+    def boot(self):
+        if self._booted:
+            return
+        self._booted = True
+        if not self.s["sessions"]:
+            self.create_session()
+
+        def work():
+            res = self._status_sync()
+            self.ui(lambda: self._apply_status(res))
+            if not res.get("connected") and not self._did_auto_start:
+                self._did_auto_start = True
+                self._auto_start_server()
+            else:
+                self._refresh_all_sync()
+                self.ui(self.load_route_data)
+        self.bg(work)
+
+    def _resolve_repo(self):
+        if self._repo and (Path(self._repo) / "client" / "server.js").is_file():
+            return self._repo
+        repo = resolve_repo_path(self.settings.get("repoPath", ""))
+        if repo:
+            self._repo = repo
+            if self.settings.get("repoPath") != repo:
+                self.settings["repoPath"] = repo
+                self._save_settings()
+                self.ui(self.notify)
+        return repo
+
+    def _auto_start_server(self):
+        repo = self._resolve_repo()
+        if not repo:
+            self.ui(lambda: (self.s.__setitem__("serverError", "未找到仓库路径：请在设置里填写仓库根目录后点“启动本地服务”。"), self.notify()))
+            return
+        self._launch_server(repo)
+
+    def _launch_server(self, repo):
+        self.ui(lambda: (self.s.__setitem__("serverLaunching", True), self.notify()))
+        try:
+            self.launcher.launch(repo, self.settings["serverURL"])
+        except Exception as e:
+            self.ui(lambda err=str(e): (self.s.__setitem__("serverLaunching", False),
+                                        self.toast("无法自动启动本地服务", err, "warn")))
+            return
+
+        def wait():
+            ready = ServerLauncher.wait_ready(self.api.base_url)
+            self.ui(lambda: self.s.__setitem__("serverLaunching", False))
+            self._refresh_all_sync()
+            if ready:
+                self.ui(lambda: self.toast("本地服务已启动", repo, "ok"))
+            else:
+                self.ui(lambda: self.toast("本地服务未响应", "请检查 node 与仓库路径，或在设置里手动启动", "fail"))
+        self.bg(wait)
+
+    @Slot()
+    def launch_local_server(self):
+        if self.s.get("serverLaunching"):
+            return
+        repo = self._resolve_repo()
+        if not repo:
+            self.toast("未找到仓库路径", "请在设置里填写 RobanLab_Doctor 的根目录", "warn")
+            return
+        self._launch_server(repo)
+
+    def stop_server(self):
+        try:
+            self.launcher.stop()
+        except Exception:
+            pass

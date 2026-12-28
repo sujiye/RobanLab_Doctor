@@ -1,0 +1,95 @@
+import re
+from PySide6.QtCore import Slot
+from formatting import now_ms
+from .shared import new_id
+
+
+class SessionsMixin:
+    def active_session(self):
+        aid = self.s.get("activeSessionID")
+        for session in self.s["sessions"]:
+            if session.get("id") == aid:
+                return session
+        return None
+
+    def session_index(self, sid):
+        for i, session in enumerate(self.s["sessions"]):
+            if session.get("id") == sid:
+                return i
+        return None
+
+    @Slot()
+    @Slot(str)
+    def create_session(self, title=None):
+        now = now_ms()
+        session = {
+            "id": new_id("session"), "serverId": None, "serverConnectKey": None,
+            "title": title or "新的诊断会话", "createdAt": now, "updatedAt": now,
+            "robot": None, "status": "idle", "messages": [], "lastPlan": None,
+        }
+        self.s["sessions"].insert(0, session)
+        self.s["activeSessionID"] = session["id"]
+        self.s["route"] = "chat"
+        self.notify()
+
+    @Slot(str)
+    def select_session(self, sid):
+        if self.session_index(sid) is None:
+            return
+        if self.s.get("modelBusy"):
+            self.stop_model_chat()
+        self.s["activeSessionID"] = sid
+        idx = self.session_index(sid)
+        self.s["sessions"][idx]["updatedAt"] = now_ms()
+        self.s["route"] = "chat"
+        self.notify()
+
+    @Slot(str)
+    def delete_session(self, sid):
+        self.s["sessions"] = [x for x in self.s["sessions"] if x.get("id") != sid]
+        if self.s.get("activeSessionID") == sid:
+            self.s["activeSessionID"] = self.s["sessions"][0]["id"] if self.s["sessions"] else None
+        if not self.s["sessions"]:
+            self.create_session()
+        self.notify()
+
+    @Slot(str, str)
+    def rename_session_if_default(self, sid, text):
+        idx = self.session_index(sid)
+        if idx is None:
+            return
+        session = self.s["sessions"][idx]
+        if session.get("title") != "新的诊断会话":
+            return
+        user_count = sum(1 for m in session["messages"] if m.get("type") == "user")
+        if user_count > 1:
+            return
+        clean = text or ""
+        if clean.startswith("/"):
+            parts = clean.split(" ", 1)
+            clean = parts[1] if len(parts) > 1 else ""
+        clean = re.sub(r"^(请|帮我|麻烦)", "", clean)
+        clean = re.sub(r"\s+", " ", clean).strip()
+        if clean:
+            session["title"] = clean[:25] + ("…" if len(clean) > 26 else "")
+
+    def set_session_status(self, sid, status):
+        idx = self.session_index(sid)
+        if idx is not None:
+            self.s["sessions"][idx]["status"] = status
+            self.s["sessions"][idx]["updatedAt"] = now_ms()
+
+    def append_to_session(self, sid, body):
+        idx = self.session_index(sid)
+        if idx is None:
+            return
+        item = {"id": new_id(), "at": now_ms()}
+        item.update(body)
+        self.s["sessions"][idx]["messages"].append(item)
+        self.s["sessions"][idx]["updatedAt"] = now_ms()
+
+    def append_note(self, text):
+        sid = self.s.get("activeSessionID")
+        if sid:
+            self.append_to_session(sid, {"type": "notice", "text": text})
+            self.notify()

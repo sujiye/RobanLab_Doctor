@@ -1,0 +1,196 @@
+import re
+from PySide6.QtCore import Slot
+from intents import infer as infer_intent, label as intent_label, intent_tone, slash_matches, command_named, extract_ipv4, strip_ipv4, looks_like_problem, is_question_like
+from markdown_util import parse_markdown
+from .shared import SUGGESTION_TEXT
+
+
+class ComposerMixin:
+    @Slot(str)
+    def set_composer_text(self, text):
+        self.s["composerText"] = text or ""
+        self.notify()
+
+    @Slot(str, 'QVariant')
+    def set_ui(self, key, value):
+        if key in ("kbQuery", "kbSegment", "reportFilter", "reportQuery", "calVerifyJoint",
+                   "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost", "connectUser",
+                   "connectPort", "connectProxy", "connectAck", "inspectorVisible", "calTab"):
+            self.s[key] = value
+            self.notify()
+
+    @Slot(str, 'QVariant')
+    def set_form_field(self, which, field, value):
+        if which == "calibration" and field in self.s["calibrationForm"]:
+            self.s["calibrationForm"][field] = value
+        elif which == "diagnosis" and field in self.s["diagnosis"]:
+            self.s["diagnosis"][field] = value
+        elif which == "approval" and field in self.s["approvalForm"]:
+            self.s["approvalForm"][field] = value
+        else:
+            return
+        self.notify()
+
+    @Slot(str, result="QVariantList")
+    def slash_matches(self, query):
+        return slash_matches(query)
+
+    @Slot(str, result="QVariant")
+    def intent_meta(self, text):
+        ms = self.s.get("modelStatus") or {}
+        if ms.get("configured") and not (text or "").startswith("/"):
+            return {"label": "模型", "tone": "violet", "symbol": "sparkles"}
+        if not (text or "").strip():
+            return {"label": "只读", "tone": "muted", "symbol": "lock.open"}
+        it = infer_intent(text)
+        return {"label": intent_label(it), "tone": intent_tone(it), "symbol": "lock.open"}
+
+    @Slot(str, result="QVariantList")
+    def markdown_blocks(self, source):
+        return parse_markdown(source)
+
+    @Slot()
+    def focus_composer(self):
+        self.s["composerFocusToken"] = int(self.s.get("composerFocusToken") or 0) + 1
+        self.focusComposer.emit()
+        self.notify()
+
+    @Slot()
+    def send_composer_message(self):
+        text = str(self.s.get("composerText") or "").strip()
+        pending = self.s.get("pendingImages") or []
+        if not text and not pending:
+            return
+        if self.s.get("hasRunningRun"):
+            self.toast("已有任务在运行", "请等待当前运行结束", "warn")
+            return
+        if self.s.get("modelBusy"):
+            self.toast("模型正在回复", "请先等回复结束或停止", "warn")
+            return
+        self.s["composerText"] = ""
+        if pending:
+            self.s["diagnosis"]["images"].extend(pending)
+            self.s["pendingImages"] = []
+            if text:
+                desc = self.s["diagnosis"].get("description") or ""
+                self.s["diagnosis"]["description"] = (desc + "\n" + text) if desc else text
+            self.s["route"] = "diagnosis"
+            self.notify()
+            self.load_route_data()
+            return
+        sid = self.s.get("activeSessionID")
+        if not sid:
+            return
+        self.append_to_session(sid, {"type": "user", "text": text})
+        self.rename_session_if_default(sid, text)
+        if text.startswith("/"):
+            self.notify()
+            self.execute_slash(text)
+            return
+        if re.search(r"模型设置|接入模型|API\s*Key|apiKey", text, re.I):
+            self.s["sheet"] = "model"
+            self.notify()
+            return
+        ip = extract_ipv4(text)
+        sess = self.active_session() or {}
+        connected = bool(sess.get("robot"))
+        if connected and self.s.get("hasRunningRun"):
+            self.toast("已有任务在运行", "请等待当前运行结束", "warn")
+            return
+        ms = self.s.get("modelStatus") or {}
+        model_ready = bool(ms.get("configured"))
+        if looks_like_problem(text) and (ip or connected or not is_question_like(text)):
+            # 已配置模型：交给 Agent 自主调查（robot_exec SSH / 靶向实测 / 只读工作流 / 代码诊断），
+            # 不再直接落入固定的 visual 脚本；若消息带了新的机器人地址且尚未连接，仍先做只读
+            # SSH 验证自动连接，连接成功后进入模型对话由 Agent 决定下一步实测。
+            if model_ready:
+                robot = sess.get("robot") or {}
+                if ip and (not connected or robot.get("host") != ip):
+                    clean = strip_ipv4(text).strip() or "用户描述了机器人问题"
+                    self._connect_for_live(sess["id"], ip, clean, then_model=True)
+                else:
+                    self.notify()
+                    self.send_model_chat(text)
+                return
+            self._begin_live_diagnosis(text, ip)
+            return
+        if model_ready:
+            self.notify()
+            self.send_model_chat(text)
+            return
+        self.notify()
+        self.handle_intent(infer_intent(text))
+
+    def execute_slash(self, text):
+        name = text[1:].split(" ", 1)[0] if len(text) > 1 else ""
+        if name == "probe":
+            self.start_action_run("workflow", "probe")
+            return
+        cmd = command_named(name)
+        if not cmd:
+            self.append_note(f"未知命令 /{name}。可以试试 /selfcheck、/plan、/auto、/calibrate、/diagnose。")
+            return
+        run = cmd.get("run")
+        if run == "selfcheck":
+            self.start_action_run("workflow", "selfcheck")
+        elif run == "plan":
+            self.start_action_run("workflow", "plan")
+        elif run == "auto":
+            self.start_action_run("workflow", "auto")
+        elif run == "approval":
+            self.request_approval()
+        elif run == "calibrate":
+            self.go_calibration("calibrate")
+        elif run == "identify":
+            self.go_calibration("identify")
+        elif run == "diagnosis":
+            self.navigate("diagnosis")
+        elif run == "reports":
+            self.navigate("reports")
+        elif run == "kb":
+            self.navigate("kb")
+        elif run == "safety":
+            self.navigate("safety")
+        elif run == "connect":
+            self.open_connect()
+        elif run == "demo":
+            self.start_action_run("demo", scenario="camera")
+        elif run == "model":
+            self.s["sheet"] = "model"
+            self.notify()
+        else:
+            self.append_note(f"未实现的命令 /{name}")
+
+    @Slot('QVariant')
+    def handle_intent(self, intent_obj):
+        if not isinstance(intent_obj, dict):
+            return
+        kind = intent_obj.get("kind")
+        if kind == "workflow":
+            mode = intent_obj.get("mode") or "selfcheck"
+            session = self.active_session()
+            if intent_obj.get("requiresRobot") and not (session and session.get("robot")):
+                self.open_connect(pending_intent=intent_obj)
+                return
+            self.start_action_run("workflow", mode)
+        elif kind == "approval":
+            self.request_approval()
+        elif kind == "navigate":
+            page = intent_obj.get("page")
+            if page == "calibration":
+                self.go_calibration(intent_obj.get("tab") or "calibrate")
+            elif page:
+                self.navigate(page)
+        elif kind == "connect":
+            self.open_connect()
+        elif kind == "demo":
+            self.start_action_run("demo", scenario="camera")
+        elif kind == "model":
+            self.s["sheet"] = "model"
+            self.notify()
+        elif kind == "cancel":
+            self.request_cancel_run()
+        elif kind == "chat":
+            self.append_note("你好！我是本地诊断助手。\n\n" + SUGGESTION_TEXT)
+        else:
+            self.append_note(SUGGESTION_TEXT)
