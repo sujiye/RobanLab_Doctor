@@ -1,0 +1,365 @@
+'use strict';
+
+const selfcheck = require('../selfcheck.js');
+const { num, fmt, numList, intList, frameSummary, compactSample, yamlSection, redactIp } = require('./samples.js');
+
+const SERVO_IDS = Array.from({ length: 22 }, (_, i) => i + 1);
+
+const STATE_LEVEL = {
+  init: 'warn',
+  preReady: 'ok',
+  ready: 'warn',
+  running: 'warn',
+  pause: 'ok',
+  stoping: 'warn',
+  error: 'fail',
+  directOperate: 'warn',
+  walking: 'warn'
+};
+
+function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
+  const steps = [];
+  const checks = [];
+  const readings = {};
+  const push = (testId, title, command, status, detail, evidence) => {
+    const item = { id: testId, title, command, status, detail };
+    if (evidence !== undefined) item.evidence = evidence;
+    steps.push(item);
+    const check = { id: `live_${testId}`, status, detail };
+    if (evidence !== undefined) check.evidence = evidence;
+    checks.push(check);
+  };
+
+  if (tests.includes('bodyhub')) {
+    const state = raw.LIVE_BH_STATE || 'UNKNOWN';
+    const master = num(raw.LIVE_BH_MASTER_ID);
+    const pq = num(raw.LIVE_BH_POSE_QUEUE);
+    const jq = num(raw.LIVE_BH_JOINT_QUEUE);
+    let status;
+    let detail;
+    if (state === 'UNKNOWN') {
+      status = 'unknown';
+      detail = 'BodyHub 状态读取失败（GetStatus 无返回）';
+    } else {
+      status = STATE_LEVEL[state] || 'unknown';
+      const owner = master === null ? '未知' : (master === 0 ? '无人占用(0)' : `节点 ${master} 占用`);
+      detail = `实测 BodyHub 状态 ${state}；控制者 ${owner}；pose 队列 ${fmt(pq, 0)}，joint 队列 ${fmt(jq, 0)}`;
+      if (master !== null && master !== 0) status = status === 'fail' ? 'fail' : 'warn';
+      if ((pq !== null && pq > 0) || (jq !== null && jq > 0)) status = status === 'ok' ? 'warn' : status;
+    }
+    readings.bodyhub = { state, masterId: master, poseQueue: pq, jointQueue: jq };
+    push('bodyhub', 'BodyHub 状态机与控制者', 'rosservice call /MediumSize/BodyHub/GetStatus + GetMasterID',
+      status, detail, { state, masterId: master, poseQueue: pq, jointQueue: jq });
+  }
+
+  if (tests.includes('joints')) {
+    const angles = numList(raw.LIVE_JOINT_ANGLES);
+    const count = raw.LIVE_JOINT_COUNT !== undefined ? Number(raw.LIVE_JOINT_COUNT) : angles.length;
+    const temps = numList(raw.LIVE_TEMPS);
+    const present = temps.filter((t) => t > 0);
+    const peak = present.length ? Math.max(...present) : null;
+    const zeroIds = temps.length ? temps.map((t, i) => (t === 0 ? i + 1 : null)).filter(Boolean) : [];
+    const parts = [];
+    let status = 'ok';
+
+    if (!angles.length || !count) {
+      status = 'fail';
+      parts.push('GetJointAngle 未返回缓存角');
+    } else {
+      const min = Math.min(...angles);
+      const max = Math.max(...angles);
+      if (count < 22) {
+        status = 'warn';
+        parts.push(`仅返回 ${count} 个缓存角（期望 22）`);
+      } else {
+        parts.push(`22 个缓存角 ${fmt(min, 1)}°~${fmt(max, 1)}°`);
+      }
+    }
+    if (!temps.length) {
+      if (status === 'ok') status = 'unknown';
+      parts.push('舵机温度无读数');
+    } else if (peak !== null && peak >= 70) {
+      status = 'fail';
+      parts.push(`舵机最高温度 ${fmt(peak, 0)}°C（≥70°C）`);
+    } else if (zeroIds.length) {
+      if (status === 'ok') status = 'warn';
+      parts.push(`舵机最高温度 ${fmt(peak, 0)}°C；ID ${zeroIds.join(',')} 无温度读数（0 不等于 0°C）`);
+    } else {
+      parts.push(`舵机最高温度 ${fmt(peak, 0)}°C`);
+    }
+    const detail = `实测关节：${parts.join('；')}。注意：这是 BodyHub 缓存角，不是电机实时位置。`;
+    readings.joints = { count, angles, temperatures: temps, tempZeroIds: zeroIds, peak };
+    push('joints', '关节缓存角与舵机温度', 'rosservice call /MediumSize/BodyHub/GetJointAngle + PresentTemperature',
+      status, detail, { count, angles, temperatures: temps, tempZeroIds: zeroIds });
+  }
+
+  if (tests.includes('servo_scan')) {
+    const scanRaw = String(raw.LIVE_SERVO_SCAN || '');
+    let status = 'unknown';
+    let detail = '未执行 ScanServo';
+    let ids = [];
+    if (scanRaw.startsWith('SKIPPED')) {
+      detail = `ScanServo 已跳过：${scanRaw.replace(/^SKIPPED_?/, '') || 'BodyHub 不在 preReady'}`;
+    } else if (!scanRaw || scanRaw === 'NO_DATA') {
+      status = 'fail';
+      detail = 'ScanServo 无返回';
+    } else {
+      ids = intList(scanRaw).filter((n) => n >= 1 && n <= 22);
+      const missing = SERVO_IDS.filter((n) => !ids.includes(n));
+      if (!ids.length) { status = 'fail'; detail = 'ScanServo 无返回'; }
+      else if (missing.length) { status = 'fail'; detail = `总线扫描缺少舵机 ID：${missing.join(', ')}（扫描到 ${ids.join(', ')}）`; }
+      else { status = 'ok'; detail = `总线扫描到 1–22 全部舵机（${ids.length} 个）`; }
+    }
+    readings.servoScan = { raw: scanRaw, ids };
+    push('servo_scan', '舵机总线扫描', 'rosservice call /MediumSize/BodyHub/ScanServo torso',
+      status, detail, { ids, raw: scanRaw.slice(0, 200) });
+  }
+
+  if (tests.includes('camera_chin') || tests.includes('camera_realsense')) {
+    readings.camera = {
+      usbCam: raw.LIVE_USB_CAM || 'UNKNOWN',
+      videoNodes: num(raw.LIVE_VIDEO_NODES),
+      realsenseUsb: raw.LIVE_REALSENSE_USB || 'UNKNOWN',
+      nodes: raw.LIVE_CAM_NODES || ''
+    };
+  }
+
+  if (tests.includes('camera_chin')) {
+    const nodeOk = raw.LIVE_CHIN_NODE === 'OK';
+    const usbOk = raw.LIVE_USB_CAM === 'OK';
+    const hz = num(raw.LIVE_CHIN_HZ);
+    const frame = frameSummary(raw.LIVE_CHIN_FRAME);
+    let status;
+    let detail;
+    if (!nodeOk && hz === null) {
+      status = 'fail';
+      detail = `下巴相机实测：/chin_camera 节点不可访问且话题无数据；/dev/usb_cam ${usbOk ? '存在' : '不存在'}`;
+    } else if (hz === null) {
+      status = usbOk ? 'warn' : 'fail';
+      detail = `下巴相机实测：节点${nodeOk ? '在线' : '不可访问'}，话题 /chin_camera/image 无数据；/dev/usb_cam ${usbOk ? '存在' : '不存在'}`;
+    } else if (hz < 5) {
+      status = 'warn';
+      detail = `下巴相机实测：/chin_camera/image 仅 ${fmt(hz, 1)} Hz（低于 5 Hz）${frame ? `，首帧 ${frame}` : ''}`;
+    } else if (!frame) {
+      status = 'warn';
+      detail = `下巴相机实测：/chin_camera/image ${fmt(hz, 1)} Hz，但未读到首帧元数据`;
+    } else {
+      status = 'ok';
+      detail = `下巴相机实测：首帧 ${frame}，/chin_camera/image ${fmt(hz, 1)} Hz`;
+    }
+    readings.camera.chin = { nodeOk, hz, frame };
+    push('camera_chin', '下巴相机首帧与频率', 'rosnode ping /chin_camera + rostopic hz /chin_camera/image + 读取首帧元数据',
+      status, detail, { node: nodeOk ? 'OK' : 'UNREACHABLE', hz, frame, usbCam: raw.LIVE_USB_CAM || 'UNKNOWN' });
+  }
+
+  if (tests.includes('camera_realsense')) {
+    const nodeOk = raw.LIVE_REALSENSE_NODE === 'OK';
+    const usbOk = raw.LIVE_REALSENSE_USB === 'OK';
+    const hz = num(raw.LIVE_REALSENSE_HZ);
+    const frame = frameSummary(raw.LIVE_REALSENSE_FRAME);
+    let status;
+    let detail;
+    if (!nodeOk && hz === null) {
+      status = 'fail';
+      detail = `RealSense 实测：/camera/realsense2_camera 不可访问且 /camera/color/image_raw 无数据；lsusb ${usbOk ? '看到' : '未看到'} RealSense`;
+    } else if (hz === null) {
+      status = 'warn';
+      detail = `RealSense 实测：节点${nodeOk ? '在线' : '不可访问'}，/camera/color/image_raw 无数据；lsusb ${usbOk ? '看到' : '未看到'} RealSense`;
+    } else if (hz < 5) {
+      status = 'warn';
+      detail = `RealSense 实测：/camera/color/image_raw 仅 ${fmt(hz, 1)} Hz（低于 5 Hz）${frame ? `，首帧 ${frame}` : ''}`;
+    } else if (!frame) {
+      status = 'warn';
+      detail = `RealSense 实测：/camera/color/image_raw ${fmt(hz, 1)} Hz，但未读到首帧元数据`;
+    } else {
+      status = 'ok';
+      detail = `RealSense 实测：首帧 ${frame}，/camera/color/image_raw ${fmt(hz, 1)} Hz`;
+    }
+    readings.camera.realsense = { nodeOk, usbOk, hz, frame };
+    push('camera_realsense', 'RealSense 首帧与频率', 'rosnode ping /camera/realsense2_camera + rostopic hz /camera/color/image_raw + 读取首帧元数据',
+      status, detail, { node: nodeOk ? 'OK' : 'UNREACHABLE', usb: usbOk ? 'OK' : 'MISSING', hz, frame });
+  }
+
+  if (tests.includes('audio')) {
+    const nodes = String(raw.LIVE_AUDIO_NODES || '').split(',').filter(Boolean);
+    const topics = String(raw.LIVE_AUDIO_TOPICS || '').split(',').filter(Boolean);
+    const snd = String(raw.LIVE_SND_DEVICES || '');
+    const alsa = String(raw.LIVE_ALSA_CARDS || '');
+    const hz = num(raw.LIVE_WAKEUP_HZ);
+    const sample = raw.LIVE_WAKEUP_SAMPLE && raw.LIVE_WAKEUP_SAMPLE !== 'NO_DATA' ? compactSample(raw.LIVE_WAKEUP_SAMPLE) : '';
+    const hasDevice = Boolean(snd) || Boolean(alsa.trim());
+    let status;
+    let detail;
+    if (!hasDevice && !nodes.length && !topics.length) {
+      status = 'fail';
+      detail = '音频实测：未发现声卡（/dev/snd、/proc/asound/cards）、音频节点或麦克风相关话题';
+    } else if (sample || hz !== null) {
+      status = 'ok';
+      detail = `音频实测：${sample ? `收到 /micarrays/wakeup 消息（${sample}）` : '有 /micarrays/wakeup 话题'}${hz !== null ? `，${fmt(hz, 1)} Hz` : ''}；音频节点 ${nodes.length} 个，声卡 ${hasDevice ? '存在' : '未见'}`;
+    } else if (!hasDevice && !nodes.length) {
+      status = 'fail';
+      detail = '音频实测：/micarrays/wakeup 无数据，且未发现声卡与音频节点';
+    } else {
+      status = 'warn';
+      detail = `音频实测：发现${hasDevice ? '声卡' : ''}${hasDevice && nodes.length ? '、' : ''}${nodes.length ? `音频节点 ${nodes.join(', ')}` : ''}，但 /micarrays/wakeup 短窗口无数据（该话题为唤醒事件式发布）`;
+    }
+    readings.audio = { nodes, topics, snd, alsa: alsa.trim(), hz, sample };
+    push('audio', '麦克风/语音链路', 'rosnode list + rostopic list + 读取 /micarrays/wakeup 与声卡信息',
+      status, detail, { nodes, topics, wakeupHz: hz, sndDevices: snd, alsa: alsa.trim() });
+  }
+
+  if (tests.includes('imu')) {
+    const hz = num(raw.LIVE_IMU_HZ);
+    const text = String(blocks.imu || '');
+    let status;
+    let detail;
+    let evidence = { hz };
+    if (!text) {
+      if (hz === null) { status = 'unknown'; detail = 'IMU 实测：/imu/Torso 无数据'; }
+      else { status = 'ok'; detail = `IMU 实测：/imu/Torso ${fmt(hz, 1)} Hz（未采样到消息）`; }
+    } else {
+      const orient = yamlSection(text, 'orientation');
+      const accel = yamlSection(text, 'linear_acceleration');
+      const hasAccel = ['x', 'y', 'z'].every((k) => Number.isFinite(accel[k]));
+      const norm = hasAccel ? Math.sqrt(accel.x ** 2 + accel.y ** 2 + accel.z ** 2) : null;
+      const hasOrient = ['x', 'y', 'z', 'w'].every((k) => Number.isFinite(orient[k]));
+      if (hasAccel && norm < 1) {
+        status = 'warn';
+        detail = `IMU 实测：/imu/Torso 加速度接近 0（${fmt(norm, 2)} m/s²），数据可能无效${hz !== null ? `；${fmt(hz, 1)} Hz` : ''}`;
+      } else if (hasAccel && (norm < 6 || norm > 14)) {
+        status = 'warn';
+        detail = `IMU 实测：加速度模长 ${fmt(norm, 2)} m/s²（偏离重力约 9.8）${hz !== null ? `；${fmt(hz, 1)} Hz` : ''}`;
+      } else {
+        status = 'ok';
+        detail = `IMU 实测：${hasAccel ? `加速度模长 ${fmt(norm, 2)} m/s²` : '已收到消息'}${hasOrient ? `，姿态 z=${fmt(orient.z, 3)} w=${fmt(orient.w, 3)}` : ''}${hz !== null ? `；${fmt(hz, 1)} Hz` : ''}`;
+      }
+      evidence = { hz, accel: hasAccel ? accel : null, norm: norm === null ? null : Number(norm.toFixed(3)), orientation: hasOrient ? orient : null };
+    }
+    readings.imu = evidence;
+    push('imu', 'IMU 采样', 'rostopic echo -n1 /imu/Torso（首条消息）+ rostopic hz', status, detail, evidence);
+  }
+
+  if (tests.includes('sensor_temp')) {
+    const hz = num(raw.LIVE_SENSOR_TEMP_HZ);
+    const sample = compactSample(blocks.sensorTemp || '');
+    let status;
+    let detail;
+    if (sample) {
+      status = 'ok';
+      detail = `SensorHub 温度实测：${sample.slice(0, 140)}${hz !== null ? `（${fmt(hz, 1)} Hz）` : ''}`;
+    } else if (hz !== null) {
+      status = 'ok';
+      detail = `SensorHub 温度话题 ${fmt(hz, 1)} Hz（未采样到消息）`;
+    } else {
+      status = 'unknown';
+      detail = 'SensorHub 温度：/MediumSize/SensorHub/Temperature 无数据';
+    }
+    readings.sensorTemp = { hz, sample };
+    push('sensor_temp', 'SensorHub 温度采样', 'rostopic echo -n1 /MediumSize/SensorHub/Temperature + rostopic hz', status, detail, { hz, sample });
+  }
+
+  if (tests.includes('battery')) {
+    const voltage = num(raw.LIVE_BAT_VOLTAGE);
+    const percentage = num(raw.LIVE_BAT_PERCENTAGE);
+    const current = num(raw.LIVE_BAT_CURRENT);
+    let status;
+    let detail;
+    if (voltage === null) {
+      status = 'unknown';
+      detail = '电池实测：/MediumSize/SensorHub/BatteryState 无电压数据';
+    } else if (voltage < 10.8) {
+      status = 'fail';
+      detail = `电池实测：${fmt(voltage, 2)} V，电压偏低${percentage !== null ? `，电量 ${fmt(percentage, 0)}%` : ''}${current !== null ? `，电流 ${fmt(current, 2)} A` : ''}`;
+    } else if (voltage < 11.5) {
+      status = 'warn';
+      detail = `电池实测：${fmt(voltage, 2)} V，电压偏低${percentage !== null ? `，电量 ${fmt(percentage, 0)}%` : ''}${current !== null ? `，电流 ${fmt(current, 2)} A` : ''}`;
+    } else {
+      status = 'ok';
+      detail = `电池实测：${fmt(voltage, 2)} V${percentage !== null ? `，电量 ${fmt(percentage, 0)}%` : ''}${current !== null ? `，电流 ${fmt(current, 2)} A` : ''}`;
+    }
+    readings.battery = { voltage, percentage, current };
+    push('battery', '电池实时采样', 'rostopic echo -n1 /MediumSize/SensorHub/BatteryState', status, detail, { voltage, percentage, current });
+  }
+
+  if (tests.includes('foot')) {
+    const topics = String(raw.LIVE_FOOT_TOPICS || '').split(',').filter(Boolean);
+    const samples = [];
+    for (let i = 0; i < 2; i += 1) {
+      const topic = raw[`LIVE_FOOT_${i}_TOPIC`];
+      const sample = raw[`LIVE_FOOT_${i}_SAMPLE`];
+      if (topic && sample && sample !== 'NO_DATA') samples.push({ topic, sample: compactSample(sample) });
+    }
+    let status;
+    let detail;
+    if (!topics.length) {
+      status = 'unknown';
+      detail = '脚底压感：未发现 foot/pressure/sole/bump 相关话题（官方 check 需人工在 VNC 终端确认）';
+    } else if (samples.length) {
+      status = 'ok';
+      detail = `脚底压感实测：话题 ${topics.join(', ')}；${samples.map((s) => `${s.topic} 首条消息 ${s.sample}`).join('；')}`;
+    } else {
+      status = 'warn';
+      detail = `脚底压感实测：发现话题 ${topics.join(', ')}，但未读到消息`;
+    }
+    readings.foot = { topics, samples };
+    push('foot', '脚底压感话题', 'rostopic list（foot/pressure/sole）+ rostopic echo -n1', status, detail, { topics, samples });
+  }
+
+  if (tests.includes('nodes')) {
+    const masterOk = raw.LIVE_ROS_MASTER === 'OK';
+    const nodes = String(raw.LIVE_NODES || '').split(',').filter(Boolean);
+    let status;
+    let detail;
+    if (!masterOk || !nodes.length) {
+      status = 'fail';
+      detail = 'ROS 节点实测：rosnode list 失败，ROS Master 可能不可访问';
+    } else {
+      const expected = selfcheck.EXPECTED_NODES || [];
+      const missing = expected.filter((n) => !nodes.includes(n));
+      status = missing.length ? 'warn' : 'ok';
+      detail = missing.length
+        ? `ROS 节点实测：在线 ${nodes.length} 个；缺少 ${missing.length} 个：${missing.join(', ')}`
+        : `ROS 节点实测：在线 ${nodes.length} 个，期望节点全部存在`;
+      readings.nodes = { count: nodes.length, missing };
+    }
+    if (!readings.nodes) readings.nodes = { count: 0, missing: [] };
+    push('nodes', 'ROS 节点实测', 'rosnode list', status, detail, { count: nodes.length, missing: readings.nodes.missing || [] });
+  }
+
+  if (tests.includes('roslog')) {
+    const count = num(raw.LIVE_ROSLOG_ERROR_COUNT) || 0;
+    const dead = num(raw.LIVE_ROSLOG_DEAD_COUNT) || 0;
+    const errors = redactIp(String(raw.LIVE_ROSLOG_ERRORS || '').replace(/\|/g, ' | ')).slice(0, 600);
+    const deadText = redactIp(String(raw.LIVE_ROSLOG_DEAD || '').replace(/\|/g, ' | ')).slice(0, 400);
+    let status;
+    let detail;
+    if (count > 0 || dead > 0) {
+      status = 'warn';
+      detail = `日志实测：rosout ERROR ${count} 条，roslaunch 进程退出 ${dead} 条` +
+        (errors && errors !== 'NONE' ? `；最近错误：${errors.slice(0, 260)}` : '') +
+        (deadText && deadText !== 'NONE' ? `；退出：${deadText.slice(0, 160)}` : '');
+    } else {
+      status = 'ok';
+      detail = '日志实测：rosout 未发现 ERROR 记录，roslaunch 未记录进程退出';
+    }
+    readings.roslog = { errorCount: count, deadCount: dead, errors, dead: deadText };
+    push('roslog', 'rosout 错误日志', '读取 ~/.ros/log/latest 的 rosout.log / roslaunch-*.log（只读）', status, detail, { errorCount: count, deadCount: dead, errors: errors.slice(0, 300) });
+  }
+
+  if (tests.includes('host')) {
+    const uptime = raw.LIVE_UPTIME || '';
+    const load = raw.LIVE_LOADAVG || '';
+    const mem = num(raw.LIVE_MEM_AVAIL_MB);
+    const disk = num(raw.LIVE_DISK_PCT);
+    let status = 'ok';
+    if (disk !== null && disk >= 95) status = 'fail';
+    else if (disk !== null && disk >= 85) status = 'warn';
+    const detail = `主机实测：运行 ${uptime || '—'}；负载 ${load || '—'}；可用内存 ${fmt(mem, 0)} MB；根分区 ${disk === null ? '—' : `${fmt(disk, 0)}%`}`;
+    readings.host = { uptime, loadavg: load, memAvailMb: mem, diskPct: disk };
+    push('host', '主机运行状态', 'uptime / /proc/loadavg / free -m / df -P', status, detail, readings.host);
+  }
+
+  return { steps, checks, readings };
+}
+
+module.exports = { evaluate };

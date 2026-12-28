@@ -1,0 +1,78 @@
+'use strict';
+
+const { ACTIONS } = require('./catalog.js');
+const { httpError, cleanText } = require('./protocol.js');
+
+function toolSummary(name, data) {
+  if (name === 'get_attention') return '已读取安全规则';
+  if (name === 'get_last_run') return data && data.status === 'no_data' ? '没有运行记录' : '已读取最近运行';
+  if (name === 'search_kb') return `${(data && data.matches && data.matches.length) || 0} 个案例`;
+  if (name === 'search_manuals') return `${(data && data.hits && data.hits.length) || 0} 条手册/源码片段`;
+  if (name === 'get_knowledge_profile') return '已查询设备/实验档案';
+  if (name === 'list_reports') return `${(data && data.reports && data.reports.length) || 0} 份报告`;
+  if (name === 'read_report') return '已读取报告';
+  if (name === 'read_repo_file') {
+    if (!data) return '已读取';
+    return `${data.path}（${data.startLine}–${data.endLine} / 共 ${data.totalLines} 行）`;
+  }
+  if (name === 'inspect_student_script') return `${(data && data.summary && data.summary.status) || '已检查'}（${(data && data.findings && data.findings.length) || 0} 条发现）`;
+  if (name === 'diagnose_student_code') {
+    const category = data && data.diagnosis && data.diagnosis.faultCategory;
+    return `${category || '已诊断'}${data && data.fix ? ' · 已生成补丁草案' : ''}`;
+  }
+  if (name === 'robot_exec' || name === 'robot_ssh_read') {
+    if (!data) return '完成';
+    if (data.approvalRequired) return `需人工批准 · ${String((data.reasons || [])[0] || '').slice(0, 46)}`;
+    if (data.blocked) return `ATTENTION 禁止 · ${String((data.reasons || [])[0] || '').slice(0, 40)}`;
+    const lines = String(data.stdout || '').split('\n').filter(Boolean).length;
+    return `exit=${data.exitCode}${data.timedOut ? ' · 超时采样' : ''} · ${lines} 行${data.note ? ` · ${String(data.note).slice(0, 42)}` : ''}`;
+  }
+  if (name === 'robot_run_tests') {
+    if (!data) return '完成';
+    if (data.redFlags) return '高风险描述：未发出远程指令';
+    const s = data.summary || {};
+    return `${(data.tests || []).length} 项实测 · ok ${s.ok || 0} / warn ${s.warn || 0} / fail ${s.fail || 0} / unknown ${s.unknown || 0}`;
+  }
+  if (name === 'run_diagnosis_workflow') {
+    if (!data) return '完成';
+    const s = data.summary || {};
+    return `${data.mode || 'workflow'} · ok ${s.ok || 0} / warn ${s.warn || 0} / fail ${s.fail || 0} / unknown ${s.unknown || 0}`;
+  }
+  return '完成';
+}
+
+function proposalFromTool(input) {
+  const args = input && typeof input === 'object' ? input : {};
+  const action = String(args.action || '');
+  if (!ACTIONS[action]) throw httpError(400, `模型提议了未授权动作：${action}`, 'INVALID_ACTION');
+  const reason = cleanText(args.reason, 500).trim() || '模型建议执行该动作。';
+  const params = {};
+  if (action === 'visual_diagnosis' && args.description) {
+    params.description = cleanText(args.description, 500);
+  }
+  if (action === 'code_repair') {
+    if (args.targetPath) params.targetPath = cleanText(args.targetPath, 400);
+    if (Array.isArray(args.edits)) {
+      params.edits = args.edits.slice(0, 12)
+        .filter((e) => e && typeof e.oldText === 'string' && typeof e.newText === 'string')
+        .map((e) => ({
+          oldText: cleanText(e.oldText, 2000),
+          newText: cleanText(e.newText, 2000),
+          ...(e.replaceAll === true ? { replaceAll: true } : {})
+        }));
+    }
+  }
+  if (action === 'exec_confirm') {
+    if (args.command) params.command = cleanText(args.command, 8000);
+  }
+  return {
+    action,
+    label: ACTIONS[action].label,
+    button: ACTIONS[action].button,
+    safe: ACTIONS[action].safe,
+    reason,
+    params
+  };
+}
+
+module.exports = { proposalFromTool, toolSummary };

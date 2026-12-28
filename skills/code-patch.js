@@ -1,4 +1,15 @@
 'use strict';
+
+const common = require('./code-common.js');
+const safety = require('./safety.js');
+const fsDefault = require('fs');
+const sshRun = require('./ssh-run.js');
+const codeInspect = require('./code-inspect.js');
+const path = require('path');
+const { atomicLocalWrite, buildRemoteRollbackScript, buildRemoteAtomicApplyScript } = require('./code/writes.js');
+const { applyEditsToContent, diffForbiddenHits, summarizeFindingDelta } = require('./code/edits.js');
+const { runPreflightSyntax } = require('./code/preflight.js');
+
 /**
  * code-patch —— 学生实验脚本受控补丁预演、备份写入、静态复测与一键回滚（R0/R1）。
  *
@@ -10,12 +21,6 @@
  *   - rollback（R1 受控恢复）：必须 confirm=true，从 .roban-doctor-backups/ 原子恢复并复检。
  */
 
-const fsDefault = require('fs');
-const path = require('path');
-const safety = require('./safety.js');
-const sshRun = require('./ssh-run.js');
-const common = require('./code-common.js');
-const codeInspect = require('./code-inspect.js');
 
 const id = 'code-patch';
 const title = '学生实验脚本受控补丁与回滚（R0/R1）';
@@ -36,144 +41,6 @@ const inputs = {
   pythonBin: 'string，可选，指定目标 Python 解释器'
 };
 
-function applyEditsToContent(original, edits, newContent) {
-  if (typeof newContent === 'string') {
-    return newContent;
-  }
-  if (!Array.isArray(edits) || edits.length === 0) {
-    throw common.makeError('必须提供 edits（非空数组）或 newContent', 'EMPTY_PATCH_SPEC', 400);
-  }
-  let current = String(original);
-  for (let i = 0; i < edits.length; i += 1) {
-    const edit = edits[i];
-    if (!edit || typeof edit.oldText !== 'string' || !edit.oldText.length) {
-      throw common.makeError(`edits[${i}].oldText 必须为非空字符串`, 'INVALID_EDIT', 400);
-    }
-    if (typeof edit.newText !== 'string') {
-      throw common.makeError(`edits[${i}].newText 必须为字符串`, 'INVALID_EDIT', 400);
-    }
-    const occurrences = current.split(edit.oldText).length - 1;
-    if (occurrences === 0) {
-      throw common.makeError(
-        `edits[${i}] 未在原文件中找到匹配文本，请重新检查文件内容后生成补丁`,
-        'EDIT_TARGET_NOT_FOUND',
-        409,
-        { editIndex: i }
-      );
-    }
-    if (occurrences > 1 && edit.replaceAll !== true) {
-      throw common.makeError(
-        `edits[${i}] 在原文件中命中 ${occurrences} 处，请提供更多上下文或显式设置 replaceAll=true`,
-        'EDIT_TARGET_AMBIGUOUS',
-        409,
-        { editIndex: i, occurrences }
-      );
-    }
-    current = edit.replaceAll === true
-      ? current.split(edit.oldText).join(edit.newText)
-      : current.replace(edit.oldText, edit.newText);
-  }
-  return current;
-}
-
-function diffForbiddenHits(beforeRisk, afterRisk) {
-  const beforeKeys = new Set(
-    ((beforeRisk && beforeRisk.forbiddenHits) || []).map((h) => `${h.id}:${h.snippet}`)
-  );
-  return ((afterRisk && afterRisk.forbiddenHits) || []).filter(
-    (h) => !beforeKeys.has(`${h.id}:${h.snippet}`)
-  );
-}
-
-async function runRemoteSyntaxCheck(ctx, source, targetPath, pythonBin) {
-  const srcB64 = Buffer.from(source, 'utf8').toString('base64');
-  const script = codeInspect.buildRemotePythonExecBlock('analyze', [
-    `export ROBAN_SCRIPT_PATH=${sshRun.shQuote(targetPath)}`,
-    `export SRC_B64=${sshRun.shQuote(srcB64)}`,
-    `PREFERRED_PY=${sshRun.shQuote(pythonBin || '')}`
-  ]);
-
-  const exec = ctx.sshRun || sshRun;
-  const res = await exec.run(ctx, { command: 'bash -s', input: script, timeoutMs: 20000 });
-  if (res.code !== 0) {
-    return { ok: null, errorType: 'RemoteSyntaxCheckError', line: null, message: (res.stderr || '').slice(0, 200) };
-  }
-  try {
-    const parsed = JSON.parse(String(res.stdout || '').trim());
-    return parsed.syntax || { ok: null, message: '未返回语法状态' };
-  } catch (err) {
-    return { ok: null, errorType: 'ParseError', line: null, message: err.message };
-  }
-}
-
-async function runPreflightSyntax(ctx, mode, ext, patchedContent, targetPath, pythonBin) {
-  if (ext === '.py') {
-    if (mode === 'local') {
-      const analysis = codeInspect.runLocalPythonAnalysis(patchedContent, targetPath, pythonBin);
-      return analysis.syntax;
-    }
-    return runRemoteSyntaxCheck(ctx, patchedContent, targetPath, pythonBin);
-  }
-  if (ext === '.json') {
-    try {
-      JSON.parse(patchedContent);
-      return { ok: true, errorType: null, line: null, offset: null, message: null, text: null };
-    } catch (err) {
-      return { ok: false, errorType: 'JSONSyntaxError', line: null, offset: null, message: err.message, text: null };
-    }
-  }
-  return { ok: true, errorType: null, line: null, offset: null, message: null, text: null };
-}
-
-function buildRemoteAtomicApplyScript({ targetPath, backupPath, expectedBaseHash, newContent, allowedRoots }) {
-  const rootsJson = JSON.stringify(allowedRoots || []);
-  const contentB64 = Buffer.from(newContent, 'utf8').toString('base64');
-  return codeInspect.buildRemotePythonExecBlock('apply', [
-    `export TARGET_PATH=${sshRun.shQuote(targetPath)}`,
-    `export BACKUP_PATH=${sshRun.shQuote(backupPath)}`,
-    `export EXPECTED_HASH=${sshRun.shQuote(expectedBaseHash)}`,
-    `export ALLOWED_ROOTS_JSON=${sshRun.shQuote(rootsJson)}`,
-    `export NEW_CONTENT_B64=${sshRun.shQuote(contentB64)}`
-  ]);
-}
-
-function buildRemoteRollbackScript({ targetPath, backupPath, allowedRoots }) {
-  const rootsJson = JSON.stringify(allowedRoots || []);
-  return codeInspect.buildRemotePythonExecBlock('rollback', [
-    `export TARGET_PATH=${sshRun.shQuote(targetPath)}`,
-    `export BACKUP_PATH=${sshRun.shQuote(backupPath)}`,
-    `export ALLOWED_ROOTS_JSON=${sshRun.shQuote(rootsJson)}`
-  ]);
-}
-
-function summarizeFindingDelta(beforeFindings = [], afterFindings = []) {
-  const beforeBlocking = beforeFindings.filter((f) => f.severity === 'blocking');
-  const afterBlocking = afterFindings.filter((f) => f.severity === 'blocking');
-  const afterIds = new Set(afterFindings.map((f) => f.id));
-  const beforeIds = new Set(beforeFindings.map((f) => f.id));
-
-  return {
-    beforeBlockingCount: beforeBlocking.length,
-    afterBlockingCount: afterBlocking.length,
-    fixedFindings: beforeFindings.filter((f) => !afterIds.has(f.id)).map((f) => ({ id: f.id, message: f.message })),
-    remainingBlocking: afterBlocking.map((f) => ({ id: f.id, line: f.line, message: f.message })),
-    newFindings: afterFindings.filter((f) => !beforeIds.has(f.id) && f.severity !== 'info').map((f) => ({ id: f.id, line: f.line, message: f.message }))
-  };
-}
-
-function atomicLocalWrite(fs, targetPath, content) {
-  const dir = path.dirname(targetPath);
-  const tmpPath = path.join(dir, `.roban-patch-${process.pid}-${Date.now()}.tmp`);
-  let fileMode = null;
-  try {
-    fileMode = fs.statSync(targetPath).mode;
-  } catch (_) { /* ignore */ }
-  fs.writeFileSync(tmpPath, content, 'utf8');
-  if (fileMode != null) {
-    try { fs.chmodSync(tmpPath, fileMode); } catch (_) { /* ignore on Windows */ }
-  }
-  fs.renameSync(tmpPath, targetPath);
-}
 
 async function run(ctx, input = {}) {
   const safeCtx = ctx || { log: () => {} };

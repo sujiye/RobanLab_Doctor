@@ -1,14 +1,18 @@
 'use strict';
+
+const { app, BrowserWindow, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { prepareDataDir, prepareSshBin } = require('./workspace.js');
+const { loadWindowState, saveWindowState } = require('./window-state.js');
+const { external, buildMenu } = require('./menu.js');
+
 /**
  * RobanLab Doctor Desktop
  *
  * Electron 只负责窗口、菜单和进程生命周期；诊断、门禁、API Key 与模型代理
  * 仍然在 client/server.js 的本地进程中运行，不在渲染进程里获得 Node 能力。
  */
-
-const fs = require('fs');
-const path = require('path');
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
 
 const APP_NAME = 'RobanLab Doctor';
 const IS_DEV = !app.isPackaged;
@@ -28,98 +32,6 @@ function server() {
   }
   return serverModule;
 }
-
-/**
- * 打包版把报告、知识库、标定与诊断产物放到用户数据目录；首次启动时从
- * 安装目录补齐种子文件。必须在 require client/server.js 之前设置环境变量。
- */
-/**
- * Windows 内置 OpenSSH 与 Git for Windows 的 OpenSSH 在旧机器人上可能表现不同。
- * 优先使用用户已经验证过 SSH 的 Git OpenSSH；不存在时回退系统 PATH 的 ssh。
- * 可用 ROBAN_SSH_BIN 显式覆盖。
- */
-function prepareSshBin() {
-  if (process.env.ROBAN_SSH_BIN) return process.env.ROBAN_SSH_BIN;
-  if (process.platform !== 'win32') return null;
-  const candidates = [
-    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Git', 'usr', 'bin', 'ssh.exe'),
-    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Git', 'usr', 'bin', 'ssh.exe'),
-    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'usr', 'bin', 'ssh.exe')
-  ].filter(Boolean);
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (found) process.env.ROBAN_SSH_BIN = found;
-  return found;
-}
-
-function copyDirIfMissing(source, target) {
-  // 避免在 Windows + Node 22 中文路径下使用 fs.cpSync 触发原生栈溢出（0xC0000409）。
-  fs.mkdirSync(target, { recursive: true });
-  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-    const srcPath = path.join(source, entry.name);
-    const dstPath = path.join(target, entry.name);
-    if (entry.isDirectory()) {
-      copyDirIfMissing(srcPath, dstPath);
-    } else if (entry.isFile() && !fs.existsSync(dstPath)) {
-      fs.copyFileSync(srcPath, dstPath);
-    }
-  }
-}
-
-function prepareDataDir() {
-  if (process.env.ROBAN_DATA_DIR) {
-    const dataDir = path.resolve(process.env.ROBAN_DATA_DIR);
-    fs.mkdirSync(dataDir, { recursive: true });
-    return dataDir;
-  }
-  if (!app.isPackaged) return null;
-
-  const dataDir = path.join(app.getPath('userData'), 'workspace');
-  fs.mkdirSync(dataDir, { recursive: true });
-  for (const name of ['reports', 'calibration', 'diagnosis', 'kb']) {
-    const source = path.join(__dirname, '..', name);
-    const target = path.join(dataDir, name);
-    if (!fs.existsSync(source)) continue;
-    try {
-      copyDirIfMissing(source, target);
-    } catch (error) {
-      console.warn(`[desktop] 无法初始化 ${name} 数据目录: ${error.message}`);
-    }
-  }
-  process.env.ROBAN_DATA_DIR = dataDir;
-  return dataDir;
-}
-
-function windowStateFile() {
-  return path.join(app.getPath('userData'), 'window-state.json');
-}
-
-function loadWindowState() {
-  const fallback = { width: 1440, height: 960 };
-  try {
-    const saved = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8'));
-    return {
-      width: Math.max(1024, Number(saved.width) || fallback.width),
-      height: Math.max(700, Number(saved.height) || fallback.height),
-      x: Number.isInteger(saved.x) ? saved.x : undefined,
-      y: Number.isInteger(saved.y) ? saved.y : undefined,
-      maximized: saved.maximized === true
-    };
-  } catch (_) {
-    return fallback;
-  }
-}
-
-function saveWindowState() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  try {
-    const bounds = mainWindow.getNormalBounds();
-    fs.writeFileSync(windowStateFile(), JSON.stringify({
-      ...bounds,
-      maximized: mainWindow.isMaximized()
-    }), 'utf8');
-  } catch (_) { /* userData may be read-only; not fatal */ }
-}
-
 function localOrigin() {
   if (!serverInfo) return null;
   try { return new URL(serverInfo.url).origin; } catch (_) { return null; }
@@ -129,81 +41,6 @@ function isLocalUrl(url) {
   const origin = localOrigin();
   if (!origin) return false;
   try { return new URL(url).origin === origin; } catch (_) { return false; }
-}
-
-function external(url) {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      shell.openExternal(parsed.toString()).catch(() => {});
-    }
-  } catch (_) { /* ignore malformed URLs */ }
-}
-
-function buildMenu() {
-  const template = [
-    {
-      label: '文件',
-      submenu: [
-        { label: '重新载入', role: 'reload' },
-        { type: 'separator' },
-        { label: '退出', role: 'quit' }
-      ]
-    },
-    {
-      label: '查看',
-      submenu: [
-        { label: '实际大小', role: 'resetZoom' },
-        { label: '放大', role: 'zoomIn' },
-        { label: '缩小', role: 'zoomOut' },
-        { type: 'separator' },
-        { label: '全屏', role: 'togglefullscreen' },
-        ...(IS_DEV ? [{ type: 'separator' }, { label: '开发者工具', role: 'toggleDevTools' }] : [])
-      ]
-    },
-    {
-      label: '帮助',
-      submenu: [
-        {
-          label: '安全规则',
-          click: () => {
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.executeJavaScript("location.hash = '#/safety'").catch(() => {});
-            }
-          }
-        },
-        {
-          label: 'GitHub 仓库',
-          click: () => external('https://github.com/sujiye/RobanLab_Doctor')
-        },
-        {
-          label: '关于',
-          click: () => {
-            const options = {
-              type: 'info',
-              title: APP_NAME,
-              message: APP_NAME,
-              detail: [
-                `版本 ${app.getVersion()}`,
-                '本地诊断客户端 · Electron 外壳',
-                '',
-                '机器人连接、API Key 与模型请求都在本机 server.js 进程中；',
-                '关闭窗口只会终止本地进程，不保证机器人停止。'
-              ].join('\n'),
-              buttons: ['好'],
-              noLink: true
-            };
-            const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-            const promise = parent
-              ? dialog.showMessageBox(parent, options)
-              : dialog.showMessageBox(options);
-            promise.catch(() => {});
-          }
-        }
-      ]
-    }
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function activeRunWarning() {
@@ -305,7 +142,7 @@ async function createWindow() {
       return;
     }
     confirmedQuit = true;
-    saveWindowState();
+    saveWindowState(mainWindow);
   });
 
   mainWindow.on('closed', () => {
@@ -336,7 +173,7 @@ if (!gotLock) {
 
   app.whenReady()
     .then(async () => {
-      buildMenu();
+      buildMenu({ appName: APP_NAME, isDev: IS_DEV, currentWindow: () => mainWindow });
       const sshBin = prepareSshBin();
       if (IS_DEV) console.log(`[desktop] ssh: ${sshBin || 'system PATH'}`);
       await createWindow();
@@ -367,7 +204,7 @@ app.on('before-quit', (event) => {
     return;
   }
   confirmedQuit = true;
-  saveWindowState();
+  saveWindowState(mainWindow);
 });
 
 app.on('will-quit', (event) => {

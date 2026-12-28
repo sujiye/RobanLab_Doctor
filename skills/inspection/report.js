@@ -1,0 +1,237 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+const fleetRegistry = require('../fleet-registry');
+const motionDegrade = require('../motion-degrade');
+const crypto = require('node:crypto');
+const { readHistory, safeId, writeHistory } = require('./history.js');
+const { summarizeRobotMotion } = require('./coverage.js');
+
+function readSelfcheckHighlights(dataRoot, reportPath) {
+  if (!reportPath) return [];
+  const abs = path.resolve(dataRoot, String(reportPath).replace(/\//g, path.sep));
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return [];
+  const text = fs.readFileSync(abs, 'utf8');
+  const lines = text.split(/\r?\n/);
+  const highlights = [];
+  for (const line of lines) {
+    if (/^\|\s*[^|]+\|\s*(FAIL|WARN)\s*\|/i.test(line)) {
+      highlights.push(line.trim());
+    }
+  }
+  return highlights.slice(0, 12);
+}
+
+function escMd(v) {
+  return String(v == null ? '' : v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supportMode = 'ground_then_suspended', updateLedger = null } = {}) {
+  const robot = fleetRegistry.get(dataRoot, robotId);
+  if (!robot) {
+    throw Object.assign(new Error(`台账中不存在机器人编号：${robotId}`), { statusCode: 404, code: 'ROBOT_NOT_FOUND' });
+  }
+
+  const hist = readHistory(dataRoot, robot.id);
+  const motionSum = summarizeRobotMotion(dataRoot, robot, { inspectionId });
+  const plan = motionDegrade.planInspectionSuite({
+    disabledJointIds: robot.disabledJointIds || [],
+    supportMode
+  });
+  const sc = robot.lastSelfcheck;
+  const scHighlights = readSelfcheckHighlights(dataRoot, sc && sc.reportPath);
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const outDir = path.join(path.resolve(dataRoot), 'reports', 'fleet');
+  fs.mkdirSync(outDir, { recursive: true });
+  const batchTag = safeId(motionSum.inspectionId || 'default').slice(0, 24);
+
+  // 综合定性与课程使用建议（严格白名单校验静态自检状态，先判故障与未完成项再判可用等级）
+  let overallStatus = '验机进行中';
+  let recommendation = '';
+  const scStatus = sc ? sc.status : null;
+  const scFailed = scStatus === 'fail' || scStatus === 'unreachable';
+  const scKnownGood = scStatus === 'ok' || scStatus === 'warn';
+  if (scFailed || motionSum.abnormalJointIds.length > 0) {
+    overallStatus = '建议报修换机';
+    const reasons = [];
+    if (scFailed) reasons.push(`静态体检状态为 ${scStatus}`);
+    if (motionSum.abnormalJointIds.length > 0) reasons.push(`运动检测发现异常关节 ${motionSum.abnormalJointIds.map(j => 'J' + j).join('、')}`);
+    recommendation = `${reasons.join('；')}。建议登记报修并更换健康机器人开展实验。`;
+  } else if (motionSum.recheckJointIds.length > 0) {
+    overallStatus = '需复检';
+    recommendation = `关节 ${motionSum.recheckJointIds.map(j => 'J' + j).join('、')} 存在执行中断或跟踪证据不足，建议重新检测确认后再定型。`;
+  } else if (!scKnownGood || motionSum.pendingJointIds.length > 0 || motionSum.pendingObservationJointIds.length > 0) {
+    overallStatus = '验机进行中';
+    const gaps = [];
+    if (!sc) gaps.push('尚未完成静态自检');
+    else if (!scKnownGood) gaps.push(`静态自检状态为 ${scStatus}，需重新执行静态自检`);
+    if (motionSum.pendingJointIds.length > 0) gaps.push(`待测关节 ${motionSum.pendingJointIds.length} 个`);
+    if (motionSum.pendingObservationJointIds.length > 0) gaps.push(`待录入现场观察 ${motionSum.pendingObservationJointIds.length} 个`);
+    recommendation = `当前健康关节已通过 ${motionSum.passedCount}/${motionSum.healthyCount}（${gaps.join('，')}），补齐后即可定型。`;
+  } else if (motionSum.disabledJointIds.length > 0) {
+    overallStatus = '局部受限可用';
+    const warnNote = scStatus === 'warn' ? '（静态自检存在告警项，使用前请复核告警详情）' : '';
+    recommendation = `静态自检状态为 ${scStatus}${warnNote}，已隔离损坏关节 ${motionSum.disabledJointIds.map(j => 'J' + j).join('、')}，其余健康关节已按降级方案全部通过（${motionSum.passedCount}/${motionSum.healthyCount}）。不涉及损坏关节的实验可降级使用；涉及损坏部位的课程任务建议更换设备。`;
+  } else if (scStatus === 'warn') {
+    overallStatus = '带告警可用';
+    recommendation = '全部 22 个关节运动检测均已通过，静态自检存在告警项，建议复核告警详情后再安排对应实验。';
+  } else {
+    overallStatus = '可用';
+    recommendation = '该机器人静态体检（ok）与全部 22 个关节运动检测均已通过，可直接用于课程实验。';
+  }
+
+  const lines = [
+    `# Roban 单机综合验收报告 · ${robot.id}`,
+    '',
+    '## 一、设备基本信息',
+    '',
+    `- **机器人编号**：${robot.id}（${robot.name || robot.id}）`,
+    `- **实验室固定 IP**：${robot.host}`,
+    `- **主机名**：${(sc && sc.hostname) || '—'}`,
+    `- **机型**：${robot.model || (sc && sc.robotModel) || '—'}`,
+    `- **验机批次**：${motionSum.inspectionId || '默认批次'}`,
+    `- **报告生成时间**：${now.toISOString()}`,
+    `- **综合验收结论**：**${overallStatus}**`,
+    '',
+    '## 二、静态自检摘要',
+    ''
+  ];
+
+  if (!sc) {
+    lines.push('- 尚未执行静态自检，建议先通过单机自检或批量体检补齐静态基线。');
+  } else {
+    const s = sc.summary || {};
+    lines.push(`- **静态自检状态**：${sc.status}（检于 ${sc.at || '—'}）`);
+    lines.push(`- **检查项汇总**：OK ${s.ok ?? 0} / WARN ${s.warn ?? 0} / FAIL ${s.fail ?? 0} / UNKNOWN ${s.unknown ?? 0}`);
+    if (sc.reportPath) lines.push(`- **静态自检原报告**：\`${sc.reportPath}\``);
+    if (sc.error) lines.push(`- **连接/执行说明**：${sc.error}`);
+    if (scHighlights.length > 0) {
+      lines.push('', '### 静态自检告警与异常项', '', '| 检查项 | 状态 | 详情 |', '|---|---|---|');
+      for (const row of scHighlights) lines.push(row);
+    }
+  }
+
+  lines.push(
+    '',
+    '## 三、22 关节运动检测汇总',
+    '',
+    `- **健康关节检测完成度**：${motionSum.testedCount} / ${motionSum.healthyCount}（现场观察通过 ${motionSum.passedCount} / ${motionSum.healthyCount}）`,
+    `- **全部关节状态确认度**：${motionSum.confirmedCount} / 22`,
+    `- **已隔离损坏关节**：${motionSum.disabledJointIds.length ? motionSum.disabledJointIds.map(j => `J${j}`).join('、') : '无'}`,
+    `- **检出异常关节**：${motionSum.abnormalJointIds.length ? motionSum.abnormalJointIds.map(j => `J${j}`).join('、') : '无'}`,
+    '',
+    '| 关节 | 名称 | 状态 | 测试用例 | 最大跟踪误差 (°) | 回位误差 (°) | 现场肉眼观察 | 结论 |',
+    '|---|---|---|---|---|---|---|---|'
+  );
+
+  for (const row of motionSum.jointRows) {
+    lines.push(
+      `| J${row.id} | ${escMd(row.label)} | ${row.status} | ${escMd(row.testId)} | ` +
+      `${row.maxAbsErrorDeg != null ? Number(row.maxAbsErrorDeg).toFixed(3) : '—'} | ` +
+      `${row.returnErrorDeg != null ? Number(row.returnErrorDeg).toFixed(3) : '—'} | ` +
+      `${escMd(row.observation)} | ${escMd(row.conclusion)} |`
+    );
+  }
+
+  lines.push('', '## 四、降级决策路径与替代方案', '');
+  for (const node of plan.decisionTree) {
+    const stepText = node.steps.length ? node.steps.join(', ') : '无';
+    lines.push(`- **${node.group}**（分支 \`${node.branch}\`）：${node.reason}（规划用例：${stepText}）`);
+  }
+
+  if (motionSum.executions.length > 0) {
+    lines.push(
+      '',
+      '## 五、本次实机运动执行记录与控制权释放核验',
+      '',
+      '| 时间 | 用例 | 覆盖测试轴 | 耗时 (s) | 最高温 (°C) | 释放后状态 | 结论 |',
+      '|---|---|---|---|---|---|---|'
+    );
+    for (const ex of motionSum.executions) {
+      const postStr = ex.postState ? `${ex.postState.status} / masterID=${ex.postState.masterId}` : '—';
+      const durStr = ex.durationMs != null ? (ex.durationMs / 1000).toFixed(1) : '—';
+      lines.push(
+        `| ${escMd(ex.startedAt)} | ${escMd(ex.testId)} | ${(ex.testedJointIds || ex.jointIds || []).map(j => `J${j}`).join(',')} | ` +
+        `${durStr} | ${ex.maxTemperature ?? '—'} | ${escMd(postStr)} | ${escMd(ex.verdict)} |`
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    '## 六、综合结论与使用建议',
+    '',
+    `- **结论**：${overallStatus}`,
+    `- **建议**：${recommendation}`,
+    ''
+  );
+
+  const markdown = lines.join('\n');
+  let absPath = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const uniq = crypto.randomBytes(4).toString('hex');
+    const filename = `acceptance-${safeId(robot.id)}-${batchTag}-${stamp}-${uniq}.md`;
+    const candidate = path.join(outDir, filename);
+    try {
+      fs.writeFileSync(candidate, markdown, { encoding: 'utf8', flag: 'wx' });
+      absPath = candidate;
+      break;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') continue;
+      throw err;
+    }
+  }
+  if (!absPath) throw new Error('无法分配唯一的单机综合验收报告文件名');
+  const relPath = path.relative(path.resolve(dataRoot), absPath).split(path.sep).join('/');
+
+  if (motionSum.inspectionId) {
+    hist.reportsByInspection[motionSum.inspectionId] = relPath;
+    writeHistory(dataRoot, robot.id, hist);
+  }
+  const shouldUpdateLedger = updateLedger !== null
+    ? updateLedger
+    : (!hist.activeInspectionId || !motionSum.inspectionId || motionSum.inspectionId === hist.activeInspectionId);
+  if (shouldUpdateLedger) {
+    fleetRegistry.updateMotion(dataRoot, robot.id, {
+      inspectionId: motionSum.inspectionId,
+      verdict: motionSum.verdict,
+      verdictLabel: motionSum.verdictLabel,
+      overallStatus,
+      healthyCount: motionSum.healthyCount,
+      testedCount: motionSum.testedCount,
+      passedCount: motionSum.passedCount,
+      abnormalJointIds: motionSum.abnormalJointIds,
+      disabledJointIds: motionSum.disabledJointIds,
+      pendingJointIds: motionSum.pendingJointIds,
+      pendingObservationJointIds: motionSum.pendingObservationJointIds,
+      reportPath: relPath
+    });
+  }
+
+  return {
+    robotId: robot.id,
+    host: robot.host,
+    overallStatus,
+    recommendation,
+    reportPath: relPath,
+    absPath,
+    motionSummary: {
+      inspectionId: motionSum.inspectionId,
+      verdict: motionSum.verdict,
+      verdictLabel: motionSum.verdictLabel,
+      healthyCount: motionSum.healthyCount,
+      testedCount: motionSum.testedCount,
+      passedCount: motionSum.passedCount,
+      confirmedCount: motionSum.confirmedCount,
+      abnormalJointIds: motionSum.abnormalJointIds,
+      disabledJointIds: motionSum.disabledJointIds,
+      pendingJointIds: motionSum.pendingJointIds,
+      pendingObservationJointIds: motionSum.pendingObservationJointIds
+    },
+    markdown
+  };
+}
+
+module.exports = { generateAcceptanceReport };

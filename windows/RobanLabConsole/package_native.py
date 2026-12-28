@@ -30,6 +30,8 @@ def stage_backend():
     (backend / "client").mkdir(exist_ok=True)
     for f in ("server.js", "model.js"):
         shutil.copy2(REPO / "client" / f, backend / "client" / f)
+    for directory in ("server", "model"):
+        shutil.copytree(REPO / "client" / directory, backend / "client" / directory)
     for d in ("workflow", "skills", "templates", "motion", "ATTENTION", "kb", "calibration", "diagnosis", "reports"):
         shutil.copytree(
             REPO / d,

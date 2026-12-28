@@ -1,0 +1,124 @@
+'use strict';
+
+const path = require('path');
+const fs = require('fs');
+const { normalizeEvent, normalizeLayer } = require('./domains.js');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const USAGE_FILENAME = 'knowledge-usage.jsonl';
+const MAX_READ_EVENTS = 5000;
+const MAX_TAIL_BYTES = 2 * 1024 * 1024;
+
+function resolveUsageFile(opts = {}) {
+  if (opts.usageFile) return path.resolve(opts.usageFile);
+  if (opts.kbDir) return path.join(path.resolve(opts.kbDir), USAGE_FILENAME);
+  if (process.env.ROBAN_KB_DIR) return path.join(path.resolve(process.env.ROBAN_KB_DIR), USAGE_FILENAME);
+  if (process.env.ROBAN_DATA_DIR) return path.join(path.resolve(process.env.ROBAN_DATA_DIR), 'kb', USAGE_FILENAME);
+  return path.join(REPO_ROOT, 'kb', USAGE_FILENAME);
+}
+
+const DEFAULT_USAGE_FILE = path.join(REPO_ROOT, 'kb', USAGE_FILENAME);
+
+function isDefaultRepoUsageInTestRunner(opts = {}) {
+  const inTest = Boolean(process.env.NODE_TEST_CONTEXT) ||
+    (Array.isArray(process.execArgv) && process.execArgv.some((a) => a === '--test' || a.startsWith('--test-'))) ||
+    (Array.isArray(process.argv) && process.argv.some((a) => /\.test\.js$/i.test(String(a || ''))));
+  if (!inTest || opts.force) return false;
+  if (process.env.ROBAN_KB_DIR || process.env.ROBAN_DATA_DIR) return false;
+  const resolved = resolveUsageFile(opts);
+  return path.resolve(resolved) === path.resolve(DEFAULT_USAGE_FILE);
+}
+
+function recordUsage(event, opts = {}) {
+  if ((process.env.ROBAN_KB_TELEMETRY_DISABLED === '1' && !opts.force) || isDefaultRepoUsageInTestRunner(opts)) {
+    return { ok: true, skipped: true };
+  }
+  try {
+    const file = resolveUsageFile(opts);
+    const entry = normalizeEvent(event);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8');
+    return { ok: true, file, entry };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function recordBatch(events = [], opts = {}) {
+  if ((process.env.ROBAN_KB_TELEMETRY_DISABLED === '1' && !opts.force) || isDefaultRepoUsageInTestRunner(opts)) {
+    return { ok: true, skipped: true, written: 0 };
+  }
+  if (!Array.isArray(events) || !events.length) return { ok: true, written: 0 };
+  try {
+    const file = resolveUsageFile(opts);
+    const lines = [];
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      lines.push(JSON.stringify(normalizeEvent(ev)));
+    }
+    if (!lines.length) return { ok: true, written: 0 };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${lines.join('\n')}\n`, 'utf8');
+    return { ok: true, file, written: lines.length };
+  } catch (err) {
+    return { ok: false, error: err.message, written: 0 };
+  }
+}
+
+function readTailUtf8(file, maxBytes = MAX_TAIL_BYTES) {
+  const stat = fs.statSync(file);
+  if (stat.size <= maxBytes) {
+    return fs.readFileSync(file, 'utf8');
+  }
+  const fd = fs.openSync(file, 'r');
+  try {
+    const start = Math.max(0, stat.size - maxBytes);
+    const len = stat.size - start;
+    const buf = Buffer.allocUnsafe(len);
+    const bytesRead = fs.readSync(fd, buf, 0, len, start);
+    const text = buf.subarray(0, bytesRead).toString('utf8');
+    const nl = text.indexOf('\n');
+    return nl === -1 ? '' : text.slice(nl + 1);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readUsageEvents(opts = {}) {
+  const file = resolveUsageFile(opts);
+  if (!fs.existsSync(file)) return [];
+  let raw = '';
+  try {
+    raw = readTailUtf8(file, MAX_TAIL_BYTES);
+  } catch (_) {
+    return [];
+  }
+  const lines = raw.split(/\r?\n/).filter(Boolean);
+  const tail = lines.slice(-MAX_READ_EVENTS);
+  const nowMs = Date.now();
+  const cutoffMs = opts.days && Number(opts.days) > 0
+    ? nowMs - Number(opts.days) * 24 * 60 * 60 * 1000
+    : null;
+  const callerFilter = opts.caller ? String(opts.caller).trim().toLowerCase() : null;
+  const layerFilter = opts.layer ? normalizeLayer(opts.layer) : null;
+
+  const events = [];
+  for (const line of tail) {
+    try {
+      const parsed = JSON.parse(line);
+      if (!parsed || typeof parsed !== 'object') continue;
+      if (cutoffMs) {
+        const t = Date.parse(parsed.ts || '');
+        if (!Number.isFinite(t) || t < cutoffMs || t > nowMs + 60000) continue;
+      }
+      if (callerFilter && String(parsed.caller || '').toLowerCase() !== callerFilter) continue;
+      if (layerFilter && normalizeLayer(parsed.layer) !== layerFilter) continue;
+      events.push(normalizeEvent(parsed));
+    } catch (_) {
+      // 跳过损坏行，不阻断聚合
+    }
+  }
+  return events;
+}
+
+module.exports = { readUsageEvents, USAGE_FILENAME, resolveUsageFile, recordUsage, recordBatch };
