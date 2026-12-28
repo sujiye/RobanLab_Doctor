@@ -84,8 +84,8 @@ test('dsh-workflow 缺少 cwd、安全失败或检测失败时立即中止，不
   assert.equal(detectFail.error, 'detect_failed');
   assert.deepEqual(calls2, ['safety', 'detect']);
 
-  // 4) 安全返回空字符串、false、中文失败文案均必须立即中止
-  for (const badSafety of ['', false, '未能读取安全文件']) {
+  // 4) 安全返回空字符串、false、中文失败文案、否定词、以及无 ATTENTION 路径的通用对象均必须立即中止
+  for (const badSafety of ['', false, '未能读取安全文件', '未读取 ATTENTION.md', { ok: true }, { approved: true }]) {
     const c = [];
     const r = await runDsh(
       { host: '127.0.0.1', cwd: REPO, confirm: true },
@@ -121,7 +121,7 @@ test('dsh-workflow 缺少 cwd、安全失败或检测失败时立即中止，不
   assert.equal(rMismatch.error, 'plan_inconsistent');
   assert.ok(!cMismatch.includes('apply'));
 
-  // 6) confirm=true 但 ready=0 未派发 apply 时，repair.mode 不得误标为 apply
+  // 6) confirm=true 但 ready=0 未派发 apply 时（即使检测结果伪造 repairParallel.mode=apply），repair.mode 不得误标为 apply
   const cDry = [];
   const rDry = await runDsh(
     { host: '127.0.0.1', cwd: REPO, confirm: true },
@@ -129,9 +129,9 @@ test('dsh-workflow 缺少 cwd、安全失败或检测失败时立即中止，不
     () => {},
     async (prompt, meta) => {
       cDry.push(meta.phase);
-      if (meta.phase === 'safety') return '已完整读取 ATTENTION.md 规则。';
+      if (meta.phase === 'safety') return { path: 'ATTENTION/ATTENTION.md' };
       if (meta.phase === 'detect') {
-        return JSON.stringify({ summary: { ok: 1 }, checks: [], planSummary: { ready: 0 }, plans: [] });
+        return JSON.stringify({ summary: { ok: 1 }, checks: [], planSummary: { ready: 0 }, plans: [], repairParallel: { mode: 'apply' } });
       }
       return 'ok';
     },
@@ -217,7 +217,7 @@ test('client/server.js 修复项：port=0 拒绝、伪图片拦截、同秒上�
     const c1 = await j('POST', '/api/connect', { sessionId: s, host: '127.0.0.1' });
     assert.equal(c1.status, 200);
 
-    // 2) Fake PNG text & truncated 8-byte PNG signature both rejected with 400
+    // 2) Fake PNG text, truncated 8-byte PNG, PNG missing IEND CRC, and truncated JPEG with COM FF D9 all rejected (400)
     const fakePng = await j('POST', '/api/uploads', {
       name: 'fake.png', mime: 'image/png', data: Buffer.from('not a png').toString('base64')
     });
@@ -226,6 +226,23 @@ test('client/server.js 修复项：port=0 拒绝、伪图片拦截、同秒上�
       name: 'trunc.png', mime: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
     });
     assert.equal(truncPng.status, 400);
+    const pngMissingCrc = Buffer.from(TINY_PNG_B64, 'base64').subarray(0, -4);
+    const truncPngCrc = await j('POST', '/api/uploads', {
+      name: 'no-crc.png', mime: 'image/png', data: pngMissingCrc.toString('base64')
+    });
+    assert.equal(truncPngCrc.status, 400);
+    // SOI + COM segment containing fake FF D9 + SOF0 + SOS + entropy without trailing EOI
+    const fakeEoiJpg = Buffer.from([
+      0xff, 0xd8,
+      0xff, 0xfe, 0x00, 0x04, 0xff, 0xd9,
+      0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+      0x12, 0x34
+    ]);
+    const truncJpg = await j('POST', '/api/uploads', {
+      name: 'trunc-com.jpg', mime: 'image/jpeg', data: fakeEoiJpg.toString('base64')
+    });
+    assert.equal(truncJpg.status, 400);
 
     // 3) Same-second duplicate uploads produce unique filenames
     const [u1, u2] = await Promise.all([

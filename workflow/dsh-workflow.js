@@ -85,25 +85,35 @@ function errorOf(raw) {
 function isFailurePayload(raw, parsed) {
   if (raw == null || raw === false) return true;
   if (typeof raw === 'string' && !raw.trim()) return true;
-  if (typeof raw === 'object' && (raw.ok === false || raw.approved === false || Boolean(raw.error))) return true;
-  if (parsed && typeof parsed === 'object' && (parsed.ok === false || parsed.approved === false || Boolean(parsed.error))) return true;
+  if (typeof raw === 'object' && (raw.ok === false || raw.approved === false || raw.read === false || Boolean(raw.error))) return true;
+  if (parsed && typeof parsed === 'object' && (parsed.ok === false || parsed.approved === false || parsed.read === false || Boolean(parsed.error))) return true;
   if (typeof raw === 'string') {
     const s = raw.trim();
     if (/^(error|fatal|failed)\b/i.test(s)) return true;
-    if (/(未能读取|无法读取|读取失败|文件缺失|不可读|安全审查失败|检查失败|规则缺失|拒绝执行)/.test(s)) return true;
+    if (/(未读取|未能读取|没有读取|没读|无法读取|读取失败|未加载|文件缺失|不可读|安全审查失败|检查失败|规则缺失|拒绝执行|未通过|不通过|not\s+read|cannot\s+read|failed\s+to\s+read)/i.test(s)) return true;
   }
   return false;
+}
+
+function hasAttentionPathEvidence(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  const candidates = [
+    obj.path,
+    obj.file,
+    obj.rulesPath,
+    obj.rules && obj.rules.path
+  ];
+  return candidates.some((p) => typeof p === 'string' && /(^|[\\/])ATTENTION\.md$/i.test(p.trim()));
 }
 
 function isSafetyConfirmed(raw, parsed) {
   if (isFailurePayload(raw, parsed)) return false;
   if (parsed && typeof parsed === 'object') {
-    if (parsed.ok === true || parsed.approved === true) return true;
-    if (typeof parsed.path === 'string' && /ATTENTION\.md/i.test(parsed.path)) return true;
-    return false;
+    // 必须提供明确读取 ATTENTION.md 的目标文件证据，单凭 { ok: true } / { approved: true } 不放行
+    return hasAttentionPathEvidence(parsed);
   }
   if (typeof raw === 'string') {
-    return /ATTENTION/i.test(raw);
+    return /ATTENTION/i.test(raw) && /(已读|已完整读|已加载|读取完成|loaded|read\b)/i.test(raw);
   }
   return false;
 }
@@ -306,7 +316,7 @@ return {
     knowledgeBase: analyses[1]
   },
   repair: {
-    mode: (repair.repairParallel && repair.repairParallel.mode) || (applied ? 'apply' : 'dry_run'),
+    mode: applied ? ((repair.repairParallel && repair.repairParallel.mode) || 'apply') : 'dry_run',
     applied,
     summary: (repair.repairParallel && repair.repairParallel.summary) || null,
     verify: repair.verify || null,
