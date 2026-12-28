@@ -41,6 +41,7 @@ Item {
         : k === "approval" ? 660
         : k === "control" ? 580
         : k === "artifact" ? 720
+        : k === "codeRepair" ? 780
         : k === "caseDetail" ? 640 : 500
     readonly property real sheetH: k === "connect" ? 540
         : k === "settings" ? 600
@@ -48,6 +49,7 @@ Item {
         : k === "approval" ? 640
         : k === "control" ? 520
         : k === "artifact" ? 560
+        : k === "codeRepair" ? 700
         : k === "caseDetail" ? 600 : 320
     width: sheetW
     height: sheetH
@@ -160,6 +162,7 @@ Item {
         case "confirmResetSettings": return "恢复默认设置？";
         case "artifact": return fmt.fileName(host.st.artifactPath || "");
         case "caseDetail": return "知识库案例";
+        case "codeRepair": return "学生代码受控修复";
         default: return "";
         }
     }
@@ -176,6 +179,7 @@ Item {
         case "confirmResetSettings": return "主题、SSH 默认与并发";
         case "artifact": return String(host.st.artifactPath || "");
         case "caseDetail": return host.st.selectedCase ? String(host.st.selectedCase.id || "") : "";
+        case "codeRepair": return "只读预览 Diff · 明确确认后备份写入 · 仅静态复测";
         default: return "";
         }
     }
@@ -189,12 +193,14 @@ Item {
         case "confirmStop": case "confirmDisconnect": case "confirmClearKey": case "confirmResetSettings": return host.confirmSymbol();
         case "artifact": return "doc.text";
         case "caseDetail": return "book";
+        case "codeRepair": return "terminal";
         default: return "info.circle";
         }
     }
     function headTone() {
         switch (host.k) {
         case "model": return "violet";
+        case "codeRepair": return "violet";
         case "approval": return "orange";
         case "control": return "orange";
         case "confirmStop": case "confirmDisconnect": case "confirmClearKey": case "confirmResetSettings": return host.confirmTone();
@@ -211,6 +217,7 @@ Item {
         case "confirmStop": case "confirmDisconnect": case "confirmClearKey": case "confirmResetSettings": return confirmBody;
         case "artifact": return artifactBody;
         case "caseDetail": return caseDetailBody;
+        case "codeRepair": return codeRepairBody;
         default: return null;
         }
     }
@@ -376,6 +383,16 @@ Item {
                             color: pal.faint
                             font.pixelSize: 10
                         }
+                        // codeRepair：刷新本会话备份
+                        Btn {
+                            visible: host.k === "codeRepair"
+                            text: "刷新备份"
+                            kind: "ghost"
+                            small: true
+                            enabled: !(host.st.codeRepair && host.st.codeRepair.busy === true)
+                                     && String((host.st.codeRepair && host.st.codeRepair.targetPath) || "").length > 0
+                            onClicked: app.load_code_backups()
+                        }
                         // artifact / caseDetail
                         Btn {
                             visible: host.k === "artifact"
@@ -399,15 +416,16 @@ Item {
 
                         // 取消 / 关闭
                         Btn {
-                            visible: host.k !== "artifact" && host.k !== "caseDetail"
+                            visible: host.k !== "artifact" && host.k !== "caseDetail" && host.k !== "codeRepair"
                             text: "取消"
                             kind: "secondary"
                             onClicked: app.close_sheet()
                         }
                         Btn {
-                            visible: host.k === "artifact" || host.k === "caseDetail"
+                            visible: host.k === "artifact" || host.k === "caseDetail" || host.k === "codeRepair"
                             text: "关闭"
-                            kind: "ghost"
+                            kind: host.k === "codeRepair" ? "secondary" : "ghost"
+                            small: host.k === "codeRepair"
                             onClicked: app.close_sheet()
                         }
 
@@ -466,4 +484,5 @@ Item {
     Component { id: confirmBody; ConfirmBody {} }
     Component { id: artifactBody; ArtifactBody {} }
     Component { id: caseDetailBody; CaseDetailBody {} }
+    Component { id: codeRepairBody; CodeRepairBody {} }
 }

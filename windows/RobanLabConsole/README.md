@@ -82,6 +82,9 @@ python package_native.py
   字体使用 Windows 的 Segoe UI / Consolas 替代 SF Pro / SF Mono；SF Symbols 以 Lucide 图标 + data URI 渲染。
 - 「连接」沿用新逻辑：确认地址后立即执行只读 SSH `hostname` 验证，成功才登记会话地址；
   失败在弹窗内保留并由 toast 展示 stderr；确认后仍不会自动自检或修复。
+- 「学生代码受控修复」：模型提出 `code_repair` 动作卡（targetPath + edits）后，点击按钮打开修复弹窗，
+  显示服务端内存生成的 Unified Diff 预览；点击“确认写入并静态复测”后走一次性 `planId`（20 分钟有效）写入，
+  写入前自动备份到目标目录 `.roban-doctor-backups/`，写入后只做静态复测，不会运行脚本；可在“本会话备份”中回滚。
 - 「描述问题 → 现场实测」：在对话里直接描述故障（消息中带上机器人当前 IP，如
   `192.0.2.10 右臂抬不起来`，或会话已连接）会先只读验证 SSH 连接，再自动发起
   `visual` 工作流；新增的 `skills/active-probe.js` + `templates/active-tests.sh` 会按症状

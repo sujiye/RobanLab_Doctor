@@ -132,6 +132,7 @@ class AppState(QObject):
         self._repo = None
         self._pending_live_text = None
         self._live_connecting = False
+        self._code_repair_gen = 0
 
         now = now_ms()
         self.s = {
@@ -192,6 +193,7 @@ class AppState(QObject):
             "identifyResult": None,
             "identifyJoint": "",
             "diagnosis": self._empty_diagnosis(),
+            "codeRepair": self._empty_code_repair(),
             "modelBusy": False,
             "quickActions": QUICK_ACTIONS,
             "slashCommands": SLASH_COMMANDS,
@@ -216,6 +218,13 @@ class AppState(QObject):
             "obsConnectors": "", "obsLeds": "", "obsScreenText": "", "obsDamage": "",
             "obsFacts": "", "obsUncertain": "",
             "result": None, "runID": None,
+        }
+
+    def _empty_code_repair(self):
+        return {
+            "targetPath": "", "resolvedMode": "", "edits": [], "reason": "",
+            "planId": None, "preview": None, "apply": None, "rollback": None,
+            "backups": [], "pendingRollback": None, "busy": False, "error": None,
         }
 
     def _log(self, *args):
@@ -577,20 +586,50 @@ class AppState(QObject):
         self.s["sheet"] = "connect"
         self.notify()
 
-    def _ensure_server_session_ready(self, sid):
+    def _ensure_server_session_id(self, sid):
+        """创建或校验服务端会话：服务端重启/空闲过期后内存会话清空，旧 id 会让后续请求失败。"""
         idx = self.session_index(sid)
         if idx is None:
             raise APIError("本地会话不存在")
         session = self.s["sessions"][idx]
-        if not session.get("serverId"):
+        existing = session.get("serverId")
+        if existing:
+            try:
+                payload = self.api.get(f"/api/sessions/{existing}", timeout=10)
+                srv = payload.get("session") if isinstance(payload, dict) else None
+                if srv:
+                    robot = session.get("robot")
+                    srobot = srv.get("robot")
+                    if robot and (not srobot or srobot.get("host") != robot.get("host")
+                                  or srobot.get("port") != robot.get("port")):
+                        session["serverConnectKey"] = None
+                else:
+                    session["serverId"] = None
+                    session["serverConnectKey"] = None
+                    existing = None
+            except APIError as e:
+                if e.status == 404:
+                    session["serverId"] = None
+                    session["serverConnectKey"] = None
+                    existing = None
+                # 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
+            except Exception:
+                pass
+        if not existing:
             created = self.api.post("/api/sessions", {"title": session.get("title")})
             server = created.get("session") if isinstance(created, dict) else None
             if not server:
                 raise APIError("服务端未返回会话")
             session["serverId"] = server.get("id")
             session["serverConnectKey"] = None
+            self.s["sessions"][idx] = session
+        return self.s["sessions"][idx].get("serverId") or ""
+
+    def _ensure_server_session_ready(self, sid):
+        server_id = self._ensure_server_session_id(sid)
+        idx = self.session_index(sid)
+        session = self.s["sessions"][idx]
         robot = session.get("robot")
-        server_id = session.get("serverId")
         if robot and server_id:
             key = f"{robot.get('host')}|{robot.get('user')}|{robot.get('port')}|{robot.get('proxy') or ''}"
             if session.get("serverConnectKey") != key:
@@ -635,11 +674,23 @@ class AppState(QObject):
 
         def work():
             try:
-                server_id = self._ensure_server_session_ready(sid)
-                payload = self.api.post("/api/connect", {
-                    "sessionId": server_id, "host": host, "user": user,
-                    "port": port, "proxy": proxy or None,
-                })
+                server_id = self._ensure_server_session_id(sid)
+                body = {"sessionId": server_id, "host": host, "user": user,
+                        "port": port, "proxy": proxy or None}
+                try:
+                    payload = self.api.post("/api/connect", body)
+                except APIError as e:
+                    if e.status == 404 and not e.code:
+                        # 服务端重启或会话过期：重建一次服务端会话后再连接。
+                        idx = self.session_index(sid)
+                        if idx is not None:
+                            self.s["sessions"][idx]["serverId"] = None
+                            self.s["sessions"][idx]["serverConnectKey"] = None
+                        server_id = self._ensure_server_session_id(sid)
+                        body["sessionId"] = server_id
+                        payload = self.api.post("/api/connect", body)
+                    else:
+                        raise
                 def done():
                     idx = self.session_index(sid)
                     if idx is None:
@@ -1988,11 +2039,14 @@ class AppState(QObject):
         elif etype == "proposal":
             params = event.get("params") or {}
             desc = params.get("description") if isinstance(params, dict) else None
+            target_path = params.get("targetPath") if isinstance(params, dict) else None
+            edits = params.get("edits") if isinstance(params, dict) else None
             def prop(m):
                 m["proposal"] = {
                     "action": event.get("action") or "", "label": event.get("label"),
                     "button": event.get("button"), "safe": event.get("safe"),
                     "reason": event.get("reason"), "description": desc,
+                    "targetPath": target_path, "edits": edits,
                 }
             self._update_model_message(message_id, prop)
         elif etype == "notice":
@@ -2017,6 +2071,8 @@ class AppState(QObject):
             self.start_action_run("workflow", "auto")
         elif action == "repair_confirm":
             self.request_approval()
+        elif action == "code_repair":
+            self.open_code_repair(proposal)
         elif action == "calibration":
             self.go_calibration("calibrate")
         elif action == "identify":
@@ -2035,6 +2091,330 @@ class AppState(QObject):
             self.navigate("reports")
         elif action == "open_safety":
             self.navigate("safety")
+
+    # ------------------------------------------------ 学生代码受控修复（code_repair）
+    def _code_state(self):
+        cr = self.s.get("codeRepair")
+        if not isinstance(cr, dict):
+            cr = self._empty_code_repair()
+            self.s["codeRepair"] = cr
+        return cr
+
+    def _code_with_session(self, fn):
+        """执行依赖服务端会话的代码修复请求；仅当 404 来自会话过期时重建并重试一次。"""
+        session = self.active_session()
+        if not session:
+            raise APIError("本地会话不存在")
+        sid = session["id"]
+        server_id = self._ensure_server_session_ready(sid)
+        try:
+            return fn(server_id)
+        except APIError as e:
+            if e.status == 404 and not e.code:
+                idx = self.session_index(sid)
+                if idx is not None:
+                    self.s["sessions"][idx]["serverId"] = None
+                    self.s["sessions"][idx]["serverConnectKey"] = None
+                server_id = self._ensure_server_session_ready(sid)
+                return fn(server_id)
+            raise
+
+    def _code_fail(self, gen, message):
+        if gen != self._code_repair_gen:
+            return
+        cr = self._code_state()
+        cr["busy"] = False
+        cr["error"] = message
+        self.notify()
+
+    @Slot('QVariant')
+    def open_code_repair(self, proposal):
+        if not isinstance(proposal, dict):
+            return
+        target = str(proposal.get("targetPath") or "").strip()
+        if not target:
+            self.toast("缺少目标脚本路径", "模型动作卡没有给出 targetPath，无法预览补丁", "warn")
+            return
+        edits = []
+        raw_edits = proposal.get("edits")
+        if isinstance(raw_edits, (list, tuple)):
+            for e in raw_edits[:12]:
+                if isinstance(e, dict) and isinstance(e.get("oldText"), str) and isinstance(e.get("newText"), str):
+                    item = {"oldText": e.get("oldText"), "newText": e.get("newText")}
+                    if isinstance(e.get("replaceAll"), bool):
+                        item["replaceAll"] = e.get("replaceAll")
+                    edits.append(item)
+        elif raw_edits is not None and hasattr(raw_edits, "__len__") and not isinstance(raw_edits, (str, dict)):
+            for e in list(raw_edits)[:12]:
+                if isinstance(e, dict) and isinstance(e.get("oldText"), str) and isinstance(e.get("newText"), str):
+                    edits.append({"oldText": e.get("oldText"), "newText": e.get("newText")})
+        self._code_repair_gen += 1
+        cr = self._code_state()
+        cr.update({
+            "targetPath": target, "resolvedMode": "", "edits": edits,
+            "reason": str(proposal.get("reason") or ""), "planId": None,
+            "preview": None, "apply": None, "rollback": None,
+            "pendingRollback": None, "busy": False, "error": None,
+        })
+        self.s["sheet"] = "codeRepair"
+        if not edits:
+            cr["error"] = "模型没有给出具体替换内容（edits）。请让模型先只读检查脚本并给出最小替换，再重新提议。"
+            self.notify()
+            return
+        self.notify()
+        self._run_code_preview_async()
+
+    @Slot()
+    def run_code_preview(self):
+        if self._code_state().get("busy"):
+            return
+        self._run_code_preview_async()
+
+    def _run_code_preview_async(self):
+        cr = self._code_state()
+        if cr.get("busy") or not cr.get("targetPath"):
+            return
+        edits = list(cr.get("edits") or [])
+        if not edits:
+            cr["error"] = "没有可预览的替换内容（edits）。"
+            self.notify()
+            return
+        gen = self._code_repair_gen
+        target = str(cr.get("targetPath") or "")
+        reason = str(cr.get("reason") or "")
+        cr.update({"busy": True, "error": None, "planId": None, "preview": None,
+                   "apply": None, "rollback": None, "pendingRollback": None})
+        self.notify()
+
+        def work():
+            try:
+                body = {"targetPath": target, "mode": "auto", "edits": edits}
+                if reason:
+                    body["reason"] = reason
+
+                def call(sid):
+                    req = dict(body)
+                    req["sessionId"] = sid
+                    return self.api.post("/api/code/preview", req, timeout=120)
+
+                payload = self._code_with_session(call)
+
+                def done():
+                    if gen != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    cur["busy"] = False
+                    cur["planId"] = payload.get("planId") if isinstance(payload, dict) else None
+                    preview = payload.get("preview") if isinstance(payload, dict) else None
+                    cur["preview"] = preview
+                    if isinstance(preview, dict):
+                        if preview.get("mode"):
+                            cur["resolvedMode"] = preview["mode"]
+                        if preview.get("targetPath"):
+                            cur["targetPath"] = preview["targetPath"]
+                    self.notify()
+                    self.load_code_backups()
+
+                self.ui(done)
+            except APIError as e:
+                self.ui(lambda err=e.message, g=gen: self._code_fail(g, err))
+            except Exception as e:
+                self.ui(lambda err=str(e), g=gen: self._code_fail(g, err))
+
+        self.bg(work)
+
+    @Slot()
+    def apply_code_repair(self):
+        cr = self._code_state()
+        if cr.get("busy"):
+            return
+        preview = cr.get("preview") or {}
+        plan_id = cr.get("planId")
+        if not isinstance(preview, dict) or not plan_id:
+            cr["error"] = "没有有效的补丁预览计划，请先重新预览。"
+            self.notify()
+            return
+        if preview.get("canApply") is not True:
+            cr["error"] = "当前补丁未通过预检，服务端会拒绝写入。"
+            self.notify()
+            return
+        gen = self._code_repair_gen
+        base_hash = preview.get("baseHash")
+        cr["busy"] = True
+        cr["error"] = None
+        cr["pendingRollback"] = None
+        self.notify()
+
+        def work():
+            try:
+                def call(sid):
+                    return self.api.post("/api/code/apply", {
+                        "sessionId": sid, "planId": plan_id,
+                        "expectedBaseHash": base_hash, "confirm": True,
+                    }, timeout=120)
+
+                payload = self._code_with_session(call)
+
+                def done():
+                    if gen != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    cur["busy"] = False
+                    apply = payload.get("apply") if isinstance(payload, dict) else None
+                    cur["apply"] = apply
+                    cur["planId"] = None
+                    cur["preview"] = None
+                    cur["rollback"] = None
+                    if isinstance(apply, dict):
+                        if apply.get("targetPath"):
+                            cur["targetPath"] = apply["targetPath"]
+                        if apply.get("mode"):
+                            cur["resolvedMode"] = apply["mode"]
+                        vs = apply.get("verificationStatus")
+                        if vs == "static_verified":
+                            self.toast("补丁已写入", "静态复测通过；不会自动运行脚本，请现场验证后再运行", "ok")
+                        elif vs == "partial_motion_unverified":
+                            self.toast("补丁已写入", "静态复测通过，但脚本涉及运动；不会自动运行", "warn")
+                        elif vs == "static_failed":
+                            self.toast("补丁已写入但复测未通过",
+                                       "已自动回滚" if apply.get("autoRolledBack") is True else "请检查结果并决定是否回滚", "fail")
+                        else:
+                            self.toast("补丁已写入", str(apply.get("status") or ""), "ok")
+                    else:
+                        self.toast("补丁已写入", "", "ok")
+                    self.notify()
+                    self.load_code_backups()
+                    self.load_reports(True)
+
+                self.ui(done)
+            except APIError as e:
+                def fail(err=e, g=gen):
+                    if g != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    cur["busy"] = False
+                    cur["error"] = err.message
+                    if err.code == "CLIENT_TIMEOUT":
+                        # 请求超时但服务端可能已写入：撤掉一次性计划按钮，刷新备份让用户核对，避免重复提交。
+                        cur["planId"] = None
+                        cur["preview"] = None
+                        self.toast("写入请求超时", "服务端可能已完成写入；请刷新备份确认，不要重复提交", "warn")
+                        self.notify()
+                        self.load_code_backups()
+                        self.load_reports(True)
+                    else:
+                        self.toast("写入失败", err.message, "fail")
+                        self.notify()
+                self.ui(fail)
+            except Exception as e:
+                self.ui(lambda err=str(e), g=gen: self._code_fail(g, err))
+
+        self.bg(work)
+
+    @Slot()
+    def load_code_backups(self):
+        cr = self._code_state()
+        target = str(cr.get("targetPath") or "")
+        if not target:
+            return
+        gen = self._code_repair_gen
+
+        def work():
+            try:
+                def call(sid):
+                    return self.api.get("/api/code/backups", {"sessionId": sid, "targetPath": target}, timeout=30)
+
+                payload = self._code_with_session(call)
+
+                def done():
+                    if gen != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    if cur.get("targetPath") == target:
+                        cur["backups"] = payload.get("backups") or [] if isinstance(payload, dict) else []
+                        self.notify()
+
+                self.ui(done)
+            except Exception:
+                pass
+
+        self.bg(work)
+
+    @Slot('QVariant')
+    def request_code_rollback(self, backup):
+        if not isinstance(backup, dict):
+            return
+        cr = self._code_state()
+        cr["pendingRollback"] = backup
+        cr["error"] = None
+        self.notify()
+
+    @Slot()
+    def cancel_code_rollback(self):
+        cr = self._code_state()
+        cr["pendingRollback"] = None
+        self.notify()
+
+    @Slot()
+    def confirm_code_rollback(self):
+        cr = self._code_state()
+        if cr.get("busy"):
+            return
+        backup = cr.get("pendingRollback") or {}
+        if not isinstance(backup, dict):
+            return
+        backup_path = str(backup.get("backupPath") or "")
+        target = str(backup.get("targetPath") or cr.get("targetPath") or "")
+        if not backup_path or not target:
+            cr["error"] = "备份记录缺少路径，无法回滚。"
+            self.notify()
+            return
+        mode = backup.get("mode") or cr.get("resolvedMode") or None
+        gen = self._code_repair_gen
+        cr["busy"] = True
+        cr["error"] = None
+        self.notify()
+
+        def work():
+            try:
+                def call(sid):
+                    body = {"sessionId": sid, "targetPath": target, "backupPath": backup_path, "confirm": True}
+                    if mode:
+                        body["mode"] = mode
+                    return self.api.post("/api/code/rollback", body, timeout=120)
+
+                payload = self._code_with_session(call)
+
+                def done():
+                    if gen != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    cur["busy"] = False
+                    cur["rollback"] = payload.get("rollback") if isinstance(payload, dict) else None
+                    cur["pendingRollback"] = None
+                    cur["apply"] = None
+                    cur["preview"] = None
+                    cur["planId"] = None
+                    self.toast("已回滚到备份", os.path.basename(backup_path) or backup_path, "ok")
+                    self.notify()
+                    self.load_code_backups()
+                    self.load_reports(True)
+
+                self.ui(done)
+            except APIError as e:
+                def fail(err=e, g=gen):
+                    if g != self._code_repair_gen:
+                        return
+                    cur = self._code_state()
+                    cur["busy"] = False
+                    cur["error"] = err.message
+                    self.toast("回滚失败", err.message, "fail")
+                    self.notify()
+                self.ui(fail)
+            except Exception as e:
+                self.ui(lambda err=str(e), g=gen: self._code_fail(g, err))
+
+        self.bg(work)
 
     # ------------------------------------------------------------- confirms
     @Slot()

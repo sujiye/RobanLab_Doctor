@@ -44,6 +44,7 @@ export const api = {
   calibration: () => request('/api/calibration'),
   artifact: (path) => request(`/api/artifact?path=${encodeURIComponent(path)}`),
   createSession: (title) => request('/api/sessions', { method: 'POST', body: { title } }),
+  getSession: (id) => request(`/api/sessions/${encodeURIComponent(id)}`),
   connect: (payload) => request('/api/connect', { method: 'POST', body: payload }),
   disconnect: (sessionId) => request('/api/disconnect', { method: 'POST', body: { sessionId } }),
   startRun: (payload) => request('/api/runs', { method: 'POST', body: payload }),
@@ -55,7 +56,13 @@ export const api = {
   modelStatus: () => request('/api/model'),
   saveModelConfig: (payload) => request('/api/model/config', { method: 'POST', body: payload }),
   testModel: () => request('/api/model/test', { method: 'POST', body: {} }),
-  clearModelKey: () => request('/api/model/clear', { method: 'POST', body: {} })
+  clearModelKey: () => request('/api/model/clear', { method: 'POST', body: {} }),
+  // 学生代码受控修复：预览/写入/回滚全部经服务端门禁（一次性 planId、20 分钟有效、
+  // 写入前自动备份、写入后仅静态复测，不执行脚本）。
+  codePreview: (payload) => request('/api/code/preview', { method: 'POST', body: payload }),
+  codeApply: (payload) => request('/api/code/apply', { method: 'POST', body: payload }),
+  codeRollback: (payload) => request('/api/code/rollback', { method: 'POST', body: payload }),
+  codeBackups: (sessionId, targetPath) => request(`/api/code/backups?sessionId=${encodeURIComponent(sessionId)}&targetPath=${encodeURIComponent(targetPath)}`)
 };
 
 export function subscribeRun(runId, handlers = {}) {

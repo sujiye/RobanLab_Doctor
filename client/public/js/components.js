@@ -650,23 +650,30 @@ function messageActions(run, result, session) {
 
 function renderModelProposal(proposal) {
   if (!proposal || !proposal.action) return '';
+  const params = proposal.params || {};
   const physical = proposal.action === 'repair_confirm';
-  const description = proposal.params && proposal.params.description ? proposal.params.description : '';
-  return `<div class="model-proposal ${physical ? 'is-physical' : ''}">
+  const codeRepair = proposal.action === 'code_repair';
+  const caution = physical || codeRepair;
+  const description = params.description ? params.description : '';
+  const targetPath = params.targetPath ? String(params.targetPath) : '';
+  const edits = Array.isArray(params.edits) ? params.edits : [];
+  return `<div class="model-proposal ${caution ? 'is-physical' : ''}">
     <div class="model-proposal-head">
       ${icon('sparkles')}
       <span>模型建议下一步</span>
-      <span class="pill ${physical ? 'pill-orange' : 'pill-accent'}">${esc(proposal.label || proposal.action)}</span>
+      <span class="pill ${caution ? 'pill-orange' : 'pill-accent'}">${esc(proposal.label || proposal.action)}</span>
     </div>
     <div class="model-proposal-reason">${esc(proposal.reason || '')}</div>
+    ${targetPath ? `<div class="model-proposal-target mono">目标脚本：${esc(targetPath)}</div>` : ''}
+    ${edits.length ? `<div class="model-proposal-hint faint small">模型建议 ${edits.length} 处替换（写入前会先展示 Diff 预览）</div>` : ''}
     <div class="model-proposal-actions">
-      <button class="btn ${physical ? 'btn-amber' : 'btn-primary'} btn-sm"
+      <button class="btn ${caution ? 'btn-amber' : 'btn-primary'} btn-sm"
         data-action="run-proposal"
         data-kind="${esc(proposal.action)}"
         data-description="${esc(description)}">
-        ${icon(physical ? 'shield-check' : 'play')}${esc(proposal.button || '执行')}
+        ${icon(caution ? 'shield-check' : 'play')}${esc(proposal.button || '执行')}
       </button>
-      <span class="faint small">由客户端安全流程执行；模型不会自动运行</span>
+      <span class="faint small">${codeRepair ? '按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。' : '由客户端安全流程执行；模型不会自动运行'}</span>
     </div>
   </div>`;
 }

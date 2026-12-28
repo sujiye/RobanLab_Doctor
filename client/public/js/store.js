@@ -123,7 +123,23 @@ export const state = {
   loadingReports: false,
   loadingCalibration: false,
   settingsOpen: false,
-  runFocusMessageId: null
+  runFocusMessageId: null,
+  // 学生代码受控修复（模型动作 code_repair）：只读预览 Diff → 明确确认后备份写入 → 可选回滚
+  codeRepair: {
+    targetPath: '',
+    resolvedMode: '',
+    edits: [],
+    reason: '',
+    planId: null,
+    preview: null,
+    apply: null,
+    rollback: null,
+    backups: [],
+    pendingRollback: null,
+    busy: false,
+    error: null,
+    generation: 0
+  }
 };
 
 export function applyTheme() {

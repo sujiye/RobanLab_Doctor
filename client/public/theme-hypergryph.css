@@ -2038,3 +2038,24 @@ body { font-size: 14.5px; }
 @media (max-width: 480px) {
   .page-title { font-size: 28px; }
 }
+
+/* 学生代码受控修复（模型动作 code_repair：Diff 预览 / 确认写入 / 回滚） */
+.model-proposal-target { margin: -4px 0 8px; font-size: 10px; color: var(--muted); line-height: 1.5; word-break: break-all; }
+.model-proposal-hint { margin: -2px 0 10px; }
+.code-diff { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.code-diff-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 9.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.code-diff-body { overflow: auto; padding: 6px 0; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; }
+.code-diff-line { white-space: pre; padding: 0 10px; color: var(--text); }
+.code-diff-line.is-meta { color: var(--muted); }
+.code-diff-line.is-add { color: var(--ok); }
+.code-diff-line.is-del { color: var(--red); }
+.code-diff-line.is-hunk { color: var(--blue); }
+.code-findings { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+.code-findings-title { font-size: 9.5px; font-weight: 600; margin-bottom: 4px; }
+.code-findings.is-ok .code-findings-title { color: var(--ok); }
+.code-findings.is-fail .code-findings-title { color: var(--red); }
+.code-findings.is-warn .code-findings-title { color: var(--warn); }
+.code-finding-row { display: flex; gap: 6px; font-size: 10.5px; line-height: 1.5; color: var(--text); align-items: flex-start; }
+.code-finding-line { flex: none; width: 34px; color: var(--muted); font-size: 10px; }
+.code-backup-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.code-backup-row > .icon { width: 14px; height: 14px; color: var(--muted); flex: none; }

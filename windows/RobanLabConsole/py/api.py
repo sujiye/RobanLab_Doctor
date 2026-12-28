@@ -72,6 +72,8 @@ class APIClient:
                 resp = self._http.request(method, url, timeout=timeout)
             else:
                 resp = self._http.request(method, url, json=body, timeout=timeout)
+        except requests.Timeout:
+            raise APIError("请求超时：本地服务可能仍在执行，请稍后刷新确认，不要重复提交", code="CLIENT_TIMEOUT")
         except requests.RequestException:
             raise APIError("无法连接本地客户端服务，请确认 node client/server.js 仍在运行")
         data = None

@@ -42,7 +42,10 @@ ScrollView {
                     font.family: "Consolas"
                     elide: Text.ElideRight
                 }
-                Pill { text: "已连接本次会话"; tone: "accent" }
+                Pill {
+                    text: scroll.robot && scroll.robot.sshOk === true ? "SSH 已验证" : "已连接本次会话"
+                    tone: scroll.robot && scroll.robot.sshOk === true ? "ok" : "accent"
+                }
             }
         }
 
@@ -145,7 +148,7 @@ ScrollView {
         CheckLine {
             checked: scroll.st.connectAck === true
             title: "我确认这是机器人当前地址"
-            subtitle: "连接后先运行只读自检验证；不会自动执行修复。"
+            subtitle: "确认后先做只读 SSH 验证（hostname），成功才登记地址；不会自动执行修复。"
             onToggled: function (value) { app.set_ui("connectAck", value) }
         }
 

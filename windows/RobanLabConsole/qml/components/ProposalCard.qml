@@ -4,6 +4,12 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     property var proposal: ({})
+    readonly property bool isCodeRepair: proposal && proposal.action === "code_repair"
+    readonly property int editCount: {
+        var e = proposal ? proposal.edits : null;
+        if (!e) return 0;
+        return e.length !== undefined ? Number(e.length) : 0;
+    }
     Layout.fillWidth: true
     implicitHeight: col.implicitHeight + 20
     radius: 8
@@ -39,6 +45,24 @@ Rectangle {
             font.pixelSize: 12
             wrapMode: Text.Wrap
         }
+        Text {
+            visible: (root.proposal.targetPath || "").length > 0
+            Layout.fillWidth: true
+            text: "目标脚本：" + (root.proposal.targetPath || "")
+            color: pal.muted
+            font.pixelSize: 10
+            font.family: "Consolas"
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideMiddle
+        }
+        Text {
+            visible: root.isCodeRepair && root.editCount > 0
+            Layout.fillWidth: true
+            text: "模型建议 " + root.editCount + " 处替换（写入前会先展示 Diff 预览）"
+            color: pal.faint
+            font.pixelSize: 10
+        }
         Btn {
             text: root.proposal.button || "执行"
             iconName: root.proposal.safe === false ? "checkmark.shield" : "play"
@@ -48,7 +72,9 @@ Rectangle {
         }
         Text {
             Layout.fillWidth: true
-            text: "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。"
+            text: root.isCodeRepair
+                  ? "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
+                  : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。"
             color: pal.faint
             font.pixelSize: 9
             wrapMode: Text.Wrap

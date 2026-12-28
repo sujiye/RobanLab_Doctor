@@ -1,0 +1,616 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls
+import "../components"
+import "../labels.js" as L
+
+ScrollView {
+    id: scroll
+    property var host: null
+    readonly property var st: app.state
+    readonly property var cr: st.codeRepair || ({})
+    readonly property var preview: (cr && cr.preview) ? cr.preview : null
+    readonly property var applyData: (cr && cr.apply) ? cr.apply : null
+    readonly property var rollback: (cr && cr.rollback) ? cr.rollback : null
+    readonly property var pending: (cr && cr.pendingRollback) ? cr.pendingRollback : null
+    readonly property var backups: L.list(cr ? cr.backups : null)
+    readonly property var edits: L.list(cr ? cr.edits : null)
+    readonly property bool hasPreview: preview !== null
+    readonly property bool hasApply: applyData !== null
+    readonly property bool hasRollback: rollback !== null
+    readonly property bool hasPending: pending !== null
+    readonly property bool busy: cr ? cr.busy === true : false
+    readonly property string targetPath: cr ? String(cr.targetPath || "") : ""
+    readonly property string resolvedMode: cr ? String(cr.resolvedMode || "") : ""
+    readonly property string errorText: cr ? String(cr.error || "") : ""
+    readonly property string reason: cr ? String(cr.reason || "") : ""
+    readonly property bool canApply: !!(preview && preview.canApply === true)
+    readonly property var diffUnified: {
+        if (!preview) return null;
+        var d = preview.diff;
+        if (!d || typeof d !== "object") return null;
+        return d.unified ? String(d.unified) : null;
+    }
+    readonly property var diffLines: diffUnified ? diffUnified.split("\n") : []
+    readonly property var delta: (applyData && applyData.delta && typeof applyData.delta === "object") ? applyData.delta : null
+    readonly property var warningsList: (preview && Array.isArray(preview.warnings)) ? preview.warnings : []
+    readonly property var applyWarnings: (applyData && Array.isArray(applyData.warnings)) ? applyData.warnings : []
+    clip: true
+    contentWidth: availableWidth
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    function previewStatusLabel(s) {
+        if (s === "ready") return "READY";
+        if (s === "blocked_syntax") return "SYNTAX BLOCKED";
+        if (s === "blocked_forbidden") return "FORBIDDEN";
+        return String(s || "preview").toUpperCase();
+    }
+    function previewStatusTone(s) {
+        if (s === "ready") return "ok";
+        if (s === "blocked_syntax" || s === "blocked_forbidden") return "fail";
+        return "muted";
+    }
+    function verificationLabel(s) {
+        if (s === "static_verified") return "STATIC VERIFIED";
+        if (s === "partial_motion_unverified") return "MOTION UNVERIFIED";
+        if (s === "static_failed") return "STATIC FAILED";
+        return String(s || "applied").toUpperCase();
+    }
+    function verificationTone(s) {
+        if (s === "static_verified") return "ok";
+        if (s === "partial_motion_unverified") return "warn";
+        if (s === "static_failed") return "fail";
+        return "muted";
+    }
+    function syntaxLabel(syntax) {
+        if (!syntax) return "";
+        if (syntax.ok === true) return "通过";
+        if (syntax.ok === false) {
+            var line = (syntax.line !== undefined && syntax.line !== null) ? ("第 " + syntax.line + " 行：") : "";
+            return "未通过 — " + line + (syntax.message || syntax.errorType || "");
+        }
+        return "未验证 — " + (syntax.message || syntax.errorType || "无法完成语法检查");
+    }
+    function diffColor(line) {
+        if (!line) return pal.text;
+        if (line.indexOf("+++") === 0 || line.indexOf("---") === 0) return pal.muted;
+        if (line.charAt(0) === "+") return pal.ok;
+        if (line.charAt(0) === "-") return pal.red;
+        if (line.indexOf("@@") === 0) return pal.blue;
+        return pal.text;
+    }
+    function baseName(path) {
+        var text = String(path || "");
+        var parts = text.split(/[\\/]/);
+        return parts.length ? parts[parts.length - 1] : "";
+    }
+    function findingsOf(key) {
+        if (!delta) return [];
+        var v = delta[key];
+        return Array.isArray(v) ? v : [];
+    }
+
+    ColumnLayout {
+        x: 16
+        y: 16
+        width: scroll.availableWidth - 32
+        spacing: 12
+
+        // ---------------------------------------------- 目标脚本
+        PanelBox {
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Icon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    name: "terminal"
+                    color: pal.violet
+                    size: 13
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { Layout.fillWidth: true; text: "目标脚本"; color: pal.text; font.pixelSize: 11; font.weight: Font.Bold }
+                    Text {
+                        Layout.fillWidth: true
+                        text: scroll.targetPath.length > 0 ? scroll.targetPath : "—"
+                        color: pal.text
+                        font.pixelSize: 12
+                        font.family: "Consolas"
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                    }
+                }
+                Pill {
+                    Layout.alignment: Qt.AlignTop
+                    visible: scroll.resolvedMode.length > 0
+                    text: scroll.resolvedMode === "remote" ? "REMOTE" : "LOCAL"
+                    tone: scroll.resolvedMode === "remote" ? "blue" : "muted"
+                }
+                Pill { Layout.alignment: Qt.AlignTop; text: "替换 " + scroll.edits.length + " 处"; tone: "violet" }
+            }
+            Text {
+                visible: scroll.reason.length > 0
+                Layout.fillWidth: true
+                text: "模型建议：" + scroll.reason
+                color: pal.muted
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Btn {
+                    visible: !scroll.hasApply
+                    text: "重新预览"
+                    kind: "secondary"
+                    small: true
+                    enabled: !scroll.busy && scroll.edits.length > 0
+                    onClicked: app.run_code_preview()
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignRight
+                    text: "预览只在服务端内存中生成，不写文件；写入前自动备份到 .roban-doctor-backups/。"
+                    color: pal.faint
+                    font.pixelSize: 9
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+
+        Callout {
+            visible: scroll.errorText.length > 0
+            Layout.fillWidth: true
+            tone: "fail"
+            symbol: "xmark.circle"
+            text: scroll.errorText
+        }
+
+        RowLayout {
+            visible: scroll.busy && !scroll.hasPreview && !scroll.hasApply
+            Layout.fillWidth: true
+            spacing: 8
+            Spinner { size: 11; color: pal.accent }
+            Text { text: "正在只读检查并生成 Diff 预览…"; color: pal.muted; font.pixelSize: 11 }
+            Item { Layout.fillWidth: true }
+        }
+
+        // ---------------------------------------------- 补丁预览
+        ColumnLayout {
+            visible: scroll.hasPreview && !scroll.hasApply
+            Layout.fillWidth: true
+            spacing: 10
+
+            PanelBox {
+                Layout.fillWidth: true
+                padding: 12
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    SectionTitle { symbol: "eye"; text: "补丁预览" }
+                    Item { Layout.fillWidth: true }
+                    Pill {
+                        text: scroll.preview ? scroll.previewStatusLabel(scroll.preview.status) : ""
+                        tone: scroll.preview ? scroll.previewStatusTone(scroll.preview.status) : "muted"
+                    }
+                }
+                KVRow {
+                    Layout.fillWidth: true; key: "文件"; mono: true
+                    value: scroll.preview ? String(scroll.preview.targetPath || scroll.targetPath) : scroll.targetPath
+                }
+                KVRow {
+                    Layout.fillWidth: true; key: "Base 哈希"; mono: true
+                    value: scroll.preview ? String(scroll.preview.baseHash || "").slice(0, 16) : ""
+                }
+                KVRow {
+                    Layout.fillWidth: true; key: "补丁哈希"; mono: true
+                    value: scroll.preview ? String(scroll.preview.proposedHash || "").slice(0, 16) : ""
+                }
+                KVRow {
+                    Layout.fillWidth: true; key: "改动"
+                    value: {
+                        if (!scroll.preview) return "";
+                        var d = scroll.preview.diff || {};
+                        return "+" + Number(d.added || 0) + " / -" + Number(d.removed || 0)
+                            + " 行（" + Number(d.hunks || 0) + " 个 hunk）";
+                    }
+                }
+                KVRow {
+                    Layout.fillWidth: true; key: "语法预检"
+                    visible: !!(scroll.preview && scroll.preview.preflightSyntax)
+                    value: scroll.preview ? scroll.syntaxLabel(scroll.preview.preflightSyntax) : ""
+                }
+                Repeater {
+                    model: scroll.warningsList
+                    delegate: Callout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        tone: "warn"
+                        symbol: "exclamationmark.triangle"
+                        text: String(modelData)
+                    }
+                }
+                Callout {
+                    visible: !scroll.canApply
+                    Layout.fillWidth: true
+                    tone: "fail"
+                    symbol: "xmark.circle"
+                    text: "当前补丁未通过预检，服务端会拒绝写入。请重新检查文件或让模型修正补丁。"
+                }
+            }
+
+            // Unified Diff
+            Rectangle {
+                visible: scroll.diffLines.length > 0
+                Layout.fillWidth: true
+                implicitHeight: 31 + diffFlick.height
+                radius: 8
+                color: pal.panelAlt
+                border.width: 1
+                border.color: pal.line
+                clip: true
+
+                RowLayout {
+                    x: 10
+                    y: 7
+                    width: parent.width - 20
+                    height: 16
+                    spacing: 6
+                    Icon { name: "doc.text"; color: pal.muted; size: 10 }
+                    Text {
+                        text: "UNIFIED DIFF"
+                        color: pal.muted
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.6
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text { text: "+ 新增 / - 删除"; color: pal.muted; font.pixelSize: 9 }
+                }
+                Rectangle {
+                    x: 0; y: 30
+                    width: parent.width
+                    height: 1
+                    color: pal.line
+                }
+                Flickable {
+                    id: diffFlick
+                    x: 0
+                    y: 31
+                    width: parent.width
+                    height: Math.max(52, Math.min(diffCol.implicitHeight + 10, 280))
+                    contentWidth: Math.max(width, diffCol.implicitWidth)
+                    contentHeight: diffCol.implicitHeight + 10
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+                    Column {
+                        id: diffCol
+                        x: 10
+                        y: 5
+                        spacing: 0
+                        Repeater {
+                            model: scroll.diffLines
+                            delegate: Text {
+                                required property var modelData
+                                text: modelData && String(modelData).length > 0 ? String(modelData) : " "
+                                color: scroll.diffColor(String(modelData || ""))
+                                font.pixelSize: 10
+                                font.family: "Consolas"
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Btn {
+                    text: "确认写入并静态复测"
+                    iconName: "checkmark.shield"
+                    kind: "amber"
+                    small: true
+                    enabled: !scroll.busy && scroll.canApply
+                    onClicked: app.apply_code_repair()
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignRight
+                    text: "写入后只做静态复测，不会自动运行脚本或让机器人运动。"
+                    color: pal.faint
+                    font.pixelSize: 9
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+
+        // ---------------------------------------------- 写入结果
+        PanelBox {
+            visible: scroll.hasApply
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                SectionTitle { symbol: "checkmark.shield"; text: "写入结果" }
+                Item { Layout.fillWidth: true }
+                Pill {
+                    text: scroll.applyData ? scroll.verificationLabel(scroll.applyData.verificationStatus) : ""
+                    tone: scroll.applyData ? scroll.verificationTone(scroll.applyData.verificationStatus) : "muted"
+                }
+            }
+            Callout {
+                visible: scroll.applyData !== null && (scroll.applyData.autoRolledBack === true || scroll.applyData.status === "rolled_back_after_verify_fail")
+                Layout.fillWidth: true
+                tone: "warn"
+                symbol: "arrow.counterclockwise"
+                text: "静态复测未通过，已自动回滚到备份。"
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "文件"; mono: true
+                value: scroll.applyData ? String(scroll.applyData.targetPath || scroll.targetPath) : scroll.targetPath
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "新哈希"; mono: true
+                value: scroll.applyData ? String(scroll.applyData.newHash || "").slice(0, 16) : ""
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "备份"; mono: true
+                value: scroll.applyData ? String(scroll.applyData.backupPath || "—") : "—"
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "阻塞项"
+                visible: scroll.delta !== null
+                value: scroll.delta ? (String(scroll.delta.beforeBlockingCount || 0) + " → " + String(scroll.delta.afterBlockingCount || 0)) : ""
+            }
+
+            // 已消除 / 仍存在阻塞项 / 新增发现
+            ColumnLayout {
+                visible: scroll.findingsOf("fixedFindings").length > 0
+                Layout.fillWidth: true
+                spacing: 3
+                Text { text: "已消除"; color: pal.ok; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Repeater {
+                    model: scroll.findingsOf("fixedFindings")
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Text {
+                            Layout.preferredWidth: 36
+                            text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
+                            color: pal.muted
+                            font.pixelSize: 10
+                            font.family: "Consolas"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.message || modelData.id || "")
+                            color: pal.text
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                visible: scroll.findingsOf("remainingBlocking").length > 0
+                Layout.fillWidth: true
+                spacing: 3
+                Text { text: "仍存在阻塞项"; color: pal.red; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Repeater {
+                    model: scroll.findingsOf("remainingBlocking")
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Text {
+                            Layout.preferredWidth: 36
+                            text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
+                            color: pal.muted
+                            font.pixelSize: 10
+                            font.family: "Consolas"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.message || modelData.id || "")
+                            color: pal.text
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                visible: scroll.findingsOf("newFindings").length > 0
+                Layout.fillWidth: true
+                spacing: 3
+                Text { text: "新增发现"; color: pal.warn; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Repeater {
+                    model: scroll.findingsOf("newFindings")
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Text {
+                            Layout.preferredWidth: 36
+                            text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
+                            color: pal.muted
+                            font.pixelSize: 10
+                            font.family: "Consolas"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(modelData.message || modelData.id || "")
+                            color: pal.text
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+
+            Repeater {
+                model: scroll.applyWarnings
+                delegate: Callout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    tone: "warn"
+                    symbol: "exclamationmark.triangle"
+                    text: String(modelData)
+                }
+            }
+            Callout {
+                Layout.fillWidth: true
+                tone: "info"
+                symbol: "info.circle"
+                text: "写入后只做静态复测，不会自动运行脚本或让机器人运动；请现场人工验证后再运行。"
+            }
+        }
+
+        // ---------------------------------------------- 回滚结果
+        PanelBox {
+            visible: scroll.hasRollback
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                SectionTitle { symbol: "arrow.counterclockwise"; text: "回滚结果" }
+                Item { Layout.fillWidth: true }
+                Pill { text: "ROLLED BACK"; tone: "ok" }
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "文件"; mono: true
+                value: scroll.rollback ? String(scroll.rollback.targetPath || scroll.targetPath) : scroll.targetPath
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "恢复哈希"; mono: true
+                value: scroll.rollback ? String(scroll.rollback.restoredHash || "").slice(0, 16) : ""
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "来源备份"; mono: true
+                value: scroll.rollback ? String(scroll.rollback.backupPath || "—") : "—"
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "语法预检"
+                visible: !!(scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.syntax)
+                value: (scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.syntax) ? scroll.syntaxLabel(scroll.rollback.verifyAfter.syntax) : ""
+            }
+            KVRow {
+                Layout.fillWidth: true; key: "复检状态"
+                visible: !!(scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.summary)
+                value: (scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.summary) ? String(scroll.rollback.verifyAfter.summary.status || "—") : ""
+            }
+        }
+
+        // ---------------------------------------------- 本会话备份
+        PanelBox {
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 8
+            SectionTitle { symbol: "clock"; text: "本会话备份" }
+
+            Text {
+                visible: scroll.backups.length === 0
+                Layout.fillWidth: true
+                text: "还没有该文件的备份。写入成功后会在目标目录 .roban-doctor-backups/ 生成。"
+                color: pal.faint
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            Repeater {
+                model: scroll.backups
+                delegate: RowLayout {
+                    id: backupRow
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Icon { name: "doc.text"; color: pal.muted; size: 11 }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            Layout.fillWidth: true
+                            text: scroll.baseName(backupRow.modelData.backupPath) || "备份"
+                            color: pal.text
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: fmt.dateTimeIso(backupRow.modelData.appliedAt || "") + " · "
+                                  + String(backupRow.modelData.mode || "local") + " · "
+                                  + String(backupRow.modelData.verificationStatus || "—")
+                            color: pal.faint
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Pill {
+                        visible: backupRow.modelData.rolledBackAt !== undefined && backupRow.modelData.rolledBackAt !== null
+                        text: "已回滚"
+                        tone: "muted"
+                    }
+                    Btn {
+                        visible: backupRow.modelData.rolledBackAt === undefined || backupRow.modelData.rolledBackAt === null
+                        text: "回滚…"
+                        kind: "secondary"
+                        small: true
+                        enabled: !scroll.busy
+                        onClicked: app.request_code_rollback(backupRow.modelData)
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: scroll.hasPending
+                Layout.fillWidth: true
+                spacing: 8
+                Callout {
+                    Layout.fillWidth: true
+                    tone: "warn"
+                    symbol: "exclamationmark.triangle"
+                    text: "确认回滚？将用备份 " + (scroll.pending ? scroll.baseName(scroll.pending.backupPath) : "")
+                          + " 覆盖目标文件，并立即做静态复检；不会自动运行脚本。"
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Btn {
+                        text: "取消"
+                        kind: "secondary"
+                        small: true
+                        enabled: !scroll.busy
+                        onClicked: app.cancel_code_rollback()
+                    }
+                    Btn {
+                        text: "确认回滚"
+                        kind: "danger"
+                        small: true
+                        enabled: !scroll.busy
+                        onClicked: app.confirm_code_rollback()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+        }
+    }
+}

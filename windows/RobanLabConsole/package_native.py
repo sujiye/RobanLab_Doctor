@@ -30,7 +30,7 @@ def stage_backend():
     (backend / "client").mkdir(exist_ok=True)
     for f in ("server.js", "model.js"):
         shutil.copy2(REPO / "client" / f, backend / "client" / f)
-    for d in ("workflow", "skills", "templates", "ATTENTION", "kb", "calibration", "diagnosis", "reports"):
+    for d in ("workflow", "skills", "templates", "motion", "ATTENTION", "kb", "calibration", "diagnosis", "reports"):
         shutil.copytree(REPO / d, backend / d, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc"))
     # knowledge: 只带运行时需要的文件（手册 PDF 不随客户端分发）
     (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)
