@@ -69,14 +69,15 @@ const STEPS = [
     title: '只读基线探测（有机器人连接时）',
     skill: 'env-probe',
     input: (task) => ({ scan: task.scan !== false }),
-    when: (task, state) => state.skipProbe !== true
+    // ATTENTION 红旗规则：出现冒烟/焦味/过热/火花/跌落时禁止继续探测，立即提示人工断电。
+    when: (task, state) => state.skipProbe !== true && !(state.symptom && state.symptom.redFlags)
   },
   {
     id: 'selfcheck',
     title: '只读自检证据',
     skill: 'selfcheck',
     input: (task, state) => ({ probe: state.probe }),
-    when: (task, state) => Boolean(state.probe)
+    when: (task, state) => Boolean(state.probe) && !(state.symptom && state.symptom.redFlags)
   },
   {
     id: 'active',
@@ -89,7 +90,11 @@ const STEPS = [
       probe: state.probe,
       checks: state.checks || []
     }),
-    when: (task, state) => Boolean(state.probe) && state.probe.sshOk === true && state.skipProbe !== true
+    when: (task, state) =>
+      Boolean(state.probe) &&
+      state.probe.sshOk === true &&
+      state.skipProbe !== true &&
+      !(state.symptom && state.symptom.redFlags)
   },
   {
     id: 'hypotheses',

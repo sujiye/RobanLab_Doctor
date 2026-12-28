@@ -28,6 +28,7 @@ const DEFAULT_REMOTE_ALLOWLIST = [
   '/home/lemon/workspace',
   '/home/lemon/catkin_ws/src',
   '/home/lemon/robot_ros_application/catkin_ws/src/ros_actions_node/scripts',
+  '/home/lemon/robot_ros_application_newest/catkin_ws/src/ros_actions_node/scripts',
   '/tmp/roban_lab'
 ];
 

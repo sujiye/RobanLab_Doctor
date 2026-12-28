@@ -45,6 +45,9 @@ function observe(ctx, record, input) {
   const evaluation = evaluator.run(ctx,{...record,observation});
   Object.assign(record,{observation,evaluation,verdict:evaluation.verdict,triage:evaluation.triage});
   record.report = report(record);
+  if (record.debugArtifacts && typeof saveDebug.saveObservation === 'function') {
+    try { record.debugArtifacts.observationPath = saveDebug.saveObservation(record); } catch (_) { /* keep record */ }
+  }
   return record;
 }
 async function execute(ctx, prepared, input, consume = () => {}) {

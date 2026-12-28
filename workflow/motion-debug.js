@@ -51,7 +51,7 @@ function summary(trace) {
   ].join('\n');
 }
 
-module.exports = function saveDebug(record, root = path.join(__dirname,'..','reports','motion-debug')) {
+function saveDebug(record, root = path.join(__dirname,'..','reports','motion-debug')) {
   const {executionId,testId,mode,prepared:{plan,params},result,evaluation,observation,approval,trajectoryHash} = record;
   const {jointIds,phaseTimeline} = plan;
   // Flatten shared references before redaction so repeated holds retain their targets.
@@ -70,4 +70,24 @@ module.exports = function saveDebug(record, root = path.join(__dirname,'..','rep
   }
   return {dir,jsonPath:save('trace.json',JSON.stringify(trace,null,2)),
     csvPath:save('trace.csv',csv(trace)),summaryPath:save('summary.md',summary(trace))};
-};
+}
+
+function saveObservation(record) {
+  const dir = record && record.debugArtifacts && record.debugArtifacts.dir;
+  if (!dir || !fs.existsSync(dir)) return null;
+  const payload = redactIps(JSON.parse(JSON.stringify({
+    executionId: record.executionId,
+    testId: record.testId,
+    updatedAt: new Date().toISOString(),
+    verdict: record.verdict,
+    triage: record.triage,
+    observation: record.observation,
+    evaluation: record.evaluation
+  })));
+  const file = path.join(dir, 'observation.json');
+  fs.writeFileSync(file, redactIps(JSON.stringify(payload, null, 2)), 'utf8');
+  return file;
+}
+
+saveDebug.saveObservation = saveObservation;
+module.exports = saveDebug;

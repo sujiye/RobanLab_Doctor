@@ -16,8 +16,10 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 
-const PORT = Number(process.env.PHONE_CAM_PORT || 8787);
+const rawPort = process.env.PHONE_CAM_PORT;
+const PORT = rawPort === undefined || rawPort === '' ? 8787 : Number(rawPort);
 const CAPTURE_DIR = path.resolve(
   process.env.CALIBRATION_DIR || path.join(__dirname, '..', '..', 'calibration', 'captures')
 );
@@ -79,8 +81,9 @@ function saveCapture(payload) {
   const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
   const buf = Buffer.from(match[2], 'base64');
   const stamp = timestamp();
-  const imageFile = path.join(CAPTURE_DIR, `capture-${stamp}.${ext}`);
-  fs.writeFileSync(imageFile, buf);
+  const nonce = crypto.randomBytes(3).toString('hex');
+  const imageFile = path.join(CAPTURE_DIR, `capture-${stamp}-${nonce}.${ext}`);
+  fs.writeFileSync(imageFile, buf, { flag: 'wx' });
 
   const record = {
     createdAt: new Date().toISOString(),
@@ -93,8 +96,8 @@ function saveCapture(payload) {
     note: String(payload.note || ''),
     instruction: '由用户确认测量结果；单张手持手机照片不能作为绝对零位真值。'
   };
-  const jsonFile = path.join(CAPTURE_DIR, `capture-${stamp}.json`);
-  fs.writeFileSync(jsonFile, JSON.stringify(record, null, 2) + '\n', 'utf8');
+  const jsonFile = path.join(CAPTURE_DIR, `capture-${stamp}-${nonce}.json`);
+  fs.writeFileSync(jsonFile, JSON.stringify(record, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
   return { ...record, jsonFile };
 }
 

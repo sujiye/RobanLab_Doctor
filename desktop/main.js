@@ -51,6 +51,20 @@ function prepareSshBin() {
   return found;
 }
 
+function copyDirIfMissing(source, target) {
+  // 避免在 Windows + Node 22 中文路径下使用 fs.cpSync 触发原生栈溢出（0xC0000409）。
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const srcPath = path.join(source, entry.name);
+    const dstPath = path.join(target, entry.name);
+    if (entry.isDirectory()) {
+      copyDirIfMissing(srcPath, dstPath);
+    } else if (entry.isFile() && !fs.existsSync(dstPath)) {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
 function prepareDataDir() {
   if (process.env.ROBAN_DATA_DIR) {
     const dataDir = path.resolve(process.env.ROBAN_DATA_DIR);
@@ -66,7 +80,7 @@ function prepareDataDir() {
     const target = path.join(dataDir, name);
     if (!fs.existsSync(source)) continue;
     try {
-      fs.cpSync(source, target, { recursive: true, force: false, errorOnExist: false });
+      copyDirIfMissing(source, target);
     } catch (error) {
       console.warn(`[desktop] 无法初始化 ${name} 数据目录: ${error.message}`);
     }

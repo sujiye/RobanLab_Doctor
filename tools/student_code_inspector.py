@@ -40,6 +40,11 @@ def to_text(raw):
 def emit(payload):
     text = json.dumps(payload, ensure_ascii=False)
     if sys.version_info[0] >= 3:
+        raw = text.encode("utf-8")
+        if hasattr(sys.stdout, "buffer") and sys.stdout.buffer is not None:
+            sys.stdout.buffer.write(raw)
+            sys.stdout.buffer.flush()
+            return
         sys.stdout.write(text)
     else:
         sys.stdout.write(text.encode("utf-8"))
@@ -47,7 +52,7 @@ def emit(payload):
 
 
 def fail(code, message):
-    emit({"ok": False, "code": code, "error": message})
+    emit({"ok": False, "code": code, "error": to_text(message)})
     sys.exit(0)
 
 
@@ -98,15 +103,19 @@ def analyze_source(source_text, script_path="<script>"):
     }
 
     try:
-        tree = ast.parse(source_text, filename=script_path)
+        parse_input = source_text
+        if sys.version_info[0] < 3 and isinstance(source_text, unicode):  # noqa: F821
+            # Python 2.7 的 ast.parse 不允许 unicode 字符串带 # -*- coding: utf-8 -*- 声明
+            parse_input = source_text.encode("utf-8")
+        tree = ast.parse(parse_input, filename=script_path)
     except SyntaxError as exc:
         result["syntax"] = {
             "ok": False,
             "errorType": type(exc).__name__,
             "line": exc.lineno,
             "offset": exc.offset,
-            "message": str(exc.msg),
-            "text": (exc.text or "").rstrip("\r\n") if exc.text else None,
+            "message": to_text(exc.msg),
+            "text": to_text(exc.text).rstrip("\r\n") if exc.text else None,
         }
         return result
 
@@ -190,8 +199,17 @@ def cmd_analyze(args):
 def cmd_inspect():
     target = os.environ.get("TARGET_PATH", "")
     log_path = os.environ.get("LOG_PATH", "")
-    max_bytes = int(os.environ.get("MAX_BYTES", "262144"))
-    allowed_roots = json.loads(os.environ.get("ALLOWED_ROOTS_JSON", "[]"))
+    raw_max = os.environ.get("MAX_BYTES", "262144")
+    try:
+        max_bytes = int(raw_max)
+        if max_bytes <= 0:
+            raise ValueError("must be positive")
+    except Exception:
+        fail("INVALID_MAX_BYTES", "MAX_BYTES 必须是正整数: " + str(raw_max))
+    try:
+        allowed_roots = json.loads(os.environ.get("ALLOWED_ROOTS_JSON", "[]"))
+    except Exception as exc:
+        fail("INVALID_ALLOWED_ROOTS", "ALLOWED_ROOTS_JSON 解析失败: " + str(exc))
 
     if not target or not os.path.exists(target):
         fail("FILE_NOT_FOUND", "目标文件不存在: " + target)

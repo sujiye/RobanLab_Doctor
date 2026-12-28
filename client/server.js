@@ -51,6 +51,7 @@ const sessions = new Map();
 const runs = new Map();
 const motion = require('../workflow/motion-test-workflow');
 let motionBusy = false;
+let activeMotion = null;
 let activeRunId = null;
 let listenStartedAt = Date.now();
 
@@ -126,17 +127,24 @@ function sendError(res, code, message, extra = {}) {
 function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > limit) {
-        reject(Object.assign(new Error('请求体过大'), { statusCode: 413 }));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => {
+      if (tooLarge) {
+        reject(Object.assign(new Error('请求体过大'), { statusCode: 413, expected: true }));
+        return;
+      }
+      resolve(Buffer.concat(chunks));
+    });
     req.on('error', reject);
   });
 }
@@ -161,6 +169,10 @@ function pruneSessions() {
 function getSession(id) {
   const session = sessions.get(id);
   if (!session) throw Object.assign(new Error('会话不存在或已过期'), { statusCode: 404 });
+  if (Date.now() - session.lastActiveAt > SESSION_TTL_MS) {
+    sessions.delete(id);
+    throw Object.assign(new Error('会话不存在或已过期'), { statusCode: 404 });
+  }
   session.lastActiveAt = Date.now();
   return session;
 }
@@ -179,6 +191,8 @@ function createSession(title) {
     invalidMotionPlans: new Set(),
     motionExecutions: new Map(),
     codePlans: new Map(),
+    expiredCodePlans: new Set(),
+    robotChangedCodePlans: new Set(),
     codeBackups: [],
     runIds: []
   };
@@ -266,7 +280,8 @@ function validateRobot(body) {
   if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(user)) {
     throw Object.assign(new Error('SSH 用户名不合法'), { statusCode: 400 });
   }
-  const port = Number(body.port || 22);
+  const portProvided = body.port !== undefined && body.port !== null && body.port !== '';
+  const port = portProvided ? Number(body.port) : 22;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw Object.assign(new Error('SSH 端口不合法'), { statusCode: 400 });
   }
@@ -653,7 +668,9 @@ function buildRunConfig(session, body) {
       throw Object.assign(new Error('关节 ID 必须是 1–22'), { statusCode: 400 });
     }
     const layer = body.params.layer === 'pack' ? 'pack' : 'pose';
-    const args = [action, '--joint', String(jointId), '--layer', layer];
+    // ui-adapter.js 的标定子命令名为 calibrate / calibrate-verify，此处显式映射。
+    const cliCommand = action === 'calibration' ? 'calibrate' : 'calibrate-verify';
+    const args = [cliCommand, '--joint', String(jointId), '--layer', layer];
     if (action === 'calibration-verify') {
       const expectedOffset = Number(body.params.expectedOffset);
       if (!Number.isFinite(expectedOffset)) {
@@ -1143,19 +1160,31 @@ function rememberCodeDiagnosis(session, agent, requestedPath) {
   };
 }
 
+function rememberCodeInvalid(set, id) {
+  if (!set || !id) return;
+  set.add(id);
+  if (set.size > 50) set.delete(set.values().next().value);
+}
+
 function clearRemoteCodePlans(session) {
   if (session?.lastCodeDiagnosis?.mode === 'remote') session.lastCodeDiagnosis = null;
   if (!session || !session.codePlans) return;
   for (const [id, plan] of session.codePlans) {
-    if (plan.mode === 'remote') session.codePlans.delete(id);
+    if (plan.mode === 'remote') {
+      session.codePlans.delete(id);
+      rememberCodeInvalid(session.robotChangedCodePlans, id);
+    }
   }
 }
 
 function pruneCodePlans(session) {
   if (!session || !session.codePlans) return;
-  const cutoff = Date.now() - PLAN_TTL_MS;
+  const now = Date.now();
   for (const [id, plan] of session.codePlans) {
-    if (plan.createdAt < cutoff) session.codePlans.delete(id);
+    if (now > plan.expiresAt || plan.createdAt < now - PLAN_TTL_MS) {
+      session.codePlans.delete(id);
+      rememberCodeInvalid(session.expiredCodePlans, id);
+    }
   }
 }
 
@@ -1199,7 +1228,7 @@ function serverAllowedCodeRoots(mode, session) {
 }
 
 function codeReportDir() {
-  return process.env.CLIENT_CODE_NO_REPORT === '1' ? null : undefined;
+  return process.env.CLIENT_CODE_NO_REPORT === '1' ? null : dataPath('reports');
 }
 
 const modelService = createModelService({
@@ -1252,7 +1281,12 @@ async function handleApi(req, res, url) {
     if (req.method === 'POST' && ['prepare','execute','observe'].includes(action)) {
       const body = await readJson(req);
       const session = getSession(body.sessionId);
-      const ctx = { ...makeCodeCtx(session,'remote'), debug:body.debug === true, disabledJointIds:body.disabledJointIds };
+      const ctx = {
+        ...makeCodeCtx(session, 'remote'),
+        debug: body.debug === true,
+        debugDir: dataPath('reports', 'motion-debug'),
+        disabledJointIds: body.disabledJointIds
+      };
       const plans = session.motionPlans;
       for (const [id,p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
       if (action === 'prepare') {
@@ -1267,14 +1301,23 @@ async function handleApi(req, res, url) {
         throw Object.assign(Error('ROBOT_CHANGED'),{statusCode:409,code:'ROBOT_CHANGED'});
       if (motionBusy || activeRunId)
         throw Object.assign(Error('RUN_IN_PROGRESS'),{statusCode:409,code:'RUN_IN_PROGRESS'});
+      const targetPlan = plans.get(body.motionPlanId);
       motionBusy = true;
+      activeMotion = {
+        motionPlanId: body.motionPlanId || null,
+        testId: targetPlan?.testCase?.testId || body.testId || null,
+        mode: body.mode || targetPlan?.mode || null,
+        sessionId: session.id,
+        startedAt: Date.now()
+      };
       try {
-        const record = await motion.execute(ctx,plans.get(body.motionPlanId),body,() => plans.delete(body.motionPlanId));
+        const record = await motion.execute(ctx,targetPlan,body,() => plans.delete(body.motionPlanId));
         if (records.size >= 20) records.delete(records.keys().next().value);
         records.set(record.executionId,record);
         return reply(record);
       } finally {
         motionBusy = false;
+        activeMotion = null;
       }
     }
   }
@@ -1417,7 +1460,9 @@ async function handleApi(req, res, url) {
       model: modelService.status(),
       activeRun: active
         ? { id: active.id, label: active.label, status: active.status, startedAt: active.startedAt }
-        : null
+        : null,
+      activeMotion: activeMotion ? { ...activeMotion } : null,
+      busy: Boolean(active || activeMotion)
     });
     return true;
   }
@@ -1523,19 +1568,16 @@ async function handleApi(req, res, url) {
   // 仅用于客户端校验内存会话是否仍有效（服务端重启/空闲过期后返回 404）。
   if (req.method === 'GET' && pathname.startsWith('/api/sessions/')) {
     const id = decodeURIComponent(pathname.slice('/api/sessions/'.length));
-    if (!sessions.has(id)) {
-      sendError(res, 404, '会话不存在或已过期');
-      return true;
-    }
-    sendJson(res, 200, { ok: true, session: publicSession(getSession(id)) });
+    const session = getSession(id);
+    sendJson(res, 200, { ok: true, session: publicSession(session) });
     return true;
   }
 
   if (req.method === 'POST' && pathname === '/api/connect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
-    if (activeRunId) {
-      throw Object.assign(new Error('有机器人任务正在运行，不能切换连接地址'), {
+    if (activeRunId || motionBusy) {
+      throw Object.assign(new Error('有机器人任务或运动测试正在运行，不能切换连接地址'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
       });
@@ -1560,9 +1602,20 @@ async function handleApi(req, res, url) {
         robot.sshCheckedAt = null;
         robot.sshLatencyMs = null;
       }
+      if (activeRunId || motionBusy) {
+        throw Object.assign(new Error('连接验证期间有机器人任务启动，请稍后重试'), {
+          statusCode: 409,
+          code: 'RUN_IN_PROGRESS'
+        });
+      }
       session.robot = robot;
       session.lastPlan = null;
-      session.invalidMotionPlans = new Set(session.motionPlans.keys());
+      for (const id of session.motionPlans.keys()) {
+        session.invalidMotionPlans.add(id);
+        if (session.invalidMotionPlans.size > 100) {
+          session.invalidMotionPlans.delete(session.invalidMotionPlans.values().next().value);
+        }
+      }
       session.motionPlans.clear();
       clearRemoteCodePlans(session);
       sendJson(res, 200, { ok: true, session: publicSession(session) });
@@ -1575,9 +1628,20 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/disconnect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
+    if (activeRunId || motionBusy) {
+      throw Object.assign(new Error('有机器人任务或运动测试正在运行，请先取消或等待结束后再断开连接'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
+    }
     session.robot = null;
     session.lastPlan = null;
-    session.invalidMotionPlans = new Set(session.motionPlans.keys());
+    for (const id of session.motionPlans.keys()) {
+      session.invalidMotionPlans.add(id);
+      if (session.invalidMotionPlans.size > 100) {
+        session.invalidMotionPlans.delete(session.invalidMotionPlans.values().next().value);
+      }
+    }
     session.motionPlans.clear();
     clearRemoteCodePlans(session);
     sendJson(res, 200, { ok: true, session: publicSession(session) });
@@ -1684,9 +1748,9 @@ async function handleApi(req, res, url) {
       sendError(res, 400, '只支持 PNG / JPEG / WebP 图片');
       return true;
     }
-    const raw = String(body.data || '').replace(/^data:image\/[^;]+;base64,/, '');
-    if (!raw || raw.length > MAX_UPLOAD * 1.4) {
-      sendError(res, 413, '图片过大（上限约 12 MB）');
+    const raw = String(body.data || '').replace(/^data:image\/[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (!raw || raw.length > MAX_UPLOAD * 1.4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+      sendError(res, 400, '图片 Base64 数据不合法或过大');
       return true;
     }
     const buffer = Buffer.from(raw, 'base64');
@@ -1694,13 +1758,25 @@ async function handleApi(req, res, url) {
       sendError(res, 413, '图片为空或过大');
       return true;
     }
-    const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    let detectedExt = null;
+    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+      detectedExt = 'png';
+    } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      detectedExt = 'jpg';
+    } else if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+      detectedExt = 'webp';
+    }
+    if (!detectedExt) {
+      sendError(res, 400, '文件内容不是有效的 PNG / JPEG / WebP 图片');
+      return true;
+    }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const nonce = crypto.randomBytes(3).toString('hex');
     const base = String(body.name || 'image').replace(/\.[^.]+$/, '').replace(/[^\w一-龥-]+/g, '-').slice(0, 40) || 'image';
     const dir = dataPath('diagnosis', 'images');
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `ui-${stamp}-${base}.${ext}`);
-    fs.writeFileSync(file, buffer);
+    const file = path.join(dir, `ui-${stamp}-${nonce}-${base}.${detectedExt}`);
+    fs.writeFileSync(file, buffer, { flag: 'wx' });
     sendJson(res, 200, {
       ok: true,
       path: dataRel(file),
@@ -1720,8 +1796,9 @@ async function handleApi(req, res, url) {
     const dir = dataPath('diagnosis');
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const file = path.join(dir, `vision-observations.ui-${stamp}.json`);
-    fs.writeFileSync(file, JSON.stringify(observations, null, 2) + '\n', 'utf8');
+    const nonce = crypto.randomBytes(3).toString('hex');
+    const file = path.join(dir, `vision-observations.ui-${stamp}-${nonce}.json`);
+    fs.writeFileSync(file, JSON.stringify(observations, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
     sendJson(res, 200, { ok: true, path: dataRel(file) });
     return true;
   }
@@ -1898,6 +1975,14 @@ async function handleApi(req, res, url) {
     const planId = String(body.planId || '').trim();
     const plan = planId ? session.codePlans.get(planId) : null;
     if (!plan) {
+      if (planId && session.robotChangedCodePlans && session.robotChangedCodePlans.has(planId)) {
+        sendError(res, 409, '机器人连接已变更，旧补丁计划已作废，请重新检查与预览', { code: 'ROBOT_CHANGED' });
+        return true;
+      }
+      if (planId && session.expiredCodePlans && session.expiredCodePlans.has(planId)) {
+        sendError(res, 428, '补丁预览计划已过期，请重新预览 Diff 后再应用', { code: 'PLAN_EXPIRED' });
+        return true;
+      }
       sendError(res, 428, '必须先调用 /api/code/preview 或 /api/code/generate-fix 生成有效补丁预览计划后再应用', { code: 'PLAN_REQUIRED' });
       return true;
     }
@@ -1958,7 +2043,7 @@ async function handleApi(req, res, url) {
       apply: out.apply,
       postFixDiagnosis: out.postFixDiagnosis,
       recheckError: out.recheckError,
-      reportPath: out.reportPath ? rel(out.reportPath) : null,
+      reportPath: out.reportPath ? dataRel(out.reportPath) : null,
       backup: backupRecord,
       logs: ctx._logs
     });
@@ -1990,7 +2075,7 @@ async function handleApi(req, res, url) {
     sendJson(res, 200, {
       ok: true,
       rollback: out.rollback,
-      reportPath: out.reportPath ? rel(out.reportPath) : null,
+      reportPath: out.reportPath ? dataRel(out.reportPath) : null,
       logs: ctx._logs
     });
     return true;
@@ -2183,7 +2268,9 @@ function runtimeStatus() {
   return {
     activeRun: run
       ? { id: run.id, label: run.label, status: run.status, startedAt: run.startedAt }
-      : null
+      : null,
+    activeMotion: activeMotion ? { ...activeMotion } : null,
+    busy: Boolean(run || activeMotion)
   };
 }
 

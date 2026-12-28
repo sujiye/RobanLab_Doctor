@@ -31,8 +31,13 @@ def stage_backend():
     for f in ("server.js", "model.js"):
         shutil.copy2(REPO / "client" / f, backend / "client" / f)
     for d in ("workflow", "skills", "templates", "motion", "ATTENTION", "kb", "calibration", "diagnosis", "reports"):
-        shutil.copytree(REPO / d, backend / d, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc"))
-    # knowledge: 只带运行时需要的文件（手册 PDF 不随客户端分发）
+        shutil.copytree(
+            REPO / d,
+            backend / d,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc", "motion-debug"),
+        )
+    # knowledge: 只带运行时需要的文件（手册 PDF 与 figures 不随客户端分发，保留轻量 text Markdown 供检索）
     (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)
     for f in ("official-baseline.json", "CHEATSHEET.md", "CHECKMAP.md", "INDEX.md", "README.md"):
         p = REPO / "knowledge" / f
@@ -41,6 +46,9 @@ def stage_backend():
     ts = REPO / "knowledge" / "manuals" / "topics-services.json"
     if ts.is_file():
         shutil.copy2(ts, backend / "knowledge" / "manuals" / "topics-services.json")
+    mt = REPO / "knowledge" / "manuals" / "text"
+    if mt.is_dir():
+        shutil.copytree(mt, backend / "knowledge" / "manuals" / "text", dirs_exist_ok=True)
     # tools/phone-camera 让手机测量页可用
     pc = REPO / "tools"
     if pc.is_dir():

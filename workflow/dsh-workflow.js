@@ -12,7 +12,7 @@
 // 本脚本只做多代理编排：安全规则读取、检测代理、并行分析代理、修复代理、报告代理。
 
 const HOST = args && args.host;
-const CWD = (args && args.cwd) || '/Users/sujiye/Documents/大三上/智能交互机器人实验/final';
+const CWD = String((args && args.cwd) || '').trim();
 const CONFIRM = Boolean(args && args.confirm === true);
 const MOTION_APPROVED = Boolean(args && args.motionApproved === true);
 const STOP_PLAN = String((args && args.stopPlan) || '');
@@ -21,6 +21,12 @@ if (!HOST) {
   return {
     error: 'missing_host',
     message: '缺少机器人 IP。必须先询问用户当前 IP；不得从知识库、历史会话或报告中读取。'
+  };
+}
+if (!CWD) {
+  return {
+    error: 'missing_cwd',
+    message: '缺少仓库工作目录 args.cwd，请显式传入 RobanLab_Doctor 绝对路径。'
   };
 }
 
@@ -76,6 +82,26 @@ function errorOf(raw) {
   return { error: String(raw == null ? 'unknown' : raw).slice(0, 2000) };
 }
 
+function isFailurePayload(raw, parsed) {
+  if (raw == null) return true;
+  if (typeof raw === 'object' && (raw.ok === false || raw.approved === false || Boolean(raw.error))) return true;
+  if (parsed && typeof parsed === 'object' && (parsed.ok === false || parsed.approved === false || Boolean(parsed.error))) return true;
+  if (typeof raw === 'string' && /^\s*(error|fatal|failed)\b/i.test(raw)) return true;
+  return false;
+}
+
+const safetyParsed = parseJson(safetyReport);
+if (isFailurePayload(safetyReport, safetyParsed)) {
+  return {
+    host: HOST,
+    confirm: CONFIRM,
+    abortedAt: 'safety',
+    error: 'safety_failed',
+    message: '安全规则审查失败，已立即中止后续检测与修复。',
+    safety: safetyReport
+  };
+}
+
 phase('detect');
 log(`连接 ${HOST} 并做只读检测 + 知识库计划`);
 
@@ -97,6 +123,24 @@ const detectRaw = await agent(
   { label: '检测 + 知识库计划（只读）', phase: 'detect' }
 );
 const detect = parseJson(detectRaw) || errorOf(detectRaw);
+if (isFailurePayload(detectRaw, detect) || !detect.summary || !Array.isArray(detect.checks)) {
+  return {
+    host: HOST,
+    confirm: CONFIRM,
+    abortedAt: 'detect',
+    error: 'detect_failed',
+    message: '只读检测阶段失败或未返回有效结构化证据，已中止分析与修复。',
+    safety: safetyReport,
+    detect: {
+      summary: detect.summary || null,
+      planSummary: detect.planSummary || null,
+      plans: detect.plans || [],
+      kbLookups: detect.kbLookups || [],
+      recurrences: detect.recurrences || [],
+      error: detect.error || 'invalid_detect_output'
+    }
+  };
+}
 
 phase('analyze');
 log('并行分析：根因与知识库经验');
@@ -153,7 +197,9 @@ const analyses = await parallel([
 phase('apply');
 let repair = detect;
 let repairJson = null;
-if (CONFIRM) {
+const hasReadyPlan = Boolean(detect.planSummary && detect.planSummary.ready > 0);
+const safetyApproved = !(detect.safety && detect.safety.approved === false);
+if (CONFIRM && hasReadyPlan && safetyApproved) {
   log('用户已确认：执行白名单修复 + 复检 + 写回知识库');
   const repairRaw = await agent(
     [

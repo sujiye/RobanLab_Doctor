@@ -41,21 +41,29 @@ function loadInspectorPySource() {
 function buildRemotePythonExecBlock(cmdName, envExports) {
   const pyB64 = Buffer.from(loadInspectorPySource(), 'utf8').toString('base64');
   return [
-    'set -u',
-    'if [ -f /opt/ros/kinetic/setup.bash ]; then . /opt/ros/kinetic/setup.bash >/dev/null 2>&1 || true; fi',
-    'if [ -f /opt/ros/noetic/setup.bash ]; then . /opt/ros/noetic/setup.bash >/dev/null 2>&1 || true; fi',
-    'if [ -f "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" ]; then . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" >/dev/null 2>&1 || true; fi',
-    'if [ -f "$HOME/catkin_ws/devel/setup.bash" ]; then . "$HOME/catkin_ws/devel/setup.bash" >/dev/null 2>&1 || true; fi',
+    // ROS setup.bash（尤其是 Kinetic 的 1.ros_distro.sh）可能引用未定义环境变量，
+    // 绝不能在 source 之前开启 set -u，否则会直接以 code=1 中止且丢失 stderr。
+    'set +u',
+    'for _ros_setup in /opt/ros/kinetic/setup.bash /opt/ros/noetic/setup.bash /opt/ros/melodic/setup.bash; do',
+    '  if [ -f "$_ros_setup" ]; then . "$_ros_setup" >/dev/null 2>&1 || true; break; fi',
+    'done',
+    'for _ws_setup in "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" "$HOME/robot_ros_application_newest/catkin_ws/devel/setup.bash" "$HOME/catkin_ws/devel/setup.bash"; do',
+    '  if [ -f "$_ws_setup" ]; then . "$_ws_setup" >/dev/null 2>&1 || true; break; fi',
+    'done',
     ...envExports,
     `ROBAN_INSPECTOR_CMD=${sshRun.shQuote(cmdName)}`,
     `INSPECTOR_PY_B64=${sshRun.shQuote(pyB64)}`,
     'PY_BIN=""',
     'if [ -n "${PREFERRED_PY:-}" ] && command -v "$PREFERRED_PY" >/dev/null 2>&1; then PY_BIN="$PREFERRED_PY";',
+    // ROS Kinetic / Melodic 绑定 Python 2.7，优先选 python，避免误用无 rospy 的 python3。
+    'elif [ "${ROS_DISTRO:-}" = "kinetic" ] || [ "${ROS_DISTRO:-}" = "melodic" ]; then',
+    '  if command -v python >/dev/null 2>&1; then PY_BIN="python"; elif command -v python3 >/dev/null 2>&1; then PY_BIN="python3"; fi',
     'elif command -v python3 >/dev/null 2>&1; then PY_BIN="python3";',
     'elif command -v python >/dev/null 2>&1; then PY_BIN="python"; fi',
     'if [ -z "$PY_BIN" ]; then echo \'{"ok":false,"code":"NO_PYTHON","error":"远端未找到 python/python3"}\'; exit 0; fi',
     'export ROBAN_INSPECTOR_CMD INSPECTOR_PY_B64',
-    '"$PY_BIN" -c "import base64, os; exec(compile(base64.b64decode(os.environ[\'INSPECTOR_PY_B64\']).decode(\'utf-8\'), \'student_code_inspector.py\', \'exec\'))"'
+    // 传原始 UTF-8 bytes 给 compile()，同时兼容 Python 2.7（避免 unicode + coding 声明报 SyntaxError）与 Python 3.x。
+    '"$PY_BIN" -c "import base64, os; exec(compile(base64.b64decode(os.environ[\'INSPECTOR_PY_B64\']), \'student_code_inspector.py\', \'exec\'))"'
   ].join('\n');
 }
 

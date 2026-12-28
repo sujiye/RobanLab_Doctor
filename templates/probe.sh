@@ -67,8 +67,10 @@ echo "SENSORHUB_TOPICS=$(printf '%s\n' "$ALL_TOPICS" | grep -i 'SensorHub' | tr 
 echo "BODYHUB_SERVICES=$(printf '%s\n' "$ALL_SERVICES" | grep -ic 'BodyHub' 2>/dev/null | tr -d ' ')"
 
 # ---- USB 设备（官方规格：RealSense D435 + USB 下巴相机） ----
+# Ubuntu 16.04 旧版 usb.ids 常把 D435 显示为 "8086:0b07 Intel Corp." 而无 "RealSense" 字样，
+# 同时匹配字面量与 Intel RealSense D400 系列 USB VID:PID，避免正常相机误报。
 LSUSB="$(lsusb 2>/dev/null)"
-echo "REALSENSE_USB=$(printf '%s' "$LSUSB" | grep -iq 'RealSense' && echo OK || echo MISSING)"
+echo "REALSENSE_USB=$(printf '%s' "$LSUSB" | grep -iqE 'RealSense|8086:0b07|8086:0ad[0-9a-f]|8086:0b[0-9a-f]{2}' && echo OK || echo MISSING)"
 echo "USB_DEVICE_COUNT=$(printf '%s\n' "$LSUSB" | grep -c . 2>/dev/null | tr -d ' ')"
 
 # ---- 官方自检程序：只静态读取，不执行（执行需交互，可能触发节点/运动） ----

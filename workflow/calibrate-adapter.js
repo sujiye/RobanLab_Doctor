@@ -74,7 +74,9 @@ async function main() {
     usage();
     process.exit(2);
   }
-  ctx.calibrationDir = path.join(__dirname, '..', 'calibration');
+  ctx.calibrationDir = process.env.ROBAN_CALIBRATION_DIR
+    ? path.resolve(process.env.ROBAN_CALIBRATION_DIR)
+    : path.join(__dirname, '..', 'calibration');
 
   const jointId = numberArg(argv, '--joint', Number(process.env.ROBAN_JOINT_ID));
   const layer = argValue(argv, '--layer') || 'pose';

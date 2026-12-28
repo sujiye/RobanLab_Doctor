@@ -103,7 +103,7 @@ async function run(ctx, {
     `sed -i "s/^\\([[:space:]]*ID${idNum}[[:space:]]*:\\).*/\\1 ${candidate}/" "$TARGET"`,
     `echo "backup: $BACKUP"`,
     `grep -E "^[[:space:]]*ID${idNum}[[:space:]]*:" "$TARGET"`,
-    'echo "offset applied. 现在请手动重启 BodyHub（或按厂家流程重新加载 offset），再运行 calibration-verify。"',
+    'echo "offset applied. 现在请手动重启 BodyHub（或按厂家流程重新加载 offset），再运行 calibrate-verify。"',
     ''
   ].join('\n');
   fs.writeFileSync(applyScriptPath, applyScript, { mode: 0o755 });

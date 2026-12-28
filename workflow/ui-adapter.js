@@ -157,10 +157,8 @@ function summarizeProbe(probe) {
   if (!probe) return null;
   return {
     // 客户端需要据此判断 SSH 是否真的可达（连接验证）。
-    sshOk: probe.sshOk ?? null,
-    sshExitCode: probe.sshExitCode ?? null,
     time: probe.time || null,
-    sshOk: probe.sshOk === true,
+    sshOk: probe.sshOk === true ? true : probe.sshOk === false ? false : null,
     sshExitCode: probe.sshExitCode ?? null,
     stderrTail: probe.stderrTail || [],
     uptime: probe.uptime || null,
@@ -583,17 +581,25 @@ async function runJointIdentify(flags) {
     expectedZero: num(flags['expected-zero'], 0),
     stateDir: path.join(ctx.calibrationDir, 'state')
   });
+  const failedStatuses = new Set(['failed', 'blocked', 'release_failed', 'refresh_failed']);
+  const isFailure = failedStatuses.has(out && out.status);
   emit({
     type: 'phase',
     id: 'control-read',
     title: '刷新并读取关节角（StateJump setStatus → reset）',
     label: '控制读',
-    status: out.status === 'blocked' || out.status === 'release_failed' ? 'error' : 'done'
+    status: isFailure ? 'error' : 'done'
   });
   const state = { jointIdentify: out };
   emit({ type: 'patch', phase: 'control-read', data: extractPatch('control-read', state, out) });
   emit({ type: 'result', data: finalResult(state, { command: 'joint-identify', mode: phase }) });
-  emit({ type: 'done', ok: true, exitCode: 0, durationMs: Date.now() - STARTED_AT });
+  if (isFailure) {
+    const message = (out && (out.error || out.reason)) || `控制读未成功（status=${out && out.status}），已阻断后续标定。`;
+    emit({ type: 'done', ok: false, exitCode: 1, message, durationMs: Date.now() - STARTED_AT });
+    process.exitCode = 1;
+  } else {
+    emit({ type: 'done', ok: true, exitCode: 0, durationMs: Date.now() - STARTED_AT });
+  }
   currentPhase = null;
 }
 
