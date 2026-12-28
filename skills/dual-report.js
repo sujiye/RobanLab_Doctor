@@ -10,6 +10,7 @@
 
 const fsDefault = require('fs');
 const path = require('path');
+const safety = require('./safety.js');
 
 const id = 'dual-report';
 const title = '双机对照报告';
@@ -284,22 +285,29 @@ function buildErrorMarkdown(input) {
 }
 
 function buildMarkdown(input) {
-  if (input.error) return buildErrorMarkdown(input).join('\n');
-  const lines = [];
-  lines.push(...renderHeader(input));
-  lines.push(...renderOverview(input.a, input.b));
-  lines.push(...renderCheckMatrix(input.peerCompare));
-  lines.push(...renderMetrics(input.peerCompare));
-  lines.push('## 修复计划与执行', '');
-  lines.push(...renderPlans(input.a));
-  lines.push(...renderPlans(input.b));
-  lines.push(...renderTodos(input.a, input.b));
-  lines.push(...renderNotes());
-  return lines.join('\n');
+  const preserveRobotIdentity = Boolean(input && input.preserveRobotIdentity === true);
+  let raw;
+  if (input.error) {
+    raw = buildErrorMarkdown(input).join('\n');
+  } else {
+    const lines = [];
+    lines.push(...renderHeader(input));
+    lines.push(...renderOverview(input.a, input.b));
+    lines.push(...renderCheckMatrix(input.peerCompare));
+    lines.push(...renderMetrics(input.peerCompare));
+    lines.push('## 修复计划与执行', '');
+    lines.push(...renderPlans(input.a));
+    lines.push(...renderPlans(input.b));
+    lines.push(...renderTodos(input.a, input.b));
+    lines.push(...renderNotes());
+    raw = lines.join('\n');
+  }
+  return preserveRobotIdentity ? raw : safety.redactIps(raw);
 }
 
 async function run(ctx, input = {}) {
-  const markdown = buildMarkdown(input);
+  const preserveRobotIdentity = input.preserveRobotIdentity === true || (ctx && ctx.preserveRobotIdentity === true);
+  const markdown = buildMarkdown({ ...input, preserveRobotIdentity });
   const dir = (ctx && ctx.reportDir) || path.join(process.cwd(), 'reports');
   const stamp = stampNow();
   const filePath = path.join(dir, `roban-dual-${stamp}.md`);

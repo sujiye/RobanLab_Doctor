@@ -13,8 +13,18 @@
  * 为什么长脚本走 stdin：避免 shell 引号转义和命令行长度限制；probe/repair 都这样做。
  */
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const safety = require('./safety.js');
+
+const ASKPASS_SCRIPT = path.join(
+  __dirname,
+  '..',
+  'tools',
+  process.platform === 'win32' ? 'ssh-askpass.cmd' : 'ssh-askpass.sh'
+);
 
 const id = 'ssh-run';
 const title = '机器人 SSH 执行（密钥认证）';
@@ -33,18 +43,167 @@ function sshArgs(remote, command) {
   if (!remote || !remote.host) {
     throw new Error('ctx.remote.host 未配置：请让用户提供当前机器人 IP（不得从知识库/历史记录读取）');
   }
-  const args = [
-    '-o', 'BatchMode=yes',
+  const hasPassword = Boolean(remote.password);
+  const args = [];
+  if (hasPassword) {
+    // 内存级临时密码认证（仅在明确提供 remote.password 时启用，绝不落盘）
+    args.push(
+      '-o', 'BatchMode=no',
+      '-o', 'PreferredAuthentications=publickey,password',
+      '-o', 'KbdInteractiveAuthentication=no',
+      '-o', 'NumberOfPasswordPrompts=1'
+    );
+    if (remote.forcePassword === true) {
+      args.push('-o', 'PubkeyAuthentication=no');
+    }
+  } else {
+    args.push('-o', 'BatchMode=yes');
+  }
+  args.push(
     '-o', 'ConnectTimeout=8',
     '-o', 'StrictHostKeyChecking=accept-new',
     '-o', 'LogLevel=ERROR'
-  ];
+  );
   if (remote.port) args.push('-p', String(remote.port));
   if (remote.proxy) {
     args.push('-o', `ProxyCommand=nc -X 5 -x ${remote.proxy} %h %p`);
   }
   args.push(`${remote.user || 'lemon'}@${remote.host}`, command);
   return args;
+}
+
+function resolveAskpassScript() {
+  // Windows OpenSSH 的 posix_spawnp/CreateProcessW 对含中文的 SSH_ASKPASS 路径会报 error:2，
+  // 因此在 Windows 或路径含非 ASCII 字符时，把不含密码的轻量启动脚本落到系统临时目录。
+  if (process.platform === 'win32' || /[^\x20-\x7e]/.test(ASKPASS_SCRIPT)) {
+    const ext = process.platform === 'win32' ? '.cmd' : '.sh';
+    const tmpPath = path.join(os.tmpdir(), `roban-ssh-askpass${ext}`);
+    const content = process.platform === 'win32'
+      ? '@echo off\r\nsetlocal\r\nset "NODE_BIN=%_ROBAN_NODE_BIN%"\r\nif "%NODE_BIN%"=="" set "NODE_BIN=node"\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"%NODE_BIN%" -e "process.stdout.write((process.env._ROBAN_ASKPASS_SECRET || \'\') + \'\\n\')"\r\n'
+      : '#!/usr/bin/env sh\nprintf \'%s\\n\' "${_ROBAN_ASKPASS_SECRET:-}"\n';
+    try {
+      if (!fs.existsSync(tmpPath) || fs.readFileSync(tmpPath, 'utf8') !== content) {
+        fs.writeFileSync(tmpPath, content, { encoding: 'ascii', mode: 0o700 });
+      }
+      if (process.platform !== 'win32') fs.chmodSync(tmpPath, 0o700);
+      return tmpPath;
+    } catch (_) {
+      /* fallback to repo path */
+    }
+  }
+  if (process.platform !== 'win32') {
+    try { fs.chmodSync(ASKPASS_SCRIPT, 0o700); } catch (_) { /* ignore */ }
+  }
+  return ASKPASS_SCRIPT;
+}
+
+function buildSshEnv(remote) {
+  const env = { ...process.env };
+  delete env._ROBAN_ASKPASS_SECRET;
+  if (remote && remote.password) {
+    env.SSH_ASKPASS = resolveAskpassScript();
+    env.SSH_ASKPASS_REQUIRE = 'force';
+    env.DISPLAY = env.DISPLAY || 'roban:0';
+    env._ROBAN_ASKPASS_SECRET = String(remote.password);
+    env._ROBAN_NODE_BIN = process.execPath;
+  }
+  return env;
+}
+
+function ensureLocalPublicKey() {
+  const sshDir = path.join(os.homedir(), '.ssh');
+  const candidates = [
+    path.join(sshDir, 'id_ed25519.pub'),
+    path.join(sshDir, 'id_rsa.pub')
+  ];
+  for (const pubPath of candidates) {
+    if (fs.existsSync(pubPath)) {
+      const text = fs.readFileSync(pubPath, 'utf8').trim();
+      if (text) return { pubPath, publicKey: text, generated: false };
+    }
+  }
+  fs.mkdirSync(sshDir, { recursive: true });
+  const keyPath = path.join(sshDir, 'id_ed25519');
+  const gen = spawnSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-f', keyPath, '-C', 'robanlab-doctor'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000
+  });
+  if (gen.error || gen.status !== 0) {
+    throw new Error(`自动生成本机 SSH 密钥失败：${(gen.stderr || (gen.error && gen.error.message) || '').trim()}`);
+  }
+  const pubPath = `${keyPath}.pub`;
+  const text = fs.readFileSync(pubPath, 'utf8').trim();
+  return { pubPath, publicKey: text, generated: true };
+}
+
+function clearKnownHost(host, port = 22) {
+  const target = Number(port) && Number(port) !== 22 ? `[${host}]:${port}` : String(host);
+  spawnSync('ssh-keygen', ['-R', target], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+}
+
+async function bootstrapKey(ctx, { password, resetHostKey = false } = {}) {
+  if (!ctx || !ctx.remote || !ctx.remote.host) {
+    throw new Error('缺少目标机器人地址 ctx.remote.host');
+  }
+  if (resetHostKey) clearKnownHost(ctx.remote.host, ctx.remote.port || 22);
+  const keyInfo = ensureLocalPublicKey();
+
+  // 先尝试免密验证，已免密则无需再用密码安装。
+  const preCheck = await run(
+    { ...ctx, remote: { ...ctx.remote, password: null } },
+    { command: 'hostname', timeoutMs: 12000 }
+  );
+  if (preCheck.code === 0) {
+    return {
+      ok: true,
+      alreadyInstalled: true,
+      hostname: preCheck.stdout.trim(),
+      pubPath: keyInfo.pubPath,
+      generated: keyInfo.generated
+    };
+  }
+  if (!password) {
+    throw new Error('目标机器人尚未配置免密公钥，需要提供一次性 SSH 密码以安装公钥');
+  }
+  const pubB64 = Buffer.from(keyInfo.publicKey + '\n', 'utf8').toString('base64');
+  const installScript = [
+    'set -e',
+    'mkdir -p "$HOME/.ssh"',
+    'chmod 700 "$HOME/.ssh"',
+    'touch "$HOME/.ssh/authorized_keys"',
+    'chmod 600 "$HOME/.ssh/authorized_keys"',
+    `PUB_LINE="$(printf '%s' ${shQuote(pubB64)} | base64 -d)"`,
+    'if ! grep -qxF "$PUB_LINE" "$HOME/.ssh/authorized_keys"; then',
+    '  printf \'%s\\n\' "$PUB_LINE" >> "$HOME/.ssh/authorized_keys"',
+    'fi',
+    'hostname'
+  ].join('\n');
+
+  const installRes = await run(
+    { ...ctx, remote: { ...ctx.remote, password } },
+    { command: 'bash -s', input: installScript, timeoutMs: 20000 }
+  );
+  if (installRes.code !== 0) {
+    const hint = failureHint(installRes.stderr);
+    throw new Error(`安装 SSH 公钥失败${hint ? `（${hint}）` : ''}：${installRes.stderr.trim().slice(-300)}`);
+  }
+
+  // 立即用纯免密模式复核，确保后续不再依赖密码。
+  const verifyRes = await run(
+    { ...ctx, remote: { ...ctx.remote, password: null } },
+    { command: 'hostname', timeoutMs: 12000 }
+  );
+  if (verifyRes.code !== 0) {
+    throw new Error(`公钥已写入但免密复核失败：${verifyRes.stderr.trim().slice(-300)}`);
+  }
+  return {
+    ok: true,
+    alreadyInstalled: false,
+    hostname: verifyRes.stdout.trim(),
+    pubPath: keyInfo.pubPath,
+    generated: keyInfo.generated
+  };
 }
 
 function normalizeInput(input) {
@@ -95,9 +254,11 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
   const bin = sshBinary();
   if (typeof ctx.log === 'function') ctx.log(`[ssh] ${String(command).slice(0, 120)}`);
   const stdin = normalizeInput(input);
+  const env = buildSshEnv(ctx.remote);
   return new Promise((resolve, reject) => {
     const child = spawn(bin, sshArgs(ctx.remote, command), {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env,
       windowsHide: true
     });
     let stdout = '';
@@ -133,5 +294,6 @@ async function must(ctx, command, opts = {}) {
 
 module.exports = {
   id, title, description, inputs, run, must,
-  shQuote, normalizeInput, sshBinary, failureHint
+  shQuote, normalizeInput, sshBinary, failureHint,
+  sshArgs, ensureLocalPublicKey, clearKnownHost, bootstrapKey
 };

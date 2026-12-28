@@ -24,6 +24,8 @@ release/
 # 运行时产物
 reports/*.tmp
 reports/motion-debug/
+reports/fleet/
+fleet/
 kb/knowledge-usage.jsonl
 *.log
 

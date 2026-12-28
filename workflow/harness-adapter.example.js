@@ -43,8 +43,12 @@ function makeCtx({ quiet = false } = {}) {
       host,
       user: process.env.ROBAN_USER || 'lemon',
       port: Number(process.env.ROBAN_PORT || 22),
-      proxy: process.env.ROBAN_PROXY || undefined
+      proxy: process.env.ROBAN_PROXY || undefined,
+      // 内存临时密码仅通过父子进程环境变量短时传递，绝不写磁盘或日志
+      password: process.env.ROBAN_SSH_PASSWORD_MEM || undefined
     },
+    robotId: process.env.ROBAN_ROBOT_ID || undefined,
+    preserveRobotIdentity: process.env.ROBAN_PRESERVE_ROBOT_IDENTITY === '1',
     secrets: {},
     motionApproved: process.env.ROBAN_MOTION_APPROVED === '1',
     stopPlan: process.env.ROBAN_STOP_PLAN || '',

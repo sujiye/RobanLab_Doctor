@@ -1,6 +1,6 @@
 # Roban 自检报告
 
-- 机器人：lemon-NUC8i3BEH (10.29.101.186)
+- 机器人：lemon-NUC8i3BEH ([REDACTED_IP].186)
 - 采集时间：2026-11-26 09:01:25 +0800
 - BodyHub：preReady，masterID=0
 - 总览：OK 19 / WARN 1 / FAIL 0 / UNKNOWN 3

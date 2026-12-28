@@ -5,6 +5,7 @@
 
 const fsDefault = require('fs');
 const path = require('path');
+const safetySkill = require('./safety.js');
 
 const id = 'report';
 const title = '自检报告生成';
@@ -257,11 +258,15 @@ function renderAuto(lines, auto) {
   }
 }
 
-function buildMarkdown({ probe, checks, summary, diagnosis, repair, verify, safety, auto, baseline }) {
+function buildMarkdown({ probe, checks, summary, diagnosis, repair, verify, safety, auto, baseline, robotId, preserveRobotIdentity = false }) {
   const lines = [];
   lines.push('# Roban 自检报告');
   lines.push('');
-  lines.push(`- 机器人：${probe.host || 'unknown'} (${probe.ip || ''})`);
+  if (robotId) lines.push(`- 机器人编号：${esc(robotId)}`);
+  const ipLabel = preserveRobotIdentity
+    ? (probe.ip || '')
+    : (probe.ip ? '[REDACTED_IP]' : '');
+  lines.push(`- 机器人：${probe.host || 'unknown'}${ipLabel ? ` (${ipLabel})` : ''}`);
   lines.push(`- 采集时间：${probe.time || ''}`);
   lines.push(`- BodyHub：${probe.bodyhubState}，masterID=${probe.masterId}`);
   lines.push(`- 总览：OK ${summary.ok} / WARN ${summary.warn} / FAIL ${summary.fail} / UNKNOWN ${summary.unknown}`);
@@ -359,7 +364,8 @@ function buildMarkdown({ probe, checks, summary, diagnosis, repair, verify, safe
   lines.push('- BodyHub 的 Status / ServoPositions / joint 话题是事件式发布，短窗口无消息不等于故障。');
   lines.push('');
 
-  return lines.join('\n');
+  const raw = lines.join('\n');
+  return preserveRobotIdentity ? raw : safetySkill.redactIps(raw);
 }
 
 async function run(ctx, input = {}) {
@@ -368,14 +374,19 @@ async function run(ctx, input = {}) {
     throw new Error('report 需要 probe、checks、summary');
   }
 
+  const preserveRobotIdentity = input.preserveRobotIdentity === true || (ctx && ctx.preserveRobotIdentity === true);
+  const robotId = input.robotId || (ctx && ctx.robotId) || null;
   const markdown = buildMarkdown({
     probe, checks, summary, diagnosis, repair, verify, safety, auto,
-    baseline: baseline || loadOfficialBaseline(ctx.fs || fsDefault)
+    baseline: baseline || loadOfficialBaseline(ctx.fs || fsDefault),
+    robotId,
+    preserveRobotIdentity
   });
   const fs = ctx.fs || fsDefault;
   const dir = ctx.reportDir || path.join(process.cwd(), 'reports');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filePath = path.join(dir, `roban-selfcheck-${stamp}.md`);
+  const idPart = robotId ? `${String(robotId).replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}-` : '';
+  const filePath = path.join(dir, `roban-selfcheck-${idPart}${stamp}.md`);
 
   try {
     fs.mkdirSync(dir, { recursive: true });

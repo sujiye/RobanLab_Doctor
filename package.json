@@ -12,6 +12,7 @@
     "test:all": "node --test workflow/*.test.js client/test/server.test.js",
     "test:ssh": "node --test workflow/ssh-run.test.js",
     "test:code-repair": "node --test workflow/code-repair.test.js",
+    "ssh:bootstrap": "node tools/setup-ssh-keys.js",
     "selfcheck": "node workflow/harness-adapter.example.js selfcheck",
     "plan": "node workflow/harness-adapter.example.js plan",
     "auto": "node workflow/harness-adapter.example.js auto",

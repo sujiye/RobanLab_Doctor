@@ -31,6 +31,8 @@ const codeCommon = require('../skills/code-common.js');
 const codeRepairWorkflow = require('../workflow/code-repair-workflow.js');
 const knowledgeEngine = require('../skills/knowledge-engine.js');
 const knowledgeTelemetry = require('../skills/knowledge-telemetry.js');
+const fleetRegistry = require('../skills/fleet-registry.js');
+const { TASKS: WORKFLOW_TASKS, runTask: runWorkflowTask } = require('../workflow/workflow.js');
 
 const CLIENT_DIR = __dirname;
 const REPO = path.resolve(__dirname, '..');
@@ -52,11 +54,56 @@ const PLAN_TTL_MS = 20 * 60 * 1000;
 
 const sessions = new Map();
 const runs = new Map();
+const activeRunsByKey = new Map();
+const fleetBatches = new Map();
+const MAX_CONCURRENT_RUNS = Math.max(1, Math.min(10, Number(process.env.CLIENT_MAX_CONCURRENT_RUNS || 5)));
 const motion = require('../workflow/motion-test-workflow');
 let motionBusy = false;
 let activeMotion = null;
-let activeRunId = null;
 let listenStartedAt = Date.now();
+
+function runLockKey(config, robot) {
+  if (config && config.demo === true) return '__demo__';
+  if (robot && robot.host) return `host:${robot.host}`;
+  return '__offline__';
+}
+
+function anyActiveRun() {
+  for (const runId of activeRunsByKey.values()) {
+    const run = runs.get(runId);
+    if (run && run.status === 'running') return run;
+  }
+  return null;
+}
+
+function listActiveRuns() {
+  const out = [];
+  for (const [lockKey, runId] of activeRunsByKey.entries()) {
+    const run = runs.get(runId);
+    if (!run || run.status !== 'running') continue;
+    out.push({
+      id: run.id,
+      label: run.label,
+      status: run.status,
+      lockKey,
+      sessionId: run.sessionId || null,
+      host: run.robot ? run.robot.host : null,
+      startedAt: run.startedAt
+    });
+  }
+  return out;
+}
+
+function activeRunForSession(session) {
+  if (!session) return null;
+  for (const runId of activeRunsByKey.values()) {
+    const run = runs.get(runId);
+    if (!run || run.status !== 'running') continue;
+    if (run.sessionId === session.id) return run;
+    if (session.robot && run.robot && run.robot.host === session.robot.host) return run;
+  }
+  return null;
+}
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -315,18 +362,20 @@ function createSession(title) {
 }
 
 function publicSession(session) {
-  const active = activeRunId ? runs.get(activeRunId) : null;
+  const active = activeRunForSession(session);
   return {
     id: session.id,
     title: session.title,
     createdAt: session.createdAt,
     robot: session.robot
       ? {
+          id: session.robot.id || null,
           host: session.robot.host,
           user: session.robot.user,
           port: session.robot.port,
           proxy: session.robot.proxy || null,
           connectedAt: session.robot.connectedAt,
+          authMode: session.robot._password ? 'password_memory' : 'key',
           sshOk: session.robot.sshOk === true ? true : session.robot.sshOk === false ? false : null,
           sshCheckedAt: session.robot.sshCheckedAt || null,
           sshLatencyMs: session.robot.sshLatencyMs ?? null
@@ -350,7 +399,8 @@ async function verifyRobotConnection(robot) {
       host: robot.host,
       user: robot.user,
       port: robot.port,
-      proxy: robot.proxy
+      proxy: robot.proxy,
+      password: robot._password || undefined
     }
   };
   let result;
@@ -408,7 +458,11 @@ function validateRobot(body) {
       throw Object.assign(new Error('代理格式必须是 host:port（例如 127.0.0.1:1080）'), { statusCode: 400 });
     }
   }
-  return { host, user, port, proxy: proxy || null, connectedAt: Date.now() };
+  const password = body.password !== undefined && body.password !== null && String(body.password) !== ''
+    ? String(body.password).slice(0, 256)
+    : null;
+  const robotId = body.robotId ? String(body.robotId).trim().slice(0, 40) : null;
+  return { id: robotId, host, user, port, proxy: proxy || null, _password: password, connectedAt: Date.now() };
 }
 
 function adapterEnv({ robot, settings, approval }) {
@@ -422,9 +476,15 @@ function adapterEnv({ robot, settings, approval }) {
     env.ROBAN_USER = robot.user;
     env.ROBAN_PORT = String(robot.port);
     if (robot.proxy) env.ROBAN_PROXY = robot.proxy;
+    if (robot.id) env.ROBAN_ROBOT_ID = robot.id;
+    // 内存临时密码仅在当次子进程环境变量中传递，不写盘、不进日志
+    if (robot._password) env.ROBAN_SSH_PASSWORD_MEM = robot._password;
   }
   if (settings && Number.isInteger(settings.concurrency)) {
     env.ROBAN_REPAIR_CONCURRENCY = String(Math.max(1, Math.min(5, settings.concurrency)));
+  }
+  if (settings && settings.preserveRobotIdentity === true) {
+    env.ROBAN_PRESERVE_ROBOT_IDENTITY = '1';
   }
   if (approval && approval.stopPlan) env.ROBAN_STOP_PLAN = String(approval.stopPlan).slice(0, 600);
   // 桌面客户端把可写数据放在用户目录；Web 模式下 DATA_ROOT 就是仓库根目录。
@@ -468,7 +528,9 @@ function finishRun(run, ok, extra = {}) {
     exitCode: run.exitCode,
     durationMs: run.finishedAt - run.startedAt
   });
-  if (activeRunId === run.id) activeRunId = null;
+  if (run.lockKey && activeRunsByKey.get(run.lockKey) === run.id) {
+    activeRunsByKey.delete(run.lockKey);
+  }
   if (run.timeoutTimer) {
     clearTimeout(run.timeoutTimer);
     run.timeoutTimer = null;
@@ -601,18 +663,21 @@ function spawnRun(run) {
 }
 
 function startRun(session, config) {
-  if (activeRunId || motionBusy) {
-    const active = runs.get(activeRunId);
-    throw Object.assign(new Error('已有一个机器人任务在运行'), {
+  const lockKey = runLockKey(config, session.robot);
+  const conflictId = activeRunsByKey.get(lockKey);
+  if (motionBusy || conflictId || activeRunsByKey.size >= MAX_CONCURRENT_RUNS) {
+    const active = conflictId ? runs.get(conflictId) : anyActiveRun();
+    throw Object.assign(new Error(motionBusy ? '已有运动测试在运行' : conflictId ? '该机器人已有一个任务在运行' : `并行任务已达上限（${MAX_CONCURRENT_RUNS}）`), {
       statusCode: 409,
       code: 'RUN_IN_PROGRESS',
-      activeRunId,
-      activeLabel: active ? active.label : null
+      activeRunId: active ? active.id : null,
+      activeLabel: active ? active.label : (activeMotion ? `运动测试 ${activeMotion.testId}` : null)
     });
   }
   const id = crypto.randomUUID();
   const run = {
     id,
+    lockKey,
     sessionId: session.id,
     action: config.action,
     command: config.command,
@@ -634,7 +699,7 @@ function startRun(session, config) {
     child: null
   };
   runs.set(id, run);
-  activeRunId = id;
+  activeRunsByKey.set(lockKey, id);
   session.runIds.push(id);
   pushEvent(run, {
     type: 'run-start',
@@ -930,6 +995,7 @@ function loadRulesInfo() {
 function listReports() {
   const roots = [
     { dir: dataPath('reports'), kind: 'selfcheck', label: '自检与修复' },
+    { dir: dataPath('reports', 'fleet'), kind: 'fleet', label: '实验室单机验机' },
     { dir: dataPath('diagnosis', 'reports'), kind: 'diagnosis', label: '视觉诊断' },
     { dir: dataPath('calibration', 'reports'), kind: 'calibration', label: '零位标定' }
   ];
@@ -1321,7 +1387,8 @@ function makeCodeCtx(session, mode) {
         host: session.robot.host,
         user: session.robot.user,
         port: session.robot.port,
-        proxy: session.robot.proxy || undefined
+        proxy: session.robot.proxy || undefined,
+        password: session.robot._password || undefined
       }
     : {};
   return {
@@ -1467,7 +1534,7 @@ async function handleApi(req, res, url) {
       if (action === 'observe') return reply(motion.observe(ctx,records.get(body.executionId),body.observation || body));
       if (session.invalidMotionPlans.has(body.motionPlanId))
         throw Object.assign(Error('ROBOT_CHANGED'),{statusCode:409,code:'ROBOT_CHANGED'});
-      if (motionBusy || activeRunId)
+      if (motionBusy || activeRunsByKey.size > 0)
         throw Object.assign(Error('RUN_IN_PROGRESS'),{statusCode:409,code:'RUN_IN_PROGRESS'});
       const targetPlan = plans.get(body.motionPlanId);
       motionBusy = true;
@@ -1606,7 +1673,8 @@ async function handleApi(req, res, url) {
     const reports = listReports();
     let kb = { summary: null };
     try { kb = listKb(); } catch (_) { /* ignore */ }
-    const active = activeRunId ? runs.get(activeRunId) : null;
+    const active = anyActiveRun();
+    const activeList = listActiveRuns();
     sendJson(res, 200, {
       ok: true,
       version: VERSION,
@@ -1623,15 +1691,213 @@ async function handleApi(req, res, url) {
       counts: {
         reports: reports.length,
         kbCases: kb.summary ? kb.summary.cases : null,
-        sessions: sessions.size
+        sessions: sessions.size,
+        fleetRobots: fleetRegistry.list(DATA_ROOT).summary.total
       },
       model: modelService.status(),
       activeRun: active
         ? { id: active.id, label: active.label, status: active.status, startedAt: active.startedAt }
         : null,
+      activeRuns: activeList,
       activeMotion: activeMotion ? { ...activeMotion } : null,
-      busy: Boolean(active || activeMotion)
+      busy: Boolean(activeList.length || activeMotion)
     });
+    return true;
+  }
+
+  /* ------------------ SSH 密钥部署与实验室多机台账 API ------------------ */
+
+  if (req.method === 'POST' && pathname === '/api/ssh/bootstrap') {
+    const body = await readJson(req);
+    const robot = validateRobot(body);
+    const ctx = {
+      fs,
+      log: () => {},
+      remote: { host: robot.host, user: robot.user, port: robot.port, proxy: robot.proxy }
+    };
+    try {
+      const out = await sshRun.bootstrapKey(ctx, {
+        password: robot._password,
+        resetHostKey: body.resetHostKey === true
+      });
+      sendJson(res, 200, { ok: true, ...out });
+    } catch (error) {
+      sendError(res, 502, error.message, { code: 'SSH_BOOTSTRAP_FAILED' });
+    }
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/fleet') {
+    sendJson(res, 200, { ok: true, ...fleetRegistry.list(DATA_ROOT) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fleet/robot') {
+    const body = await readJson(req);
+    const robot = fleetRegistry.upsert(DATA_ROOT, body);
+    sendJson(res, 200, { ok: true, robot, fleet: fleetRegistry.list(DATA_ROOT) });
+    return true;
+  }
+
+  if (req.method === 'DELETE' && pathname === '/api/fleet/robot') {
+    const id = url.searchParams.get('id') || '';
+    if (!id) {
+      sendError(res, 400, '缺少机器人编号 id');
+      return true;
+    }
+    const removed = fleetRegistry.remove(DATA_ROOT, id);
+    if (!removed) {
+      sendError(res, 404, '台账中不存在该机器人编号');
+      return true;
+    }
+    sendJson(res, 200, { ok: true, removedId: id, fleet: fleetRegistry.list(DATA_ROOT) });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/fleet/export') {
+    const format = (url.searchParams.get('format') || 'md').toLowerCase();
+    if (format === 'csv') {
+      const csv = fleetRegistry.exportLedgerCsv(DATA_ROOT);
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="roban-fleet-ledger.csv"',
+        'Cache-Control': 'no-store'
+      });
+      res.end(csv);
+      return true;
+    }
+    const markdown = fleetRegistry.exportLedgerMarkdown(DATA_ROOT);
+    sendJson(res, 200, { ok: true, format: 'md', markdown });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname.startsWith('/api/fleet/batch/')) {
+    const batchId = decodeURIComponent(pathname.slice('/api/fleet/batch/'.length));
+    const batch = fleetBatches.get(batchId);
+    if (!batch) {
+      sendError(res, 404, '批量体检任务不存在或已过期');
+      return true;
+    }
+    sendJson(res, 200, { ok: true, batch });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fleet/selfcheck') {
+    const body = await readJson(req);
+    if (motionBusy) {
+      sendError(res, 409, '正在执行物理运动测试，暂不启动批量体检', { code: 'RUN_IN_PROGRESS' });
+      return true;
+    }
+    const allRobots = fleetRegistry.list(DATA_ROOT).robots;
+    const requestedIds = Array.isArray(body.robotIds) && body.robotIds.length ? new Set(body.robotIds) : null;
+    const targets = requestedIds ? allRobots.filter((r) => requestedIds.has(r.id)) : allRobots;
+    if (!targets.length) {
+      sendError(res, 400, '没有可体检的目标机器人，请先在实验室台账中登记设备');
+      return true;
+    }
+    const concurrency = Math.max(1, Math.min(MAX_CONCURRENT_RUNS, Number(body.concurrency) || 4));
+    const preserveRobotIdentity = body.preserveRobotIdentity !== false;
+    const batchPassword = body.password ? String(body.password).slice(0, 256) : null;
+    const batchId = crypto.randomUUID();
+    const batch = {
+      id: batchId,
+      status: 'running',
+      startedAt: nowIso(),
+      finishedAt: null,
+      concurrency,
+      total: targets.length,
+      completed: 0,
+      items: targets.map((t) => ({
+        id: t.id,
+        name: t.name,
+        host: t.host,
+        status: 'pending',
+        summary: null,
+        reportPath: null,
+        error: null
+      }))
+    };
+    fleetBatches.set(batchId, batch);
+    if (fleetBatches.size > 20) fleetBatches.delete(fleetBatches.keys().next().value);
+
+    // 异步按 IP 分锁并发跑只读自检 + 官方基线 + 单机报告（含编号与 IP）
+    (async () => {
+      let cursor = 0;
+      async function worker() {
+        while (cursor < targets.length) {
+          const idx = cursor++;
+          const target = targets[idx];
+          const item = batch.items[idx];
+          const lockKey = `host:${target.host}`;
+          if (motionBusy || activeRunsByKey.has(lockKey)) {
+            item.status = 'skipped_busy';
+            item.error = motionBusy ? '正在执行物理运动测试，本次跳过' : '该机器人正在执行其他任务，本次跳过';
+            batch.completed += 1;
+            continue;
+          }
+          const runId = `fleet-${batchId.slice(0, 8)}-${idx}`;
+          const pseudoRun = { id: runId, lockKey, label: `批量体检 · ${target.id}`, status: 'running', robot: { host: target.host }, startedAt: Date.now() };
+          runs.set(runId, pseudoRun);
+          activeRunsByKey.set(lockKey, runId);
+          item.status = 'running';
+          try {
+            const ctx = {
+              log: () => {},
+              fs,
+              remote: {
+                host: target.host,
+                user: target.user || 'lemon',
+                port: target.port || 22,
+                proxy: target.proxy || undefined,
+                password: batchPassword || undefined
+              },
+              robotId: target.id,
+              preserveRobotIdentity,
+              reportDir: dataPath('reports', 'fleet'),
+              kbDir: KB_ROOT
+            };
+            const out = await runWorkflowTask(ctx, WORKFLOW_TASKS['roban-selfcheck'], { until: 'report' });
+            const st = out.state || {};
+            const sum = st.summary || { ok: 0, warn: 0, fail: 0, unknown: 0 };
+            const sshOk = st.probe && st.probe.sshOk === true;
+            const status = !sshOk ? 'unreachable' : sum.fail > 0 ? 'fail' : sum.warn > 0 ? 'warn' : 'ok';
+            const repPath = st.report && st.report.path ? dataRel(st.report.path) : null;
+            item.status = status;
+            item.summary = sum;
+            item.reportPath = repPath;
+            fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
+              status,
+              hostname: (st.probe && st.probe.host) || null,
+              robotModel: (st.probe && st.probe.robotModel) || null,
+              summary: sum,
+              reportPath: repPath,
+              error: sshOk ? null : 'SSH 不可达'
+            });
+          } catch (err) {
+            item.status = 'error';
+            item.error = err.message;
+            fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
+              status: 'unreachable',
+              error: err.message
+            });
+          } finally {
+            pseudoRun.status = 'completed';
+            if (activeRunsByKey.get(lockKey) === runId) activeRunsByKey.delete(lockKey);
+            runs.delete(runId);
+            batch.completed += 1;
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, worker));
+      batch.status = 'completed';
+      batch.finishedAt = nowIso();
+    })().catch((err) => {
+      batch.status = 'failed';
+      batch.error = err.message;
+      batch.finishedAt = nowIso();
+    });
+
+    sendJson(res, 202, { ok: true, batchId, batch });
     return true;
   }
 
@@ -1822,7 +2088,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/connect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
-    if (activeRunId || motionBusy) {
+    if (motionBusy || activeRunForSession(session)) {
       throw Object.assign(new Error('有机器人任务或运动测试正在运行，不能切换连接地址'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
@@ -1838,6 +2104,16 @@ async function handleApi(req, res, url) {
     session.connecting = true;
     try {
       if (CONNECT_CHECK) {
+        if (body.installKey === true && robot._password) {
+          const bootCtx = {
+            fs,
+            log: () => {},
+            remote: { host: robot.host, user: robot.user, port: robot.port, proxy: robot.proxy }
+          };
+          await sshRun.bootstrapKey(bootCtx, { password: robot._password, resetHostKey: body.resetHostKey === true });
+          // 公钥安装并验证成功后，立刻丢弃内存中的临时密码
+          robot._password = null;
+        }
         const checked = await verifyRobotConnection(robot);
         robot.sshOk = true;
         robot.sshCheckedAt = checked.checkedAt;
@@ -1848,11 +2124,15 @@ async function handleApi(req, res, url) {
         robot.sshCheckedAt = null;
         robot.sshLatencyMs = null;
       }
-      if (activeRunId || motionBusy) {
+      if (motionBusy || activeRunForSession(session)) {
         throw Object.assign(new Error('连接验证期间有机器人任务启动，请稍后重试'), {
           statusCode: 409,
           code: 'RUN_IN_PROGRESS'
         });
+      }
+      if (!robot.id) {
+        const known = fleetRegistry.findByHost(DATA_ROOT, robot.host);
+        if (known) robot.id = known.id;
       }
       session.robot = robot;
       session.lastPlan = null;
@@ -1874,12 +2154,13 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/disconnect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
-    if (activeRunId || motionBusy) {
+    if (motionBusy || activeRunForSession(session)) {
       throw Object.assign(new Error('有机器人任务或运动测试正在运行，请先取消或等待结束后再断开连接'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
       });
     }
+    if (session.robot) session.robot._password = null;
     session.robot = null;
     session.lastPlan = null;
     for (const id of session.motionPlans.keys()) {
@@ -2504,13 +2785,15 @@ function stopServer() {
 }
 
 function runtimeStatus() {
-  const run = activeRunId ? runs.get(activeRunId) : null;
+  const run = anyActiveRun();
+  const activeList = listActiveRuns();
   return {
     activeRun: run
       ? { id: run.id, label: run.label, status: run.status, startedAt: run.startedAt }
       : null,
+    activeRuns: activeList,
     activeMotion: activeMotion ? { ...activeMotion } : null,
-    busy: Boolean(run || activeMotion)
+    busy: Boolean(activeList.length || activeMotion)
   };
 }
 
