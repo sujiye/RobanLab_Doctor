@@ -3,8 +3,9 @@
 > RobanLab Doctor 的本地客户端：把只读自检、知识库修复、零位标定、关节识别和视觉诊断，做成一个
 > 会话式诊断工作台。风格参考 Claude / Codex / dsh 客户端，但把机器人安全边界做成了界面的一等公民。
 >
-> 可选接入 Anthropic Messages 兼容模型，用于解释证据、检索本地知识库和提交动作卡；
-> 模型不能直接执行机器人动作。
+> 可选接入 Anthropic Messages 兼容模型：像 DSH 里的 coding agent 一样，模型可多轮自主调用只读工具
+> （机器人 SSH 执行 `robot_exec`[全权限，高危需人工批准]、靶向实测、只读工作流、学生代码诊断、手册/知识库/仓库源码）收集证据，再提交动作卡；
+> 高危命令、控制读、真实修复与代码写入必须由用户在确认弹窗/动作卡中批准。
 >
 > 同契约的原生 macOS 版（SwiftUI，无 WebView）见 [../macos/RobanLabConsole/README.md](../macos/RobanLabConsole/README.md)，后端复用本服务的 HTTP/SSE。
 
@@ -37,8 +38,8 @@
 | 视觉诊断 | 侧栏“视觉诊断”或上传图片 | 可选只读 probe；不上传外部服务 |
 | 知识库 / 报告 / 安全规则 | 侧栏 | 只读本地文件 |
 | 演示模式 | 首页“运行一次演示” / `/demo` | 不连接、不执行、不写文件 |
-| 模型对话与只读查询 | 顶栏模型 chip / `/model` / 自由文本 | 只读本地证据；不接触机器人 |
-| 模型动作卡 | 模型回复内的“下一步”卡片 | 点击后仍走客户端原有门禁，模型不会自动运行 |
+| 模型对话与自主调查 | 顶栏模型 chip / `/model` / 自由文本 | 多轮工具循环：`robot_exec`（读/改/运行全权限；高危需人工批准）、靶向实测、只读工作流、学生代码诊断、手册/KB/源码 |
+| 模型动作卡 | 模型回复内的“下一步”卡片 | 点击后仍走客户端原有门禁，模型不会自动确认修复/写入/连接 |
 
 ![修复计划](docs/screenshots/04-plan.png)
 
@@ -105,7 +106,7 @@ npm run client
 | 控制读逐次批准 | 关节识别每个阶段单独弹窗，说明 `StateJump setStatus → reset` 的影响、前置条件与退出保护 |
 | 不得自行重启/卸力 | 界面没有这些按钮；标定 apply 脚本只生成、不执行，必须由人工运行并手动重启 BodyHub |
 | ATTENTION 最高优先级 | 每次运行前由后端重新读取；不可读取时欢迎页和执行入口都会阻止 |
-| 模型不得绕过门禁 | 模型只能调用只读工具（ATTENTION/最近运行/KB/报告）并提交动作卡；点击动作卡后仍走原有的连接、计划、确认、控制批准流程。模型上下文不含机器人 IP，工具结果由服务端做 IPv4 脱敏 |
+| 模型不得绕过门禁 | 模型可用 `robot_exec` 在机器人上执行任意 shell 命令（含改文件/运行脚本）；高危命令返回 `APPROVAL_REQUIRED` → `exec_confirm` 动作卡 → 用户勾选确认后 `/api/robot/exec` 才执行；ATTENTION 规则 3 禁止项（重启/卸力/写零位/写寄存器等）始终拒绝。控制读、修复与连接仍必须走原有计划/确认门禁。机器人地址只由服务端持有，模型上下文不含 IP，工具结果做 IPv4 脱敏；冒烟/焦味等高风险描述时服务端拒绝所有远程工具 |
 | API Key 最小化 | Key 只存于客户端服务进程内存或启动环境变量；不写磁盘、`localStorage`、日志、报告、知识库，也不会回显给浏览器 |
 
 安全色语义：
@@ -123,10 +124,14 @@ npm run client
 - **右侧上下文栏**：运行轨迹、机器人指标、知识库命中、报告。
 - **命令**：`/selfcheck`、`/plan`、`/auto`、`/repair`、`/calibrate`、`/identify`、`/diagnose`、
   `/report`、`/kb`、`/safety`、`/connect`、`/demo`、`/model`。
-- **自然语言意图**：配置模型后，自由文本交给模型解释、检索和提议动作；未配置时使用本地确定性路由，
-  例如“先自检”“看一下修复计划”“确认执行修复”“右臂抬不起来”。
-- **模型消息**：思考过程可折叠、增量流式文本、只读工具 chip、动作提案卡、停止按钮；
-  提案卡明确标注“由客户端安全流程执行；模型不会自动运行”。
+- **自然语言意图**：配置模型后，自由文本交给模型 Agent：描述故障时会主动调用只读工具取证/诊断，
+  再给出结论并提议下一步动作；未配置时使用本地确定性路由，例如“先自检”“看一下修复计划”“确认执行修复”“右臂抬不起来”。
+- **模型消息**：思考过程可折叠、增量流式文本、工具 chip、动作提案卡、停止按钮；
+  提案卡明确标注“由客户端安全流程执行；模型不会自动运行”，真实修复/代码写入仍需用户在确认框批准。
+  Agent 工具：`robot_exec`（机器人 SSH 全权限执行；高危需 `exec_confirm` 人工确认）、`robot_run_tests`（自选靶向实测项）、
+  `run_diagnosis_workflow`（只读工作流）、`diagnose_student_code`（学生代码诊断+补丁草案）、
+  `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script` 等，工具循环最多 10 轮
+  （最后 1 轮强制文字回答，可用 `ROBAN_AGENT_MAX_ROUNDS` 调整）。
 - **零位标定**：关节选择、期望/实测角、capture JSON、候选 offset、备份/补丁/apply 脚本、复检。
 - **关节识别**：基线 → 手动转动 → 识别变化量 → 手动归零 → 生成 offset。
 - **视觉诊断**：描述 + 图片 + 结构化视觉观察 + 可选只读 probe/selfcheck。
@@ -157,13 +162,18 @@ client/server.js（零依赖 HTTP）
    │      ├── skills/*（ssh-run、selfcheck、diagnose、repair-parallel、learn…）
    │      ├── kb/ · reports/ · calibration/ · diagnosis/
    │      └── ATTENTION/ATTENTION.md（每次运行前重新读取）
-   └── client/model.js（可选 Anthropic Messages 兼容代理）
-          ├── 只读工具：get_attention / get_last_run / search_kb / list_reports / read_report
+   └── client/model.js（可选 Anthropic Messages 兼容代理 · 自主诊断 Agent 循环）
+          ├── 只读本地工具：get_attention / get_last_run / search_kb / search_manuals /
+          │                list_reports / read_report / read_repo_file / inspect_student_script
+          ├── 只读机器人工具（仅当前会话已连接机器人，地址不进模型上下文）：
+          │   robot_exec（读/改/运行全权限，高危经 exec_confirm 人工确认）/ robot_run_tests / run_diagnosis_workflow（永不带 --confirm）
+          ├── diagnose_student_code → 多轮学生代码诊断 Agent + 补丁草案（不写文件）
           └── propose_action → 动作卡 → 用户点击 → 上面同一套安全门禁
 ```
 
-模型只收到压缩后的会话上下文和只读工具结果：不含机器人 IP/主机名，工具结果中的 IPv4
-还会在服务端脱敏。模型不能连接机器人、读写文件或调用任意命令。
+模型只收到压缩后的会话上下文和工具结果：不含机器人 IP/主机名，结果中的 IPv4
+还会在服务端脱敏。模型不能直接连接机器人、写文件或执行任意 shell：远程查询只放行
+`skills/robot-read.js` 风险分级：普通读取/修改/运行直接执行；StateJump/rostopic pub/rosparam set/roslaunch/sudo 等高危操作需用户在 `exec_confirm` 弹窗逐次批准；重启/卸力/写舵机寄存器/写 offset.yaml 等 ATTENTION 禁止项永不执行。
 
 适配层只把现有的确定性 workflow 变成流式事件，不改变安全逻辑：
 
@@ -179,11 +189,12 @@ client/server.js（零依赖 HTTP）
 - 真实修复必须先有计划（20 分钟有效）；
 - 控制读必须带 `controlApproved`；
 - 文件读取只允许报告/标定/诊断目录，拒绝路径穿越；
-- 不提供任意命令或任意 shell 入口；
+- 不提供任意命令或任意 shell 入口（Agent 远程工具也只接受只读白名单内的单条命令）；
 - 默认只监听 `127.0.0.1`，CSP 禁止外部脚本；
 - 非 GET API 校验 `Origin` 与 `Host` 一致，降低本地服务被跨站页面触发的风险；
 - 模型 Key 只存在服务进程内存/启动环境变量；API 响应、页面和日志都不回显；
-- 模型工具是固定白名单，只读；`propose_action` 的参数按枚举解析，非法动作直接拒绝；
+- 模型工具是固定白名单：只读本地/远程工具 + 动作卡提议；`propose_action` 的参数按枚举解析，非法动作直接拒绝；
+- Agent 的只读工作流复用同一套 `startRun` 互斥锁（同一时间仍只允许一个机器人任务），停止对话会取消其尚未结束的工作流；
 - 同时最多 2 个模型流，避免本地服务被并发拖垮。
 
 ## 主要 API
@@ -251,8 +262,9 @@ workflow/ui-adapter.js         # 新增：面向客户端的 NDJSON 适配层
 
 ## 已知边界
 
-- **模型是可选解释层，不是执行器**：配置 Key 后自由文本走模型；模型只能读工具和提交动作卡，
-  不能直接执行机器人动作。未配置 Key 时回退本地确定性路由。模型可能出错或编造，
+- **模型是自主诊断 Agent，但不是执行器**：配置 Key 后自由文本走模型；模型可多轮调用只读工具
+  （含 `robot_exec` 全权限 SSH、靶向实测、只读工作流、学生代码诊断）自主取证；高危命令、控制读、真实修复与代码写入
+  仍必须由用户在确认弹窗/动作卡中批准。未配置 Key 时回退本地确定性路由/固定脚本。模型可能出错或编造，
   检查结果仍以 workflow/工具证据为准。
 - **Key 生命周期**：只存在客户端服务进程内存或启动环境变量；重启客户端后内存 Key 失效。
   不要把 Key 放进聊天、报告、截图或共享终端历史。

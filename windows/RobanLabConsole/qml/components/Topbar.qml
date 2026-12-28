@@ -33,14 +33,14 @@ Rectangle {
                     "diagnosis": "视觉诊断", "safety": "安全规则"
                 }[root.st.route] || "会话")
                 color: pal.text
-                font.pixelSize: 14
+                font.pixelSize: 16
                 font.weight: Font.Bold
                 elide: Text.ElideRight
             }
             Text {
                 text: "证据优先 · 安全先于效率 · 人工在环"
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
         }
 
@@ -61,7 +61,7 @@ Rectangle {
                 Text {
                     text: root.running ? root.running.label : ""
                     color: pal.text
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, 180)

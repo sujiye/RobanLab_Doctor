@@ -21,7 +21,7 @@ Rectangle {
         : kind === "secondary" ? pal.lineStrong : "transparent"
     readonly property real hpad: small ? 10 : 14
     readonly property real vpad: small ? 5 : 7
-    readonly property real fs: small ? 11 : 12
+    readonly property real fs: small ? 13 : 14
 
     implicitWidth: row.implicitWidth + hpad * 2
     implicitHeight: row.implicitHeight + vpad * 2

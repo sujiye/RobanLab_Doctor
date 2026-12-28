@@ -19,7 +19,8 @@ function prepare(ctx, input) {
   if (mode === 'remote' && !ctx.remote?.host) fail('ROBOT_NOT_CONNECTED',409);
   const preview = registry.run(ctx,input);
   const disabledJointIds = gate.checkDisabled(preview.testCase,ctx.disabledJointIds,input.disabledJointIds);
-  return { ...preview, disabledJointIds, mode, robotBinding:gate.binding(ctx), motionPlanId:randomUUID(),
+  const recommendedAlternatives = registry.recommendAlternatives(preview.testCase, disabledJointIds);
+  return { ...preview, disabledJointIds, recommendedAlternatives, mode, robotBinding:gate.binding(ctx), motionPlanId:randomUUID(),
     expiresAt:Date.now()+ttlMs, suspensionKeys:gate.suspensionKeys };
 }
 function report(record) {

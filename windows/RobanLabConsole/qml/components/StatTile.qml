@@ -23,14 +23,14 @@ Rectangle {
         Text {
             text: root.label.toUpperCase()
             color: pal.faint
-            font.pixelSize: 9
+            font.pixelSize: 11
             font.weight: Font.DemiBold
             font.letterSpacing: 0.6
         }
         Text {
             text: root.value
             color: pal.text
-            font.pixelSize: 20
+            font.pixelSize: 22
             font.weight: Font.Bold
             font.family: "Consolas"
         }
@@ -38,7 +38,7 @@ Rectangle {
             width: parent.width
             text: root.sub
             color: pal.faint
-            font.pixelSize: 9
+            font.pixelSize: 11
             elide: Text.ElideRight
             wrapMode: Text.NoWrap
         }

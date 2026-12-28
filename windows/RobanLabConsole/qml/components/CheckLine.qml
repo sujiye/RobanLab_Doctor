@@ -41,7 +41,7 @@ Item {
             width: parent.width
             text: root.title
             color: pal.text
-            font.pixelSize: 12
+            font.pixelSize: 14
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
         }
@@ -50,7 +50,7 @@ Item {
             width: parent.width
             text: root.subtitle
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
     }

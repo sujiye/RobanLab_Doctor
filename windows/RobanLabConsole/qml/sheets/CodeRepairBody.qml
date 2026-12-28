@@ -114,12 +114,12 @@ ScrollView {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { Layout.fillWidth: true; text: "目标脚本"; color: pal.text; font.pixelSize: 11; font.weight: Font.Bold }
+                    Text { Layout.fillWidth: true; text: "目标脚本"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
                     Text {
                         Layout.fillWidth: true
                         text: scroll.targetPath.length > 0 ? scroll.targetPath : "—"
                         color: pal.text
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         font.family: "Consolas"
                         wrapMode: Text.Wrap
                         maximumLineCount: 3
@@ -139,7 +139,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: "模型建议：" + scroll.reason
                 color: pal.muted
-                font.pixelSize: 11
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
             RowLayout {
@@ -159,7 +159,7 @@ ScrollView {
                     horizontalAlignment: Text.AlignRight
                     text: "预览只在服务端内存中生成，不写文件；写入前自动备份到 .roban-doctor-backups/。"
                     color: pal.faint
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     wrapMode: Text.Wrap
                 }
             }
@@ -178,7 +178,7 @@ ScrollView {
             Layout.fillWidth: true
             spacing: 8
             Spinner { size: 11; color: pal.accent }
-            Text { text: "正在只读检查并生成 Diff 预览…"; color: pal.muted; font.pixelSize: 11 }
+            Text { text: "正在只读检查并生成 Diff 预览…"; color: pal.muted; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
         }
 
@@ -268,12 +268,12 @@ ScrollView {
                     Text {
                         text: "UNIFIED DIFF"
                         color: pal.muted
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.6
                     }
                     Item { Layout.fillWidth: true }
-                    Text { text: "+ 新增 / - 删除"; color: pal.muted; font.pixelSize: 9 }
+                    Text { text: "+ 新增 / - 删除"; color: pal.muted; font.pixelSize: 11 }
                 }
                 Rectangle {
                     x: 0; y: 30
@@ -304,7 +304,7 @@ ScrollView {
                                 required property var modelData
                                 text: modelData && String(modelData).length > 0 ? String(modelData) : " "
                                 color: scroll.diffColor(String(modelData || ""))
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                             }
                         }
@@ -329,7 +329,7 @@ ScrollView {
                     horizontalAlignment: Text.AlignRight
                     text: "写入后只做静态复测，不会自动运行脚本或让机器人运动。"
                     color: pal.faint
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     wrapMode: Text.Wrap
                 }
             }
@@ -382,7 +382,7 @@ ScrollView {
                 visible: scroll.findingsOf("fixedFindings").length > 0
                 Layout.fillWidth: true
                 spacing: 3
-                Text { text: "已消除"; color: pal.ok; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Text { text: "已消除"; color: pal.ok; font.pixelSize: 12; font.weight: Font.DemiBold }
                 Repeater {
                     model: scroll.findingsOf("fixedFindings")
                     delegate: RowLayout {
@@ -393,14 +393,14 @@ ScrollView {
                             Layout.preferredWidth: 36
                             text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             font.family: "Consolas"
                         }
                         Text {
                             Layout.fillWidth: true
                             text: String(modelData.message || modelData.id || "")
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                     }
@@ -410,7 +410,7 @@ ScrollView {
                 visible: scroll.findingsOf("remainingBlocking").length > 0
                 Layout.fillWidth: true
                 spacing: 3
-                Text { text: "仍存在阻塞项"; color: pal.red; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Text { text: "仍存在阻塞项"; color: pal.red; font.pixelSize: 12; font.weight: Font.DemiBold }
                 Repeater {
                     model: scroll.findingsOf("remainingBlocking")
                     delegate: RowLayout {
@@ -421,14 +421,14 @@ ScrollView {
                             Layout.preferredWidth: 36
                             text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             font.family: "Consolas"
                         }
                         Text {
                             Layout.fillWidth: true
                             text: String(modelData.message || modelData.id || "")
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                     }
@@ -438,7 +438,7 @@ ScrollView {
                 visible: scroll.findingsOf("newFindings").length > 0
                 Layout.fillWidth: true
                 spacing: 3
-                Text { text: "新增发现"; color: pal.warn; font.pixelSize: 10; font.weight: Font.DemiBold }
+                Text { text: "新增发现"; color: pal.warn; font.pixelSize: 12; font.weight: Font.DemiBold }
                 Repeater {
                     model: scroll.findingsOf("newFindings")
                     delegate: RowLayout {
@@ -449,14 +449,14 @@ ScrollView {
                             Layout.preferredWidth: 36
                             text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             font.family: "Consolas"
                         }
                         Text {
                             Layout.fillWidth: true
                             text: String(modelData.message || modelData.id || "")
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                     }
@@ -530,7 +530,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: "还没有该文件的备份。写入成功后会在目标目录 .roban-doctor-backups/ 生成。"
                 color: pal.faint
-                font.pixelSize: 11
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
 
@@ -550,7 +550,7 @@ ScrollView {
                             Layout.fillWidth: true
                             text: scroll.baseName(backupRow.modelData.backupPath) || "备份"
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.family: "Consolas"
                             elide: Text.ElideMiddle
                         }
@@ -560,7 +560,7 @@ ScrollView {
                                   + String(backupRow.modelData.mode || "local") + " · "
                                   + String(backupRow.modelData.verificationStatus || "—")
                             color: pal.faint
-                            font.pixelSize: 9
+                            font.pixelSize: 11
                             elide: Text.ElideRight
                         }
                     }

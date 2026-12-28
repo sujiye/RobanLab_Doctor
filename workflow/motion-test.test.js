@@ -14,8 +14,8 @@ const prepare = (testId = 'SJ-21',params) => flow.prepare({},{testId,params});
 
 test('22 joint identities, coverage and all trajectories through standalone Python',async () => {
   const { joints,cases,coverage } = flow.list({});
-  assert.equal(cases.length,43);
-  assert.equal(new Set(cases.map(c => c.testId)).size,43);
+  assert.equal(cases.length,45);
+  assert.equal(new Set(cases.map(c => c.testId)).size,45);
   assert.deepEqual(coverage,{structureCoverage:1,definitionCoverage:1,hardwareApprovedCoverage:0,modeCoverage:0});
   assert.deepEqual(joints.map(j => j.id),Array.from({length:22},(_,i) => i+1));
   for (const j of joints) {

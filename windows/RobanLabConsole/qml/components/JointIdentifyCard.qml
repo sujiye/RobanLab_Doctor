@@ -68,7 +68,7 @@ ResultCard {
                 Layout.preferredWidth: 40
                 text: "ID" + candRow.modelData.jointId
                 color: pal.text
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.family: "Consolas"
             }
             Item {
@@ -92,7 +92,7 @@ ResultCard {
                 horizontalAlignment: Text.AlignRight
                 text: fmt.signedNumber(candRow.modelData.delta, 2) + "°"
                 color: pal.text
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.family: "Consolas"
             }
             Pill { visible: candRow.index === 0; text: "TOP"; tone: "accent" }
@@ -114,11 +114,11 @@ ResultCard {
             ColumnLayout {
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 2
-                Text { text: "软件角度 zeroAngle"; color: pal.muted; font.pixelSize: 9 }
+                Text { text: "软件角度 zeroAngle"; color: pal.muted; font.pixelSize: 11 }
                 Text {
                     text: root.ji ? (fmt.number(root.ji.zeroAngle, 2) + "°") : "—"
                     color: pal.text
-                    font.pixelSize: 18
+                    font.pixelSize: 20
                     font.weight: Font.Bold
                     font.family: "Consolas"
                 }
@@ -127,11 +127,11 @@ ResultCard {
             ColumnLayout {
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 2
-                Text { text: "建议修正量（sign=-1）"; color: pal.muted; font.pixelSize: 9 }
+                Text { text: "建议修正量（sign=-1）"; color: pal.muted; font.pixelSize: 11 }
                 Text {
                     text: root.ji ? (fmt.number(-root.ji.zeroAngle, 2) + "°") : "—"
                     color: pal.orange
-                    font.pixelSize: 18
+                    font.pixelSize: 20
                     font.weight: Font.Bold
                     font.family: "Consolas"
                 }
@@ -177,14 +177,14 @@ ResultCard {
                             horizontalAlignment: Text.AlignHCenter
                             text: String(valCell.index + 1)
                             color: pal.faint
-                            font.pixelSize: 8
+                            font.pixelSize: 10
                         }
                         Text {
                             width: parent.parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: fmt.number(valCell.modelData, 1) + "°"
                             color: pal.text
-                            font.pixelSize: 9
+                            font.pixelSize: 11
                             font.family: "Consolas"
                         }
                     }
@@ -244,7 +244,7 @@ ResultCard {
         Layout.fillWidth: true
         text: "控制读会短暂占用 BodyHub 状态机并立即 reset；每次读取都需要逐次批准。失败时不要继续标定。"
         color: pal.faint
-        font.pixelSize: 10
+        font.pixelSize: 12
         wrapMode: Text.Wrap
     }
 }

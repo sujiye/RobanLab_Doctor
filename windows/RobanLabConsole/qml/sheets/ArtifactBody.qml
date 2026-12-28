@@ -31,7 +31,7 @@ ScrollView {
             visible: scroll.err.length === 0 && scroll.text.length === 0
             spacing: 6
             Spinner { size: 12; color: pal.accent }
-            Text { text: "读取中…"; color: pal.muted; font.pixelSize: 11 }
+            Text { text: "读取中…"; color: pal.muted; font.pixelSize: 13 }
         }
 
         Rectangle {
@@ -54,7 +54,7 @@ ScrollView {
                 color: pal.terminalText
                 selectionColor: pal.accent
                 selectedTextColor: pal.accentInk
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.family: "Consolas"
             }
         }

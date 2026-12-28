@@ -46,7 +46,7 @@ ColumnLayout {
             Layout.fillWidth: true
             text: (root.symptom && root.symptom.description) || "（未填写描述）"
             color: pal.text
-            font.pixelSize: 12
+            font.pixelSize: 14
             wrapMode: Text.Wrap
         }
         Row {
@@ -75,7 +75,7 @@ ColumnLayout {
                     color: pal.blue
                     size: 9
                 }
-                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 11; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 13; wrapMode: Text.Wrap }
             }
         }
     }
@@ -167,7 +167,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "eye"; color: pal.blue; size: 9 }
-                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 11; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 13; wrapMode: Text.Wrap }
             }
         }
 
@@ -183,7 +183,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "questionmark.circle"; color: pal.warn; size: 9 }
-                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 11; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 13; wrapMode: Text.Wrap }
             }
         }
 
@@ -212,7 +212,7 @@ ColumnLayout {
             visible: diagCard.hypotheses.length === 0
             text: "没有可用候选原因。"
             color: pal.faint
-            font.pixelSize: 11
+            font.pixelSize: 13
         }
         Repeater {
             model: diagCard.hypotheses
@@ -238,7 +238,7 @@ ColumnLayout {
                         Text {
                             text: ghCard.modelData.id || ghCard.modelData.category || "candidate"
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.family: "Consolas"
                         }
                         Pill { text: "置信度 " + root.confidenceLabel(ghCard.modelData.confidence); tone: "muted" }
@@ -247,7 +247,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: ghCard.modelData.cause || ghCard.modelData.statement || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                     Row {
@@ -265,7 +265,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 5
                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "arrow.right"; color: pal.blue; size: 8 }
-                            Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 10; wrapMode: Text.Wrap }
+                            Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 12; wrapMode: Text.Wrap }
                         }
                     }
                     Repeater {
@@ -275,7 +275,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 5
                             Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "lock"; color: pal.orange; size: 8 }
-                            Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 10; wrapMode: Text.Wrap }
+                            Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 12; wrapMode: Text.Wrap }
                         }
                     }
                 }
@@ -292,7 +292,7 @@ ColumnLayout {
             Layout.fillWidth: true
             text: "不能仅凭图片断言电机/编码器损坏；视觉诊断只读，白名单动作仍需用户确认。"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
     }

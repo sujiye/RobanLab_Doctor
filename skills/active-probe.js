@@ -27,7 +27,8 @@ const inputs = {
   part: 'string|null，部位',
   symptom: 'symptom-intake 输出（可选）',
   probe: 'env-probe 输出（可选）',
-  checks: 'selfcheck 输出（可选），会与实测检查合并并重算 summary'
+  checks: 'selfcheck 输出（可选），会与实测检查合并并重算 summary',
+  tests: 'string[]，可选：由模型/调用方显式选择实测项（覆盖按描述关键词的默认选择）'
 };
 
 const SERVO_IDS = Array.from({ length: 22 }, (_, i) => i + 1);
@@ -539,11 +540,48 @@ function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
   return { steps, checks, readings };
 }
 
+/**
+ * 决定本次要跑的实测项。
+ * - 调用方未显式给 tests 时：沿用按描述/部位关键词的固定映射（selectTests）；
+ * - 显式给 tests 时（例如诊断 Agent 自主选择）：先校验全部命中 KNOWN_TESTS，再按原顺序去重；
+ *   description 仍会做高风险红牌检查，命中时同样不发出任何远程指令。
+ */
+function resolveTests({ description = '', part = '', symptom = null, tests = null } = {}) {
+  const text = `${description || ''} ${part || ''}`;
+  const explicit = Array.isArray(tests)
+    ? tests.map((item) => String(item == null ? '' : item).trim()).filter(Boolean)
+    : [];
+  if (!explicit.length) {
+    return selectTests({ description, part, symptom });
+  }
+  const unknown = explicit.filter((item) => !KNOWN_TESTS.includes(item));
+  if (unknown.length) {
+    const err = new Error(`未知的实测项：${unknown.join(', ')}（可用：${KNOWN_TESTS.join(', ')}）`);
+    err.code = 'UNKNOWN_TEST';
+    throw err;
+  }
+  const redFlags = Boolean(
+    (symptom && symptom.redFlags === true) ||
+    (text.trim() && symptomIntake.RED_FLAGS.test(text))
+  );
+  if (redFlags) return { tests: [], redFlags: true };
+  const list = [];
+  for (const item of explicit) {
+    if (!list.includes(item)) list.push(item);
+  }
+  return { tests: list, redFlags: false };
+}
+
 async function run(ctx, input = {}) {
   const description = String(input.description || '').trim();
   const part = input.part ? String(input.part) : '';
   const priorChecks = Array.isArray(input.checks) ? input.checks : [];
-  const { tests, redFlags } = selectTests({ description, part, symptom: input.symptom || null });
+  const { tests, redFlags } = resolveTests({
+    description,
+    part,
+    symptom: input.symptom || null,
+    tests: input.tests
+  });
 
   if (redFlags) {
     const step = {
@@ -639,5 +677,5 @@ async function run(ctx, input = {}) {
 
 module.exports = {
   id, title, description, inputs, run,
-  selectTests, evaluate, parseRaw, extractBlock, frameSummary, KNOWN_TESTS
+  selectTests, resolveTests, evaluate, parseRaw, extractBlock, frameSummary, KNOWN_TESTS
 };

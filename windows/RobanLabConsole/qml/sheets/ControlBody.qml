@@ -35,7 +35,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: scroll.robot ? (scroll.robot.host || "") : "未连接"
                 color: pal.text
-                font.pixelSize: 12
+                font.pixelSize: 14
                 font.family: "Consolas"
             }
             Pill { text: scroll.phase; tone: "orange" }

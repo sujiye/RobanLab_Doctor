@@ -766,3 +766,400 @@ test('ROBAN_KB_DIR 环境变量优先级高于 ROBAN_DATA_DIR/kb', async () => {
     try { fs.rmSync(customData, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   }
 });
+
+/* ------------------- 对话 Agent 自主调查（DSH 式工具循环） ------------------- */
+
+function startAgentModelMock() {
+  const state = { chatQueue: [], chatRequests: [], plainRequests: [] };
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk.toString(); });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch (_) { /* ignore */ }
+      if (body.stream === true) {
+        state.chatRequests.push(body);
+        const turn = state.chatQueue.shift() || { text: '（脚本回合已用尽）' };
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        send({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 0 } } });
+        let index = 0;
+        const textChunks = Array.isArray(turn.deltas) ? turn.deltas : (turn.text ? [turn.text] : []);
+        if (textChunks.length) {
+          send({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
+          for (const chunk of textChunks) {
+            send({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: chunk } });
+          }
+          send({ type: 'content_block_stop', index });
+          index += 1;
+        }
+        for (const call of turn.tools || []) {
+          send({
+            type: 'content_block_start', index,
+            content_block: { type: 'tool_use', id: call.id || `toolu_${index}`, name: call.name, input: {} }
+          });
+          send({
+            type: 'content_block_delta', index,
+            delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input || {}) }
+          });
+          send({ type: 'content_block_stop', index });
+          index += 1;
+        }
+        const hasTools = Array.isArray(turn.tools) && turn.tools.length > 0;
+        send({
+          type: 'message_delta',
+          delta: { stop_reason: hasTools ? 'tool_use' : 'end_turn' },
+          usage: { output_tokens: 20 }
+        });
+        send({ type: 'message_stop' });
+        res.end();
+        return;
+      }
+      state.plainRequests.push(body);
+      const toolNames = (body.tools || []).map((tool) => tool.name);
+      let payload;
+      if (toolNames.includes('finish_diagnosis')) {
+        payload = {
+          stop_reason: 'tool_use',
+          content: [{
+            type: 'tool_use', id: 'tu_diag', name: 'finish_diagnosis',
+            input: {
+              faultCategory: 'student_software', confidence: 'confirmed',
+              summary: '脚本第 2 行话题拼写错误（/chin_cam/image）',
+              rootCauses: [{ cause: '话题拼写错误', category: 'student_software', evidence: 'line 2' }],
+              evidenceRefs: ['line 2: TOPIC = "/chin_cam/image"'],
+              nextSteps: ['应用最小补丁改为 /chin_camera/image']
+            }
+          }],
+          usage: { input_tokens: 100, output_tokens: 30 }
+        };
+      } else if (toolNames.includes('preview_code_patch')) {
+        payload = {
+          stop_reason: 'tool_use',
+          content: [{
+            type: 'tool_use', id: 'tu_fix', name: 'preview_code_patch',
+            input: {
+              reason: '修复下巴相机话题拼写',
+              edits: [{ oldText: 'TOPIC = "/chin_cam/image"', newText: 'TOPIC = "/chin_camera/image"' }]
+            }
+          }],
+          usage: { input_tokens: 100, output_tokens: 30 }
+        };
+      } else {
+        payload = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } };
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    });
+  });
+  return { state, server };
+}
+
+async function readSseEvents(response) {
+  const text = await response.text();
+  const events = [];
+  for (const block of text.split(/\r?\n\r?\n+/)) {
+    const line = block.split(/\r?\n/).find((item) => item.startsWith('data: '));
+    if (!line) continue;
+    try { events.push(JSON.parse(line.slice(6))); } catch (_) { /* ignore */ }
+  }
+  return { events, text };
+}
+
+test('对话 Agent 自主多轮调查：读仓库 → 学生代码诊断 Agent → 手册 → 提议 code_repair（未写文件）', async () => {
+  const scriptPath = path.join(CODE_SANDBOX_DIR, 'agent_loop_demo.py');
+  const original = 'import json\nTOPIC = "/chin_cam/image"\ndef run():\n    return TOPIC\n';
+  fs.writeFileSync(scriptPath, original, 'utf8');
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'agent-loop' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'read_repo_file', input: { path: 'skills/robot-read.js', startLine: 1, endLine: 12 } }] },
+      { tools: [{ name: 'diagnose_student_code', input: { targetPath: scriptPath, symptom: '下巴相机没图像' } }] },
+      { tools: [{ name: 'search_manuals', input: { query: 'chin_camera', limit: 3 } }] },
+      {
+        tools: [{
+          name: 'propose_action',
+          input: {
+            action: 'code_repair',
+            reason: '修复下巴相机话题拼写',
+            targetPath: scriptPath,
+            edits: [{ oldText: 'TOPIC = "/chin_cam/image"', newText: 'TOPIC = "/chin_camera/image"' }]
+          }
+        }]
+      }
+    );
+
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '学生脚本 agent_loop_demo.py 下巴相机没图像，帮我看看' }],
+      context: { robot: { connected: false } }
+    });
+    assert.equal(response.status, 200);
+    const { events, text } = await readSseEvents(response);
+    const starts = events.filter((ev) => ev.type === 'tool_start');
+    const dones = events.filter((ev) => ev.type === 'tool_done');
+    const proposalEvent = events.find((ev) => ev.type === 'proposal');
+    assert.deepEqual(starts.map((ev) => ev.name), ['read_repo_file', 'diagnose_student_code', 'search_manuals']);
+    assert.equal(dones.length, 3);
+    assert.ok(dones.every((ev) => ev.ok === true), JSON.stringify(dones));
+    assert.match(dones[0].summary, /skills\/robot-read\.js/);
+    assert.match(dones[1].summary, /student_software/);
+    assert.match(dones[1].summary, /已生成补丁草案/);
+    assert.match(dones[2].summary, /手册.*片段/);
+    assert.ok(proposalEvent, '应收到 propose_action 动作卡');
+    assert.equal(proposalEvent.action, 'code_repair');
+    assert.equal(proposalEvent.params.targetPath, scriptPath);
+    assert.equal(proposalEvent.params.edits[0].newText, 'TOPIC = "/chin_camera/image"');
+    // 文件在用户确认写入前保持不变
+    assert.equal(fs.readFileSync(scriptPath, 'utf8'), original);
+    // 模型确实多轮（>旧上限 3）拿到工具结果；本轮共 4 次模型请求
+    assert.equal(mock.state.chatRequests.length, 4);
+    assert.match(JSON.stringify(mock.state.chatRequests[1].messages), /robot-read\.js/);
+    assert.match(JSON.stringify(mock.state.chatRequests[2].messages), /student_software/);
+    assert.match(JSON.stringify(mock.state.chatRequests[3].messages), /chin_camera\/image/);
+    // 学生代码诊断 Agent 与补丁生成器各自调用了模型（非流式）
+    assert.ok(mock.state.plainRequests.length >= 2);
+    assert.doesNotMatch(text, /sk-integration-test/);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('Agent 工具边界：路径穿越 / 未连接机器人 / 非法工作流模式被拒绝，高风险描述阻断远程工具', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'agent-guard' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'read_repo_file', input: { path: '../../.env' } }] },
+      { tools: [{ name: 'robot_run_tests', input: { tests: ['joints'] } }] },
+      { tools: [{ name: 'robot_ssh_read', input: { command: 'rostopic list' } }] },
+      { tools: [{ name: 'run_diagnosis_workflow', input: { mode: 'selfcheck' } }] },
+      { tools: [{ name: 'run_diagnosis_workflow', input: { mode: 'confirm' } }] },
+      { text: '当前会话未连接机器人，无法自动取证实测；请先连接机器人后再诊断。' }
+    );
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '机器人不动了，帮我看看' }],
+      context: { robot: { connected: false } }
+    });
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    const dones = events.filter((ev) => ev.type === 'tool_done');
+    assert.equal(dones.length, 5);
+    assert.ok(dones.every((ev) => ev.ok === false), JSON.stringify(dones));
+    assert.match(dones[0].summary, /路径不合法/);
+    assert.match(dones[1].summary, /尚未连接机器人/);
+    assert.match(dones[2].summary, /尚未连接机器人/);
+    assert.match(dones[3].summary, /尚未连接机器人/);
+    assert.match(dones[4].summary, /不支持的只读工作流模式/);
+    assert.equal(events.some((ev) => ev.type === 'proposal'), false);
+    assert.equal(mock.state.chatRequests.length, 6);
+    assert.ok(events.some((ev) => ev.type === 'delta' && /未连接机器人/.test(ev.text)));
+
+    // 高风险描述：即使模型尝试调用机器人工具，也在服务端被拦截
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'robot_run_tests', input: { tests: ['joints'] } }] },
+      { text: '检测到冒烟/焦味等高风险信号：请立即停止机器人并人工断电检查。' }
+    );
+    const red = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '机器人关节冒烟了还有焦味' }],
+      context: { robot: { connected: false } }
+    });
+    const redEvents = (await readSseEvents(red)).events;
+    const redDone = redEvents.find((ev) => ev.type === 'tool_done');
+    assert.equal(redDone.ok, false);
+    assert.match(redDone.summary, /高风险信号/);
+    const lastChatRequest = mock.state.chatRequests[mock.state.chatRequests.length - 1];
+    assert.match(JSON.stringify(lastChatRequest.messages), /高风险信号/);
+    assert.equal(redEvents.some((ev) => ev.type === 'proposal'), false);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('Agent 自主运行只读工作流：selfcheck 完成并返回证据（TEST-NET 不可达地址，不接触真实机器人）', {
+  skip: require('child_process').spawnSync('ssh', ['-V'], { windowsHide: true }).error ? '本机没有 ssh 客户端' : false
+}, async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'agent-workflow' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+    // TEST-NET-1（RFC 5737）保留地址：不会有真实机器人；ROBAN_CONNECT_CHECK=0 时直接登记会话地址
+    const connected = await jsonRequest('/api/connect', 'POST', { sessionId, host: '192.0.2.10', user: 'lemon', port: 22 });
+    assert.equal(connected.status, 200);
+
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'run_diagnosis_workflow', input: { mode: 'selfcheck', reason: '先做一次只读自检' } }] },
+      { text: '自检已完成：SSH 连接超时，未取得远程数据，请检查机器人电源与网络。' }
+    );
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '帮我检查一下机器人状态' }],
+      context: { robot: { connected: true } }
+    });
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    const done = events.find((ev) => ev.type === 'tool_done' && ev.name === 'run_diagnosis_workflow');
+    assert.ok(done, '应收到 run_diagnosis_workflow 的 tool_done');
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.match(done.summary, /selfcheck/);
+    assert.match(done.summary, /fail 1/);
+    // 模型下一轮收到的是紧凑证据，且机器人地址不进模型上下文/工具结果
+    const second = JSON.stringify(mock.state.chatRequests[1].messages);
+    assert.match(second, /\\"checks\\"/);
+    assert.match(second, /SSH 连接失败/);
+    assert.doesNotMatch(second, /192\.0\.2\.10/);
+    // 第二次模型请求收到的工具结果包含结构化证据，且无地址泄漏
+    assert.equal(mock.state.chatRequests.length, 2);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('网关把 DSML 工具调用当普通文本返回时：流式屏蔽并从 text 恢复为工具调用继续 Agent 循环', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'agent-dsml' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+    const body = '<|DSML|calls><|DSML|invoke name="read_repo_file"><|DSML|parameter name="path" string="true">README.md</|DSML|parameter></|DSML|invoke></|DSML|calls>';
+    mock.state.chatQueue.push(
+      {
+        deltas: [
+          '我先确认仓库说明。\n<|DS',
+          'ML|cal',
+          'ls>' + body.slice(body.indexOf('<|DSML|invoke'))
+        ]
+      },
+      { text: '已读取 README：这是 RobanLab Doctor 项目。' }
+    );
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '读一下 README 并总结' }],
+      context: {}
+    });
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    let streamed = '';
+    for (const ev of events) if (ev.type === 'delta') streamed += ev.text;
+    assert.doesNotMatch(streamed, /DSML/);
+    assert.match(streamed, /我先确认仓库说明/);
+    assert.match(streamed, /已读取 README/);
+    const starts = events.filter((ev) => ev.type === 'tool_start');
+    assert.deepEqual(starts.map((ev) => ev.name), ['read_repo_file']);
+    const done = events.find((ev) => ev.type === 'tool_done' && ev.name === 'read_repo_file');
+    assert.ok(done && done.ok === true, JSON.stringify(done));
+    assert.equal(mock.state.chatRequests.length, 2);
+    const second = JSON.stringify(mock.state.chatRequests[1].messages);
+    assert.match(second, /RobanLab Doctor/);
+    assert.doesNotMatch(streamed, /sk-integration-test/);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('robot_exec 全权限分级：grep 不再被关键词误拦，高危转 exec_confirm 动作卡；/api/robot/exec 必须 confirm=true', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'agent-exec' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    // 接口门禁：无 confirm 拒绝；无机器人拒绝
+    const noConfirm = await readJson(await jsonRequest('/api/robot/exec', 'POST', { sessionId, command: 'id' }));
+    assert.equal(noConfirm.status, 428);
+    assert.equal(noConfirm.data.code, 'CONFIRM_REQUIRED');
+    const noRobot = await readJson(await jsonRequest('/api/robot/exec', 'POST', { sessionId, command: 'id', confirm: true }));
+    assert.equal(noRobot.status, 409);
+    assert.equal(noRobot.data.code, 'ROBOT_NOT_CONNECTED');
+
+    const grepCmd = 'grep -rn "StateJump\\|reboot" /home/lemon/student_ws/a.py | head -5';
+    const stateJump = "rosservice call /MediumSize/BodyHub/StateJump '99 setStatus'";
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'robot_exec', input: { command: grepCmd, reason: '搜索源码' } }] },
+      { tools: [{ name: 'robot_exec', input: { command: 'reboot', reason: '尝试重启' } }] },
+      { tools: [{ name: 'robot_exec', input: { command: stateJump, reason: '尝试状态切换' } }] },
+      { tools: [{ name: 'propose_action', input: { action: 'exec_confirm', command: stateJump, reason: '状态机切换需要人工批准' } }] }
+    );
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '帮我排查右臂不动，可以读代码也可以运行命令' }],
+      context: {}
+    });
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    const dones = events.filter((ev) => ev.type === 'tool_done');
+    assert.equal(dones.length, 3);
+    // 1) grep 带关键字/管道：不再被判为关键词违规，而是正常通过风险分级后提示未连接机器人
+    assert.match(dones[0].summary, /尚未连接机器人/);
+    assert.doesNotMatch(dones[0].summary, /关键词|白名单/);
+    // 2) reboot：ATTENTION 禁止（即使批准也不执行）
+    assert.match(dones[1].summary, /ATTENTION 禁止/);
+    // 3) StateJump：需人工批准
+    assert.match(dones[2].summary, /需人工批准/);
+    const secondReq = JSON.stringify(mock.state.chatRequests[1].messages);
+    assert.match(secondReq, /尚未连接机器人/);
+    const thirdReq = JSON.stringify(mock.state.chatRequests[2].messages);
+    assert.match(thirdReq, /ATTENTION_FORBIDDEN/);
+    const fourthReq = JSON.stringify(mock.state.chatRequests[3].messages);
+    assert.match(fourthReq, /APPROVAL_REQUIRED/);
+    const proposalEvent = events.find((ev) => ev.type === 'proposal');
+    assert.ok(proposalEvent, '应收到 exec_confirm 动作卡');
+    assert.equal(proposalEvent.action, 'exec_confirm');
+    assert.equal(proposalEvent.params.command, stateJump);
+    assert.equal(proposalEvent.safe, false);
+    // 模型请求里从未包含 API Key
+    assert.doesNotMatch(JSON.stringify(mock.state.chatRequests), /sk-integration-test/);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});

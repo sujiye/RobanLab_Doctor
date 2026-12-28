@@ -115,7 +115,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: scroll.st.connectedToServer ? ("服务已连接 · " + (scroll.st.serverBase || "")) : (scroll.st.serverError || "服务未连接")
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
                 elide: Text.ElideRight
             }
         }
@@ -130,7 +130,7 @@ ScrollView {
                       ? ((scroll.ms && scroll.ms.provider ? scroll.ms.provider : "模型") + " · " + (scroll.ms && scroll.ms.model ? scroll.ms.model : ""))
                       : "未配置（自由文本使用本地规则）"
                 color: pal.text
-                font.pixelSize: 11
+                font.pixelSize: 13
                 elide: Text.ElideRight
             }
             Btn { text: "模型与 API Key"; kind: "secondary"; small: true; onClicked: app.open_sheet("model") }

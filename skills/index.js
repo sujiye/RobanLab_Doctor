@@ -13,6 +13,7 @@ const SKILL_FILES = [
   './env-probe.js',
   './selfcheck.js',
   './active-probe.js',
+  './robot-read.js',
   './official-baseline.js',
   './diagnose.js',
   './peer-compare.js',

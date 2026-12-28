@@ -317,7 +317,7 @@ export function renderModelModal(state) {
         : `<div class="callout callout-danger" style="margin-top:12px">${icon('x-circle')}<div><strong>连通失败</strong><br>${esc(test.error || '未知错误')}</div></div>`)
         : ''}
       <div class="callout callout-warn" style="margin-top:12px">${icon('alert-triangle')}<div><strong>模型会看到对话上下文、工具结果和最近一次运行摘要</strong>（不含机器人 IP/主机名）。知识库与报告内容在送入模型前会做 IPv4 脱敏；但请仍不要在聊天里粘贴不必要的敏感信息。</div></div>
-      <div class="hint" style="margin-top:8px">模型只能调用只读工具和提交动作卡；它不能直接执行机器人动作。真实修复仍走“计划 → 二次确认 → 服务端复核”。</div>
+      <div class="hint" style="margin-top:8px">模型会自主调用工具（robot_exec SSH[普通命令直接执行、高危需你在弹窗确认]、靶向实测、只读工作流、学生代码诊断）收集证据并提交动作卡；ATTENTION 禁止项（重启/卸力/写零位等）不会执行。真实修复仍走“计划 → 二次确认 → 服务端复核”。</div>
     </form>`;
   const foot = `<div class="modal-foot-left">
       ${model.memoryKeyActive ? `<button class="btn btn-danger btn-sm" type="button" data-action="clear-model-key">${icon('trash')}清除内存密钥</button>` : ''}
@@ -328,7 +328,7 @@ export function renderModelModal(state) {
     <button class="btn btn-primary" type="submit" form="model-form">${icon('sparkles')}保存并测试</button>`;
   return modalShell({
     title: '模型与 API Key',
-    sub: '本地代理 · 流式对话 · 只读工具 + 动作提案',
+    sub: '本地代理 · 流式对话 · 自主只读工具 + 动作提案',
     iconName: 'sparkles',
     body,
     foot,

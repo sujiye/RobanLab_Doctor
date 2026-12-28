@@ -109,7 +109,7 @@ Item {
                     onSelected: function(key) { app.set_ui("kbSegment", key); }
                 }
                 Item { Layout.fillWidth: true }
-                Text { text: root.cases.length + " cases"; color: pal.faint; font.pixelSize: 10; font.family: "Consolas" }
+                Text { text: root.cases.length + " cases"; color: pal.faint; font.pixelSize: 12; font.family: "Consolas" }
             }
 
             // loading / empty
@@ -121,7 +121,7 @@ Item {
                     visible: root.st.connectedToServer
                     spacing: 6
                     Spinner { size: 10; color: pal.accent }
-                    Text { text: "正在加载知识库…"; color: pal.muted; font.pixelSize: 11 }
+                    Text { text: "正在加载知识库…"; color: pal.muted; font.pixelSize: 13 }
                 }
                 EmptyState {
                     visible: !root.st.connectedToServer
@@ -170,7 +170,7 @@ Item {
                                 Text {
                                     text: modelData.component || "unknown"
                                     color: pal.muted
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     font.family: "Consolas"
                                 }
                                 Item { Layout.fillWidth: true }
@@ -181,7 +181,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: modelData.title || ""
                                 color: pal.text
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
@@ -194,7 +194,7 @@ Item {
                                     + (modelData.cooldownMs ? (" · 冷却 " + Math.floor(modelData.cooldownMs / 60000) + "m") : "")
                                     + ((modelData.recurrences || 0) > 0 ? (" · 复发 " + modelData.recurrences) : "")
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 elide: Text.ElideRight
                             }
                             Rectangle {
@@ -214,7 +214,7 @@ Item {
                                 horizontalAlignment: Text.AlignRight
                                 text: attempts > 0 ? (rate + "%") : "NO DATA"
                                 color: pal.faint
-                                font.pixelSize: 8
+                                font.pixelSize: 10
                                 font.family: "Consolas"
                             }
                             Text {
@@ -222,7 +222,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: "案例含 IP，展示时已脱敏，连接信息不会被采用"
                                 color: pal.red
-                                font.pixelSize: 8
+                                font.pixelSize: 10
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -246,8 +246,8 @@ Item {
                     Icon { name: "terminal"; color: pal.muted; size: 12 }
                     ColumnLayout {
                         spacing: 1
-                        Text { text: "审计日志"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
-                        Text { text: "kb/events.jsonl · 展示时已脱敏 IP"; color: pal.faint; font.pixelSize: 10 }
+                        Text { text: "审计日志"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { text: "kb/events.jsonl · 展示时已脱敏 IP"; color: pal.faint; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
                     Pill { text: "最近 " + Math.min(12, root.events.length) + " 条"; tone: "muted" }
@@ -281,7 +281,7 @@ Item {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 5
-                                    Text { text: root.eventLabel(modelData.kind); color: pal.text; font.pixelSize: 10; font.weight: Font.Medium }
+                                    Text { text: root.eventLabel(modelData.kind); color: pal.text; font.pixelSize: 12; font.weight: Font.Medium }
                                     Pill { visible: !!modelData.unitId; text: modelData.unitId || ""; tone: "muted" }
                                     Pill {
                                         visible: !!modelData.status
@@ -292,14 +292,14 @@ Item {
                                         visible: !!modelData.caseId
                                         text: modelData.caseId || ""
                                         color: pal.blue
-                                        font.pixelSize: 9
+                                        font.pixelSize: 11
                                         font.family: "Consolas"
                                     }
                                 }
                                 Text {
                                     text: (modelData.ts ? fmt.dateTimeIso(modelData.ts) : "") + ((modelData.durationMs || 0) > 0 ? ("  " + Math.floor(modelData.durationMs / 1000) + "s") : "")
                                     color: pal.faint
-                                    font.pixelSize: 8
+                                    font.pixelSize: 10
                                     Layout.fillWidth: true
                                 }
                                 Text {
@@ -307,7 +307,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: modelData.note || ""
                                     color: pal.muted
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
                             }

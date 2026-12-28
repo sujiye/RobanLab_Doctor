@@ -42,7 +42,7 @@ Row {
                 anchors.centerIn: parent
                 text: chip.label
                 color: chip.active ? pal.accentInk : pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.weight: Font.DemiBold
             }
             MouseArea {

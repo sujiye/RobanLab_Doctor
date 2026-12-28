@@ -337,7 +337,7 @@ export function renderWelcome(state, session) {
         ${connectedCard}
         ${!modelOn ? `<div class="model-nudge">
           <span class="model-nudge-icon">${icon('sparkles')}</span>
-          <div><strong>接入模型，用自然语言驱动诊断</strong><span>API Key 只保存在本机服务进程内存；模型只能提交动作卡，不能直接执行。</span></div>
+          <div><strong>接入模型，用自然语言驱动诊断</strong><span>API Key 只保存在本机服务进程内存；模型可自主调用只读工具与机器人 SSH 命令（高危操作需你确认）。</span></div>
           <button class="btn btn-secondary btn-sm" data-action="open-model">${icon('sliders')}设置模型</button>
         </div>` : ''}
         <div class="welcome-links">
@@ -653,10 +653,12 @@ function renderModelProposal(proposal) {
   const params = proposal.params || {};
   const physical = proposal.action === 'repair_confirm';
   const codeRepair = proposal.action === 'code_repair';
-  const caution = physical || codeRepair;
+  const execConfirm = proposal.action === 'exec_confirm';
+  const caution = physical || codeRepair || execConfirm;
   const description = params.description ? params.description : '';
   const targetPath = params.targetPath ? String(params.targetPath) : '';
   const edits = Array.isArray(params.edits) ? params.edits : [];
+  const command = params.command ? String(params.command) : '';
   return `<div class="model-proposal ${caution ? 'is-physical' : ''}">
     <div class="model-proposal-head">
       ${icon('sparkles')}
@@ -665,6 +667,7 @@ function renderModelProposal(proposal) {
     </div>
     <div class="model-proposal-reason">${esc(proposal.reason || '')}</div>
     ${targetPath ? `<div class="model-proposal-target mono">目标脚本：${esc(targetPath)}</div>` : ''}
+    ${execConfirm && command ? `<pre class="code-diff-block mono" style="margin:8px 0 0; padding:8px; border:1px solid var(--line); background:#111; color:#e8e8e2; white-space:pre-wrap; overflow:auto; max-height:160px">${esc(command)}</pre><div class="model-proposal-hint faint small">高危命令：打开后需你本人确认并点击执行，模型不能自动运行。</div>` : ''}
     ${edits.length ? `<div class="model-proposal-hint faint small">模型建议 ${edits.length} 处替换（写入前会先展示 Diff 预览）</div>` : ''}
     <div class="model-proposal-actions">
       <button class="btn ${caution ? 'btn-amber' : 'btn-primary'} btn-sm"
@@ -673,7 +676,7 @@ function renderModelProposal(proposal) {
         data-description="${esc(description)}">
         ${icon(caution ? 'shield-check' : 'play')}${esc(proposal.button || '执行')}
       </button>
-      <span class="faint small">${codeRepair ? '按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。' : '由客户端安全流程执行；模型不会自动运行'}</span>
+      <span class="faint small">${codeRepair ? '按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。' : (execConfirm ? '按钮打开人工确认弹窗；只有你明确批准后才执行这一次。' : '由客户端安全流程执行；模型不会自动运行')}</span>
     </div>
   </div>`;
 }

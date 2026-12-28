@@ -9,7 +9,7 @@ ComboBox {
 
     implicitHeight: 32
     implicitWidth: 160
-    font.pixelSize: 12
+    font.pixelSize: 14
     font.family: "Segoe UI"
     hoverEnabled: true
 
@@ -63,7 +63,7 @@ ComboBox {
         contentItem: Text {
             text: root.optLabel(del.index)
             color: del.index === root.currentIndex ? pal.accentInk : pal.text
-            font.pixelSize: 12
+            font.pixelSize: 14
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }

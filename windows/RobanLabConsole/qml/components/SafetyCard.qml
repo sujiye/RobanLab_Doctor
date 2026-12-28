@@ -61,7 +61,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: actRow.modelData.action || ""
                     color: pal.text
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                     font.family: "Consolas"
                     elide: Text.ElideRight
                 }

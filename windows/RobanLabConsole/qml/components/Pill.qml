@@ -46,7 +46,7 @@ Rectangle {
         Text {
             text: root.text.toUpperCase()
             color: root.fg
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 0.3
             anchors.verticalCenter: parent.verticalCenter

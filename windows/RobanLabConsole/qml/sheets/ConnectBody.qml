@@ -38,7 +38,7 @@ ScrollView {
                     Layout.fillWidth: true
                     text: scroll.robot ? (scroll.robot.host || "") : ""
                     color: pal.text
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     font.family: "Consolas"
                     elide: Text.ElideRight
                 }
@@ -113,7 +113,7 @@ ScrollView {
                     Text {
                         text: "高级：代理 / 跳板配置"
                         color: pal.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
                 }
@@ -131,7 +131,7 @@ ScrollView {
                     text: String(scroll.st.connectProxy || "")
                     placeholder: "可留空，例如 127.0.0.1:7890"
                     mono: true
-                    fontSize: 12
+                    fontSize: 14
                     onEdited: function (t) { app.set_ui("connectProxy", t) }
                 }
             }
@@ -140,7 +140,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: "仅支持 SOCKS5 host:port（如 127.0.0.1:7890）；不接受任意 ProxyCommand。"
                 color: pal.faint
-                font.pixelSize: 9
+                font.pixelSize: 11
                 wrapMode: Text.Wrap
             }
         }

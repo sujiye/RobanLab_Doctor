@@ -85,12 +85,15 @@ python package_native.py
 - 「学生代码受控修复」：模型提出 `code_repair` 动作卡（targetPath + edits）后，点击按钮打开修复弹窗，
   显示服务端内存生成的 Unified Diff 预览；点击“确认写入并静态复测”后走一次性 `planId`（20 分钟有效）写入，
   写入前自动备份到目标目录 `.roban-doctor-backups/`，写入后只做静态复测，不会运行脚本；可在“本会话备份”中回滚。
-- 「描述问题 → 现场实测」：在对话里直接描述故障（消息中带上机器人当前 IP，如
-  `192.0.2.10 右臂抬不起来`，或会话已连接）会先只读验证 SSH 连接，再自动发起
-  `visual` 工作流；新增的 `skills/active-probe.js` + `templates/active-tests.sh` 会按症状
-  选择并发出针对性的只读实测指令（相机首帧元数据/话题频率、关节缓存角与温度、ScanServo、
-  IMU/电池/温度采样、脚底压感、音频链路、ROS 节点与 rosout 日志等），结果以「现场实测」卡片
-  与合并后的检查项展示。描述含冒烟/焦味/过热/跌落等红旗时不发任何远程指令。
+- 「描述问题 → 自主诊断 Agent」：已配置模型时，描述故障（消息带当前 IP 如 `192.0.2.10 右臂抬不起来`，
+  或会话已连接）会先把地址做只读 SSH 验证自动连接，然后交给模型 Agent：它可多轮自主调用
+  `robot_run_tests`（自选靶向实测项）、`robot_exec`（机器人 SSH 全权限执行：读/改/运行；高危命令经 `exec_confirm` 弹窗人工批准）、`run_diagnosis_workflow`
+  （只读工作流）、`diagnose_student_code`（学生代码诊断+补丁草案）、`search_manuals`、`read_repo_file` 等工具
+  取证后再给结论与动作卡；写操作/控制读/真实修复仍需用户点击动作卡并在弹窗确认。
+  未配置模型时回退为固定脚本路径：自动发起 `visual` 工作流，由 `skills/active-probe.js` +
+  `templates/active-tests.sh` 按症状选择并发出针对性的只读实测指令（相机首帧元数据/话题频率、
+  关节缓存角与温度、ScanServo、IMU/电池/温度采样、脚底压感、音频链路、ROS 节点与 rosout 日志等）。
+  两条路径在描述含冒烟/焦味/过热/跌落等红旗时都不发任何远程指令。
   结果卡还提供「批准控制读 · 实测关节角」按钮：经逐次批准后执行 StateJump setStatus→reset
   刷新并读取 22 个关节实测角（不运动、不改扭矩）；任意运动指令仍受 ATTENTION 约束，不会自动发出。
 - 计划一次性消费、20 分钟有效、二次确认、运动停止方案、控制读逐次批准、ATTENTION 每次重读等门禁全部由服务端强制。

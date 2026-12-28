@@ -54,7 +54,7 @@ ResultCard {
                         Layout.fillWidth: true
                         text: stepRow.modelData.title || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         font.weight: Font.Medium
                         wrapMode: Text.Wrap
                     }
@@ -67,7 +67,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: stepRow.modelData.detail || ""
                     color: pal.muted
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                     lineHeight: 1.18
                     wrapMode: Text.Wrap
                 }
@@ -76,7 +76,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: stepRow.modelData.command || ""
                     color: pal.faint
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.family: "Consolas"
                     wrapMode: Text.Wrap
                 }
@@ -92,7 +92,7 @@ ResultCard {
             Layout.fillWidth: true
             text: "还可以批准一次「控制读」实测：只执行 StateJump setStatus → reset 刷新缓存并读取 22 个关节角（不运动、不改扭矩；每次单独批准）。"
             color: pal.muted
-            font.pixelSize: 10
+            font.pixelSize: 12
             lineHeight: 1.18
             wrapMode: Text.Wrap
         }
@@ -108,7 +108,7 @@ ResultCard {
         Layout.fillWidth: true
         text: "以上自动步骤均为只读查询指令：不运动、不改扭矩、不调用 StateJump、不重启节点、不写机器人文件。需要运动或控制读的测试仍按 ATTENTION 逐次批准，不会自动绕过。"
         color: pal.faint
-        font.pixelSize: 10
+        font.pixelSize: 12
         lineHeight: 1.18
         wrapMode: Text.Wrap
     }

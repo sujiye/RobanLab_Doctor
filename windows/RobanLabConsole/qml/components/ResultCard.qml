@@ -42,7 +42,7 @@ PanelBox {
                 Layout.fillWidth: true
                 text: root.title
                 color: pal.text
-                font.pixelSize: 12
+                font.pixelSize: 14
                 font.weight: Font.Bold
                 wrapMode: Text.Wrap
             }
@@ -51,7 +51,7 @@ PanelBox {
                 Layout.fillWidth: true
                 text: root.sub
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
         }

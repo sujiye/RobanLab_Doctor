@@ -27,14 +27,14 @@ ColumnLayout {
                 Text {
                     text: "RobanLab Doctor"
                     color: pal.text
-                    font.pixelSize: 26
+                    font.pixelSize: 28
                     font.weight: Font.Black
                     font.letterSpacing: 0.3
                 }
                 Text {
                     text: "本机诊断工作台 · 证据优先 · 安全先于效率 · 人工在环"
                     color: pal.muted
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                 }
             }
             Item { Layout.fillWidth: true }
@@ -43,7 +43,7 @@ ColumnLayout {
             Layout.fillWidth: true
             text: "对着机器人做一次只读自检；需要修复时先生成计划，再由你逐次确认。机器人 IP 只保存在本次进程内存。"
             color: pal.muted
-            font.pixelSize: 12
+            font.pixelSize: 14
             lineHeight: 1.18
             wrapMode: Text.Wrap
         }
@@ -60,7 +60,7 @@ ColumnLayout {
                 Text {
                     text: root.robot ? ("已连接 " + root.robot.host) : "连接 Roban"
                     color: pal.text
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
@@ -75,7 +75,7 @@ ColumnLayout {
                     text: root.quickHost
                     placeholder: "机器人 IP / 主机名，例如 192.0.2.10"
                     mono: true
-                    fontSize: 12
+                    fontSize: 14
                     onEdited: function(t) { root.quickHost = t; }
                 }
                 Btn {
@@ -97,7 +97,7 @@ ColumnLayout {
             Layout.fillWidth: true
             text: "不要从历史报告、知识库或旧会话里找地址；确认后立即通过 SSH 验证，再运行只读自检。"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
     }
@@ -129,12 +129,12 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Icon { name: modelData.symbol; color: pal.accent; size: 13 }
                             Item { Layout.fillWidth: true }
-                            Text { text: modelData.slash; color: pal.faint; font.pixelSize: 9; font.family: "Consolas" }
+                            Text { text: modelData.slash; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
                         }
                         Text {
                             text: modelData.label
                             color: pal.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.weight: Font.Bold
                         }
                         Text {
@@ -142,7 +142,7 @@ ColumnLayout {
                             Layout.fillHeight: true
                             text: modelData.detail
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
@@ -179,11 +179,11 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 1
-                Text { Layout.fillWidth: true; text: "接入模型（可选）"; color: pal.text; font.pixelSize: 12; font.weight: Font.DemiBold  }
+                Text { Layout.fillWidth: true; text: "接入模型（可选）"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold  }
                 Text {
                     Layout.fillWidth: true
-                    text: "模型只能调用只读工具和提交动作卡；API Key 只保存在本地服务进程内存。"
-                    color: pal.muted; font.pixelSize: 10; wrapMode: Text.Wrap
+                    text: "模型可自主调用只读工具取证并提交动作卡；API Key 只保存在本地服务进程内存。"
+                    color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap
                 }
             }
             Btn { text: "模型与 API Key"; kind: "secondary"; small: true; onClicked: app.open_sheet("model") }

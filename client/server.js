@@ -29,6 +29,9 @@ const { createModelService } = require('./model.js');
 const sshRun = require('../skills/ssh-run.js');
 const codeCommon = require('../skills/code-common.js');
 const codeRepairWorkflow = require('../workflow/code-repair-workflow.js');
+const robotRead = require('../skills/robot-read.js');
+const safetyRules = require('../skills/safety.js');
+const activeProbe = require('../skills/active-probe.js');
 const knowledgeEngine = require('../skills/knowledge-engine.js');
 const knowledgeTelemetry = require('../skills/knowledge-telemetry.js');
 const fleetRegistry = require('../skills/fleet-registry.js');
@@ -1443,6 +1446,273 @@ function codeReportDir() {
   return process.env.CLIENT_CODE_NO_REPORT === '1' ? null : dataPath('reports');
 }
 
+/* --------------------- Agent 自主诊断工具（服务端实现） ---------------------
+ * 这些工具让对话模型像 DSH 里的 coding agent 一样自己收集证据（只读 SSH 查询、
+ * 自主选择靶向实测项、运行只读工作流、查官方手册/仓库源码、调用学生代码诊断 Agent），
+ * 但每一步都在服务端白名单 / 安全规则 / 互斥锁内执行，写操作仍然只能走动作卡与确认门禁。
+ */
+const AGENT_WORKFLOW_MODES = ['probe', 'selfcheck', 'baseline', 'diagnose', 'plan', 'auto'];
+const AGENT_REPO_ROOTS = ['skills', 'workflow', 'templates', 'motion', 'ATTENTION', 'kb', 'knowledge', 'client', 'agent', '.dsh', 'docs'];
+const AGENT_REPO_FILES = new Set(['README.md', 'package.json', '.gitattributes']);
+const AGENT_REPO_EXTS = new Set(['.js', '.md', '.json', '.qml', '.py', '.sh', '.css', '.html', '.yml', '.yaml', '.txt', '.swift']);
+const AGENT_SENSITIVE_RE = /(\.env(\.|$)|secret|credential|id_rsa|id_ed25519|\.pem$|\.key$|\.pfx$)/i;
+
+function clipAgentText(text, max) {
+  const value = String(text == null ? '' : text);
+  if (value.length <= max) return { text: value, truncated: false };
+  return { text: `${value.slice(0, max)}\n...（已截断，原长度 ${value.length} 字符）`, truncated: true };
+}
+
+function waitForRunEnd(run, timeoutMs) {
+  return new Promise((resolve) => {
+    if (run.status !== 'running') return resolve();
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (run.status !== 'running') {
+        clearInterval(timer);
+        resolve();
+        return;
+      }
+      if (Date.now() - startedAt > timeoutMs) {
+        clearInterval(timer);
+        run.error = 'Agent 只读工作流等待超时，已终止本地进程。机器人端已开始执行的只读命令可能短暂继续。';
+        try { run.child && run.child.kill(); } catch (_) { /* ignore */ }
+        finishRun(run, false, { error: run.error });
+        resolve();
+      }
+    }, 120);
+    timer.unref?.();
+  });
+}
+
+/** 运行一次只读 workflow（永远不会带 --confirm），供 Agent 自主取证；返回紧凑结果。 */
+async function runWorkflowForAgent(sessionId, mode, signal) {
+  const session = getSession(sessionId);
+  const m = String(mode || 'selfcheck');
+  if (!AGENT_WORKFLOW_MODES.includes(m)) {
+    throw Object.assign(new Error(`不支持的只读工作流模式：${m}（允许：${AGENT_WORKFLOW_MODES.join(', ')}；真正修复请调用 propose_action 的 repair_confirm 动作卡走用户确认门禁）`), {
+      statusCode: 400, code: 'INVALID_WORKFLOW_MODE'
+    });
+  }
+  if (!session.robot) {
+    throw Object.assign(new Error('当前会话尚未连接机器人：请先调用 propose_action(connect_robot)，让用户在弹窗里填写当前 IP 并确认连接'), {
+      statusCode: 409, code: 'ROBOT_NOT_CONNECTED'
+    });
+  }
+  if (signal && signal.aborted) {
+    throw Object.assign(new Error('模型对话已取消，未启动工作流'), { statusCode: 499, code: 'ABORTED' });
+  }
+  const config = buildRunConfig(session, { action: 'workflow', mode: m, settings: {} });
+  const run = startRun(session, config);
+  const onAbort = () => {
+    if (run.status !== 'running') return;
+    run.error = '模型对话已停止，已取消由 Agent 启动的只读工作流。机器人端已开始的远端只读命令可能短暂继续。';
+    pushEvent(run, { type: 'log', level: 'error', text: run.error });
+    try { run.child && run.child.kill(); } catch (_) { /* ignore */ }
+    finishRun(run, false, { error: run.error });
+  };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    await waitForRunEnd(run, Number(process.env.CLIENT_AGENT_WORKFLOW_TIMEOUT_MS || 4 * 60 * 1000));
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+  if (signal && signal.aborted) {
+    throw Object.assign(new Error('模型对话已停止，由 Agent 启动的只读工作流已取消'), { statusCode: 499, code: 'ABORTED' });
+  }
+  if (run.status !== 'completed' || !run.result) {
+    throw Object.assign(new Error(`只读工作流未完成：${redactIps(run.error || '适配器未返回结果')}`), {
+      statusCode: 502, code: 'WORKFLOW_FAILED'
+    });
+  }
+  return {
+    mode: m,
+    ...compactRunForModel(run)
+  };
+}
+
+/** 机器人 SSH 执行（模型工具入口：永不携带人工批准；高危命令返回 APPROVAL_REQUIRED 由模型转动作卡）。 */
+async function robotReadForAgent(args, sessionId) {
+  const session = getSession(sessionId);
+  const ctx = makeCodeCtx(session, 'remote');
+  return robotRead.run(ctx, {
+    command: args.command,
+    timeoutMs: args.timeoutMs,
+    approved: args.approved === true
+  });
+}
+
+/** 让 Agent 自主选择并执行靶向只读实测项（active-probe）。 */
+async function robotTestsForAgent(args, sessionId) {
+  const session = getSession(sessionId);
+  if (!session.robot) {
+    throw Object.assign(new Error('当前会话尚未连接机器人：请先调用 propose_action(connect_robot)，让用户填写当前 IP 并确认连接'), {
+      statusCode: 409, code: 'ROBOT_NOT_CONNECTED'
+    });
+  }
+  const ctx = makeCodeCtx(session, 'remote');
+  const out = await activeProbe.run(ctx, {
+    description: String(args.description || '').slice(0, 500),
+    tests: args.tests
+  });
+  const at = out.activeTests || {};
+  return safetyRules.redactIps({
+    ranAt: at.ranAt || null,
+    tests: at.tests || [],
+    redFlags: at.redFlags === true,
+    skipped: at.skipped === true,
+    reason: at.reason || '',
+    steps: (at.steps || []).slice(0, 14).map((step) => ({
+      id: step.id, title: step.title, status: step.status,
+      detail: String(step.detail || '').slice(0, 420)
+    })),
+    readings: at.readings || null,
+    summary: (out.state && out.state.summary) || null,
+    error: at.error || null
+  });
+}
+
+/** Agent 调用既有学生代码诊断（多轮）与补丁预演（可选），供其随后 propose_action(code_repair)。 */
+async function diagnoseStudentCodeForAgent(args, sessionId) {
+  const session = getSession(sessionId);
+  const targetPath = String(args.targetPath || '').trim();
+  if (!targetPath) throw Object.assign(new Error('diagnose_student_code 需要 targetPath'), { statusCode: 400 });
+  const creds = modelService.getRuntimeCredentials();
+  if (!creds.apiKey) throw Object.assign(new Error('模型未配置：无法启动学生代码诊断 Agent'), { statusCode: 428, code: 'MODEL_NOT_CONFIGURED' });
+  const mode = resolveCodeMode(args.mode || 'auto', session);
+  const ctx = makeCodeCtx(session, mode);
+  const input = {
+    targetPath,
+    mode,
+    allowedRoots: serverAllowedCodeRoots(mode, session),
+    symptom: String(args.symptom || '').slice(0, 1500),
+    errorText: String(args.errorText || '').slice(0, 2500),
+    lastSelfcheck: latestRunForModel(session.id),
+    llm: { apiKey: creds.apiKey, baseUrl: creds.baseUrl, model: creds.model, sessionId: session.id },
+    maxRounds: 6,
+    writeReport: false
+  };
+  const diagnosed = await codeRepairWorkflow.runDiagnose(ctx, input);
+  const agent = diagnosed.agent;
+  rememberCodeDiagnosis(session, agent, targetPath);
+  const inspection = agent.inspection || {};
+  const diagnosis = agent.diagnosis || null;
+  let fix = null;
+  let fixError = null;
+  if (args.generateFix !== false && diagnosis && diagnosis.shouldRepairCode) {
+    try {
+      const generated = await codeRepairWorkflow.runGenerateFix(ctx, {
+        ...input,
+        targetPath: agent.targetPath,
+        diagnosis,
+        inspection: agent.inspection
+      });
+      const proposed = generated.fixer && generated.fixer.proposedPatch;
+      if (proposed && proposed.preview) {
+        const unified = clipAgentText(proposed.preview.diff && proposed.preview.diff.unified, 3500);
+        fix = {
+          targetPath: proposed.targetPath,
+          reason: proposed.reason || '',
+          edits: (proposed.edits || []).slice(0, 12).map((e) => ({
+            oldText: e.oldText, newText: e.newText,
+            ...(e.replaceAll === true ? { replaceAll: true } : {})
+          })),
+          canApply: proposed.preview.canApply === true,
+          status: proposed.preview.status,
+          baseHash: proposed.preview.baseHash,
+          proposedHash: proposed.preview.proposedHash,
+          preflightSyntax: proposed.preview.preflightSyntax || null,
+          warnings: (proposed.preview.warnings || []).slice(0, 6),
+          added: proposed.preview.diff ? proposed.preview.diff.added : null,
+          removed: proposed.preview.diff ? proposed.preview.diff.removed : null,
+          unifiedDiff: unified.text,
+          unifiedDiffTruncated: unified.truncated
+        };
+      }
+    } catch (err) {
+      fixError = { code: err.code || 'PATCH_GENERATION_FAILED', message: redactIps(err.message || '补丁生成失败') };
+    }
+  }
+  return safetyRules.redactIps({
+    targetPath: agent.targetPath,
+    mode: agent.mode,
+    modelRounds: agent.model ? agent.model.roundsUsed : null,
+    diagnosis,
+    inspection: {
+      baseHash: inspection.baseHash,
+      lineCount: inspection.lineCount,
+      pythonEnv: inspection.pythonEnv || null,
+      syntax: inspection.syntax || null,
+      summary: inspection.summary || null,
+      motionRisk: inspection.motionRisk ? { involvesMotion: inspection.motionRisk.involvesMotion === true } : null,
+      findings: (inspection.findings || []).slice(0, 10).map((f) => ({
+        ruleId: f.ruleId, severity: f.severity, category: f.category,
+        line: f.line == null ? null : f.line,
+        message: String(f.message || '').slice(0, 400),
+        suggestion: f.suggestion ? String(f.suggestion).slice(0, 300) : null
+      }))
+    },
+    trace: (agent.trace || []).slice(-12).map((t) => ({ tool: t.tool, ok: t.ok, summary: String(t.summary || '').slice(0, 160) })),
+    fix,
+    fixError,
+    note: fix
+      ? '补丁仅为预演草案：请调用 propose_action(action="code_repair", targetPath, edits) 交给用户在修复弹窗里查看 Diff 并确认写入。'
+      : '未生成可应用补丁；按诊断结论向用户说明下一步。'
+  });
+}
+
+/** 只读读取仓库内的源码 / 文档（Agent 自主查阅技能、工作流与客户端实现）。 */
+function readRepoFileForAgent(args) {
+  const raw = String(args.path || '').trim().replace(/\\/g, '/');
+  if (!raw) throw Object.assign(new Error('read_repo_file 需要 path（相对仓库根目录）'), { statusCode: 400 });
+  if (path.isAbsolute(raw) || /^[A-Za-z]:/.test(raw) || raw.split('/').includes('..') || AGENT_SENSITIVE_RE.test(raw)) {
+    throw Object.assign(new Error('路径不合法或不允许读取'), { statusCode: 403 });
+  }
+  const relPath = raw.replace(/^\.\//, '');
+  const allowed = AGENT_REPO_FILES.has(relPath) || AGENT_REPO_ROOTS.some((root) => relPath === root || relPath.startsWith(`${root}/`));
+  if (!allowed) {
+    throw Object.assign(new Error(`只允许读取仓库内的文档/源码目录：${AGENT_REPO_ROOTS.join(', ')} 或 ${[...AGENT_REPO_FILES].join(', ')}`), { statusCode: 403 });
+  }
+  if (!AGENT_REPO_EXTS.has(path.extname(relPath).toLowerCase())) {
+    throw Object.assign(new Error('只允许读取文本源码/文档（.js/.md/.json/.qml/.py/.sh 等）'), { statusCode: 403 });
+  }
+  const abs = path.resolve(REPO, relPath);
+  if (!within(REPO, abs)) throw Object.assign(new Error('路径越界'), { statusCode: 403 });
+  let stat;
+  try {
+    stat = fs.statSync(abs);
+  } catch (_) {
+    throw Object.assign(new Error(`文件不存在：${relPath}`), { statusCode: 404 });
+  }
+  if (!stat.isFile()) throw Object.assign(new Error('不是文件'), { statusCode: 400 });
+  if (stat.size > 300 * 1024) throw Object.assign(new Error('文件过大（最多 300KB）'), { statusCode: 413 });
+  const text = fs.readFileSync(abs, 'utf8');
+  const lines = text.split(/\r?\n/);
+  const totalLines = lines.length;
+  let start = Number.parseInt(args.startLine, 10);
+  if (!Number.isFinite(start) || start < 1) start = 1;
+  let end = Number.parseInt(args.endLine, 10);
+  if (!Number.isFinite(end) || end < start) end = Math.min(totalLines, start + 219);
+  end = Math.min(totalLines, end, start + 299);
+  const numbered = lines.slice(start - 1, end)
+    .map((line, i) => `${String(start + i).padStart(4, ' ')} | ${line}`)
+    .join('\n');
+  const clipped = clipAgentText(safetyRedact(numbered), 9000);
+  return {
+    path: relPath,
+    totalLines,
+    startLine: start,
+    endLine: end,
+    nextStartLine: end < totalLines ? end + 1 : null,
+    content: clipped.text,
+    truncated: clipped.truncated
+  };
+}
+
+function safetyRedact(text) {
+  return redactIps(String(text == null ? '' : text));
+}
+
 const modelService = createModelService({
   motionResult: (sessionId,id) => {
     const records = sessions.get(sessionId)?.motionExecutions;
@@ -1524,6 +1794,11 @@ const modelService = createModelService({
     });
     return out.inspection;
   },
+  robotRead: robotReadForAgent,
+  robotTests: robotTestsForAgent,
+  runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal),
+  diagnoseCode: diagnoseStudentCodeForAgent,
+  readRepoFile: readRepoFileForAgent,
   redactIps
 });
 
@@ -2446,7 +2721,8 @@ async function handleApi(req, res, url) {
         apiKey: creds.apiKey,
         baseUrl: creds.baseUrl,
         model: creds.model,
-        protocol: body.protocol
+        protocol: body.protocol,
+        sessionId: session.id
       },
       maxRounds: body.maxRounds,
       writeReport: false
@@ -2638,6 +2914,44 @@ async function handleApi(req, res, url) {
       backup: backupRecord,
       logs: ctx._logs
     });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/robot/exec') {
+    // 高危 SSH 命令的人工确认入口：只有用户在确认弹窗里勾选并点击后才 confirm=true。
+    const body = await readJson(req, 256 * 1024);
+    const session = getSession(body.sessionId);
+    if (body.confirm !== true) {
+      sendError(res, 428, '执行高危命令必须由用户在确认弹窗中明确批准（confirm=true）', { code: 'CONFIRM_REQUIRED' });
+      return true;
+    }
+    const command = String(body.command || '').trim();
+    if (!command) {
+      sendError(res, 400, '缺少 command', { code: 'INVALID_COMMAND' });
+      return true;
+    }
+    if (!session.robot) {
+      sendError(res, 409, '当前会话尚未连接机器人', { code: 'ROBOT_NOT_CONNECTED' });
+      return true;
+    }
+    const ctx = makeCodeCtx(session, 'remote');
+    try {
+      const out = await robotRead.run(ctx, {
+        command,
+        timeoutMs: body.timeoutMs,
+        approved: true
+      });
+      if (out && out.blocked) {
+        sendError(res, 403, (out.reasons && out.reasons[0]) || 'ATTENTION 规则禁止该操作', {
+          code: out.code || 'ATTENTION_FORBIDDEN',
+          reasons: out.reasons || []
+        });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, exec: out, logs: ctx._logs });
+    } catch (error) {
+      sendError(res, error.statusCode || 502, error.message || '命令执行失败', { code: error.code || 'SSH_EXEC_FAILED' });
+    }
     return true;
   }
 

@@ -119,8 +119,8 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text { Layout.fillWidth: true; text: "生成候选 offset"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                            Text { Layout.fillWidth: true; text: "只读取 offset 与生成补丁，不写机器人"; color: pal.faint; font.pixelSize: 10  }
+                            Text { Layout.fillWidth: true; text: "生成候选 offset"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                            Text { Layout.fillWidth: true; text: "只读取 offset 与生成补丁，不写机器人"; color: pal.faint; font.pixelSize: 12  }
                         }
                         Pill { text: "人工在环"; tone: "orange" }
                     }
@@ -149,7 +149,7 @@ Item {
                                         anchors.centerIn: parent
                                         text: String(jointBtn.jid)
                                         color: jointBtn.active ? pal.accentInk : pal.text
-                                        font.pixelSize: 10
+                                        font.pixelSize: 12
                                         font.weight: Font.DemiBold
                                         font.family: "Consolas"
                                     }
@@ -187,7 +187,7 @@ Item {
                     Text {
                         text: "pose · ~/.lejuconfig/offset.yaml ｜ pack · bodyhub_new/config/offset.yaml"
                         color: pal.faint
-                        font.pixelSize: 9
+                        font.pixelSize: 11
                     }
 
                     RowLayout {
@@ -230,7 +230,7 @@ Item {
                         Layout.fillWidth: true
                         text: "选择 capture 后优先使用其 angleDeg；单张照片必须由你确认。"
                         color: pal.faint
-                        font.pixelSize: 9
+                        font.pixelSize: 11
                         wrapMode: Text.Wrap
                     }
 
@@ -263,7 +263,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         text: "不会写 offset、不会重启 BodyHub、不会让关节运动"
                         color: pal.faint
-                        font.pixelSize: 9
+                        font.pixelSize: 11
                     }
                 }
 
@@ -277,7 +277,7 @@ Item {
                         Layout.fillWidth: true
                         padding: 14
                         spacing: 8
-                        Text { text: "本次标定 · 运行中"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
+                        Text { text: "本次标定 · 运行中"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
                         RunCard { Layout.fillWidth: true; run: root.calRunning || ({}) }
                     }
 
@@ -290,7 +290,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Text { text: "本次标定"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
+                            Text { text: "本次标定"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
                             Item { Layout.fillWidth: true }
                             Pill { visible: root.calResult && root.calResult.demo === true; text: "演示"; tone: "violet" }
                         }
@@ -325,8 +325,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "apply 之后复检"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "只读读取当前 offset 并比对；不校验机械真值"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "apply 之后复检"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "只读读取当前 offset 并比对；不校验机械真值"; color: pal.faint; font.pixelSize: 12  }
                             }
                             Pill { text: "人工在环"; tone: "orange" }
                         }
@@ -382,8 +382,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "最近产物"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "点击查看文本内容"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "最近产物"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "点击查看文本内容"; color: pal.faint; font.pixelSize: 12  }
                             }
                             Btn { text: "刷新"; kind: "ghost"; small: true; onClicked: app.load_calibration(true) }
                         }
@@ -416,8 +416,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "手动转动识别关节"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "每一步控制读都需要逐次批准"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "手动转动识别关节"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "每一步控制读都需要逐次批准"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         RowLayout {
@@ -451,7 +451,7 @@ Item {
                                                 anchors.centerIn: parent
                                                 text: chip.modelData.n
                                                 color: chip.state === "" ? pal.faint : pal.accentInk
-                                                font.pixelSize: 9
+                                                font.pixelSize: 11
                                                 font.weight: Font.Bold
                                             }
                                         }
@@ -459,7 +459,7 @@ Item {
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: chip.modelData.label
                                             color: chip.state === "" ? pal.faint : pal.text
-                                            font.pixelSize: 10
+                                            font.pixelSize: 12
                                         }
                                     }
                                 }
@@ -496,8 +496,8 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 1
-                                        Text { Layout.fillWidth: true; text: mstep.modelData[0]; color: pal.text; font.pixelSize: 11; font.weight: Font.DemiBold  }
-                                        Text { Layout.fillWidth: true; text: mstep.modelData[1]; color: pal.muted; font.pixelSize: 10; wrapMode: Text.Wrap }
+                                        Text { Layout.fillWidth: true; text: mstep.modelData[0]; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold  }
+                                        Text { Layout.fillWidth: true; text: mstep.modelData[1]; color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
                                     }
                                 }
                             }
@@ -518,7 +518,7 @@ Item {
                                 text: String(root.st.identifyJoint || "")
                                 placeholder: "ID"
                                 mono: true
-                                fontSize: 11
+                                fontSize: 13
                                 onEdited: function (t) { app.set_ui("identifyJoint", t) }
                             }
                             Btn {
@@ -531,7 +531,7 @@ Item {
                             Layout.fillWidth: true
                             text: "失败或状态机未释放时立即停止，不要继续标定。"
                             color: pal.faint
-                            font.pixelSize: 9
+                            font.pixelSize: 11
                             wrapMode: Text.Wrap
                         }
                     }
@@ -548,15 +548,15 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "手机测量辅助"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "单张手持照片不能作为绝对零位"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "手机测量辅助"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "单张手持照片不能作为绝对零位"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         Text {
                             Layout.fillWidth: true
                             text: "在仓库根目录运行 node tools/phone-camera/server.js，手机与电脑连同一 Wi-Fi，用页面标出基座参考线和连杆方向。"
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                         RowLayout {
@@ -571,7 +571,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: "node tools/phone-camera/server.js"
                                     color: pal.terminalText
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     font.family: "Consolas"
                                 }
                             }
@@ -634,8 +634,8 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text { Layout.fillWidth: true; text: "标定产物"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                            Text { Layout.fillWidth: true; text: "备份 / 补丁 / apply 脚本 / 测量记录"; color: pal.faint; font.pixelSize: 10  }
+                            Text { Layout.fillWidth: true; text: "标定产物"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                            Text { Layout.fillWidth: true; text: "备份 / 补丁 / apply 脚本 / 测量记录"; color: pal.faint; font.pixelSize: 12  }
                         }
                         Btn { text: "刷新"; kind: "ghost"; small: true; onClicked: app.load_calibration(true) }
                     }
@@ -651,7 +651,7 @@ Item {
                         Layout.fillWidth: true
                         padding: 14
                         spacing: 8
-                        Text { text: "手机测量页"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
+                        Text { text: "手机测量页"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
                         Repeater {
                             model: [
                                 ["启动本地服务", "node tools/phone-camera/server.js，终端会打印局域网地址。"],
@@ -668,8 +668,8 @@ Item {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1
-                                    Text { Layout.fillWidth: true; text: astep.modelData[0]; color: pal.text; font.pixelSize: 11; font.weight: Font.DemiBold  }
-                                    Text { Layout.fillWidth: true; text: astep.modelData[1]; color: pal.muted; font.pixelSize: 10; wrapMode: Text.Wrap }
+                                    Text { Layout.fillWidth: true; text: astep.modelData[0]; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold  }
+                                    Text { Layout.fillWidth: true; text: astep.modelData[1]; color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
                                 }
                             }
                         }
@@ -685,7 +685,7 @@ Item {
                         Layout.fillWidth: true
                         padding: 14
                         spacing: 8
-                        Text { text: "apply 之后"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
+                        Text { text: "apply 之后"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
                         Repeater {
                             model: [
                                 ["审阅并手动运行", "calibration/scripts/apply-offset-*.sh"],
@@ -701,8 +701,8 @@ Item {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1
-                                    Text { Layout.fillWidth: true; text: astep2.modelData[0]; color: pal.text; font.pixelSize: 11; font.weight: Font.DemiBold  }
-                                    Text { Layout.fillWidth: true; text: astep2.modelData[1]; color: pal.muted; font.pixelSize: 10; wrapMode: Text.Wrap }
+                                    Text { Layout.fillWidth: true; text: astep2.modelData[0]; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold  }
+                                    Text { Layout.fillWidth: true; text: astep2.modelData[1]; color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
                                 }
                             }
                         }

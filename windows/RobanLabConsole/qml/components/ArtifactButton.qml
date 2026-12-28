@@ -31,7 +31,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.label
                 color: pal.text
-                font.pixelSize: 11
+                font.pixelSize: 13
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -39,7 +39,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.path
                 color: pal.faint
-                font.pixelSize: 9
+                font.pixelSize: 11
                 font.family: "Consolas"
                 elide: Text.ElideMiddle
             }

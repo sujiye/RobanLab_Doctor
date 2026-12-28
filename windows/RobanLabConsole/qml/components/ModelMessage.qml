@@ -17,7 +17,7 @@ PanelBox {
         Text {
             text: "模型"
             color: pal.muted
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 0.6
         }
@@ -38,13 +38,13 @@ PanelBox {
         Layout.fillWidth: true
         spacing: 4
         Item {
-            Layout.preferredWidth: 80
-            Layout.preferredHeight: 16
+            Layout.preferredWidth: 96
+            Layout.preferredHeight: 20
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "思维过程"
                 color: pal.faint
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.weight: Font.Medium
             }
             MouseArea {
@@ -53,13 +53,12 @@ PanelBox {
                 onClicked: root.thinkingOpen = !root.thinkingOpen
             }
         }
-        Text {
+        SelectableText {
             visible: root.thinkingOpen
             Layout.fillWidth: true
             text: root.msg.thinking || ""
             color: pal.muted
-            font.pixelSize: 11
-            wrapMode: Text.Wrap
+            font.pixelSize: 13
         }
     }
 
@@ -90,13 +89,13 @@ PanelBox {
                         color: modelData.ok === null || modelData.ok === undefined ? pal.faint : (modelData.ok ? pal.ok : pal.red)
                         size: 9
                     }
-                    Text { text: modelData.label || modelData.name || ""; color: pal.muted; font.pixelSize: 10; font.family: "Consolas" }
+                    Text { text: modelData.label || modelData.name || ""; color: pal.muted; font.pixelSize: 12; font.family: "Consolas" }
                     Text {
                         visible: (modelData.summary || "").length > 0
                         Layout.fillWidth: true
                         text: modelData.summary ? ("· " + modelData.summary) : ""
                         color: pal.faint
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         elide: Text.ElideRight
                     }
                 }
@@ -105,15 +104,13 @@ PanelBox {
     }
 
     // text
-    Text {
+    SelectableText {
         visible: (root.msg.text || "").length > 0
         Layout.fillWidth: true
         text: root.msg.text || ""
-        textFormat: Text.MarkdownText
+        markdown: true
         color: pal.text
-        font.pixelSize: 12
-        lineHeight: 1.2
-        wrapMode: Text.Wrap
+        font.pixelSize: 14
     }
 
     ProposalCard {
@@ -123,13 +120,12 @@ PanelBox {
 
     Repeater {
         model: root.msg.notices || []
-        delegate: Text {
+        delegate: SelectableText {
             required property var modelData
             Layout.fillWidth: true
             text: modelData
             color: pal.faint
-            font.pixelSize: 10
-            wrapMode: Text.Wrap
+            font.pixelSize: 12
         }
     }
 

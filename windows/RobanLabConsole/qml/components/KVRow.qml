@@ -12,7 +12,7 @@ Item {
         width: 92
         text: root.key
         color: pal.muted
-        font.pixelSize: 12
+        font.pixelSize: 14
         wrapMode: Text.Wrap
         anchors.left: parent.left
         anchors.top: parent.top
@@ -25,7 +25,7 @@ Item {
         anchors.top: parent.top
         text: root.value
         color: pal.text
-        font.pixelSize: 12
+        font.pixelSize: 14
         font.family: root.mono ? "Consolas" : ""
         wrapMode: Text.Wrap
     }

@@ -43,14 +43,12 @@ Rectangle {
             anchors.top: parent.top
             anchors.topMargin: 1
         }
-        Text {
+        SelectableText {
             width: parent.width - 18
             text: root.text
-            textFormat: Text.MarkdownText
+            markdown: true
             color: pal.text
-            font.pixelSize: 12
-            lineHeight: 1.18
-            wrapMode: Text.Wrap
+            font.pixelSize: 14
         }
     }
 }

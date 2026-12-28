@@ -51,12 +51,12 @@ Rectangle {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
-                        Text { Layout.fillWidth: true; text: "无法连接本地客户端服务"; color: pal.text; font.pixelSize: 12; font.weight: Font.DemiBold  }
+                        Text { Layout.fillWidth: true; text: "无法连接本地客户端服务"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold  }
                         Text {
                             Layout.fillWidth: true
                             text: root.st.serverError || "请确认 node client/server.js 仍在运行（默认 127.0.0.1:8790）。"
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             elide: Text.ElideRight
                         }
                     }
@@ -181,7 +181,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: toastRect.modelData.title || ""
                             color: pal.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                         }
@@ -190,7 +190,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: toastRect.modelData.message || ""
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             wrapMode: Text.Wrap
                             maximumLineCount: 5
                             elide: Text.ElideRight

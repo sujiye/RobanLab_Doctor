@@ -29,7 +29,7 @@ ColumnLayout {
         Text {
             text: root.run ? (root.run.label || "") : ""
             color: pal.text
-            font.pixelSize: 12
+            font.pixelSize: 14
             font.weight: Font.DemiBold
         }
         Pill { visible: root.run && root.run.demo === true; text: "演示"; tone: "violet"; symbol: "sparkle" }
@@ -41,7 +41,7 @@ ColumnLayout {
             visible: !!(root.run && root.run.rules && root.run.rules.sha256)
             text: root.run && root.run.rules && root.run.rules.sha256 ? ("rules " + String(root.run.rules.sha256).slice(0, 8)) : ""
             color: pal.faint
-            font.pixelSize: 9
+            font.pixelSize: 11
             font.family: "Consolas"
         }
         Item { Layout.fillWidth: true }
@@ -49,7 +49,7 @@ ColumnLayout {
             visible: root.run && root.run.status === "running"
             text: root.run ? fmt.elapsedSince(root.run.startedAt + 0 * root.tick) : ""
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.family: "Consolas"
         }
         Btn {
@@ -63,7 +63,7 @@ ColumnLayout {
             visible: !!(root.run && root.run.status !== "running" && root.run.endedAt)
             text: root.run && root.run.endedAt ? fmt.duration((root.run.endedAt || 0) - (root.run.startedAt || 0)) : ""
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.family: "Consolas"
         }
     }

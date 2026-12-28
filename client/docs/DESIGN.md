@@ -29,8 +29,10 @@
 1. **证据先于结论**：先展示 OK/WARN/FAIL/UNKNOWN 与原始检查项，再给候选原因；未知不等于故障。
 2. **安全先于效率**：只读默认、执行必确认、控制读逐次批准、运动必须有停止方案。
 3. **人工在环**：软件不假装能读到物理真值；标定、重启、写入 offset 都明确交给人工。
-4. **模型只提议，不执行**：模型可以解释证据、检索知识库、提交动作卡，但不能直接连接、
-   下发命令或修改文件；动作卡必须由用户点击并走客户端门禁。
+4. **模型自主调查，但不改状态**：模型像 DSH 里的 coding agent 一样，可多轮调用只读工具
+   （robot_exec 全权限 SSH、靶向实测、只读工作流、学生代码诊断、手册/源码/KB）自主取证；
+   普通命令/写文件/运行脚本直接执行，高危命令先返回 APPROVAL_REQUIRED，经 exec_confirm 动作卡由用户逐次批准；
+   ATTENTION 禁止项（重启/卸力/零位/寄存器）始终拒绝。
 
 ## 2. 用户与核心任务
 
@@ -193,10 +195,12 @@ flowchart LR
   输入过的 Key 不再留在 DOM；状态卡显示来源（进程内存 / 服务端环境变量）。
 - **流式消息**：`thinking` 折叠、增量文本、工具 chip（运行中/完成/失败）、用量和耗时；
   可以随时停止，停止只中止模型流，不触碰机器人。
-- **只读工具**：`get_attention`、`get_last_run`、`search_kb`、`list_reports`、`read_report`；
-  工具结果截断并在服务端做 IPv4 脱敏。
+- **只读工具**：本地 `get_attention`、`get_last_run`、`search_kb`、`search_manuals`、`list_reports`、
+  `read_report`、`read_repo_file`、`inspect_student_script`；机器人侧 `robot_exec`（任意 shell 命令；高危操作返回 APPROVAL_REQUIRED）、
+  `robot_run_tests`（模型自选靶向实测项）、`run_diagnosis_workflow`（只读工作流，永不带 `--confirm`）；
+  以及 `diagnose_student_code`（既有学生代码诊断 Agent + 补丁草案）。工具结果截断并在服务端做 IPv4 脱敏。
 - **动作卡**：模型只能通过 `propose_action` 提交一个白名单动作（自检、计划、dry-run、
-  修复确认、标定、识别、视觉诊断、演示、连接、打开页面）。卡片必须由用户点击；
+  修复确认、代码修复、标定、识别、视觉诊断、演示、连接、打开页面）。卡片必须由用户点击；
   点击后走与手动入口完全相同的连接/计划/确认/控制批准流程。
 - **上下文**：只发送压缩后的 UI 上下文（安全规则 SHA、机器人连接状态、最近运行摘要、
   最近计划/标定/诊断摘要）和历史对话，不发送机器人 IP、主机名、用户名或端口。
@@ -238,8 +242,11 @@ flowchart TD
 
 | 风险 | 处理 |
 |---|---|
-| 模型直接执行机器人动作 | 没有执行工具；只能提交动作卡，点击后走客户端原有门禁 |
-| 模型看到机器人地址 | 客户端上下文不提供 IP/主机名/用户名/端口；工具结果由服务端脱敏 |
+| 模型直接执行机器人动作 | 没有写入/运动/控制读工具；只能提交动作卡，点击后走客户端原有门禁 |
+| 模型滥用远程命令 | `robot_exec` 普通命令直接执行；高危命令（StateJump/rostopic pub/rosparam set/roslaunch/rosrun/重启非机器人服务/sudo/后台/厂商脚本等）必须经 `exec_confirm` 动作卡由用户勾选批准后 `/api/robot/exec` 才执行；ATTENTION 规则 3 禁止项始终返回 ATTENTION_FORBIDDEN；远端 timeout 限时；输出截断脱敏；grep 模式不参与关键词误报 |
+| 模型看到机器人地址 | 客户端上下文不提供 IP/主机名/用户名/端口；机器人工具按会话内已连接地址在服务端执行；工具结果由服务端脱敏 |
+| 高风险描述下继续实测 | 最近用户消息含冒烟/焦味/过热/火花/跌落时，服务端直接拒绝全部远程工具（`RED_FLAG_BLOCKED`） |
+| 只读工作流被滥用 | `run_diagnosis_workflow` 仅允许 probe/baseline/selfcheck/diagnose/plan/auto，永不带 `--confirm`；复用 `startRun` 单任务锁；停止对话即取消 |
 | 模型编造检查结果 | 系统提示明确“工具结果才是证据”；界面不把模型文本当运行结果，检查仍由 workflow 产生 |
 | API Key 泄漏到磁盘/浏览器 | Key 只进服务端进程内存或启动环境变量；保存后弹窗重建；API 状态只返回 provider/model/source |
 | 模型端点被恶意替换 | Base URL 必须 HTTPS（仅 localhost 允许 HTTP）；拒绝 URL 内嵌用户名/密码、查询串和锚点 |
@@ -366,7 +373,7 @@ flowchart LR
 - CSP `default-src 'self'`，不加载外部字体/脚本；
 - 不把 IP 写入磁盘；会话在内存，进程退出即丢失；
 - 模型 Key 只存在进程内存/启动环境变量，响应和日志不包含 Key；
-- 模型工具固定白名单且只读；动作卡参数按枚举校验，未知 action 返回 400。
+- 模型工具固定白名单：本地只读工具 + `robot_exec`（风险分级：normal / approval / forbidden）+ 动作卡；动作卡参数按枚举校验，未知 action 返回 400。
 
 ### 7.4 模型代理与流式协议
 
@@ -381,7 +388,9 @@ flowchart LR
 | `POST /api/chat` | SSE 流：`start` → `thinking`/`delta`/`tool_start`/`tool_done` → `proposal` → `done` |
 
 流式解析兼容 Anthropic Messages SSE：`thinking_delta`、`text_delta`、`input_json_delta`、
-`message_delta`、`error`。工具循环最多 3 轮；一旦出现 `propose_action` 就结束本轮并交给 UI。
+`message_delta`、`error`。Agent 工具循环最多 10 轮（`ROBAN_AGENT_MAX_ROUNDS` 可调）：前 9 轮提供工具，
+最后一轮关闭工具强制文字结论；一旦出现 `propose_action` 就结束本轮并交给 UI。`run_diagnosis_workflow`
+会在工具调用内通过 `startRun` 启动只读工作流并等待其完成，返回与“最近运行”同结构的紧凑证据。
 请求失败会清洗错误文本，避免把 Key 带进错误消息。
 
 ### 7.5 运行生命周期

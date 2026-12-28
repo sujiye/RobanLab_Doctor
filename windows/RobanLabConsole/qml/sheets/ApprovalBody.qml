@@ -49,13 +49,13 @@ ScrollView {
             Text {
                 text: scroll.robot ? (scroll.robot.host || "") : "未连接"
                 color: pal.text
-                font.pixelSize: 12
+                font.pixelSize: 14
                 font.family: "Consolas"
             }
             Text {
                 text: "· BodyHub 前置条件由服务端再次检查"
                 color: pal.faint
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
             Item { Layout.fillWidth: true }
             Pill {
@@ -122,7 +122,7 @@ ScrollView {
                                 Layout.fillWidth: true
                                 text: actRow.modelData.action
                                 color: pal.text
-                                font.pixelSize: 11
+                                font.pixelSize: 13
                                 font.family: "Consolas"
                                 wrapMode: Text.Wrap
                             }
@@ -130,7 +130,7 @@ ScrollView {
                                 Layout.fillWidth: true
                                 text: actRow.modelData.component + (actRow.modelData.note ? (" · " + actRow.modelData.note) : "")
                                 color: pal.muted
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -193,7 +193,7 @@ ScrollView {
                 text: String(scroll.form.stopPlan || "")
                 placeholder: "例如：操作员站在机器人右侧，手按硬件急停；终端前台保持打开可 Ctrl-C。"
                 minHeight: 56
-                fontSize: 11
+                fontSize: 13
                 onEdited: function (t) { app.set_approval_field("stopPlan", t) }
             }
         }

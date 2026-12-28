@@ -19,7 +19,7 @@ Column {
         horizontalAlignment: Text.AlignHCenter
         text: root.title
         color: pal.muted
-        font.pixelSize: 12
+        font.pixelSize: 14
         font.weight: Font.DemiBold
     }
     Text {
@@ -27,7 +27,7 @@ Column {
         horizontalAlignment: Text.AlignHCenter
         text: root.detail
         color: pal.faint
-        font.pixelSize: 10
+        font.pixelSize: 12
         wrapMode: Text.Wrap
     }
     Item { width: 1; height: 22 }

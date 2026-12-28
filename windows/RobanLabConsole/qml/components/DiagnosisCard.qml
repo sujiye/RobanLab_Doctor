@@ -46,20 +46,20 @@ ResultCard {
                         Text {
                             text: fCard.modelData.id || ""
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.family: "Consolas"
                         }
                         Text {
                             text: (fCard.modelData.category || "other") + " · " + (fCard.modelData.confidence || "low")
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                     }
                     Text {
                         Layout.fillWidth: true
                         text: fCard.modelData.statement || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                 }
@@ -94,7 +94,7 @@ ResultCard {
                         Text {
                             text: hCard.modelData.id || "hypothesis"
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.family: "Consolas"
                         }
                         Pill { text: "置信度 " + (hCard.modelData.confidence || "low"); tone: "muted" }
@@ -103,7 +103,7 @@ ResultCard {
                         Layout.fillWidth: true
                         text: hCard.modelData.statement || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                     Row {
@@ -146,7 +146,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: String(modelData)
                     color: pal.text
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
             }

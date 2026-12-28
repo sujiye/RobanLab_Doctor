@@ -22,13 +22,11 @@ Rectangle {
         anchors.topMargin: 12
         spacing: 8
         Icon { name: "sparkles"; color: pal.violet; size: 11; anchors.top: parent.top; anchors.topMargin: 2 }
-        Text {
+        SelectableText {
             width: parent.width - 19
             text: root.msg.text || ""
             color: pal.text
-            font.pixelSize: 12
-            lineHeight: 1.18
-            wrapMode: Text.Wrap
+            font.pixelSize: 14
         }
     }
 }

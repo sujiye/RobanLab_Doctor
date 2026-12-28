@@ -62,7 +62,7 @@ ResultCard {
                     Text {
                         text: checkRow.modelData.id || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         font.family: "Consolas"
                     }
                     Pill {
@@ -75,7 +75,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: checkRow.modelData.detail || ""
                     color: pal.muted
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                     lineHeight: 1.18
                     wrapMode: Text.Wrap
                 }
@@ -84,7 +84,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: fmt.truncate(L.compact(checkRow.modelData.evidence), 220)
                     color: pal.faint
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.family: "Consolas"
                     wrapMode: Text.Wrap
                 }

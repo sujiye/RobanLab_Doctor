@@ -16,7 +16,7 @@ Row {
     Text {
         text: root.text.toUpperCase()
         color: pal.muted
-        font.pixelSize: 11
+        font.pixelSize: 13
         font.weight: Font.DemiBold
         font.letterSpacing: 0.8
         anchors.verticalCenter: parent.verticalCenter

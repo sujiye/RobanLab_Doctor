@@ -94,11 +94,11 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.alignment: Qt.AlignVCenter
                     spacing: 2
-                    Text { text: "当前 offset"; color: pal.muted; font.pixelSize: 9 }
+                    Text { text: "当前 offset"; color: pal.muted; font.pixelSize: 11 }
                     Text {
                         text: root.offset ? (fmt.number(root.offset.currentOffset, 2) + "°") : "—"
                         color: pal.text
-                        font.pixelSize: 18
+                        font.pixelSize: 20
                         font.weight: Font.Bold
                         font.family: "Consolas"
                     }
@@ -107,11 +107,11 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.alignment: Qt.AlignVCenter
                     spacing: 2
-                    Text { text: "候选 offset"; color: pal.muted; font.pixelSize: 9 }
+                    Text { text: "候选 offset"; color: pal.muted; font.pixelSize: 11 }
                     Text {
                         text: root.offset ? (fmt.number(root.offset.candidateOffset, 2) + "°") : "—"
                         color: pal.orange
-                        font.pixelSize: 18
+                        font.pixelSize: 20
                         font.weight: Font.Bold
                         font.family: "Consolas"
                     }
@@ -140,7 +140,7 @@ ColumnLayout {
                         Layout.preferredWidth: 12
                         text: String(stepRow.index + 1)
                         color: pal.orange
-                        font.pixelSize: 9
+                        font.pixelSize: 11
                         font.weight: Font.Bold
                         font.family: "Consolas"
                     }
@@ -148,7 +148,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: stepRow.modelData
                         color: pal.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                 }
@@ -182,7 +182,7 @@ ColumnLayout {
                 }
             }
             Item { Layout.fillWidth: true }
-            Text { text: "apply 必须由人工完成"; color: pal.faint; font.pixelSize: 9 }
+            Text { text: "apply 必须由人工完成"; color: pal.faint; font.pixelSize: 11 }
         }
     }
 

@@ -1319,6 +1319,17 @@ async function ensureModelServerSession(session) {
   return session.serverId || '';
 }
 
+const MODEL_IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})\b/;
+const MODEL_PROBLEM_RE = /冒烟|焦味|异味|发烫|过热|火花|跌落|摔倒|不动|没反应|没有反应|卡住|卡顿|抖动|异响|下垂|抬不起|动不了|失灵|坏了|故障|异常|报错|错误|黑屏|花屏|没画面|没有画面|无图像|连不上|断网|充不上|掉电|站不稳|听不到|不工作|无法|不能|没数据|无数据|不准|偏移|不对劲|问题|不转|不走|没力气|无力/;
+
+function redactModelIps(value) {
+  // 机器人地址只由服务端会话持有；模型历史与上下文中一律脱敏。
+  return String(value == null ? '' : value).replace(
+    /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
+    '[REDACTED_IP]'
+  );
+}
+
 function buildModelHistory(session, excludeId) {
   const items = [];
   const push = (role, raw) => {
@@ -1334,14 +1345,14 @@ function buildModelHistory(session, excludeId) {
   for (const msg of session.messages) {
     if (msg.id === excludeId) continue;
     if (msg.role === 'user') {
-      push('user', msg.text);
+      push('user', redactModelIps(msg.text));
     } else if (msg.role === 'assistant' && msg.kind === 'model') {
       const parts = [];
       if (msg.text) parts.push(msg.text);
       if (msg.proposal) {
         parts.push(`[已向用户展示动作卡：${msg.proposal.label || msg.proposal.action}] ${msg.proposal.reason || ''}`);
       }
-      push('assistant', parts.join('\n\n'));
+      push('assistant', redactModelIps(parts.join('\n\n')));
     }
   }
   while (items.length && items[0].role !== 'user') items.shift();
@@ -1591,6 +1602,27 @@ async function sendToModel(text) {
   updateDocumentTitle();
 
   try {
+    // 描述故障且消息带当前机器人 IP：先做一次只读 SSH 验证自动连接（与 Windows 原生端一致），
+    // 成功后再把问题交给模型 Agent 自主调查；模型历史/上下文中一律不含 IP。
+    if (MODEL_PROBLEM_RE.test(text)) {
+      const ipMatch = MODEL_IPV4_RE.exec(text);
+      if (ipMatch && (!session.robot || session.robot.host !== ipMatch[0])) {
+        try {
+          const user = String(state.settings.sshUser || 'lemon').trim();
+          const port = Number(state.settings.sshPort) || 22;
+          await connectRobot(session, { host: ipMatch[0], user, port, proxy: '' });
+          toast('已从当前消息识别地址并验证 SSH；接下来由 Agent 自主选择只读实测。', {
+            type: 'ok', title: 'SSH 已验证', timeout: 4200
+          });
+          renderTopbarOnly();
+        } catch (error) {
+          toast(error && error.message ? error.message : '自动连接失败', {
+            type: 'warn', title: 'SSH 验证未通过', timeout: 6500
+          });
+        }
+      }
+    }
+    if (controller.signal.aborted) return;
     let serverSessionId = '';
     try {
       serverSessionId = await ensureModelServerSession(session);
@@ -1599,7 +1631,7 @@ async function sendToModel(text) {
     }
     const messages = buildModelHistory(session, placeholder.id);
     if (!messages.length || messages[messages.length - 1].role !== 'user') {
-      messages.push({ role: 'user', content: text });
+      messages.push({ role: 'user', content: redactModelIps(text) });
     }
     const context = buildModelContext(session);
     await chatStream({ sessionId: serverSessionId, messages, context }, {
@@ -1708,6 +1740,30 @@ async function handleRunProposal(el) {
         edits: Array.isArray(params.edits) ? params.edits : [],
         reason: (proposal && proposal.reason) || ''
       });
+      return;
+    }
+    if (action === 'exec_confirm') {
+      const messageEl = el.closest('[data-msg]');
+      const session = activeSession();
+      const msg = session && messageEl ? session.messages.find((item) => item.id === messageEl.dataset.msg) : null;
+      const proposal = msg && msg.proposal ? msg.proposal : null;
+      const params = proposal && proposal.params ? proposal.params : {};
+      const command = String(params.command || '');
+      if (!command) { toast('动作卡缺少要执行的命令', { type: 'error' }); return; }
+      if (!session || !session.robot) { toast('当前会话尚未连接机器人', { type: 'warn', title: '无法执行' }); return; }
+      const approved = window.confirm('高危命令需要你本人确认\n\n' + command + '\n\n确认由你批准执行这一次吗？');
+      if (!approved) return;
+      try {
+        const serverId = await ensureModelServerSession(session);
+        const res = await api.robotExec({ sessionId: serverId, command, confirm: true });
+        const out = res && res.exec ? res.exec : {};
+        const body = String(out.stdout || out.stderr || '').trim().slice(0, 160);
+        toast(`exit=${out.exitCode === undefined ? '?' : out.exitCode}${body ? ' · ' + body : ''}`, {
+          type: out.ok ? 'ok' : 'warn', title: '高危命令已批准执行', timeout: 7000
+        });
+      } catch (error) {
+        toast(error && error.message ? error.message : '命令执行失败', { type: 'error', title: '执行失败', timeout: 7000 });
+      }
       return;
     }
     if (action === 'calibration') {

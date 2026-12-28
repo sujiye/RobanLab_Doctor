@@ -1,6 +1,6 @@
 'use strict';
 const safety = require('./safety');
-const { prepare, fail, approved, hash } = require('./motion-registry');
+const { prepare, fail, approved, hash, recommendAlternatives } = require('./motion-registry');
 const suspensionKeys = ['dynamicLoadApproved','anchorInspected','legClearance','cablesClear',
   'stableSuspension','supervisorAndEmergencyStop','suspendedOnly'];
 function binding(ctx) {
@@ -15,8 +15,20 @@ function checkDisabled(c, ...sources) {
       fail('INVALID_DISABLED_JOINTS',400);
     for (const id of list) ids.add(id);
   }
-  if (c.jointIds.some(id => ids.has(id))) fail('JOINT_DISABLED',409);
-  return [...ids];
+  const disabledIds = [...ids].sort((a, b) => a - b);
+  const conflicts = c.jointIds.filter(id => ids.has(id));
+  if (conflicts.length) {
+    // 409 自动替代推荐：附带冲突关节与可执行的备用用例（如右臂 14 号坏损 → CP-ARM-RIGHT-ALT）。
+    let recommendedAlternatives = [];
+    try { recommendedAlternatives = recommendAlternatives(c, disabledIds); } catch (_) { recommendedAlternatives = []; }
+    const err = Object.assign(new Error('JOINT_DISABLED'), {
+      code: 'JOINT_DISABLED',
+      statusCode: 409,
+      extra: { disabledJointIds: disabledIds, conflictingJointIds: conflicts, recommendedAlternatives }
+    });
+    throw err;
+  }
+  return disabledIds;
 }
 function checkLifecycle(c, params, a) {
   const standing = c.requiresSuspension === false && c.supportProfile === 'flat_ground_standing_guarded' &&

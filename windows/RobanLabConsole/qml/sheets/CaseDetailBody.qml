@@ -43,7 +43,7 @@ ScrollView {
             visible: scroll.item !== null
             text: scroll.item ? (scroll.item.title || "") : ""
             color: pal.text
-            font.pixelSize: 15
+            font.pixelSize: 17
             font.weight: Font.Bold
             wrapMode: Text.Wrap
         }
@@ -55,25 +55,25 @@ ScrollView {
             Text {
                 text: scroll.attempts > 0 ? (scroll.successes + "/" + scroll.attempts + " 成功") : "未运行"
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
             Text {
                 visible: !!(scroll.item && scroll.item.updatedAt)
                 text: scroll.item && scroll.item.updatedAt ? ("· 更新于 " + fmt.relativeIso(String(scroll.item.updatedAt))) : ""
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
             Text {
                 visible: !!(scroll.item && scroll.item.cooldownMs)
                 text: scroll.item && scroll.item.cooldownMs ? ("· 冷却 " + Math.floor(Number(scroll.item.cooldownMs) / 60000) + " 分钟") : ""
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
             Text {
                 visible: !!(scroll.item && scroll.item.recurrences > 0)
                 text: scroll.item && scroll.item.recurrences > 0 ? ("· 复发 " + scroll.item.recurrences + " 次") : ""
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
             Item { Layout.fillWidth: true }
         }
@@ -92,7 +92,7 @@ ScrollView {
             visible: scroll.item !== null && scroll.playbook.length === 0
             text: "没有可执行剧本，仅人工建议。"
             color: pal.faint
-            font.pixelSize: 11
+            font.pixelSize: 13
         }
 
         Repeater {
@@ -107,7 +107,7 @@ ScrollView {
                     Layout.alignment: Qt.AlignTop
                     text: String(stepRow.index + 1)
                     color: pal.orange
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.weight: Font.Bold
                     font.family: "Consolas"
                 }
@@ -118,7 +118,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: (stepRow.modelData && stepRow.modelData.action) || ""
                         color: pal.text
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         font.family: "Consolas"
                         wrapMode: Text.Wrap
                     }
@@ -127,7 +127,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: stepRow.modelData ? (stepRow.modelData.note || "") : ""
                         color: pal.muted
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                 }
@@ -140,7 +140,7 @@ ScrollView {
             Layout.fillWidth: true
             text: scroll.item && scroll.item.preconditions !== undefined && scroll.item.preconditions !== null ? L.compact(scroll.item.preconditions) : ""
             color: pal.muted
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.family: "Consolas"
             wrapMode: Text.Wrap
         }
@@ -151,7 +151,7 @@ ScrollView {
             Layout.fillWidth: true
             text: scroll.item && scroll.item.verification !== undefined && scroll.item.verification !== null ? L.compact(scroll.item.verification) : ""
             color: pal.muted
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.family: "Consolas"
             wrapMode: Text.Wrap
         }
@@ -174,7 +174,7 @@ ScrollView {
             Layout.fillWidth: true
             text: scroll.item ? (scroll.item.notes || "") : ""
             color: pal.text
-            font.pixelSize: 11
+            font.pixelSize: 13
             wrapMode: Text.Wrap
         }
 
@@ -196,7 +196,7 @@ ScrollView {
                     Layout.fillWidth: true
                     text: String(modelData)
                     color: pal.text
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
             }

@@ -31,7 +31,7 @@ ScrollView {
                       ? ((scroll.ms.provider || "模型") + " · " + (scroll.ms.model || ""))
                       : "模型未配置"
                 color: pal.text
-                font.pixelSize: 12
+                font.pixelSize: 14
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -74,7 +74,7 @@ ScrollView {
             text: "输入新 Key 会覆盖当前密钥；留空表示保持不变。只粘贴英文/数字密钥，中文或全角字符会被拒绝。"
                   + (scroll.ms && scroll.ms.envAvailable === true ? " 当前还有服务端环境变量密钥可用。" : "")
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
 
@@ -92,7 +92,7 @@ ScrollView {
             Layout.fillWidth: true
             text: "必须 HTTPS；仅 localhost 允许 HTTP。DeepSeek 请填 https://api.deepseek.com/anthropic（只填域名会 404）。"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
 
@@ -133,9 +133,9 @@ ScrollView {
 
         Text {
             Layout.fillWidth: true
-            text: "模型只能调用只读工具和提交动作卡；它不能直接执行机器人动作。真实修复仍走“计划 → 二次确认 → 服务端复核”。"
+            text: "模型会自主调用工具（robot_exec SSH：普通命令直接执行、高危需你在弹窗确认；靶向实测；只读工作流；学生代码诊断）收集证据并提交动作卡；ATTENTION 禁止项（重启/卸力/写零位等）不会执行。真实修复仍走“计划 → 二次确认 → 服务端复核”。"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
     }

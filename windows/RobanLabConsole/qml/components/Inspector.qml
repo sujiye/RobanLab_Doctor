@@ -41,7 +41,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: modelData
                             color: root.tab === index ? pal.text : pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             font.weight: root.tab === index ? Font.DemiBold : Font.Normal
                         }
                         MouseArea {
@@ -98,7 +98,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: root.run ? (root.run.label || "") : ""
                                     color: pal.text
-                                    font.pixelSize: 12
+                                    font.pixelSize: 14
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                 }
@@ -128,14 +128,14 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: modelData.label || modelData.id || ""
                                         color: pal.text
-                                        font.pixelSize: 10
+                                        font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
                                     Text {
                                         visible: modelData.ms !== null && modelData.ms !== undefined && modelData.ms > 0
                                         text: fmt.duration(modelData.ms || 0)
                                         color: pal.faint
-                                        font.pixelSize: 8
+                                        font.pixelSize: 10
                                         font.family: "Consolas"
                                     }
                                 }
@@ -147,7 +147,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: "还没有运行。发送 /selfcheck 或点快捷动作开始。"
                         color: pal.faint
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
 
@@ -168,7 +168,7 @@ Rectangle {
                             return out.join("\n");
                         }
                         color: pal.terminalText
-                        font.pixelSize: 8
+                        font.pixelSize: 10
                         font.family: "Consolas"
                         wrapMode: Text.Wrap
                         Rectangle {
@@ -212,12 +212,12 @@ Rectangle {
                                     return (s.ready || 0) + " 可执行 · " + (s.manual || 0) + " 人工 · " + (s.blocked || 0) + " 阻止";
                                 }
                                 color: pal.text
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                             }
                             Text {
                                 text: root.plan ? (fmt.relative(root.plan.at || 0) + " · " + (fmt.planFresh(root.plan.at || 0) ? "20 分钟内有效" : "已过期")) : ""
                                 color: root.plan && fmt.planFresh(root.plan.at || 0) ? pal.ok : pal.warn
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                             }
                             Pill {
                                 visible: !!(root.plan && ((root.plan.safety && root.plan.safety.motionActions) || []).length > 0)
@@ -244,7 +244,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: "机器人地址只保存在本次客户端进程内存，不写磁盘、不进知识库。"
                         color: pal.faint
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Row {
@@ -292,7 +292,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: "ATTENTION 每次运行前都会由代码重新读取；文件缺失或为空时拒绝执行。"
                         color: pal.faint
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Btn { text: "查看完整安全规则"; kind: "secondary"; small: true; onClicked: app.navigate("safety") }

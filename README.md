@@ -11,7 +11,7 @@ Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知
 >
 > 配套本地客户端：[client/README.md](client/README.md) · [设计说明书](client/docs/DESIGN.md) ·
 > [桌面版说明](desktop/README.md) · [Windows 原生版说明](windows/RobanLabConsole/README.md)。
-> 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型只能读证据和提交动作卡。
+> 一条命令打开会话式诊断工作台，可选接入 Anthropic Messages 兼容模型；模型可自主调用只读工具取证并提交动作卡，写操作/修复仍需用户确认。
 > 桌面版是可打包的 Electron 外壳，功能与安全门禁不变。
 >
 > 原生 macOS 版（SwiftUI 转写，无 WebView）：[macos/RobanLabConsole](macos/RobanLabConsole/README.md)，后端复用同一个 `client/server.js`。
@@ -154,14 +154,18 @@ npm run client
 - **连接机器人**：输入当前 IP（只存在本次会话内存）并确认后，客户端**立即执行一次只读 SSH 验证**
   （`hostname`），验证成功才登记为“SSH 已验证”，然后才进入自检；SSH 失败时保留连接弹窗并展示
   stderr 摘要，不会把空数据误判成硬件故障；
-- **可选模型**：顶栏模型 chip 或 `/model` 填写 API Key，接入 Anthropic Messages 兼容端点。
+- **可选模型（自主诊断 Agent）**：顶栏模型 chip 或 `/model` 填写 API Key，接入 Anthropic Messages 兼容端点。
   Key 只存在客户端服务进程内存或启动环境变量，不写磁盘、`localStorage`、日志或报告。
-  模型只能调用只读工具并提交动作卡，不能直接连接或下发命令；动作卡点击后仍走原有安全流程。
+  模型像 DSH 里的 coding agent 一样，可多轮自主调用工具收集证据：`robot_run_tests`（自己选靶向实测项）、
+  `robot_exec`（在机器人上执行任意 shell 命令，读/改/运行全权限；高危操作需人工批准）、`run_diagnosis_workflow`（只读工作流 probe/baseline/selfcheck/diagnose/plan/auto）、
+  `diagnose_student_code`（多轮学生代码诊断 + 补丁草案）、`search_manuals`、`search_kb`、`read_repo_file`、`inspect_student_script` 等；
+  写操作、控制读与真实修复仍只能通过 `propose_action` 动作卡，由用户点击并在原有计划/确认门禁中批准。
 - **截图与设计**：`client/docs/screenshots/01–26`；设计说明书见
   [`client/docs/DESIGN.md`](client/docs/DESIGN.md)。
 
 客户端还强制：真实修复必须先在 20 分钟内生成只读计划并二次确认；控制读每个阶段单独批准；
-同一时间只允许一个机器人任务；文件读取限制在报告/标定/诊断目录；不提供任意 shell 入口。
+同一时间只允许一个机器人任务；文件读取限制在报告/标定/诊断目录；不提供任意 shell 入口
+（Agent 的 `robot_exec` 拥有完整读写/运行权限，但高危操作会先返回 `APPROVAL_REQUIRED` 并在客户端弹窗由用户逐次批准，ATTENTION 规则 3 禁止项始终拒绝，见 `skills/robot-read.js`）。
 
 ### 桌面版（Electron）
 
@@ -268,10 +272,28 @@ DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 
 
 | 目录 | 内容 | 用途 |
 |---|---|---|
-| `kb/` | 故障签名 → 修复剧本 → 复检判据（JSON），人工种子 + agent 习得 | 自动修复决策 |
-| `knowledge/` | 12 份官方/项目 PDF 转成的可搜索 Markdown、页码索引、官方自检项对照表 | 查“官方怎么做 / 官方规格” |
+| `kb/` | 故障签名 → 修复剧本 → 复检判据（JSON），人工种子 + agent 习得 | 自动修复决策（K4 案例层） |
+| `knowledge/` | 12 份官方/项目 PDF 转成的可搜索 Markdown、页码索引、官方自检项对照表 | 查“官方怎么做 / 官方规格”（K1 官方手册 / K5 基线 / K6 话题词表） |
+| `knowledge/course/` | 核心课程脚本与官方接口示例模式（K2，5 篇） | 代码诊断、课程脚本排错 |
+| `knowledge/archives/` | 常见实验/复测档案（K3，已脱敏 4 篇） | 历史实测事实与经验参考 |
 
 知识库规则：只存经验不存命令，剧本动作必须命中 `skills/repair.js` 白名单；成功/失败都写 `kb/events.jsonl`；连续失败 ≥2 次标记 `degraded`；修复成功后冷却期内复发直接 `blocked` 转人工；所有写入自动 IP 脱敏。
+
+**分层检索与调用热力图**（第二阶段）：
+
+- `skills/knowledge-usage.js` 统一记录 4 个入口（手册检索 / 官方基线 / 话题纠错 / 案例库命中）与 K2/K3 检索埋点
+  （`<ROBAN_DATA_DIR>/knowledge/usage-events.jsonl`，查询词与引用片段 IPv4 自动脱敏）；
+- `GET /api/knowledge/heatmap` 返回 `axes`（K1–K6 × 故障域）、`matrix`（调用次数与命中率）、`recentCitations`（文档/页码/案例/时间）；
+- 手册检索 `searchManualsLocal` 已升级为多关键词打分排序（同义词归一、页码级打分、官方手册优先），主对话 `search_manuals` 与代码诊断自动受益；
+- 详细接口字段见 [`docs/PHASE2_BACKEND_CONTRACT.md`](docs/PHASE2_BACKEND_CONTRACT.md)。
+
+**实验室 20 台验机底座**（第二阶段）：
+
+- 设备台账（编号 ↔ IP ↔ 机型 ↔ 已知坏损关节）与批量并行只读体检：`/api/ledger*` 接口，`tools/ledger.example.json` 为 20 台模板；
+- 批量体检（`workflow/ledger-batch.js`）按 IP 分锁并行（同 IP 串行），结果写入台账 `lastCheck` 并自动识别同名主机冲突；
+- 单机综合报告 `GET /api/ledger/report?id=`（编号、IP、静态体检、健康关节运动检测与肉眼观察、坏损隔离说明、故障定性与换机建议、6 步验机向导）
+  与 20 台总览台账 `GET /api/ledger/overview?save=1`（Markdown / CSV）；
+- SSH 免密公钥批量部署/核对：`node tools/ssh-bootstrap.js --ledger ledger/devices.json [--check]`（临时密码只驻留内存）。
 
 ## 7. 安全边界（摘要）
 
@@ -290,7 +312,9 @@ DSH 会话内直接执行第 3 节的命令，再把 `reports/` 里的 Markdown 
 - 真实执行修复必须先有 ≤20 分钟的只读计划，且由服务端二次校验；一次计划只消费一次；
 - 控制读每个阶段单独批准；取消运行只终止本地进程，界面明确提示机器人端可能继续执行；
 - 模型上下文不含机器人 IP，工具结果做 IPv4 脱敏；API Key 只存在进程内存/环境变量；
-- 默认只监听 `127.0.0.1`，非 GET API 校验同源，不提供任意命令入口。
+- 默认只监听 `127.0.0.1`，非 GET API 校验同源，不提供任意命令入口；
+- Agent 远程工具只作用于当前会话已连接的机器人（地址由服务端持有）；普通命令直接执行，高危命令需用户在 `exec_confirm` 弹窗批准，ATTENTION 禁止项（重启/卸力/写零位等）不执行；
+  运行只读工作流永远不带 `--confirm`；用户描述含冒烟/焦味/过热/火花/跌落时服务端直接拒绝所有远程工具。
 
 ## 8. 已知基线（2026-11-19 实测）
 

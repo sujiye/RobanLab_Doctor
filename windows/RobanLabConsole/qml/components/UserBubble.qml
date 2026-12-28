@@ -43,18 +43,18 @@ Item {
                 id: headerText
                 text: "你 · " + fmt.clock(root.msg.at || 0)
                 color: Qt.rgba(pal.accentInk.r, pal.accentInk.g, pal.accentInk.b, 0.55)
-                font.pixelSize: 9
+                font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.6
             }
-            Text {
+            SelectableText {
                 id: bodyText
                 width: parent.width
                 text: root.msg.text || ""
                 color: pal.accentInk
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-                lineHeight: 1.15
+                font.pixelSize: 14
+                selectionColor: pal.accentInk
+                selectedTextColor: pal.accent
             }
         }
     }

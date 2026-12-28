@@ -11,7 +11,7 @@ ColumnLayout {
     Text {
         text: root.label
         color: pal.muted
-        font.pixelSize: 10
+        font.pixelSize: 12
         font.weight: Font.DemiBold
     }
     ColumnLayout {

@@ -69,8 +69,8 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 8
                             Icon { name: modelData.symbol; color: pal.muted; size: 10; width: 14; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: "/" + modelData.name; color: pal.text; font.pixelSize: 11; font.family: "Consolas"; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: modelData.detail; color: pal.muted; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "/" + modelData.name; color: pal.text; font.pixelSize: 13; font.family: "Consolas"; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: modelData.detail; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         }
                         MouseArea {
                             id: slashMouse
@@ -114,7 +114,7 @@ Item {
                     Text {
                         text: root.running ? ("正在运行：" + root.running.label) : ""
                         color: pal.muted
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                     }
                     Item { Layout.fillWidth: true }
                     Btn { text: "停止运行…"; kind: "ghost"; small: true; onClicked: app.request_cancel_run() }
@@ -144,7 +144,7 @@ Item {
                                 x: 4; y: 4
                                 text: "描述问题，或输入 / 命令…"
                                 color: pal.faint
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 enabled: false
                             }
                             TextArea {
@@ -153,7 +153,7 @@ Item {
                                 color: pal.text
                                 selectionColor: pal.accent
                                 selectedTextColor: pal.accentInk
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 wrapMode: TextArea.Wrap
                                 background: null
                                 padding: 0
@@ -181,7 +181,7 @@ Item {
                                 symbol: "photo"
                             }
                             Item { Layout.fillWidth: true }
-                            Text { text: "⌘↩ 发送"; color: pal.faint; font.pixelSize: 9; font.family: "Consolas" }
+                            Text { text: "⌘↩ 发送"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
                         }
                     }
 
@@ -242,7 +242,7 @@ Item {
                             Text {
                                 text: fmt.truncate(modelData.name || "", 22)
                                 color: pal.text
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Item {

@@ -158,6 +158,8 @@ function summarizeProbe(probe) {
   return {
     // 客户端需要据此判断 SSH 是否真的可达（连接验证）。
     time: probe.time || null,
+    // 机器人主机名（用于实验室 20 台台账发现“镜像同名”撞车）。
+    hostname: probe.host || '',
     sshOk: probe.sshOk === true ? true : probe.sshOk === false ? false : null,
     sshExitCode: probe.sshExitCode ?? null,
     stderrTail: probe.stderrTail || [],

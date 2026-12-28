@@ -38,7 +38,7 @@ Item {
             visible: parallelCard.outcomes.length === 0
             text: "没有进入执行队列的单元。"
             color: pal.faint
-            font.pixelSize: 11
+            font.pixelSize: 13
         }
         Repeater {
             model: parallelCard.outcomes
@@ -65,7 +65,7 @@ Item {
                         Text {
                             text: outRow.modelData.unitId || outRow.modelData.component || "未命名单元"
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.weight: Font.Medium
                         }
                         Pill { text: outRow.meta.label; tone: outRow.meta.tone }
@@ -80,19 +80,19 @@ Item {
                         Text {
                             text: "来源 " + L.sourceText(outRow.modelData.executedSource || outRow.modelData.planSource)
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         Text {
                             visible: (outRow.modelData.durationMs || 0) > 0
                             text: fmt.duration(outRow.modelData.durationMs || 0)
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         Text {
                             visible: L.list(outRow.modelData.targets).length > 0
                             text: "目标 " + L.list(outRow.modelData.targets).length + " 项"
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                     }
                     Text {
@@ -100,7 +100,7 @@ Item {
                         Layout.fillWidth: true
                         text: outRow.modelData.failureNote || ""
                         color: pal.red
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Row {

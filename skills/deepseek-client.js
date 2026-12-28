@@ -64,8 +64,29 @@ function resolveLlmConfig(inputLlm = {}, ctxLlm = {}) {
     : (process.env.ROBAN_MODEL || process.env.ANTHROPIC_MODEL || 'deepseek-flash[1m]');
   const model = String(merged.model || defaultModel).trim();
   const timeoutMs = Number(merged.timeoutMs || DEFAULT_TIMEOUT_MS);
+  const sessionId = String(merged.sessionId || '').slice(0, 120);
 
-  return { apiKey, baseUrl, protocol, model, timeoutMs };
+  return { apiKey, baseUrl, protocol, model, timeoutMs, sessionId };
+}
+
+/**
+ * OpenCode Console / Go 网关强制要求稳定的 x-opencode-session 头（与 client/model.js 一致）。
+ * 只对 opencode.ai 域名附带；DeepSeek 官方 / Anthropic 官方端点不受影响。
+ */
+const OPENCODE_FALLBACK_SESSION = `ses_robanlab_${Math.random().toString(36).slice(2, 12)}`;
+
+function opencodeSessionHeaders(baseUrl, sessionId) {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (!(host === 'opencode.ai' || host.endsWith('.opencode.ai'))) return {};
+    const cleaned = String(sessionId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 96);
+    const token = cleaned
+      ? (cleaned.startsWith('ses_') ? cleaned : `ses_${cleaned}`)
+      : OPENCODE_FALLBACK_SESSION;
+    return { 'x-opencode-session': token };
+  } catch (_) {
+    return {};
+  }
 }
 
 function anthropicEndpoint(baseUrl) {
@@ -145,13 +166,18 @@ async function callDeepSeekTurn({ config, system, conversation, tools, forceTool
     let url;
     let headers;
     let payload;
+    const providerHeaders = {
+      'user-agent': 'RobanLabConsole/1.0',
+      ...opencodeSessionHeaders(config.baseUrl, config.sessionId)
+    };
     if (config.protocol === 'anthropic') {
       url = anthropicEndpoint(config.baseUrl);
       const isAnthropicHost = /(^|\.)anthropic\.com$/i.test(new URL(url).hostname);
       headers = {
         'content-type': 'application/json',
         'anthropic-version': '2023-06-01',
-        ...(isAnthropicHost ? { 'x-api-key': config.apiKey } : { Authorization: `Bearer ${config.apiKey}` })
+        ...(isAnthropicHost ? { 'x-api-key': config.apiKey } : { Authorization: `Bearer ${config.apiKey}` }),
+        ...providerHeaders
       };
       payload = {
         model: config.model,
@@ -166,7 +192,8 @@ async function callDeepSeekTurn({ config, system, conversation, tools, forceTool
       url = openaiEndpoint(config.baseUrl);
       headers = {
         'content-type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`
+        Authorization: `Bearer ${config.apiKey}`,
+        ...providerHeaders
       };
       payload = {
         model: config.model,
@@ -255,4 +282,4 @@ function numberLines(content, maxChars = 6000) {
   return { text: numbered.slice(0, maxChars) + '\n... (已截断)', truncated: true };
 }
 
-module.exports = { searchManualsLocal, searchKbLocal, detectProtocol, resolveLlmConfig, callDeepSeekTurn, numberLines };
+module.exports = { searchManualsLocal, searchKbLocal, detectProtocol, resolveLlmConfig, callDeepSeekTurn, numberLines, opencodeSessionHeaders };

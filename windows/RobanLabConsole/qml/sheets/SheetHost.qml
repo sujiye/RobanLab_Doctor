@@ -42,6 +42,7 @@ Item {
         : k === "control" ? 580
         : k === "artifact" ? 720
         : k === "codeRepair" ? 780
+        : k === "execConfirm" ? 680
         : k === "caseDetail" ? 640 : 500
     readonly property real sheetH: k === "connect" ? 540
         : k === "settings" ? 600
@@ -50,6 +51,7 @@ Item {
         : k === "control" ? 520
         : k === "artifact" ? 560
         : k === "codeRepair" ? 700
+        : k === "execConfirm" ? 580
         : k === "caseDetail" ? 600 : 320
     width: sheetW
     height: sheetH
@@ -163,6 +165,7 @@ Item {
         case "artifact": return fmt.fileName(host.st.artifactPath || "");
         case "caseDetail": return "知识库案例";
         case "codeRepair": return "学生代码受控修复";
+        case "execConfirm": return "高危命令 · 人工确认";
         default: return "";
         }
     }
@@ -170,7 +173,7 @@ Item {
         switch (host.k) {
         case "connect": return "登记地址 · 仅本次会话 · 先只读再修复";
         case "settings": return "偏好与本地服务信息";
-        case "model": return "本地代理 · 流式对话 · 只读工具 + 动作提案";
+        case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
         case "approval": return "真实执行 · 不是 dry-run";
         case "control": return "逐次批准 · 仅本次有效";
         case "confirmStop": return "只停止本地进程";
@@ -180,6 +183,7 @@ Item {
         case "artifact": return String(host.st.artifactPath || "");
         case "caseDetail": return host.st.selectedCase ? String(host.st.selectedCase.id || "") : "";
         case "codeRepair": return "只读预览 Diff · 明确确认后备份写入 · 仅静态复测";
+        case "execConfirm": return "ATTENTION 规则 2/4 · 逐次批准 · 仅执行这一次";
         default: return "";
         }
     }
@@ -194,6 +198,7 @@ Item {
         case "artifact": return "doc.text";
         case "caseDetail": return "book";
         case "codeRepair": return "terminal";
+        case "execConfirm": return "exclamationmark.triangle";
         default: return "info.circle";
         }
     }
@@ -201,6 +206,7 @@ Item {
         switch (host.k) {
         case "model": return "violet";
         case "codeRepair": return "violet";
+        case "execConfirm": return "orange";
         case "approval": return "orange";
         case "control": return "orange";
         case "confirmStop": case "confirmDisconnect": case "confirmClearKey": case "confirmResetSettings": return host.confirmTone();
@@ -218,6 +224,7 @@ Item {
         case "artifact": return artifactBody;
         case "caseDetail": return caseDetailBody;
         case "codeRepair": return codeRepairBody;
+        case "execConfirm": return execConfirmBody;
         default: return null;
         }
     }
@@ -275,7 +282,7 @@ Item {
                             Layout.fillWidth: true
                             text: host.headTitle()
                             color: pal.text
-                            font.pixelSize: 15
+                            font.pixelSize: 17
                             font.weight: Font.Bold
                             elide: Text.ElideRight
                         }
@@ -283,7 +290,7 @@ Item {
                             Layout.fillWidth: true
                             text: host.headSub()
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             elide: Text.ElideMiddle
                         }
                     }
@@ -367,21 +374,21 @@ Item {
                             visible: host.k === "model" && !(host.ms && host.ms.memoryKeyActive === true) && host.ms && host.ms.envAvailable === true
                             text: "环境变量密钥可用"
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         // approval
                         Text {
                             visible: host.k === "approval"
                             text: host.planActions.length + " 个动作 · " + host.readyPlans.length + " 个单元"
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         // control
                         Text {
                             visible: host.k === "control"
                             text: "只读刷新，不是运动"
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         // codeRepair：刷新本会话备份
                         Btn {
@@ -417,7 +424,7 @@ Item {
                         // 取消 / 关闭
                         Btn {
                             visible: host.k !== "artifact" && host.k !== "caseDetail" && host.k !== "codeRepair"
-                            text: "取消"
+                            text: (host.k === "execConfirm" && host.st.execConfirm && (host.st.execConfirm.done === true || host.st.execConfirm.busy === true)) ? "关闭" : "取消"
                             kind: "secondary"
                             onClicked: app.close_sheet()
                         }
@@ -449,6 +456,17 @@ Item {
                             kind: "primary"
                             enabled: !host.st.modelSaving
                             onClicked: host.saveModel()
+                        }
+                        Btn {
+                            visible: host.k === "execConfirm"
+                            text: host.st.execConfirm && host.st.execConfirm.busy === true ? "执行中…"
+                                  : (host.st.execConfirm && host.st.execConfirm.done === true ? "已执行" : "批准并执行")
+                            kind: "amber"
+                            enabled: !!(host.st.execConfirm
+                                        && host.st.execConfirm.ack === true
+                                        && host.st.execConfirm.busy !== true
+                                        && host.st.execConfirm.done !== true)
+                            onClicked: app.confirm_exec_command()
                         }
                         Btn {
                             visible: host.k === "approval"
@@ -485,4 +503,5 @@ Item {
     Component { id: artifactBody; ArtifactBody {} }
     Component { id: caseDetailBody; CaseDetailBody {} }
     Component { id: codeRepairBody; CodeRepairBody {} }
+    Component { id: execConfirmBody; ExecConfirmBody {} }
 }

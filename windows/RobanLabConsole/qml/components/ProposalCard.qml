@@ -5,6 +5,8 @@ Rectangle {
     id: root
     property var proposal: ({})
     readonly property bool isCodeRepair: proposal && proposal.action === "code_repair"
+    readonly property bool isExecConfirm: proposal && proposal.action === "exec_confirm"
+    readonly property string commandText: proposal ? String(proposal.command || "") : ""
     readonly property int editCount: {
         var e = proposal ? proposal.edits : null;
         if (!e) return 0;
@@ -35,22 +37,54 @@ Rectangle {
                 symbol: root.proposal.safe === false ? "exclamationmark.triangle" : "sparkles"
             }
             Item { Layout.fillWidth: true }
-            Text { text: "模型只提议，不执行"; color: pal.faint; font.pixelSize: 9 }
+            Text { text: "模型只提议，不执行"; color: pal.faint; font.pixelSize: 11 }
         }
-        Text {
+        SelectableText {
             visible: (root.proposal.reason || "").length > 0
             Layout.fillWidth: true
             text: root.proposal.reason || ""
             color: pal.text
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
+            font.pixelSize: 14
+        }
+        Rectangle {
+            visible: root.isExecConfirm && root.commandText.length > 0
+            Layout.fillWidth: true
+            implicitHeight: cmdCol.implicitHeight + 16
+            radius: 6
+            color: pal.terminalBg
+            border.width: 1
+            border.color: pal.line
+            ColumnLayout {
+                id: cmdCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                anchors.topMargin: 8
+                spacing: 2
+                Text {
+                    text: "将要执行的命令（需人工确认后才执行）"
+                    color: pal.faint
+                    font.pixelSize: 12
+                }
+                SelectableText {
+                    Layout.fillWidth: true
+                    text: root.commandText
+                    color: pal.terminalText
+                    font.pixelSize: 13
+                    font.family: "Consolas"
+                    selectionColor: pal.accent
+                    selectedTextColor: pal.terminalBg
+                }
+            }
         }
         Text {
             visible: (root.proposal.targetPath || "").length > 0
             Layout.fillWidth: true
             text: "目标脚本：" + (root.proposal.targetPath || "")
             color: pal.muted
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.family: "Consolas"
             wrapMode: Text.Wrap
             maximumLineCount: 2
@@ -61,7 +95,7 @@ Rectangle {
             Layout.fillWidth: true
             text: "模型建议 " + root.editCount + " 处替换（写入前会先展示 Diff 预览）"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
         }
         Btn {
             text: root.proposal.button || "执行"
@@ -74,9 +108,11 @@ Rectangle {
             Layout.fillWidth: true
             text: root.isCodeRepair
                   ? "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
-                  : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。"
+                  : (root.isExecConfirm
+                     ? "按钮会打开人工确认弹窗；只有你勾选确认后才执行这一次。"
+                     : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。")
             color: pal.faint
-            font.pixelSize: 9
+            font.pixelSize: 11
             wrapMode: Text.Wrap
         }
     }

@@ -53,7 +53,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: "R"
                         color: pal.accentInk
-                        font.pixelSize: 15
+                        font.pixelSize: 17
                         font.weight: Font.Black
                     }
                 }
@@ -62,14 +62,14 @@ Rectangle {
                     Text {
                         text: "ROBANLAB DOCTOR"
                         color: pal.text
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         font.weight: Font.Black
                         font.letterSpacing: 0.5
                     }
                     Text {
                         text: "CONSOLE · 本机诊断"
                         color: pal.muted
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                     }
                 }
                 Item { Layout.fillWidth: true }
@@ -87,9 +87,9 @@ Rectangle {
                     anchors.rightMargin: 12
                     spacing: 5
                     Icon { name: "plus"; color: pal.accentInk; size: 11 }
-                    Text { text: "新建诊断会话"; color: pal.accentInk; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    Text { text: "新建诊断会话"; color: pal.accentInk; font.pixelSize: 14; font.weight: Font.DemiBold }
                     Item { Layout.fillWidth: true }
-                    Text { text: "⌘N"; color: Qt.rgba(pal.accentInk.r, pal.accentInk.g, pal.accentInk.b, 0.6); font.pixelSize: 9; font.family: "Consolas" }
+                    Text { text: "⌘N"; color: Qt.rgba(pal.accentInk.r, pal.accentInk.g, pal.accentInk.b, 0.6); font.pixelSize: 11; font.family: "Consolas" }
                 }
                 MouseArea {
                     id: newBtnMouse
@@ -105,7 +105,7 @@ Rectangle {
         Text {
             text: "会话"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 1
             Layout.leftMargin: 12
@@ -161,7 +161,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: row.modelData.title || "新的诊断会话"
                                     color: pal.text
-                                    font.pixelSize: 12
+                                    font.pixelSize: 14
                                     font.weight: row.active ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
                                 }
@@ -169,7 +169,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: fmt.relative(row.modelData.updatedAt || 0) + (row.modelData.robot ? " · 已连接" : "")
                                     color: pal.faint
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
                             }
@@ -201,7 +201,7 @@ Rectangle {
         Text {
             text: "工作区"
             color: pal.faint
-            font.pixelSize: 10
+            font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 1
             Layout.leftMargin: 12
@@ -238,7 +238,7 @@ Rectangle {
                         Text {
                             text: navItem.modelData.title
                             color: pal.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.weight: navItem.active ? Font.DemiBold : Font.Normal
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -247,7 +247,7 @@ Rectangle {
                             visible: root.badge(navItem.modelData.id) !== ""
                             text: root.badge(navItem.modelData.id)
                             color: pal.muted
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                             font.family: "Consolas"
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -276,14 +276,14 @@ Rectangle {
                 Text {
                     text: root.st.connectedToServer ? "本地服务已连接" : "本地服务未连接"
                     color: pal.muted
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                 }
                 Item { Layout.fillWidth: true }
                 Text {
                     Layout.maximumWidth: 120
                     text: String(root.st.serverBase || "").replace("http://", "").replace("https://", "")
                     color: pal.faint
-                    font.pixelSize: 9
+                    font.pixelSize: 11
                     font.family: "Consolas"
                     elide: Text.ElideRight
                 }
@@ -293,7 +293,7 @@ Rectangle {
                 Btn { iconName: root.st.settings.theme === "light" ? "moon" : "sun.max"; kind: "ghost"; small: true; onClicked: app.toggle_theme() }
                 Btn { iconName: "gearshape"; kind: "ghost"; small: true; onClicked: app.open_sheet("settings") }
                 Item { Layout.fillWidth: true }
-                Text { text: "v2.0 · Qt"; color: pal.faint; font.pixelSize: 9; font.family: "Consolas" }
+                Text { text: "v2.0 · Qt"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
             }
         }
     }

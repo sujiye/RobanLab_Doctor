@@ -133,6 +133,7 @@ class AppState(QObject):
         self._pending_live_text = None
         self._live_connecting = False
         self._code_repair_gen = 0
+        self._exec_confirm_gen = 0
 
         now = now_ms()
         self.s = {
@@ -194,6 +195,7 @@ class AppState(QObject):
             "identifyJoint": "",
             "diagnosis": self._empty_diagnosis(),
             "codeRepair": self._empty_code_repair(),
+            "execConfirm": self._empty_exec_confirm(),
             "modelBusy": False,
             "quickActions": QUICK_ACTIONS,
             "slashCommands": SLASH_COMMANDS,
@@ -225,6 +227,12 @@ class AppState(QObject):
             "targetPath": "", "resolvedMode": "", "edits": [], "reason": "",
             "planId": None, "preview": None, "apply": None, "rollback": None,
             "backups": [], "pendingRollback": None, "busy": False, "error": None,
+        }
+
+    def _empty_exec_confirm(self):
+        return {
+            "command": "", "reason": "", "risk": [], "ack": False,
+            "busy": False, "done": False, "result": None, "error": None,
         }
 
     def _log(self, *args):
@@ -1223,11 +1231,24 @@ class AppState(QObject):
         if connected and self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "请等待当前运行结束", "warn")
             return
+        ms = self.s.get("modelStatus") or {}
+        model_ready = bool(ms.get("configured"))
         if looks_like_problem(text) and (ip or connected or not is_question_like(text)):
+            # 已配置模型：交给 Agent 自主调查（robot_exec SSH / 靶向实测 / 只读工作流 / 代码诊断），
+            # 不再直接落入固定的 visual 脚本；若消息带了新的机器人地址且尚未连接，仍先做只读
+            # SSH 验证自动连接，连接成功后进入模型对话由 Agent 决定下一步实测。
+            if model_ready:
+                robot = sess.get("robot") or {}
+                if ip and (not connected or robot.get("host") != ip):
+                    clean = strip_ipv4(text).strip() or "用户描述了机器人问题"
+                    self._connect_for_live(sess["id"], ip, clean, then_model=True)
+                else:
+                    self.notify()
+                    self.send_model_chat(text)
+                return
             self._begin_live_diagnosis(text, ip)
             return
-        ms = self.s.get("modelStatus") or {}
-        if ms.get("configured"):
+        if model_ready:
             self.notify()
             self.send_model_chat(text)
             return
@@ -1265,7 +1286,7 @@ class AppState(QObject):
             return
         self._launch_live_run(sid, clean)
 
-    def _connect_for_live(self, sid, ip, clean):
+    def _connect_for_live(self, sid, ip, clean, then_model=False):
         if self._live_connecting:
             self.toast("正在连接机器人", "SSH 验证完成后会自动开始现场实测", "warn")
             return
@@ -1311,7 +1332,10 @@ class AppState(QObject):
                     self.toast("SSH 已验证", ip, "ok")
                     self.notify()
                     self.refresh_status()
-                    self._launch_live_run(sid, clean)
+                    if then_model:
+                        self.send_model_chat(clean)
+                    else:
+                        self._launch_live_run(sid, clean)
 
                 self.ui(done)
             except APIError as e:
@@ -2041,12 +2065,13 @@ class AppState(QObject):
             desc = params.get("description") if isinstance(params, dict) else None
             target_path = params.get("targetPath") if isinstance(params, dict) else None
             edits = params.get("edits") if isinstance(params, dict) else None
+            cmd = params.get("command") if isinstance(params, dict) else None
             def prop(m):
                 m["proposal"] = {
                     "action": event.get("action") or "", "label": event.get("label"),
                     "button": event.get("button"), "safe": event.get("safe"),
                     "reason": event.get("reason"), "description": desc,
-                    "targetPath": target_path, "edits": edits,
+                    "targetPath": target_path, "edits": edits, "command": cmd,
                 }
             self._update_model_message(message_id, prop)
         elif etype == "notice":
@@ -2073,6 +2098,8 @@ class AppState(QObject):
             self.request_approval()
         elif action == "code_repair":
             self.open_code_repair(proposal)
+        elif action == "exec_confirm":
+            self.open_exec_confirm(proposal)
         elif action == "calibration":
             self.go_calibration("calibrate")
         elif action == "identify":
@@ -2091,6 +2118,122 @@ class AppState(QObject):
             self.navigate("reports")
         elif action == "open_safety":
             self.navigate("safety")
+
+    # ------------------------------------------------ 高危命令人工确认（exec_confirm）
+    def _exec_state(self):
+        ec = self.s.get("execConfirm")
+        if not isinstance(ec, dict):
+            ec = self._empty_exec_confirm()
+            self.s["execConfirm"] = ec
+        return ec
+
+    @Slot('QVariant')
+    def open_exec_confirm(self, proposal):
+        if not isinstance(proposal, dict):
+            return
+        command = str(proposal.get("command") or "").strip()
+        if not command:
+            params = proposal.get("params")
+            if isinstance(params, dict):
+                command = str(params.get("command") or "").strip()
+        if not command:
+            self.toast("缺少命令", "动作卡没有给出要执行的 command", "warn")
+            return
+        self._exec_confirm_gen += 1
+        ec = self._exec_state()
+        ec.update({
+            "command": command,
+            "reason": str(proposal.get("reason") or ""),
+            "risk": [], "ack": False, "busy": False, "done": False,
+            "result": None, "error": None,
+        })
+        self.s["sheet"] = "execConfirm"
+        self.notify()
+
+    @Slot(bool)
+    def set_exec_ack(self, value):
+        ec = self._exec_state()
+        if ec.get("busy") or ec.get("done"):
+            return
+        ec["ack"] = bool(value)
+        self.notify()
+
+    @Slot()
+    def confirm_exec_command(self):
+        ec = self._exec_state()
+        if ec.get("busy") or ec.get("done"):
+            return
+        if ec.get("ack") is not True:
+            self.toast("请先勾选确认", "需要你明确批准这一次高危命令", "warn")
+            return
+        command = str(ec.get("command") or "").strip()
+        if not command:
+            return
+        session = self.active_session()
+        if not session or not session.get("robot"):
+            ec["error"] = "当前会话尚未连接机器人，无法执行命令。"
+            self.notify()
+            return
+        sid = session["id"]
+        gen = self._exec_confirm_gen
+        ec["busy"] = True
+        ec["error"] = None
+        self.notify()
+
+        def work():
+            try:
+                server_id = self._ensure_server_session_ready(sid)
+                payload = self.api.post("/api/robot/exec", {
+                    "sessionId": server_id, "command": command, "confirm": True,
+                }, timeout=120)
+
+                def done():
+                    if gen != self._exec_confirm_gen:
+                        return
+                    target = self._exec_state()
+                    target["busy"] = False
+                    target["done"] = True
+                    out = payload.get("exec") if isinstance(payload, dict) else None
+                    target["result"] = out if isinstance(out, dict) else {"ok": True}
+                    try:
+                        code = target["result"].get("exitCode")
+                        body = str(target["result"].get("stdout") or target["result"].get("stderr") or "").strip()
+                        excerpt = self._redact_ips(body[:900]) if body else "（无输出）"
+                        self.append_note("高危命令已由用户批准执行（exit=%s）：\n%s" % (code, excerpt))
+                    except Exception:
+                        pass
+                    self.toast("高危命令已执行", "用户已批准本次执行", "ok")
+                    self.notify()
+
+                self.ui(done)
+            except APIError as e:
+                msg = self._redact_ips(e.message + (("：" + str(e.code)) if e.code else ""))
+
+                def fail(m=msg):
+                    if gen != self._exec_confirm_gen:
+                        return
+                    target = self._exec_state()
+                    target["busy"] = False
+                    target["error"] = m
+                    self.notify()
+                    self.toast("命令执行失败", m, "fail")
+
+                self.ui(fail)
+            except Exception as e:
+                msg = self._redact_ips(str(e))
+
+                def fail2(m=msg):
+                    if gen != self._exec_confirm_gen:
+                        return
+                    target = self._exec_state()
+                    target["busy"] = False
+                    target["error"] = m
+                    self.notify()
+                    self.toast("命令执行失败", m, "fail")
+
+                self.ui(fail2)
+
+        self.bg(work)
 
     # ------------------------------------------------ 学生代码受控修复（code_repair）
     def _code_state(self):

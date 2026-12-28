@@ -33,7 +33,7 @@ Rectangle {
             color: pal.text
             selectionColor: pal.accent
             selectedTextColor: pal.accentInk
-            font.pixelSize: 12
+            font.pixelSize: 14
             background: null
             padding: 0
             selectByMouse: true

@@ -66,8 +66,8 @@ Item {
                     Icon { name: "doc.text"; color: pal.muted; size: 12 }
                     ColumnLayout {
                         spacing: 1
-                        Text { text: "全部报告"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold }
-                        Text { text: root.reports.length + " 个文件"; color: pal.faint; font.pixelSize: 10 }
+                        Text { text: "全部报告"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { text: root.reports.length + " 个文件"; color: pal.faint; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -121,7 +121,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: modelData.title || modelData.name || ""
                                         color: pal.text
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
                                         wrapMode: Text.Wrap
                                         maximumLineCount: 2
@@ -131,8 +131,8 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 5
                                         Pill { text: modelData.kindLabel || "报告"; tone: "muted" }
-                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.faint; font.pixelSize: 8 }
-                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.faint; font.pixelSize: 8 }
+                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.faint; font.pixelSize: 10 }
+                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.faint; font.pixelSize: 10 }
                                         Item { Layout.fillWidth: true }
                                     }
                                 }
@@ -177,14 +177,14 @@ Item {
                             Layout.fillWidth: true
                             text: root.active ? (root.active.title || root.active.name || "") : ""
                             color: pal.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
                         Text {
                             text: root.active ? (fmt.dateTime(root.active.mtime || 0) + " · " + fmt.bytes(root.active.size || 0)) : ""
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 12
                         }
                         Btn { iconName: "doc.on.doc"; kind: "ghost"; small: true; onClicked: if (root.active) app.copy_to_pasteboard(root.active.id) }
                         Btn { text: "打开文件"; kind: "ghost"; small: true; onClicked: if (root.active) app.open_artifact(root.active.id) }
@@ -223,7 +223,7 @@ Item {
                                 Layout.topMargin: 10
                                 spacing: 6
                                 Spinner { size: 10; color: pal.accent }
-                                Text { text: "正在读取…"; color: pal.muted; font.pixelSize: 11 }
+                                Text { text: "正在读取…"; color: pal.muted; font.pixelSize: 13 }
                                 Item { Layout.fillWidth: true }
                             }
                     }

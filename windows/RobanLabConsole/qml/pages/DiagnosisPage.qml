@@ -90,8 +90,8 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text { Layout.fillWidth: true; text: "现场描述与图片"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                            Text { Layout.fillWidth: true; text: "没有机器人连接也能先给候选原因"; color: pal.faint; font.pixelSize: 10  }
+                            Text { Layout.fillWidth: true; text: "现场描述与图片"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                            Text { Layout.fillWidth: true; text: "没有机器人连接也能先给候选原因"; color: pal.faint; font.pixelSize: 12  }
                         }
                         Pill { text: "多证据"; tone: "violet" }
                     }
@@ -126,7 +126,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: root.obsField("since")
                                 placeholder: "今天上午"
-                                fontSize: 11
+                                fontSize: 13
                                 onEdited: function (t) { app.set_form_field("diagnosis", "since", t) }
                             }
                         }
@@ -141,7 +141,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: root.obsField("recent")
                                 placeholder: "拆装 / 摔碰 / 升级"
-                                fontSize: 11
+                                fontSize: 13
                                 onEdited: function (t) { app.set_form_field("diagnosis", "recent", t) }
                             }
                         }
@@ -152,7 +152,7 @@ Item {
                                 text: root.obsField("error")
                                 placeholder: "终端红字 / ROS 报错"
                                 mono: true
-                                fontSize: 11
+                                fontSize: 13
                                 onEdited: function (t) { app.set_form_field("diagnosis", "error", t) }
                             }
                         }
@@ -185,7 +185,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: "选择图片（PNG / JPEG / WebP，最多 6 张）"
                                         color: pal.muted
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
                                     Item { width: 1 }
@@ -200,7 +200,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: "上传到 diagnosis/images/，不会上传到外部服务"
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 wrapMode: Text.Wrap
                             }
 
@@ -258,7 +258,7 @@ Item {
                             Text {
                                 text: "结构化视觉观察（由你看图填写）"
                                 color: pal.muted
-                                font.pixelSize: 11
+                                font.pixelSize: 13
                                 font.weight: Font.DemiBold
                             }
                             Item { Layout.fillWidth: true }
@@ -282,7 +282,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: "只写画面中确实可见的事实；看不清的放进“无法确认”。不能凭图片断言电机/编码器损坏。"
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 wrapMode: Text.Wrap
                             }
                             GridLayout {
@@ -310,7 +310,7 @@ Item {
                                             Layout.fillWidth: true
                                             text: root.obsField(obsLf.modelData[0])
                                             placeholder: obsLf.modelData[2]
-                                            fontSize: 11
+                                            fontSize: 13
                                             onEdited: function (t) { app.set_form_field("diagnosis", obsLf.modelData[0], t) }
                                         }
                                     }
@@ -322,7 +322,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: root.obsField("obsFacts")
                                     minHeight: 48
-                                    fontSize: 11
+                                    fontSize: 13
                                     onEdited: function (t) { app.set_form_field("diagnosis", "obsFacts", t) }
                                 }
                             }
@@ -332,7 +332,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: root.obsField("obsUncertain")
                                     minHeight: 48
-                                    fontSize: 11
+                                    fontSize: 13
                                     onEdited: function (t) { app.set_form_field("diagnosis", "obsUncertain", t) }
                                 }
                             }
@@ -380,7 +380,7 @@ Item {
                                 visible: root.result && root.result.general && (root.result.general.reportPath || "").length > 0
                                 text: root.result && root.result.general ? (root.result.general.reportPath || "") : ""
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 font.family: "Consolas"
                                 elide: Text.ElideMiddle
                             }

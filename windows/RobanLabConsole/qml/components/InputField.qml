@@ -6,7 +6,7 @@ Rectangle {
     property string text: ""
     property string placeholder: ""
     property bool mono: false
-    property int fontSize: 12
+    property int fontSize: 14
     property bool password: false
     property bool readOnly: false
     signal edited(string text)

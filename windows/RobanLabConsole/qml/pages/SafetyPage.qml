@@ -77,7 +77,7 @@ Item {
                         Text {
                             text: root.attOk ? "ATTENTION 已加载" : "ATTENTION 不可读取"
                             color: pal.text
-                            font.pixelSize: 17
+                            font.pixelSize: 19
                             font.weight: Font.Black
                             Layout.fillWidth: true
                         }
@@ -85,7 +85,7 @@ Item {
                             Layout.fillWidth: true
                             text: "规则优先级高于任何技能、知识库、历史经验或用户习惯。只有用户在当前对话中明确修改文件，才能改变规则。"
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                         RowLayout {
@@ -93,7 +93,7 @@ Item {
                             Text {
                                 text: root.attention && root.attention.path ? root.attention.path : "ATTENTION/ATTENTION.md"
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 font.family: "Consolas"
                             }
                             Text {
@@ -102,14 +102,14 @@ Item {
                                     return String(root.attention.sha256).slice(0, 32) + "…";
                                 }
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 font.family: "Consolas"
                             }
                             Text {
                                 visible: !!(root.attention && root.attention.loadedAt)
                                 text: root.attention && root.attention.loadedAt ? ("读取于 " + fmt.dateTimeIso(root.attention.loadedAt)) : ""
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                             }
                         }
                     }
@@ -136,7 +136,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 6
                         Icon { name: "checkmark.shield"; color: pal.muted; size: 12 }
-                        Text { text: "ATTENTION/ATTENTION.md"; color: pal.text; font.pixelSize: 11; font.family: "Consolas" }
+                        Text { text: "ATTENTION/ATTENTION.md"; color: pal.text; font.pixelSize: 13; font.family: "Consolas" }
                         Item { Layout.fillWidth: true }
                     }
                     MarkdownView {
@@ -170,8 +170,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "界面如何执行这些规则"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "不是提示词，是代码门禁"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "界面如何执行这些规则"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "不是提示词，是代码门禁"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         Repeater {
@@ -187,15 +187,15 @@ Item {
                                     Layout.preferredWidth: 12
                                     text: String(ruleRow.index + 1)
                                     color: pal.accent
-                                    font.pixelSize: 9
+                                    font.pixelSize: 11
                                     font.weight: Font.Bold
                                     font.family: "Consolas"
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1
-                                    Text { Layout.fillWidth: true; text: ruleRow.modelData[0]; color: pal.text; font.pixelSize: 11; font.weight: Font.DemiBold  }
-                                    Text { Layout.fillWidth: true; text: ruleRow.modelData[1]; color: pal.muted; font.pixelSize: 10; wrapMode: Text.Wrap }
+                                    Text { Layout.fillWidth: true; text: ruleRow.modelData[0]; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold  }
+                                    Text { Layout.fillWidth: true; text: ruleRow.modelData[1]; color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
                                 }
                             }
                         }
@@ -213,8 +213,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "确认机制"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "按操作风险分级"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "确认机制"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "按操作风险分级"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         Rectangle {
@@ -240,8 +240,8 @@ Item {
                                         anchors.leftMargin: 6
                                         anchors.rightMargin: 6
                                         spacing: 0
-                                        Text { Layout.fillWidth: true; text: "操作"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold }
-                                        Text { Layout.preferredWidth: 130; text: "需要"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold }
+                                        Text { Layout.fillWidth: true; text: "操作"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                        Text { Layout.preferredWidth: 130; text: "需要"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
                                     }
                                 }
                                 Repeater {
@@ -255,12 +255,12 @@ Item {
                                         Layout.topMargin: 4
                                         Layout.bottomMargin: 4
                                         spacing: 0
-                                        Text { Layout.fillWidth: true; text: confRow.modelData[0]; color: pal.text; font.pixelSize: 10 }
+                                        Text { Layout.fillWidth: true; text: confRow.modelData[0]; color: pal.text; font.pixelSize: 12 }
                                         Text {
                                             Layout.preferredWidth: 130
                                             text: confRow.modelData[1]
                                             color: pal.text
-                                            font.pixelSize: 10
+                                            font.pixelSize: 12
                                             font.weight: confRow.modelData[0].indexOf("offset") >= 0 ? Font.Bold : Font.Normal
                                         }
                                     }
@@ -281,8 +281,8 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "运行前检查清单"; color: pal.text; font.pixelSize: 12; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "界面会按此顺序阻断"; color: pal.faint; font.pixelSize: 10  }
+                                Text { Layout.fillWidth: true; text: "运行前检查清单"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "界面会按此顺序阻断"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         Repeater {
@@ -302,7 +302,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: String(modelData)
                                     color: pal.text
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
                             }

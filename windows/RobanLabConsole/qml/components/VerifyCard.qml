@@ -42,9 +42,9 @@ ResultCard {
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     spacing: 0
-                    Text { Layout.fillWidth: true; text: "检查项"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold }
-                    Text { Layout.preferredWidth: 70; text: "修复前"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold }
-                    Text { Layout.preferredWidth: 70; text: "修复后"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold }
+                    Text { Layout.fillWidth: true; text: "检查项"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                    Text { Layout.preferredWidth: 70; text: "修复前"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                    Text { Layout.preferredWidth: 70; text: "修复后"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
                 }
             }
             Repeater {
@@ -62,7 +62,7 @@ ResultCard {
                         Layout.fillWidth: true
                         text: changeRow.modelData.id || ""
                         color: pal.text
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         font.family: "Consolas"
                         elide: Text.ElideRight
                     }
@@ -95,6 +95,6 @@ ResultCard {
         visible: !root.ok
         text: "复检未通过时，本次修复不会被记为“有效经验”。"
         color: pal.faint
-        font.pixelSize: 10
+        font.pixelSize: 12
     }
 }

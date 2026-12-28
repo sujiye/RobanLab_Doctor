@@ -1,6 +1,6 @@
 # 22 关节标准运动测试
 
-本目录有 22 个单轴用例和 21 个扩展用例，共 43 项。结构覆盖和定义覆盖按关节数除以 22 计算。已验收覆盖只统计 hardware_approved 和 enabled，模式覆盖统计这些用例的不同动作模式数。当前实机验收数为零。轴向、正负号、软限位、速度及误差阈值均待现场核验。骨架以 0 表示躯干，偏移与长度单位为米，仅供示意。
+本目录有 22 个单轴用例和 23 个扩展用例，共 45 项。结构覆盖和定义覆盖按关节数除以 22 计算。已验收覆盖只统计 hardware_approved 和 enabled，模式覆盖统计这些用例的不同动作模式数。当前实机验收数为零。轴向、正负号、软限位、速度及误差阈值均待现场核验。骨架以 0 表示躯干，偏移与长度单位为米，仅供示意。
 
 ## 离线复现
 
@@ -18,14 +18,19 @@ CLI 从标准输入读取 JSON。observe 接收 record 和 observation，report 
 ## HTTP 约定
 
 1. GET /api/motion/registry 获取 joints、cases、coverage、suspensionKeys。GET /api/motion/case?id=SJ-21 只供预览。
-2. POST /api/motion/prepare 提交 sessionId、testId、mode 和可选 params。mode 默认 simulate。amplitudeDeg 表示相对初始角的幅度，speedDegPerSec 为峰值速度。两者下限均为 2，幅度严格位于软限位内，速度上限见用例。waypoints 按 jointIds 顺序给出幅度系数。previewFrames 的 anglesDeg 按 ID 1 至 22 排列。检查方向、范围、持续时间、支撑和 stopInstructions。
+2. POST /api/motion/prepare 提交 sessionId、testId、mode 和可选 params。mode 默认 simulate。amplitudeDeg 表示相对初始角的幅度，speedDegPerSec 为峰值速度。两者下限均为 2，幅度严格位于软限位内，速度上限见用例。waypoints 按 jointIds 顺序给出幅度系数。previewFrames 的 anglesDeg 按 ID 1 至 22 排列。检查方向、范围、持续时间、支撑和 stopInstructions。响应同时给出 recommendedAlternatives（备用用例推荐，最多 4 个，避开禁用关节）；命中 disabledJointIds 时返回 409 JOINT_DISABLED，并附带 conflictingJointIds 与 recommendedAlternatives。
 3. POST /api/motion/execute 提交 sessionId、motionPlanId、相同 mode、trajectoryHash、逐项布尔确认 confirm、motionApproved、operatorPresent、workspaceClear、supportConfirmed 及具体 stopPlan。计划 20 分钟内有效，开始执行即消耗，切换连接后失效。客户端无法下发任意轨迹。fault 只用于仿真。
 4. POST /api/motion/observe 提交 sessionId、executionId 和 observation。观察字段为 physicalMotionMatchesPreview、directionCorrect、visiblePoseOffset、unusualNoiseOrSlip、inabilityToHold 和 notes。未知项可省略。每次提交替换本次观察。GET /api/motion/executions?sessionId=... 返回会话内最近 20 次记录，含原始序列、指标和报告。服务重启后内存记录失效。
 5. Agent 仅有 list_motion_tests 与 get_motion_result 两个只读工具。
 
 ## 分段轨迹与隔离
 
-CLI 和 HTTP 的 prepare、execute 均接受顶层 disabledJointIds 数组，例如 `{"testId":"CP-ARM-LEFT-FULL","params":{"scale":0.5},"disabledJointIds":[14]}`。预演与执行的禁用集合取并集，命中返回 JOINT_DISABLED（409）。每个新计划需重新提供故障清单。该机制只限制测试目标轴，BodyHub 状态切换仍可能影响其他关节。
+CLI 和 HTTP 的 prepare、execute 均接受顶层 disabledJointIds 数组，例如 `{"testId":"CP-ARM-LEFT-FULL","params":{"scale":0.5},"disabledJointIds":[14]}`。预演与执行的禁用集合取并集，命中返回 JOINT_DISABLED（409）并自动推荐备用用例（recommendedAlternatives，首选不含禁用关节的同部位 simulation_checked 用例）。每个新计划需重新提供故障清单。该机制只限制测试目标轴，BodyHub 状态切换仍可能影响其他关节。
+
+### 新增用例（第二阶段）
+
+- **CP-ARM-RIGHT-ALT**（13/15/19，simulation_checked，stable_supported_body）：右臂备用路线。14 号（右肩外展）坏损/屏蔽时不使用 `CP-ARMS-FULL`，改测健康关节 13（右肩前举）、15（右肘）、19（右手）：肩前摆 -75° → 后摆 30° → 回中 → 前摆屈肘 -75° → 伸肘 → 张爪 -30° → 合爪，最高 20°/s。`alternativeFor` 覆盖 CP-ARMS-FULL / RP-ARMS-REFERENCE / AX-R-SHOULDER-ABD / SJ-14。
+- **CP-LEGS-SUSPENDED-FULL**（1–12，draft，approved_dynamic_suspension，allowCommissioning=false）：完全悬空态双腿大幅度联动——1/7 髋偏航 ±30°、膝 -10°↔-95°（右侧镜像 10°↔95°）大行程屈伸、髋外展 -28°/28° 分腿与踝联动，最高 12°/s，含 12 秒余量约 65 秒。必须完成 7 项吊挂确认（dynamicLoadApproved / anchorInspected / legClearance / cablesClear / stableSuspension / supervisorAndEmergencyStop / suspendedOnly）才能预演/仿真；仍为 draft，实机试运行会被 CASE_NOT_APPROVED 拒绝，需现场核验与教师批准后升级。平地闭链方案 CP-LEGS-SQUAT-STAND / CP-LEGS-SWAY-STAND 保持不变。
 
 新用例的 targetWaypoints 使用按关节 ID 索引的绝对角度。params.scale 取 0.25 至 1，默认 1，替代 amplitudeDeg。执行时如重传 params，必须与预演一致。各段以 50 Hz 三次平滑插值，默认停留 400 ms，夹爪为 500 ms，侧摆为 600 ms。带 stagingPoseDeg 时，先完整进入预备姿态，再以该姿态为基准缩放扫动，最后经预备姿态回位。其余用例以初始姿态为基准。总时长含 12 秒余量不得超过 120 秒。
 

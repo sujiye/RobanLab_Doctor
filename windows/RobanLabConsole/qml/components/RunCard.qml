@@ -16,7 +16,7 @@ PanelBox {
         Layout.fillWidth: true
         spacing: 6
         Spinner { size: 10; color: pal.accent }
-        Text { text: "正在准备…"; color: pal.muted; font.pixelSize: 11 }
+        Text { text: "正在准备…"; color: pal.muted; font.pixelSize: 13 }
     }
 
     // phases
@@ -45,7 +45,7 @@ PanelBox {
                     Layout.fillWidth: true
                     text: modelData.label || modelData.id || ""
                     color: modelData.status === "error" ? pal.red : pal.text
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                     font.weight: modelData.status === "start" ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
                 }
@@ -53,7 +53,7 @@ PanelBox {
                     visible: modelData.ms !== null && modelData.ms !== undefined && modelData.ms > 0
                     text: fmt.duration(modelData.ms || 0)
                     color: pal.faint
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                     font.family: "Consolas"
                 }
             }
@@ -72,7 +72,7 @@ PanelBox {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "运行日志（" + (root.run.logs || []).length + "）"
                 color: pal.faint
-                font.pixelSize: 10
+                font.pixelSize: 12
                 font.weight: Font.DemiBold
             }
             MouseArea {
@@ -110,16 +110,17 @@ PanelBox {
                             Text {
                                 text: fmt.clock(modelData.ts || 0)
                                 color: Qt.rgba(pal.terminalText.r, pal.terminalText.g, pal.terminalText.b, 0.45)
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                             }
-                            Text {
+                            SelectableText {
                                 width: logCol.width - 40
                                 text: modelData.text || ""
                                 color: modelData.level === "error" ? "#FF8A7A" : pal.terminalText
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 font.family: "Consolas"
-                                wrapMode: Text.Wrap
+                                selectionColor: pal.accent
+                                selectedTextColor: pal.terminalBg
                             }
                         }
                     }

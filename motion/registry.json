@@ -2192,6 +2192,246 @@
         "观察保持下垂、异响和打滑",
         "确认动态吊挂稳定且全程悬空"
       ]
+    },
+    {
+      "testId": "CP-ARM-RIGHT-ALT",
+      "title": "右臂备用路线（避开 14 号，仅测 13/15/19）",
+      "version": 1,
+      "jointIds": [
+        13,
+        15,
+        19
+      ],
+      "mode": "coupled",
+      "lifecycle": "simulation_checked",
+      "requiresSuspension": false,
+      "supportProfile": "stable_supported_body",
+      "allowCommissioning": true,
+      "alternativeFor": [
+        "CP-ARMS-FULL",
+        "RP-ARMS-REFERENCE",
+        "AX-R-SHOULDER-ABD",
+        "SJ-14"
+      ],
+      "trajectorySpec": {
+        "maxSpeedDegPerSec": 20,
+        "holdMs": 400,
+        "returnToStart": true,
+        "stagingPoseDeg": {
+          "13": 0,
+          "15": -15,
+          "19": 0
+        },
+        "targetWaypoints": [
+          {
+            "13": -75,
+            "15": -15,
+            "19": 0,
+            "label": "右肩前摆"
+          },
+          {
+            "13": 30,
+            "15": -15,
+            "19": 0,
+            "label": "右肩后摆"
+          },
+          {
+            "13": 0,
+            "15": -15,
+            "19": 0,
+            "label": "摆肩回中"
+          },
+          {
+            "13": -30,
+            "15": -15,
+            "19": 0,
+            "label": "前摆准备屈肘"
+          },
+          {
+            "13": -30,
+            "15": -75,
+            "19": 0,
+            "label": "屈肘"
+          },
+          {
+            "13": -30,
+            "15": -15,
+            "19": 0,
+            "label": "伸肘"
+          },
+          {
+            "13": -30,
+            "15": -15,
+            "19": -30,
+            "label": "张爪"
+          },
+          {
+            "13": -30,
+            "15": -15,
+            "19": 0,
+            "label": "合爪"
+          }
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认支撑稳定及运动净空",
+        "确认 14 号关节全程未参与运动（备用路线仅测 13/15/19）"
+      ]
+    },
+    {
+      "testId": "CP-LEGS-SUSPENDED-FULL",
+      "title": "完全悬空态双腿大幅度联动（含 1/7 髋偏航）",
+      "version": 1,
+      "jointIds": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "mode": "coupled",
+      "lifecycle": "draft",
+      "requiresSuspension": true,
+      "supportProfile": "approved_dynamic_suspension",
+      "allowCommissioning": false,
+      "kinematicConstraint": "suspended_open_chain",
+      "designNotes": "完全悬空态大幅度腿部测试：覆盖 1/7 号髋偏航 ±30°、膝关节 -10°↔-95°（右侧镜像 10°↔95°）大行程屈伸、髋外展 -28°/28° 分腿与踝部联动。必须完成 7 项吊挂确认（dynamicLoadApproved / anchorInspected / legClearance / cablesClear / stableSuspension / supervisorAndEmergencyStop / suspendedOnly）；当前为 draft，禁止实机试运行，需现场核验与教师批准后另行升级。平地闭链方案 CP-LEGS-SQUAT-STAND / CP-LEGS-SWAY-STAND 保持不变。",
+      "trajectorySpec": {
+        "maxSpeedDegPerSec": 12,
+        "holdMs": 500,
+        "returnToStart": true,
+        "stagingPoseDeg": {
+          "1": 0,
+          "2": -20,
+          "3": 40,
+          "4": -70,
+          "5": -25,
+          "6": -10,
+          "7": 0,
+          "8": 20,
+          "9": -40,
+          "10": 70,
+          "11": 25,
+          "12": 10
+        },
+        "targetWaypoints": [
+          {
+            "1": 30,
+            "2": -20,
+            "3": 40,
+            "4": -70,
+            "5": -25,
+            "6": -10,
+            "7": -30,
+            "8": 20,
+            "9": -40,
+            "10": 70,
+            "11": 25,
+            "12": 10,
+            "label": "双髋偏航 ±30°（左前右后）"
+          },
+          {
+            "1": -30,
+            "2": -20,
+            "3": 40,
+            "4": -70,
+            "5": -25,
+            "6": -10,
+            "7": 30,
+            "8": 20,
+            "9": -40,
+            "10": 70,
+            "11": 25,
+            "12": 10,
+            "label": "双髋偏航 ±30°（左后右前）"
+          },
+          {
+            "1": 0,
+            "2": -10,
+            "3": 60,
+            "4": -10,
+            "5": -10,
+            "6": -5,
+            "7": 0,
+            "8": 10,
+            "9": -60,
+            "10": 10,
+            "11": 10,
+            "12": 5,
+            "label": "伸膝前踢与踝背屈"
+          },
+          {
+            "1": 0,
+            "2": -10,
+            "3": 10,
+            "4": -95,
+            "5": -30,
+            "6": -5,
+            "7": 0,
+            "8": 10,
+            "9": -10,
+            "10": 95,
+            "11": 30,
+            "12": 5,
+            "label": "大行程屈膝勾腿 85°"
+          },
+          {
+            "1": 0,
+            "2": -28,
+            "3": 10,
+            "4": -45,
+            "5": -15,
+            "6": 20,
+            "7": 0,
+            "8": 28,
+            "9": -10,
+            "10": 45,
+            "11": 15,
+            "12": -20,
+            "label": "大幅分腿与外展"
+          }
+        ]
+      },
+      "thresholds": {
+        "maxAbsErrorDeg": 1.2,
+        "rmseDeg": 0.65,
+        "endpointErrorDeg": 0.5,
+        "holdDriftDeg": 0.5,
+        "returnErrorDeg": 0.5,
+        "maxResponseDelayMs": 150,
+        "minSampleRateHz": 30,
+        "maxDataAgeMs": 100,
+        "baselineStatus": "provisional_pending_real_robot"
+      },
+      "observationChecklist": [
+        "核对实际关节、方向和幅度",
+        "检查参考姿态及回位偏差",
+        "观察保持下垂、异响和打滑",
+        "确认动态吊挂稳定且全程悬空",
+        "确认 1/7 号髋偏航方向与幅度（±30°）",
+        "确认大行程屈膝/伸膝/分腿全程无碰撞、线缆无拉扯、吊具不摆荡"
+      ]
     }
   ]
 }

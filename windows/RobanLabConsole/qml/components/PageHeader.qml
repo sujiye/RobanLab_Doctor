@@ -23,7 +23,7 @@ RowLayout {
                 anchors.centerIn: parent
                 text: root.kicker.toUpperCase()
                 color: pal.accentInk
-                font.pixelSize: 9
+                font.pixelSize: 11
                 font.weight: Font.Bold
                 font.letterSpacing: 1.6
             }
@@ -32,7 +32,7 @@ RowLayout {
             Layout.fillWidth: true
             text: root.title
             color: pal.text
-            font.pixelSize: 24
+            font.pixelSize: 26
             font.weight: Font.Black
         }
         Text {
@@ -40,7 +40,7 @@ RowLayout {
             Layout.fillWidth: true
             text: root.desc
             color: pal.muted
-            font.pixelSize: 11
+            font.pixelSize: 13
             lineHeight: 1.18
             wrapMode: Text.Wrap
         }

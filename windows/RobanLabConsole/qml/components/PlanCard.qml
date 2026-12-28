@@ -81,11 +81,11 @@ ResultCard {
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
                     spacing: 8
-                    Text { Layout.fillWidth: true; text: "组件 / 检查项"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 52; text: "严重度"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 132; text: "知识库匹配"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 62; text: "来源"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 56; text: "状态"; color: pal.faint; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    Text { Layout.fillWidth: true; text: "组件 / 检查项"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    Text { Layout.preferredWidth: 52; text: "严重度"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    Text { Layout.preferredWidth: 132; text: "知识库匹配"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    Text { Layout.preferredWidth: 62; text: "来源"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    Text { Layout.preferredWidth: 56; text: "状态"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
                 }
             }
 
@@ -115,7 +115,7 @@ ResultCard {
                                 Layout.fillWidth: true
                                 text: planRow.modelData.title || planRow.modelData.unitId || ""
                                 color: pal.text
-                                font.pixelSize: 11
+                                font.pixelSize: 13
                                 font.weight: Font.Medium
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
@@ -125,7 +125,7 @@ ResultCard {
                                 Layout.fillWidth: true
                                 text: planRow.checks.length > 0 ? planRow.checks : (planRow.modelData.unitId || "")
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 elide: Text.ElideRight
                             }
                         }
@@ -147,7 +147,7 @@ ResultCard {
                                 Layout.fillWidth: true
                                 text: planRow.caseTitle || planRow.caseId || ""
                                 color: pal.blue
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
                             Text {
@@ -155,7 +155,7 @@ ResultCard {
                                 Layout.fillWidth: true
                                 text: "score " + fmt.number(planRow.score, 2) + (planRow.modelData.recurrence === true ? " · 复发" : "")
                                 color: pal.faint
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 font.family: "Consolas"
                                 elide: Text.ElideRight
                             }
@@ -163,7 +163,7 @@ ResultCard {
                                 visible: planRow.caseId === null || planRow.caseId === undefined
                                 text: "未命中"
                                 color: pal.faint
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                             }
                         }
                         Item {
@@ -211,7 +211,7 @@ ResultCard {
                 Layout.fillWidth: true
                 text: root.ready.length + " 个单元可自动执行；先 dry-run，确认后再动机器人。"
                 color: pal.muted
-                font.pixelSize: 10
+                font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
             Btn {
@@ -243,7 +243,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: (modelData.title || modelData.unitId || "") + "：" + (modelData.reason || "需要人工检查。")
                     color: pal.muted
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
             }
@@ -251,7 +251,7 @@ ResultCard {
                 visible: root.manual.length > 3
                 text: "还有 " + (root.manual.length - 3) + " 个单元，详见计划或报告。"
                 color: pal.faint
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
         }
 
@@ -268,7 +268,7 @@ ResultCard {
                     Layout.fillWidth: true
                     text: modelData.reason || "安全前置条件不满足或处于冷却期。"
                     color: pal.muted
-                    font.pixelSize: 10
+                    font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
             }
@@ -306,7 +306,7 @@ ResultCard {
         Layout.fillWidth: true
         text: "知识库只提供“故障签名 → 修复剧本”，动作必须命中白名单；任何真实执行都会先在服务端复核计划与安全审查。"
         color: pal.faint
-        font.pixelSize: 10
+        font.pixelSize: 12
         wrapMode: Text.Wrap
     }
 }

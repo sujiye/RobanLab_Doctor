@@ -7,15 +7,11 @@ ColumnLayout {
     spacing: 0
     Layout.fillWidth: true
 
-    Text {
+    SelectableText {
         Layout.fillWidth: true
         text: root.source
-        textFormat: Text.MarkdownText
+        markdown: true
         color: pal.text
-        linkColor: pal.blue
-        font.pixelSize: 12
-        lineHeight: 1.2
-        wrapMode: Text.Wrap
-        onLinkActivated: function(link) { Qt.openUrlExternally(link) }
+        font.pixelSize: 14
     }
 }

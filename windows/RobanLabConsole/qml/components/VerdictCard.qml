@@ -54,7 +54,7 @@ ShadowCard {
                         Layout.fillWidth: true
                         text: L.verdictText(root.summary)
                         color: pal.text
-                        font.pixelSize: 19
+                        font.pixelSize: 21
                         font.weight: Font.Black
                         wrapMode: Text.Wrap
                     }
@@ -62,7 +62,7 @@ ShadowCard {
                         Layout.fillWidth: true
                         text: L.verdictSub(root.summary)
                         color: pal.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                         lineHeight: 1.18
                         wrapMode: Text.Wrap
                     }
@@ -132,14 +132,14 @@ ShadowCard {
                                 Text {
                                     text: statCell.modelData.label
                                     color: pal.muted
-                                    font.pixelSize: 9
+                                    font.pixelSize: 11
                                     font.weight: Font.DemiBold
                                 }
                             }
                             Text {
                                 text: String(statCell.modelData.value)
                                 color: statCell.modelData.color
-                                font.pixelSize: 18
+                                font.pixelSize: 20
                                 font.weight: Font.Bold
                                 font.family: "Consolas"
                             }
