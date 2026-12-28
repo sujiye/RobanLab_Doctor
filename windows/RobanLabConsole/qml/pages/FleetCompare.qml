@@ -1,0 +1,201 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
+import QtQuick.Layouts
+import "../components"
+
+Popup {
+    id: box
+    objectName: "fleetCompare"
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(980, parent.width - 32)
+    height: Math.min(710, parent.height - 32)
+    padding: 20
+    modal: true
+    focus: true
+    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    readonly property var st: app.state
+    readonly property bool busy: !!st.fleetBusy
+    readonly property var devices: st.fleetRobots || []
+    readonly property var result: st.fleetResult || ({})
+    readonly property var proposal: result.candidate || null
+    property var selected: []
+    property bool changed: false
+    property bool repairing: false
+    readonly property var labels: ({
+        camera_chin: "下巴相机画面", chin_camera_node: "下巴相机节点", camera_color: "头部相机画面",
+        expected_nodes: "预期节点", servo_temperature: "舵机温度", usb_cam_device: "相机 USB",
+        battery_voltage: "电池电压", bodyhub_owner: "控制权", bodyhub_queues: "指令队列",
+        dead_processes: "已退出进程", ros_master: "ROS 主节点", servo_scan: "舵机扫描", time_sync: "时钟同步"
+    })
+    function refresh() {
+        selected = []
+        changed = false
+        app.fleet_action("list", "", "", "")
+    }
+    onOpened: if (!busy) refresh()
+    onClosed: {
+        secret.clear(); approval.checked = false; newId.clear(); newHost.clear()
+        app.load_reports(true)
+    }
+    background: Rectangle { color: pal.panel; radius: 14; border.color: pal.lineStrong }
+
+    contentItem: ColumnLayout {
+        spacing: 10
+        RowLayout {
+            Text { text: "多机对比"; font.pixelSize: 22; font.bold: true; color: pal.text }
+            Item { Layout.fillWidth: true }
+            Btn {
+                objectName: "selectAll"
+                text: box.selected.length === box.devices.length ? "清空选择" : "全选"
+                enabled: !box.busy && box.devices.length >= 2 && box.devices.length <= 20
+                small: true
+                onClicked: {
+                    box.selected = box.selected.length === box.devices.length ? [] : box.devices.map(r => r.id)
+                    box.changed = true
+                    approval.checked = false
+                }
+            }
+            Btn { text: "刷新台账"; small: true; enabled: !box.busy; onClicked: box.refresh() }
+            Btn { text: "关闭"; small: true; enabled: !box.busy; onClicked: box.close() }
+        }
+        Text {
+            Layout.fillWidth: true
+            text: "选择 2–20 台同型号设备。先并行只读检测，只有单台异常且其余设备正常时才考虑相机修复。"
+            color: pal.muted; wrapMode: Text.Wrap
+        }
+        RowLayout {
+            enabled: !box.busy
+            Basic.TextField { id: newId; placeholderText: "新编号"; maximumLength: 40; Layout.preferredWidth: 115 }
+            Basic.TextField { id: newHost; placeholderText: "固定 IPv4 地址"; Layout.preferredWidth: 150 }
+            Btn {
+                text: "登记"; small: true
+                enabled: !!newId.text.trim() && !!newHost.text.trim()
+                onClicked: {
+                    box.selected = []
+                    app.fleet_action("add", newId.text, newHost.text, "")
+                }
+            }
+            Item { Layout.fillWidth: true }
+            Basic.TextField {
+                id: secret; placeholderText: "临时 SSH 密码（可选）"
+                echoMode: TextInput.Password; maximumLength: 256
+                Layout.preferredWidth: 190
+            }
+            Btn {
+                objectName: "preview"
+                text: "只读对比 (" + box.selected.length + ")"
+                kind: "primary"
+                enabled: box.selected.length >= 2 && box.selected.length <= 20
+                onClicked: {
+                    box.changed = false
+                    box.repairing = false
+                    approval.checked = false
+                    app.fleet_action("compare", JSON.stringify(box.selected), "", secret.text)
+                    secret.clear()
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 14
+            ListView {
+                Layout.preferredWidth: 228; Layout.fillHeight: true
+                clip: true
+                enabled: !box.busy
+                model: box.devices
+                ScrollBar.vertical: Basic.ScrollBar {}
+                Text { visible: !box.devices.length; text: "暂无设备，请先登记。"; color: pal.muted }
+                delegate: Basic.CheckBox {
+                    required property var modelData
+                    objectName: "pick-" + modelData.id
+                    text: modelData.id
+                    width: ListView.view.width - 12
+                    checked: box.selected.indexOf(modelData.id) >= 0
+                    contentItem: Text {
+                        leftPadding: parent.indicator.width + 7
+                        text: parent.text + "\n" + modelData.host
+                        color: pal.text; elide: Text.ElideRight; font.pixelSize: 13
+                    }
+                    onToggled: {
+                        const id = modelData.id
+                        box.selected = checked ? box.selected.concat([id]) : box.selected.filter(x => x !== id)
+                        box.changed = true
+                        approval.checked = false
+                    }
+                }
+            }
+            Rectangle {
+                Layout.fillHeight: true; Layout.fillWidth: true
+                color: pal.panelAlt; radius: 10
+                ColumnLayout {
+                    anchors.fill: parent; anchors.margins: 12
+                    Text {
+                        Layout.fillWidth: true; color: pal.text; font.bold: true; wrapMode: Text.Wrap
+                        text: box.busy ? (box.repairing ? "正在重新核对、修复及复检…" : "正在读取，请稍候…")
+                            : box.changed ? "选择已更改，请重新对比"
+                            : box.result.robots ? box.result.robots.length + " 台设备 · " + box.result.matrix.length + " 项检查 · 只列异常和未知项"
+                            : "对比结果"
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap; color: pal.red
+                        visible: !!text
+                        text: box.changed || !box.result.robots ? "" : box.result.robots.filter(r => !r.online)
+                              .map(r => r.id + " 离线或检测失败").join("  ")
+                    }
+                    ListView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true; spacing: 6
+                        model: box.changed ? [] : (box.result.matrix || []).filter(r => r.verdict !== "ok")
+                        ScrollBar.vertical: Basic.ScrollBar {}
+                        delegate: Column {
+                            required property var modelData
+                            width: ListView.view.width - 14; spacing: 2
+                            Text {
+                                width: parent.width; wrapMode: Text.Wrap; color: pal.text
+                                font.bold: true
+                                text: ({isolated:"单机异常",common:"多机异常",unknown:"证据不足"})[modelData.verdict]
+                                      + "  ·  " + (box.labels[modelData.id] || modelData.id)
+                            }
+                            Text {
+                                width: parent.width; wrapMode: Text.Wrap; color: pal.muted
+                                text: modelData.values.map((v,i) => box.result.robots[i].id + " " +
+                                      ({ok:"正常",warn:"警告",fail:"失败",unknown:"未知",missing:"缺失"})[v]).join("   ")
+                            }
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true; visible: !!text
+                        color: pal.text; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        text: box.st.fleetMessage || ""
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible: !!box.proposal && !box.changed && !box.busy
+            Basic.CheckBox {
+                id: approval
+                objectName: "approval"
+                text: box.proposal ? "确认仅重启 " + box.proposal.robotId + " 的下巴相机节点一次。请确认现场安全，如需密码请重新输入。" : ""
+                Layout.fillWidth: true
+                contentItem: Text {
+                    leftPadding: approval.indicator.width + 8
+                    wrapMode: Text.Wrap; color: pal.text
+                    text: approval.text
+                }
+            }
+            Btn {
+                objectName: "apply"
+                text: "确认并复检"; kind: "amber"
+                enabled: approval.checked && !!box.proposal && !box.changed && !box.busy
+                onClicked: {
+                    box.repairing = true
+                    approval.checked = false
+                    app.fleet_action("repair", box.result.planId, "", secret.text)
+                    secret.clear()
+                }
+            }
+        }
+    }
+}

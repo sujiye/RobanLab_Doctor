@@ -35,7 +35,7 @@ def stage_backend():
             REPO / d,
             backend / d,
             dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc", "motion-debug"),
+            ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc", "motion-debug", "fleet"),
         )
     # knowledge: 只带运行时需要的文件（手册 PDF 与 figures 不随客户端分发，保留轻量 text Markdown、K1/K2 档案与源码摘要）
     (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)

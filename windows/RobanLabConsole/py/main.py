@@ -117,7 +117,7 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event):
-        if self.app.s.get("hasRunningRun"):
+        if self.app.s.get("hasRunningRun") or self.app.s.get("fleetBusy"):
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle("仍有机器人任务在运行")

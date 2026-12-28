@@ -35,6 +35,8 @@ const activeProbe = require('../skills/active-probe.js');
 const knowledgeEngine = require('../skills/knowledge-engine.js');
 const knowledgeTelemetry = require('../skills/knowledge-telemetry.js');
 const fleetRegistry = require('../skills/fleet-registry.js');
+const { createFleetCompare } = require('../workflow/fleet-compare.js');
+const { groupLock, operations, fleetMarkdown } = require('../workflow/fleet-operations.js');
 const { TASKS: WORKFLOW_TASKS, runTask: runWorkflowTask } = require('../workflow/workflow.js');
 
 const CLIENT_DIR = __dirname;
@@ -88,6 +90,12 @@ function publicRobotRef(robot) {
 const motion = require('../workflow/motion-test-workflow');
 let motionBusy = false;
 let activeMotion = null;
+const fleetCompare = createFleetCompare({
+  list: () => fleetRegistry.list(DATA_ROOT).robots.map(fleetRegistry.validateRobotEntry),
+  lock: groupLock({ runs, activeRunsByKey, maxRuns: MAX_CONCURRENT_RUNS,
+    motionBusy: () => motionBusy, notifyRunSlot }),
+  ...operations(require('../skills'), KB_ROOT)
+});
 let listenStartedAt = Date.now();
 
 function runLockKey(config, robot) {
@@ -1028,7 +1036,7 @@ function loadRulesInfo() {
 function listReports() {
   const roots = [
     { dir: dataPath('reports'), kind: 'selfcheck', label: '自检与修复' },
-    { dir: dataPath('reports', 'fleet'), kind: 'fleet', label: '实验室单机验机' },
+    { dir: dataPath('reports', 'fleet'), kind: 'fleet', label: '实验室验机与对比' },
     { dir: dataPath('diagnosis', 'reports'), kind: 'diagnosis', label: '视觉诊断' },
     { dir: dataPath('calibration', 'reports'), kind: 'calibration', label: '零位标定' }
   ];
@@ -1414,6 +1422,10 @@ function resolveCodeMode(requestedMode, session) {
 }
 
 function makeCodeCtx(session, mode) {
+  if (mode === 'remote' && session?.robot &&
+      runs.get(activeRunsByKey.get('host:' + session.robot.host))?.fleetCompare) {
+    throw Object.assign(new Error('该设备正在多机对比，请等待任务结束。'), { statusCode: 409 });
+  }
   const logs = [];
   const remote = mode === 'remote' && session && session.robot
     ? {
@@ -2040,6 +2052,34 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  if (req.method === 'POST' && ['/api/fleet/compare', '/api/fleet/compare/repair'].includes(pathname)) {
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+      sendError(res, 415, '请使用 JSON 请求');
+      return true;
+    }
+    const body = await readJson(req, 16384);
+    if (!body || (body.password !== undefined &&
+        (typeof body.password !== 'string' || body.password.length > 256))) {
+      sendError(res, 400, '请求或临时密码格式错误');
+      return true;
+    }
+    const result = pathname.endsWith('/repair')
+      ? await fleetCompare.repair(body, () => !res.destroyed)
+      : await fleetCompare.preview(body);
+    try {
+      const dir = dataPath('reports', 'fleet');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, (result.matrix ? 'compare-' : 'repair-') + result.comparisonId + '.md');
+      fs.writeFileSync(file, redactIps(fleetMarkdown(result)), { flag: 'wx' });
+      result.reportPath = dataRel(file);
+    } catch {
+      result.reportWarning = '本地报告未保存，请检查数据目录。';
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, { ok: true, ...result });
+    return true;
+  }
+
   if (req.method === 'GET' && pathname === '/api/fleet') {
     sendJson(res, 200, { ok: true, ...fleetRegistry.list(DATA_ROOT) });
     return true;
@@ -2047,6 +2087,16 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'POST' && pathname === '/api/fleet/robot') {
     const body = await readJson(req);
+    const entry = fleetRegistry.validateRobotEntry(body);
+    const previous = fleetRegistry.get(DATA_ROOT, entry.id);
+    if (body.createOnly && (previous || fleetRegistry.findByHost(DATA_ROOT, entry.host))) {
+      sendError(res, 409, '编号或地址已经登记，请刷新台账');
+      return true;
+    }
+    if ([entry.host, previous?.host].some(host => host && activeRunsByKey.has('host:' + host))) {
+      sendError(res, 409, '任务进行中，不能修改该设备');
+      return true;
+    }
     const robot = fleetRegistry.upsert(DATA_ROOT, body);
     sendJson(res, 200, { ok: true, robot, fleet: fleetRegistry.list(DATA_ROOT) });
     return true;
@@ -2056,6 +2106,10 @@ async function handleApi(req, res, url) {
     const id = url.searchParams.get('id') || '';
     if (!id) {
       sendError(res, 400, '缺少机器人编号 id');
+      return true;
+    }
+    if (activeRunsByKey.has('host:' + fleetRegistry.get(DATA_ROOT, id)?.host)) {
+      sendError(res, 409, '任务进行中，不能删除该设备');
       return true;
     }
     const removed = fleetRegistry.remove(DATA_ROOT, id);

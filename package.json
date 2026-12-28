@@ -57,6 +57,7 @@
       "knowledge/**/*",
       "!knowledge/manuals/figures/**/*",
       "reports/**/*",
+      "!reports/fleet/**/*",
       "!reports/motion-debug/**/*",
       "calibration/**/*",
       "diagnosis/**/*",

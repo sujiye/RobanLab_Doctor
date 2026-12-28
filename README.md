@@ -1,5 +1,7 @@
 # RobanLab Doctor
 
+Windows 原生版的 **报告 → 多机对比** 支持 2–20 台并行只读对照与单台下巴相机差异修复。参见[使用说明和安全限制](docs/fleet-compare.md)及[收尾验收逐项核查](docs/acceptance-review.md)。
+
 Roban 机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）的**故障自检 / 知识库驱动自动修复 Agent**。
 整套能力由「确定性 Node workflow + 可注册 skill + 本地经验知识库 + 官方手册知识库」组成，
 后端与 Web 客户端运行时零 npm 依赖；Electron 仅作为桌面封装的可选 devDependency。
