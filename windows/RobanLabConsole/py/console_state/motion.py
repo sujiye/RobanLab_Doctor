@@ -1,8 +1,5 @@
 import math
-import sys
-from pathlib import Path
-from PySide6.QtCore import Slot, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Slot
 from api import APIError
 
 
@@ -315,6 +312,7 @@ class MotionMixin:
             "joints": joints_meta,
             "frames": frames,
             "phases": phases,
+            "jointIds": _ids(ts.get("jointIds")),
             "testedJointIds": tested,
             "clearanceJointIds": clearance,
             "supportJointIds": support,
@@ -465,6 +463,40 @@ class MotionMixin:
             current.add(n)
         m["selectedJoints"] = sorted(current)
         self.notify()
+
+    @Slot(str)
+    def motion_apply_preset(self, csv):
+        """原总览图模拟器的快捷工况/隔离预设：设置隔离关节并立即刷新降级验机队列。"""
+        m = self._motion()
+        ids = set()
+        for part in str(csv or "").replace("，", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                n = int(part)
+            except Exception:
+                continue
+            if 1 <= n <= 22:
+                ids.add(n)
+        m["selectedJoints"] = sorted(ids)
+        m["faultDraft"] = None
+        m["plan"] = None
+        m["planError"] = None
+        self.notify()
+        self.motion_plan_suite()
+
+    @Slot(str)
+    def motion_apply_support_mode(self, mode):
+        """模拟器工况切换：更新支撑模式并立即重算降级验机队列。"""
+        if mode not in ("ground_then_suspended", "standing", "suspended"):
+            return
+        m = self._motion()
+        m["supportMode"] = mode
+        m["plan"] = None
+        m["planError"] = None
+        self.notify()
+        self.motion_plan_suite()
 
     @Slot(int)
     def motion_add_joint(self, joint_id):
@@ -985,29 +1017,3 @@ class MotionMixin:
 
         self.bg(work)
 
-    # ------------------------------------------------------------------ overview html
-    def _motion_overview_path(self):
-        candidates = []
-        mp = getattr(sys, "_MEIPASS", None)
-        if mp:
-            candidates.append(Path(mp) / "assets" / "motion-overview.html")
-        here = Path(__file__).resolve()
-        candidates.extend([
-            here.parents[2] / "assets" / "motion-overview.html",
-            here.parents[3] / "assets" / "motion-overview.html",
-        ])
-        for path in candidates:
-            if path.is_file():
-                return path
-        return None
-
-    @Slot()
-    def open_motion_overview(self):
-        path = self._motion_overview_path()
-        if not path:
-            self.toast("找不到运动总览示意图", "assets/motion-overview.html 缺失", "fail")
-            return
-        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            self.toast("已打开运动总览示意图", "3D 运动示意与降级决策树总览（系统浏览器）", "ok")
-        else:
-            self.toast("无法打开示意图", "请在浏览器打开 " + str(path), "warn")

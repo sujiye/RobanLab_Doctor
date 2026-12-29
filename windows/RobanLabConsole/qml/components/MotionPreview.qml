@@ -15,6 +15,13 @@ Rectangle {
     readonly property var testedIds: (preview && preview.testedJointIds) ? preview.testedJointIds : []
     readonly property var clearanceIds: (preview && preview.clearanceJointIds) ? preview.clearanceJointIds : []
     readonly property bool requiresSuspension: !!(preview && preview.requiresSuspension === true)
+    readonly property real maxSpeed: (preview && preview.maxSpeedDegPerSec !== undefined && preview.maxSpeedDegPerSec !== null) ? Number(preview.maxSpeedDegPerSec) : 0
+    readonly property var angleIds: {
+        if (!preview) return [];
+        var ids = preview.jointIds || [];
+        if (!ids.length) ids = (preview.testedJointIds || []).concat(preview.clearanceJointIds || []);
+        return ids;
+    }
 
     property real simTime: 0
     property bool playing: true
@@ -124,7 +131,33 @@ Rectangle {
                 xa[2] + (xb[2] - xa[2]) * u
             ];
         }
-        return { j: pts, e: ends };
+        var aa = a.a || ({});
+        var ab = b.a || ({});
+        var angs = {};
+        var akeys = {};
+        for (var a1 in aa) akeys[a1] = true;
+        for (var a2 in ab) akeys[a2] = true;
+        for (var ak in akeys) {
+            var va = Number(aa[ak]);
+            var vb = Number(ab[ak]);
+            if (isFinite(va) && isFinite(vb)) angs[ak] = va + (vb - va) * u;
+            else if (isFinite(va)) angs[ak] = va;
+            else if (isFinite(vb)) angs[ak] = vb;
+        }
+        return { j: pts, e: ends, a: angs };
+    }
+    function activeTrailEnds() {
+        var ids = (root.preview && root.preview.jointIds) ? root.preview.jointIds : [];
+        var active = {};
+        for (var i = 0; i < ids.length; i++) {
+            var id = Number(ids[i]);
+            if (id >= 1 && id <= 6) active["6"] = true;
+            if (id >= 7 && id <= 12) active["12"] = true;
+            if (id === 13 || id === 14 || id === 15 || id === 19) active["19"] = true;
+            if (id === 16 || id === 17 || id === 18 || id === 20) active["20"] = true;
+            if (id >= 21) active["22"] = true;
+        }
+        return active;
     }
     function phaseAt(t) {
         var ps = (root.preview && root.preview.phases) ? root.preview.phases : [];
@@ -194,6 +227,40 @@ Rectangle {
             ctx.setLineDash([]);
         }
 
+        // 前方 (+Z) 方向提示与悬空吊挂示意
+        line([0, gy, 0], [0, gy, 0.34], "rgba(56,189,248,0.55)", 2);
+        var fwdLabel = root.project([0, gy, 0.38], w, h, yaw, pitch);
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "bold 12px sans-serif";
+        ctx.fillText("前方 (+Z)", fwdLabel.x - 24, fwdLabel.y + 4);
+        if (suspension) {
+            line([-0.08, 0.32, 0], [-0.08, 0.52, 0], "#f59e0b", 2.5, [6, 4]);
+            line([0.08, 0.32, 0], [0.08, 0.52, 0], "#f59e0b", 2.5, [6, 4]);
+            line([-0.14, 0.52, 0], [0.14, 0.52, 0], "#f59e0b", 4);
+        }
+
+        // 3D 运动轨迹弧线（手/脚/头末端在整段轨迹中的路径）
+        var activeEnds = root.activeTrailEnds();
+        var allFrames = root.frames;
+        if (allFrames.length > 1) {
+            for (var trailId in activeEnds) {
+                ctx.beginPath();
+                var started = false;
+                for (var fi = 0; fi < allFrames.length; fi++) {
+                    var ep = (allFrames[fi].e || {})[trailId];
+                    if (!ep) continue;
+                    var tp = root.project(ep, w, h, yaw, pitch);
+                    if (!started) { ctx.moveTo(tp.x, tp.y); started = true; }
+                    else ctx.lineTo(tp.x, tp.y);
+                }
+                if (started) {
+                    ctx.strokeStyle = "rgba(245,158,11,0.72)";
+                    ctx.lineWidth = 2.4;
+                    ctx.stroke();
+                }
+            }
+        }
+
         // torso wireframe
         var frontTorso = [[-0.12, 0.0, 0.055], [0.12, 0.0, 0.055], [0.13, 0.30, 0.055], [-0.13, 0.30, 0.055]];
         var backTorso = [[-0.12, 0.0, -0.055], [0.12, 0.0, -0.055], [0.13, 0.30, -0.055], [-0.13, 0.30, -0.055]];
@@ -222,6 +289,32 @@ Rectangle {
             var base = pts[eid - 1];
             if (!tip || !base) continue;
             line(base, tip, root.jointColor(eid), 3.6);
+        }
+        // 足板、手爪、头部目镜示意（与原总览图一致）
+        var feet = [6, 12];
+        for (var fi2 = 0; fi2 < feet.length; fi2++) {
+            var fid = feet[fi2];
+            var ftip = ends[String(fid)];
+            if (!ftip) continue;
+            var fc = root.jointColor(fid);
+            poly([[ftip[0] - 0.04, ftip[1] - 0.012, ftip[2] - 0.055], [ftip[0] + 0.04, ftip[1] - 0.012, ftip[2] - 0.055],
+                  [ftip[0] + 0.04, ftip[1] - 0.012, ftip[2] + 0.055], [ftip[0] - 0.04, ftip[1] - 0.012, ftip[2] + 0.055]],
+                 "rgba(148,163,184,0.26)", fc, 1.8);
+        }
+        var claws = [19, 20];
+        for (var ci = 0; ci < claws.length; ci++) {
+            var cid = claws[ci];
+            var ctip = ends[String(cid)];
+            var cbase = pts[cid - 1];
+            if (!ctip || !cbase) continue;
+            var cc = root.jointColor(cid);
+            var dx = ctip[0] - cbase[0], dy = ctip[1] - cbase[1], dz = ctip[2] - cbase[2];
+            line(ctip, [ctip[0] + dx * 0.25 - 0.018, ctip[1] + dy * 0.25, ctip[2] + dz * 0.25 + 0.018], cc, 2.2);
+            line(ctip, [ctip[0] + dx * 0.25 + 0.018, ctip[1] + dy * 0.25, ctip[2] + dz * 0.25 - 0.018], cc, 2.2);
+        }
+        var htip = ends["22"];
+        if (htip) {
+            line([htip[0] - 0.038, htip[1] - 0.004, htip[2]], [htip[0] + 0.038, htip[1] - 0.004, htip[2]], "#38bdf8", 3.2);
         }
 
         // joint nodes sorted back-to-front
@@ -314,9 +407,10 @@ Rectangle {
                 tone: "violet"
             }
             Pill {
-                visible: root.preview !== null && root.requiresSuspension
-                text: "悬空吊挂"
-                tone: "warn"
+                visible: root.preview !== null
+                text: root.preview ? ((root.requiresSuspension ? "悬空吊挂" : "平地站立")
+                    + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/s" : "")) : ""
+                tone: root.requiresSuspension ? "warn" : "ok"
             }
             Item { Layout.fillWidth: true }
             Text {
@@ -466,6 +560,92 @@ Rectangle {
 
         Flow {
             Layout.fillWidth: true
+            spacing: 12
+            visible: root.preview !== null
+            Row {
+                spacing: 4
+                Rectangle { width: 8; height: 8; radius: 4; color: "#34d399"; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "正式检测轴"; color: pal.muted; font.pixelSize: 12 }
+            }
+            Row {
+                spacing: 4
+                Rectangle { width: 8; height: 8; radius: 4; color: "#38bdf8"; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "避碰辅助轴"; color: pal.muted; font.pixelSize: 12 }
+            }
+            Row {
+                spacing: 4
+                Rectangle { width: 8; height: 8; radius: 4; color: "#f87171"; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "已隔离损坏轴"; color: pal.muted; font.pixelSize: 12 }
+            }
+            Row {
+                spacing: 4
+                Rectangle { width: 8; height: 8; radius: 4; color: "#f59e0b"; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "末端 3D 轨迹弧"; color: pal.muted; font.pixelSize: 12 }
+            }
+        }
+
+        Text {
+            visible: root.preview !== null && root.angleIds.length > 0
+            text: "当前实时关节角"
+            color: pal.faint
+            font.pixelSize: 12
+            font.weight: Font.DemiBold
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: 5
+            visible: root.preview !== null && root.angleIds.length > 0
+            Repeater {
+                model: root.angleIds
+                delegate: Rectangle {
+                    id: angleCell
+                    required property var modelData
+                    readonly property int jid: Number(modelData)
+                    readonly property bool isolated: root.hasJoint(root.disabledJoints, jid)
+                    readonly property bool tested: root.hasJoint(root.testedIds, jid)
+                    width: 134
+                    height: 30
+                    radius: 5
+                    color: pal.panelAlt
+                    border.width: 1
+                    border.color: isolated ? pal.red : pal.line
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 7
+                        anchors.rightMargin: 7
+                        spacing: 5
+                        Text {
+                            text: "●"
+                            color: angleCell.isolated ? "#f87171" : (angleCell.tested ? "#34d399" : "#38bdf8")
+                            font.pixelSize: 10
+                        }
+                        Text {
+                            text: "J" + angleCell.jid
+                            color: pal.muted
+                            font.pixelSize: 12
+                            font.family: "Consolas"
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            color: pal.text
+                            font.pixelSize: 12
+                            font.family: "Consolas"
+                            font.weight: Font.DemiBold
+                            text: {
+                                var t = root.simTime;
+                                var fr = root.frameAt(t);
+                                var a = (fr && fr.a) ? fr.a[String(angleCell.jid)] : undefined;
+                                return (a === undefined || a === null) ? "—" : Number(a).toFixed(1) + "°";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Flow {
+            Layout.fillWidth: true
             spacing: 6
             visible: root.preview !== null
             Repeater {
@@ -473,7 +653,7 @@ Rectangle {
                 delegate: Pill {
                     required property var modelData
                     text: "J" + modelData + (root.hasJoint(root.testedIds, modelData) ? " 测试" : " 净空")
-                    tone: root.hasJoint(root.testedIds, modelData) ? "ok" : "info"
+                    tone: root.hasJoint(root.testedIds, modelData) ? "ok" : "blue"
                 }
             }
             Pill { visible: root.disabledJoints.length > 0; text: "已隔离 " + root.disabledJoints.map(function(x){ return "J" + x; }).join("、"); tone: "fail" }

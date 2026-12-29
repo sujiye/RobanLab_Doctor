@@ -283,8 +283,7 @@ function renderMotionPage(state) {
     kicker: 'MOTION TEST',
     title: '运动测试',
     desc: '22 关节标准运动用例、自然语言故障关节申报、降级验机队列、预演与逐次审批执行。仿真和软件缓存不能独立证明机械状态。',
-    actions: `<button class="btn btn-secondary btn-sm" data-action="motion-refresh">${icon('refresh')}刷新目录</button>
-      <a class="btn btn-primary btn-sm" href="/motion-overview.html" target="_blank" rel="noopener">${icon('external-link')}3D 运动总览 / 降级决策树</a>`
+    actions: `<button class="btn btn-secondary btn-sm" data-action="motion-refresh">${icon('refresh')}刷新目录</button>`
   });
   if (!reg) {
     return `<div class="page">${header}
@@ -393,7 +392,7 @@ function renderMotionPage(state) {
     ${renderExecutions(m)}
 
     <div class="panel" style="margin-top:14px">
-      <div class="panel-head">${icon('cpu')}<div><div class="panel-title">3D 运动示意与降级决策树总览</div><div class="panel-sub">运动用例与降级决策树总览 · 可交互 3D 预演 / 通俗动作速查 / 决策树</div></div><span class="spacer" style="flex:1"></span><a class="btn btn-outline btn-sm" href="/motion-overview.html" target="_blank" rel="noopener">${icon('external-link')}新窗口打开</a></div>
+      <div class="panel-head">${icon('cpu')}<div><div class="panel-title">3D 运动示意与降级决策树总览</div><div class="panel-sub">运动用例与降级决策树总览 · 可交互 3D 预演 / 通俗动作速查 / 决策树</div></div></div>
       <div class="panel-body" style="padding:0">
         <iframe src="/motion-overview.html" title="运动用例与降级决策树总览" style="display:block;width:100%;height:760px;border:0;background:#fff"></iframe>
       </div>

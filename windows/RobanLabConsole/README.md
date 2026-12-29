@@ -20,11 +20,10 @@ windows/RobanLabConsole/
 │  └─ markdown_util.py     SwiftUI Markdown.swift 的 Python 移植
 ├─ qml/
 │  ├─ Main.qml             三栏骨架：Sidebar 246 / 内容 / Inspector 296 + sheet + toast
-│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演）等
-│  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、CalibrationPage、MotionPage、DiagnosisPage、SafetyPage
+│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演与轨迹弧线）、MotionDecisionTree（降级决策树）、MotionRuleCard 等
+│  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、CalibrationPage、MotionPage（含总览数据 motionOverviewData.js）、DiagnosisPage、SafetyPage
 │  └─ sheets/              Connect / Settings / Model / Approval / Control / Confirm / Artifact / CaseDetail
 ├─ assets/icon.ico         应用图标
-├─ assets/motion-overview.html  可交互 3D 运动示意与降级决策树总览完整版（随包分发；页面内置原生 3D 预演见 components/MotionPreview.qml）
 └─ package_native.py       PyInstaller 打包脚本（含 backend 与 node.exe）
 ```
 

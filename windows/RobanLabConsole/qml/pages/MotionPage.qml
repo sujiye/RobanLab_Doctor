@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
+import "motionOverviewData.js" as OverviewData
 
 Item {
     id: root
@@ -19,11 +20,12 @@ Item {
     readonly property var casePreview: m.casePreview || null
     readonly property var confirmation: m.confirmation || null
     property bool showSuspension: false
+    property string caseCategory: "primary"
 
     readonly property var supportOptions: [
-        { key: "ground_then_suspended", label: "先平地后吊挂（默认）" },
-        { key: "suspended", label: "全程吊挂悬空" },
-        { key: "standing", label: "平地站立（双足防跌）" }
+        { key: "ground_then_suspended", label: "先平地后悬空" },
+        { key: "standing", label: "仅平地" },
+        { key: "suspended", label: "全程悬空" }
     ]
     readonly property var llmOptions: [
         { key: "auto", label: "自动（规则优先，必要时 DeepSeek）" },
@@ -99,6 +101,54 @@ Item {
         var tc = root.prepared.testCase || ({});
         return tc.requiresSuspension === true || (tc.jointIds || []).some(function(x) { return x <= 12; });
     }
+    function metaFor(testId) {
+        return OverviewData.caseMeta(testId) || ({});
+    }
+    function categoryOf(c) {
+        var meta = metaFor(c ? c.testId : "");
+        return meta.category || "legacy_ext";
+    }
+    function filteredCases() {
+        if (root.caseCategory === "all") return root.cases;
+        return root.cases.filter(function(c) { return root.categoryOf(c) === root.caseCategory; });
+    }
+    function planTotalSec() {
+        var steps = (root.plan && root.plan.steps) || [];
+        var total = 0;
+        for (var i = 0; i < steps.length; i++) {
+            var meta = metaFor(steps[i].testId);
+            total += Number(meta.durationSec || 0);
+        }
+        return total;
+    }
+    function blockedPlanText() {
+        var arr = (root.plan && root.plan.blockedInCurrentMode) || [];
+        var seen = {};
+        var out = [];
+        for (var i = 0; i < arr.length; i++) {
+            var reason = String((arr[i] && arr[i].reason) || "").trim();
+            if (reason && !seen[reason]) { seen[reason] = true; out.push(reason); }
+        }
+        return out.join("\n");
+    }
+    function previewNote() {
+        var meta = metaFor(root.m.selectedCaseId);
+        return meta.note || "";
+    }
+    function barsMaxDur() {
+        var mx = 45;
+        for (var i = 0; i < OverviewData.BARS.length; i++) {
+            var meta = metaFor(OverviewData.BARS[i]);
+            if (meta.durationSec && Number(meta.durationSec) > mx) mx = Number(meta.durationSec);
+        }
+        return mx;
+    }
+    function caseSusp(testId) {
+        for (var i = 0; i < root.cases.length; i++) {
+            if (root.cases[i].testId === testId) return root.cases[i].requiresSuspension === true;
+        }
+        return false;
+    }
 
     ScrollView {
         id: scroll
@@ -122,7 +172,6 @@ Item {
                 Row {
                     spacing: 6
                     Btn { text: "刷新目录"; kind: "secondary"; small: true; onClicked: app.load_motion() }
-                    Btn { text: "3D 运动总览 / 降级决策树"; kind: "primary"; small: true; iconName: "activity"; onClicked: app.open_motion_overview() }
                 }
             }
 
@@ -160,8 +209,15 @@ Item {
                 StatTile {
                     label: "标准/降级用例"
                     value: String(root.cases.length)
-                    sub: "仿真验证 " + root.cases.filter(function(c){ return c.lifecycle === "simulation_checked"; }).length
-                         + " · 实机批准 " + root.cases.filter(function(c){ return c.lifecycle === "hardware_approved" || c.lifecycle === "enabled"; }).length
+                    sub: {
+                        var run = 0, draft = 0;
+                        for (var i = 0; i < root.cases.length; i++) {
+                            var meta = root.metaFor(root.cases[i].testId);
+                            if (meta.hwStatus === "draft" || (!meta.hwStatus && root.cases[i].lifecycle === "draft")) draft++;
+                            else run++;
+                        }
+                        return run + " 项可实机试运行 · " + draft + " 项草案";
+                    }
                 }
                 StatTile {
                     label: "隔离关节"
@@ -175,16 +231,87 @@ Item {
                 }
             }
 
+            // 总览 KPI（原 HTML 总览页顶部指标）
+            GridLayout {
+                visible: root.reg !== null
+                Layout.fillWidth: true
+                columns: 4
+                columnSpacing: 8
+                rowSpacing: 8
+                Repeater {
+                    model: OverviewData.KPI
+                    delegate: StatTile {
+                        required property var modelData
+                        label: modelData.label
+                        value: modelData.value
+                        sub: modelData.sub
+                    }
+                }
+            }
+
             // 内置 3D 运动预演
             PanelBox {
                 visible: root.reg !== null
                 Layout.fillWidth: true
                 spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    text: "使用修正后的 22 轴正运动学与真实阶段插值，带手/脚运动轨迹弧线与足板/手爪姿态 · 支持拖动旋转 · 点击任意用例联动预演"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
                 MotionPreview {
                     Layout.fillWidth: true
                     preview: root.m.preview || null
                     disabledJoints: root.selectedJoints
                 }
+                Text {
+                    Layout.fillWidth: true
+                    text: "快速切换代表性 3D 运动用例"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Repeater {
+                        model: OverviewData.QUICK_IDS
+                        delegate: Btn {
+                            required property var modelData
+                            readonly property var quickMeta: root.metaFor(modelData)
+                            text: modelData + (OverviewData.hwShort(quickMeta.hwStatus) === "实测✓" ? " ✓" : "")
+                            kind: root.m.selectedCaseId === modelData ? "primary" : "ghost"
+                            small: true
+                            onClicked: app.motion_select_case(modelData)
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: (root.previewNote() || "").length > 0
+                    text: root.previewNote()
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            // 中间关节损坏降级决策树（原 HTML 总览页 SVG，原生 QML 呈现）
+            PanelBox {
+                visible: root.reg !== null
+                Layout.fillWidth: true
+                spacing: 8
+                SectionTitle { symbol: "sliders.horizontal.3"; text: "中间关节损坏降级决策树（物理避碰与闭链约束）" }
+                Text {
+                    Layout.fillWidth: true
+                    text: "先左右解耦 → 开道轴坏换相邻轴开道 → 平地闭链任一坏转悬空 → 同组多轴坏报修换机"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
+                MotionDecisionTree { Layout.fillWidth: true }
             }
 
             // fault parsing
@@ -194,19 +321,45 @@ Item {
                 spacing: 8
 
                 SectionTitle { symbol: "message"; text: "自然语言故障申报（本地规则 + DeepSeek 按需复核）" }
+                Text {
+                    Layout.fillWidth: true
+                    text: "用口语描述异常部位（自动识别正常排除与歧义追问），或点击下方关节芯片切换；不用记编号"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
 
                 Flow {
                     Layout.fillWidth: true
                     spacing: 5
                     visible: root.reg !== null && (root.reg.symptomCatalog || []).length > 0
                     Repeater {
-                        model: root.reg ? (root.reg.symptomCatalog || []).slice(0, 10) : []
+                        model: root.reg ? (root.reg.symptomCatalog || []) : []
                         delegate: Btn {
                             required property var modelData
                             small: true
                             kind: "ghost"
                             text: modelData.label || modelData.text || ""
                             onClicked: app.set_motion_ui("faultText", modelData.text || modelData.label || "")
+                        }
+                    }
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Text { text: "口语示例："; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Repeater {
+                        model: OverviewData.EXAMPLES
+                        delegate: Btn {
+                            required property var modelData
+                            small: true
+                            kind: "ghost"
+                            text: modelData
+                            onClicked: {
+                                app.set_motion_ui("faultText", modelData);
+                                app.motion_parse_faults();
+                            }
                         }
                     }
                 }
@@ -228,12 +381,24 @@ Item {
                         currentKey: root.m.faultLlmMode || "auto"
                         onPicked: function(key) { app.set_motion_ui("faultLlmMode", key); }
                     }
-                    SelectField {
-                        Layout.preferredWidth: 230
-                        width: 230
-                        options: root.supportOptions
-                        currentKey: root.m.supportMode || "ground_then_suspended"
-                        onPicked: function(key) { app.set_motion_ui("supportMode", key); }
+                    Row {
+                        spacing: 4
+                        Text {
+                            text: "工况"
+                            color: pal.muted
+                            font.pixelSize: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Repeater {
+                            model: root.supportOptions
+                            delegate: Btn {
+                                required property var modelData
+                                small: true
+                                kind: (root.m.supportMode || "ground_then_suspended") === modelData.key ? "primary" : "ghost"
+                                text: modelData.label
+                                onClicked: app.motion_apply_support_mode(modelData.key)
+                            }
+                        }
                     }
                     Item { Layout.fillWidth: true }
                     Btn {
@@ -269,11 +434,13 @@ Item {
                         var parts = [root.faultStatusText()];
                         if (d.llmSummary) parts.push("语义复核：" + d.llmSummary);
                         parts.push("已识别故障关节：" + root.jointList(d.resolvedJointIds || []) + " · 合并隔离：" + root.jointList(d.mergedDisabledJointIds || d.resolvedJointIds || []));
+                        if ((d.matches || []).length) parts.push("识别依据：" + d.matches.slice(0, 8).map(function(m){ return "J" + m.id + " " + (m.plainName || m.reason || ""); }).join(" · "));
                         if ((d.excluded || []).length) parts.push("正常/排除片段：" + d.excluded.join("；"));
                         if ((d.ambiguous || []).length) parts.push("歧义：" + d.ambiguous.map(function(a){ return a.question || ""; }).join("；"));
                         if ((d.disagreements || []).length) parts.push("规则/模型分歧：" + d.disagreements.map(function(x){ return (x.clause || "") + "（" + (x.candidates || []).map(function(c){ return "J" + c.id; }).join("/") + "）"; }).join("；"));
                         if ((d.unmatched || []).length) parts.push("未识别片段：" + d.unmatched.join("、"));
                         if (d.poseCheckRequired === true) parts.push("动作/姿态现象：建议同时核对相关关节零位或姿态。");
+                        if (!(d.resolvedJointIds || []).length && !(d.ambiguous || []).length && !(d.unmatched || []).length) parts.push("全健康：未申报故障关节，可执行标准全量检测。");
                         return parts.join("\n");
                     }
                 }
@@ -287,7 +454,7 @@ Item {
                             required property var modelData
                             small: true
                             kind: "secondary"
-                            text: "+ J" + modelData
+                            text: "+ J" + modelData + "（" + OverviewData.jointShort(modelData) + "）"
                             onClicked: app.motion_add_joint(modelData)
                         }
                     }
@@ -301,34 +468,89 @@ Item {
                 spacing: 8
                 SectionTitle { symbol: "slider.horizontal.3"; text: "故障关节隔离与验机方案" }
 
-                Grid {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    columns: 11
-                    spacing: 5
+                    spacing: 6
                     Repeater {
-                        model: root.joints.length ? root.joints : Array.from({length: 22}, function(_, i){ return { id: i + 1 }; })
-                        delegate: Rectangle {
+                        model: OverviewData.GROUPS
+                        delegate: ColumnLayout {
                             required property var modelData
-                            readonly property int jid: Number(modelData.id)
-                            readonly property bool active: root.hasJoint(jid)
-                            width: Math.max(30, (content.width - 10 * 5) / 11)
-                            height: 28
-                            radius: 5
-                            color: active ? Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.14) : pal.panelAlt
-                            border.width: 1
-                            border.color: active ? pal.red : pal.line
+                            Layout.fillWidth: true
+                            spacing: 4
                             Text {
-                                anchors.centerIn: parent
-                                text: "J" + parent.jid
-                                color: parent.active ? pal.red : pal.text
+                                Layout.fillWidth: true
+                                text: modelData.title
+                                color: pal.muted
                                 font.pixelSize: 12
-                                font.family: "Consolas"
                                 font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
                             }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.motion_toggle_joint(parent.jid)
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Repeater {
+                                    model: modelData.ids
+                                    delegate: Rectangle {
+                                        id: jointChip
+                                        required property var modelData
+                                        readonly property int jid: Number(modelData)
+                                        readonly property bool active: root.hasJoint(jid)
+                                        width: chipRow.implicitWidth + 18
+                                        height: 28
+                                        radius: 5
+                                        color: active ? Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.14) : pal.panelAlt
+                                        border.width: 1
+                                        border.color: active ? pal.red : pal.line
+                                        Row {
+                                            id: chipRow
+                                            anchors.centerIn: parent
+                                            spacing: 4
+                                            Rectangle {
+                                                width: 6; height: 6; radius: 3
+                                                color: jointChip.active ? pal.red : pal.blue
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            Text {
+                                                text: "J" + jointChip.jid
+                                                color: jointChip.active ? pal.red : pal.text
+                                                font.pixelSize: 12
+                                                font.family: "Consolas"
+                                                font.weight: Font.DemiBold
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            Text {
+                                                text: OverviewData.jointShort(jointChip.jid)
+                                                color: pal.faint
+                                                font.pixelSize: 11
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: app.motion_toggle_joint(jointChip.jid)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Text { text: "快捷预设："; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Repeater {
+                        model: OverviewData.PRESETS
+                        delegate: Btn {
+                            required property var modelData
+                            small: true
+                            kind: "ghost"
+                            text: modelData.label
+                            onClicked: {
+                                app.motion_apply_preset(modelData.csv || "");
+                                if (modelData.caseId) app.motion_select_case(modelData.caseId);
                             }
                         }
                     }
@@ -407,10 +629,16 @@ Item {
                     spacing: 5
                     Text {
                         Layout.fillWidth: true
-                        text: root.plan ? ("队列 " + (root.plan.steps || []).length + " 步 · 隔离 " + root.jointList(root.plan.disabledJointIds || []) + " · 模式 " + (root.plan.supportMode || root.m.supportMode)) : ""
+                        text: root.plan ? ("已隔离：" + root.jointList(root.plan.disabledJointIds || []) + " · 共 " + (root.plan.steps || []).length + " 步 · 总轨迹约 " + root.planTotalSec().toFixed(1) + " s · 模式 " + (root.plan.supportMode || root.m.supportMode)) : ""
                         color: pal.muted
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
+                    }
+                    Callout {
+                        visible: root.blockedPlanText().length > 0
+                        Layout.fillWidth: true
+                        tone: "warn"
+                        text: root.blockedPlanText()
                     }
                     Repeater {
                         model: root.plan ? (root.plan.steps || []) : []
@@ -437,9 +665,17 @@ Item {
                                         font.family: "Consolas"
                                         font.weight: Font.DemiBold
                                     }
-                                    Pill { visible: modelData.requiresSuspension === true; text: "需吊挂"; tone: "warn" }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.title || ""
+                                        color: pal.muted
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+                                    Pill { visible: modelData.degraded === true; text: "降级"; tone: "blue" }
+                                    Pill { visible: modelData.degraded !== true; text: "标准"; tone: "muted" }
+                                    Pill { text: modelData.requiresSuspension === true ? "悬空" : "平地"; tone: modelData.requiresSuspension === true ? "warn" : "ok" }
                                     Pill { visible: !!(modelData.clearanceNotice && modelData.clearanceNotice.length); text: "注意净空"; tone: "warn" }
-                                    Item { Layout.fillWidth: true }
                                     Btn {
                                         text: "预演"
                                         kind: "secondary"
@@ -449,9 +685,14 @@ Item {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "关节 " + root.jointList(modelData.jointIds || modelData.testedJointIds || [])
-                                        + (modelData.reason ? " · " + modelData.reason : "")
-                                        + (modelData.clearanceNotice ? " · " + modelData.clearanceNotice : "")
+                                    text: {
+                                        var meta = root.metaFor(modelData.testId);
+                                        var tested = modelData.testedJointIds || modelData.jointIds || [];
+                                        return "检测轴 " + root.jointList(tested)
+                                            + (meta.durationSec ? " · 约 " + meta.durationSec + "s" : "")
+                                            + (modelData.decisionReason || modelData.reason ? " · " + (modelData.decisionReason || modelData.reason) : "")
+                                            + (modelData.clearanceNotice ? " · " + modelData.clearanceNotice : "");
+                                    }
                                     color: pal.muted
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
@@ -491,6 +732,239 @@ Item {
                         color: pal.faint
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            // 核心与降级用例时长对比（原 HTML 总览第四节）
+            PanelBox {
+                visible: root.reg !== null
+                Layout.fillWidth: true
+                spacing: 8
+                SectionTitle { symbol: "activity"; text: "核心与降级用例时长对比" }
+                Text {
+                    Layout.fillWidth: true
+                    text: "悬空方案 B 合并去冗余：单次手提全部控制在 21 秒内，幅度明显超出平地站立 · 点击任一行可在上方 3D 预览"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
+                Callout {
+                    Layout.fillWidth: true
+                    tone: "ok"
+                    text: "本轮悬空减负与扩幅成果：① 全健康悬空由 3 组 61.8 s 压至 2 组 35.6 s（CP-LEGS-PITCH-SUSPENDED 14.9 s 覆及接近伸直与 90° 大屈膝 + CP-LEGS-ROLL-YAW-SUSPENDED 20.7 s 一次分腿连测偏航 ±26° 与踝滚转 ±16°）；② 单侧髋让路由 2 组 52.7 s 合并为 1 组 19.8 s（偏航 ±16° + 踝滚转 ±14°，14°/s），肉眼动作清晰且保持 ≥12 cm 50Hz 联合净空。"
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Repeater {
+                        model: OverviewData.BARS
+                        delegate: Rectangle {
+                            id: barRow
+                            required property var modelData
+                            readonly property var meta: root.metaFor(modelData)
+                            Layout.fillWidth: true
+                            implicitHeight: 26
+                            radius: 4
+                            color: barMouse.containsMouse ? pal.panelAlt : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                spacing: 8
+                                Text {
+                                    Layout.preferredWidth: 250
+                                    text: modelData
+                                    color: pal.text
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 10
+                                    radius: 5
+                                    color: pal.line
+                                    Rectangle {
+                                        width: parent.width * Math.max(0.02, Math.min(1, Number(barRow.meta.durationSec || 0) / root.barsMaxDur()))
+                                        height: parent.height
+                                        radius: 5
+                                        color: (barRow.meta.hwStatus === "both" || barRow.meta.hwStatus === "r2") ? pal.ok
+                                            : (root.caseSusp(modelData) ? pal.warn : pal.blue)
+                                    }
+                                }
+                                Text {
+                                    Layout.preferredWidth: 150
+                                    horizontalAlignment: Text.AlignRight
+                                    text: (barRow.meta.durationSec !== undefined ? barRow.meta.durationSec + "s" : "—s") + " · " + OverviewData.barBadge(barRow.meta.hwStatus)
+                                    color: pal.muted
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                }
+                            }
+                            MouseArea {
+                                id: barMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: app.motion_select_case(modelData)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 全量 78 项运动用例清单（原 HTML 总览第五节）
+            PanelBox {
+                visible: root.reg !== null
+                Layout.fillWidth: true
+                spacing: 8
+                SectionTitle { symbol: "book"; text: "全量 78 项运动用例清单" }
+                Text {
+                    Layout.fillWidth: true
+                    text: "清晰区分正式检测轴与避碰辅助轴 · 点击任意行即可在上方 3D 视口播放"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Repeater {
+                        model: OverviewData.CATEGORIES
+                        delegate: Btn {
+                            required property var modelData
+                            small: true
+                            kind: root.caseCategory === modelData.key ? "primary" : "ghost"
+                            text: modelData.label + " (" + modelData.count + ")"
+                            onClicked: root.caseCategory = modelData.key
+                        }
+                    }
+                }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 430
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    Column {
+                        id: caseTable
+                        width: parent.width
+                        spacing: 0
+                        Rectangle {
+                            width: parent.width
+                            height: 28
+                            radius: 4
+                            color: pal.panelAlt
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                spacing: 8
+                                Text { Layout.preferredWidth: 190; text: "用例 ID"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 52; text: "工况"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 150; text: "检测轴 / 辅助轴"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 105; text: "速度 · 时长"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.fillWidth: true; text: "动作路径与用途"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 116; text: "状态"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold }
+                            }
+                        }
+                        Repeater {
+                            model: root.filteredCases()
+                            delegate: Rectangle {
+                                id: tableRow
+                                required property var modelData
+                                readonly property var meta: root.metaFor(modelData.testId)
+                                width: caseTable.width
+                                implicitHeight: rowLayout.implicitHeight + 12
+                                color: rowArea.containsMouse ? pal.panelAlt : "transparent"
+                                RowLayout {
+                                    id: rowLayout
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 6
+                                    anchors.leftMargin: 7
+                                    anchors.rightMargin: 7
+                                    spacing: 8
+                                    Text {
+                                        Layout.preferredWidth: 190
+                                        text: modelData.testId || ""
+                                        color: pal.text
+                                        font.pixelSize: 12
+                                        font.family: "Consolas"
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Item {
+                                        Layout.preferredWidth: 52
+                                        implicitHeight: condPill.implicitHeight
+                                        Pill {
+                                            id: condPill
+                                            text: modelData.requiresSuspension === true ? "悬空" : "平地"
+                                            tone: modelData.requiresSuspension === true ? "warn" : "ok"
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        Layout.preferredWidth: 150
+                                        spacing: 1
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (modelData.testedJointIds || modelData.jointIds || []).map(function(j) { return "J" + j; }).join(",")
+                                            color: pal.text
+                                            font.pixelSize: 11
+                                            font.family: "Consolas"
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: (modelData.clearanceJointIds || []).length > 0
+                                            text: (modelData.clearanceJointIds || []).length > 0 ? "辅:" + modelData.clearanceJointIds.map(function(j) { return "J" + j; }).join(",") : ""
+                                            color: pal.faint
+                                            font.pixelSize: 11
+                                            font.family: "Consolas"
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                    Text {
+                                        Layout.preferredWidth: 105
+                                        text: (tableRow.meta.speed !== undefined ? tableRow.meta.speed : "—") + "°/s · " + (tableRow.meta.durationSec !== undefined ? tableRow.meta.durationSec + "s" : "—s")
+                                        color: pal.muted
+                                        font.pixelSize: 11
+                                        font.family: "Consolas"
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: tableRow.meta.note || ""
+                                        color: pal.muted
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Item {
+                                        Layout.preferredWidth: 116
+                                        implicitHeight: hwPill.implicitHeight
+                                        Pill {
+                                            id: hwPill
+                                            text: OverviewData.hwLabel(tableRow.meta.hwStatus)
+                                            tone: OverviewData.hwTone(tableRow.meta.hwStatus)
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 1
+                                    color: pal.line
+                                }
+                                MouseArea {
+                                    id: rowArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: app.motion_select_case(tableRow.modelData.testId)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1015,24 +1489,6 @@ Item {
                             }
                         }
                     }
-                }
-            }
-
-            PanelBox {
-                visible: root.reg !== null
-                Layout.fillWidth: true
-                spacing: 6
-                SectionTitle { symbol: "book"; text: "3D 运动示意与降级决策树总览" }
-                Text {
-                    Layout.fillWidth: true
-                    text: "运动预演已内置在页面上方：使用原生 3D Canvas 实时绘制 22 关节骨架、测试/净空/隔离关节高亮、阶段时间轴与双脚距，支持拖动旋转、播放/暂停/倍速与视角切换；生成预演计划后会自动切换到对应参数的轨迹。完整版「运动用例与降级决策树总览」HTML 仍随包附带（assets/motion-overview.html），可用下方按钮在系统浏览器查看全部 78 项用例、通俗动作速查与决策树全览。"
-                    color: pal.muted
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
-                }
-                RowLayout {
-                    spacing: 8
-                    Btn { text: "打开 3D 运动总览 / 降级决策树"; kind: "primary"; small: true; iconName: "activity"; onClicked: app.open_motion_overview() }
                 }
             }
 
