@@ -4,24 +4,21 @@ import AppKit
 // MARK: - 服务端会话
 
 extension AppState {
-    /// 确保本地会话在服务端存在，并把当前机器人地址同步过去。
+    /// 确保本地会话在服务端存在，并把本地连接的所有机器人同步过去（多机场景逐台对齐别名）。
     func ensureServerSessionReady(_ sessionID: String) async throws -> String {
         guard let idx = sessionIndex(sessionID) else {
             throw APIError(message: "本地会话不存在", status: nil, code: nil)
         }
         var session = sessions[idx]
+        var serverRobots: [RobotInfo]? = nil
+        var validationFailed = false
         if let existing = session.serverId {
             // 服务端重启或空闲过期后 sessions 清空；先校验，避免后续 /api/chat 用失效 id
             // 导致 inspect_student_script 等工具拿不到机器人连接上下文。
             do {
                 let payload: ServerSessionPayload = try await api.get("/api/sessions/\(existing)")
                 if let serverSession = payload.session {
-                    if let localRobot = session.robot {
-                        let serverRobot = serverSession.robot
-                        if serverRobot == nil || serverRobot?.host != localRobot.host || serverRobot?.port != localRobot.port {
-                            session.serverConnectKey = nil
-                        }
-                    }
+                    serverRobots = serverSession.allRobots
                 } else {
                     session.serverId = nil
                     session.serverConnectKey = nil
@@ -31,6 +28,7 @@ extension AppState {
                 session.serverConnectKey = nil
             } catch {
                 // 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
+                validationFailed = true
             }
         }
         if session.serverId == nil {
@@ -43,18 +41,45 @@ extension AppState {
             }
             session.serverId = server.id
             session.serverConnectKey = nil
+            serverRobots = []
         }
-        if let robot = session.robot, let serverId = session.serverId {
-            let key = "\(robot.host)|\(robot.user)|\(robot.port)|\(robot.proxy ?? "")"
-            if session.serverConnectKey != key {
-                let payload: ServerSessionPayload = try await api.post(
-                    "/api/connect",
-                    body: ConnectBody(sessionId: serverId, host: robot.host, user: robot.user, port: robot.port, proxy: robot.proxy)
-                )
-                if let serverRobot = payload.session?.robot {
-                    session.robot = serverRobot
+        if let serverId = session.serverId, !session.robots.isEmpty, !validationFailed {
+            let want = AppState.robotsConnectKey(session.robots)
+            var current = serverRobots ?? []
+            let localHosts = session.robots.map { $0.host }
+            let sameSet = Set(localHosts) == Set(current.map { $0.host })
+            if session.serverConnectKey != want || !sameSet {
+                // 服务端多出来的机器人（本地已断开）先移除
+                for robot in current where !localHosts.contains(robot.host) {
+                    let _: EmptyOK? = try? await api.post(
+                        "/api/disconnect",
+                        body: DisconnectBody(sessionId: serverId, host: robot.host)
+                    )
                 }
-                session.serverConnectKey = key
+                // 服务端缺失的机器人逐台 append 连接；响应带回权威别名与 SSH 状态
+                for robot in session.robots where !current.contains(where: { $0.host == robot.host }) {
+                    let payload: ServerSessionPayload = try await api.post(
+                        "/api/connect",
+                        body: ConnectBody(
+                            sessionId: serverId,
+                            host: robot.host,
+                            user: robot.user,
+                            port: robot.port,
+                            proxy: robot.proxy,
+                            append: true
+                        )
+                    )
+                    if let robots = payload.session?.robots, !robots.isEmpty {
+                        current = robots
+                    } else if let serverRobot = payload.session?.robot {
+                        current.append(serverRobot)
+                    }
+                }
+                // 采用服务端别名与状态，同时保留本地顺序
+                var byHost: [String: RobotInfo] = [:]
+                for robot in current { byHost[robot.host] = robot }
+                session.robots = session.robots.map { byHost[$0.host] ?? $0 }
+                session.serverConnectKey = want
             }
         }
         sessions[idx] = session
@@ -70,10 +95,11 @@ extension AppState {
         mode: String? = nil,
         params: RunParams? = nil,
         approval: ApprovalBody? = nil,
-        scenario: String? = nil
+        scenario: String? = nil,
+        robot: String? = nil
     ) {
         Task {
-            await _startActionRun(action: action, mode: mode, params: params, approval: approval, scenario: scenario)
+            await _startActionRun(action: action, mode: mode, params: params, approval: approval, scenario: scenario, robot: robot)
         }
     }
 
@@ -82,21 +108,32 @@ extension AppState {
         mode: String?,
         params: RunParams?,
         approval: ApprovalBody?,
-        scenario: String?
+        scenario: String?,
+        robot: String? = nil
     ) async {
         guard let session = activeSession else { return }
         guard !hasRunningRun else {
             toast("已有任务在运行", "同一时间只允许一个机器人任务", tone: "warn")
+            stopAgentFollow("已有任务在运行，自动跟随先停下")
             return
         }
         let needsRobot = !(action == "demo" || action == "visual")
-        if needsRobot && session.robot == nil {
+        if needsRobot && session.robots.isEmpty {
             toast("请先连接机器人", "登记地址后才能运行该任务", tone: "warn")
+            stopAgentFollow("需要你连接机器人后才能继续")
             openConnect()
             return
         }
+        if needsRobot, let alias = robot, !alias.isEmpty,
+           !session.robots.contains(where: { $0.alias == alias || $0.host == alias }) {
+            toast("未知机器人", "当前会话没有 \(alias)（可用：\(session.robots.map { $0.displayAlias }.joined(separator: "、"))）", tone: "warn")
+            stopAgentFollow("目标机器人 \(alias) 不在当前会话中")
+            return
+        }
+        let targetRobot: RobotInfo? = needsRobot ? session.robot(forAlias: robot) : nil
         if needsRobot && attention?.ok != true {
             toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
+            stopAgentFollow("ATTENTION 不可读取，所有机器人操作被阻止")
             return
         }
         do {
@@ -108,7 +145,8 @@ extension AppState {
                 params: params,
                 approval: approval,
                 scenario: scenario,
-                settings: RunSettings(concurrency: settings.concurrency)
+                settings: RunSettings(concurrency: settings.concurrency),
+                robot: needsRobot ? robot : nil
             )
             let response: RunStartResponse
             do {
@@ -124,9 +162,13 @@ extension AppState {
                 retryBody.sessionId = retrySessionId
                 response = try await api.post("/api/runs", body: retryBody)
             }
+            let resolvedAlias = response.robot?.alias ?? targetRobot?.displayAlias
+            let resolvedHost = response.robot?.host ?? targetRobot?.host
             let run = RunRecord(
                 id: response.runId,
                 sessionLocalID: session.id,
+                robotAlias: needsRobot ? resolvedAlias : nil,
+                robotHost: needsRobot ? resolvedHost : nil,
                 label: response.label ?? action,
                 action: action,
                 command: mode ?? action,
@@ -149,14 +191,26 @@ extension AppState {
             appendToSession(session.id, .run(run.id))
             setSessionStatus(session.id, "running")
             if approval?.confirmRepair == true, let idx = sessionIndex(session.id) {
-                sessions[idx].lastPlan = nil
+                // 一次确认只消费这一台机器人的计划；其它机器人的计划保持可用。
+                if let host = resolvedHost {
+                    sessions[idx].plansByHost.removeValue(forKey: host)
+                } else if let host = sessions[idx].robot?.host {
+                    sessions[idx].plansByHost.removeValue(forKey: host)
+                }
+                sessions[idx].lastPlan = sessions[idx].plansByHost.values.max { $0.at < $1.at }
             }
             subscribeRun(runID: run.id, sessionLocalID: session.id)
+            // 自动跟随的这一轮运行结束后，把结果回喂给模型。
+            if agentFollowActive, agentFollowRunID == nil {
+                agentFollowRunID = run.id
+            }
             refreshRuntimeFlags()
         } catch let error as APIError {
+            stopAgentFollow(error.message)
             handleStartError(error)
         } catch {
             toast("启动失败", error.localizedDescription, tone: "fail")
+            stopAgentFollow(error.localizedDescription)
         }
     }
 
@@ -201,6 +255,11 @@ extension AppState {
         run.endedAt = Date()
         runs[runID] = run
         setSessionStatus(run.sessionLocalID, "failed")
+        // 没有 run-end 就没有 finalize：自动跟随的状态必须在这里收尾，否则会一直卡在「运行中」。
+        if agentFollowActive, agentFollowRunID == runID {
+            agentFollowRunID = nil
+            stopAgentFollow("运行「\(run.label)」的事件流已断开")
+        }
         refreshRuntimeFlags()
         toast("事件流已断开", message, tone: "fail")
     }
@@ -265,12 +324,14 @@ extension AppState {
                 overlay.safety = data.safety
                 run.data.merge(from: overlay)
                 if let safety = data.safety {
-                    updatePlanSafety(sessionLocalID: sessionLocalID, safety: safety)
+                    updatePlanSafety(sessionLocalID: sessionLocalID, safety: safety, run: run)
                 }
             }
         case "fatal":
             run.error = event.message ?? "运行失败"
         case "run-end":
+            // 本地已经把这次运行收尾（取消或事件流断开）时，后续 run-end 不再重复处理。
+            if run.endedAt != nil { return }
             run.status = event.ok == false ? "failed" : "completed"
             run.endedAt = Date()
             if let error = event.error {
@@ -289,27 +350,41 @@ extension AppState {
     }
 
     /// 客户端侧镜像 server.js 的 rememberPlan：只读计划运行产生的计划会被记住，供确认执行消费。
+    /// 多机器人会话按运行的目标机器人 host 分别保存，互不覆盖。
     func registerPlan(run: RunRecord, data: RunData, sessionLocalID: String) {
         guard !run.demo, !run.confirmed else { return }
         if let plans = data.plans, let summary = data.planSummary, let idx = sessionIndex(sessionLocalID) {
+            let host = run.robotHost ?? sessions[idx].robot?.host
             let snapshot = PlanSnapshot(
                 at: Date(),
-                host: sessions[idx].robot?.host,
+                host: host,
                 runID: run.id,
                 plans: plans,
                 planSummary: summary,
                 recurrences: data.recurrences ?? [],
                 safety: data.safety
             )
+            if let host, !host.isEmpty {
+                sessions[idx].plansByHost[host] = snapshot
+            }
             sessions[idx].lastPlan = snapshot
         } else if let safety = data.safety {
-            updatePlanSafety(sessionLocalID: sessionLocalID, safety: safety)
+            updatePlanSafety(sessionLocalID: sessionLocalID, safety: safety, run: run)
         }
     }
 
-    func updatePlanSafety(sessionLocalID: String, safety: SafetyInfo) {
-        guard let idx = sessionIndex(sessionLocalID), sessions[idx].lastPlan != nil else { return }
-        sessions[idx].lastPlan?.safety = safety
+    func updatePlanSafety(sessionLocalID: String, safety: SafetyInfo, run: RunRecord? = nil) {
+        guard let idx = sessionIndex(sessionLocalID) else { return }
+        let host = run?.robotHost ?? sessions[idx].robot?.host
+        if let host, var plan = sessions[idx].plansByHost[host] {
+            plan.safety = safety
+            sessions[idx].plansByHost[host] = plan
+            if sessions[idx].lastPlan?.host == host {
+                sessions[idx].lastPlan = plan
+            }
+        } else if sessions[idx].lastPlan != nil {
+            sessions[idx].lastPlan?.safety = safety
+        }
     }
 
     func finalize(runID: String, sessionLocalID: String) {
@@ -334,48 +409,124 @@ extension AppState {
         }
         if pendingApproval {
             pendingApproval = false
-            if let session = sessions.first(where: { $0.id == sessionLocalID }),
-               let plan = session.lastPlan,
-               plan.isFresh, !plan.readyPlans.isEmpty, !plan.blockedBySafety {
-                approvalForm = ApprovalFormState()
-                sheet = .approval
-            } else {
-                toast("计划不可执行", "没有可自动执行的安全计划", tone: "warn")
+            let alias = pendingApprovalAlias
+            pendingApprovalAlias = nil
+            if let session = sessions.first(where: { $0.id == sessionLocalID }) {
+                let target = session.robot(forAlias: alias)
+                let plan: PlanSnapshot? = {
+                    if let host = target?.host, let stored = session.plansByHost[host] { return stored }
+                    return session.lastPlan
+                }()
+                if let plan, plan.isFresh, !plan.readyPlans.isEmpty, !plan.blockedBySafety {
+                    approvalRobotAlias = target?.alias ?? alias
+                    approvalPlanHost = plan.host ?? target?.host
+                    approvalForm = ApprovalFormState()
+                    sheet = .approval
+                } else {
+                    toast("计划不可执行", "没有可自动执行的安全计划", tone: "warn")
+                }
             }
         }
         if run.demo && run.status == "completed" {
             toast("演示完成", run.label, tone: "ok")
         }
+        // 自动跟随：把这一轮的真实运行结果回喂模型，让它自主判断下一步。
+        if agentFollowActive, agentFollowRunID == runID {
+            agentFollowRunID = nil
+            if run.status == "completed" {
+                let feedback = agentRunFeedback(run)
+                Task { sendAgentFollowUp(feedback) }
+            } else {
+                stopAgentFollow("运行「\(run.label)」失败：\(run.error ?? "未知错误")")
+            }
+        }
         refreshRuntimeFlags()
         Task { await refreshStatus() }
+    }
+
+    /// 把一次运行的结构化结果压缩成给模型的回喂文本：只给证据，不给结论。
+    func agentRunFeedback(_ run: RunRecord) -> String {
+        let data = run.result ?? run.data
+        let robotTag = run.robotAlias.map { "（机器人 \($0)）" } ?? ""
+        var parts = ["[自动跟随] 运行「\(run.label)」\(robotTag)已结束，状态：\(run.status)。"]
+        if let summary = data.summary {
+            parts.append(
+                "检查结果：OK \(summary.ok ?? 0) / WARN \(summary.warn ?? 0) / FAIL \(summary.fail ?? 0) / UNKNOWN \(summary.unknown ?? 0)（共 \(summary.total) 项）"
+            )
+        }
+        if let plan = data.planSummary {
+            parts.append(
+                "修复计划：\(plan.units ?? 0) 个单元，可执行 \(plan.ready ?? 0)，人工 \(plan.manual ?? 0)，受阻 \(plan.blocked ?? 0)，知识库命中 \(plan.kbHits ?? 0)"
+            )
+        }
+        for item in (data.checks ?? []).filter({ ($0.status ?? "ok") != "ok" }).prefix(8) {
+            let status = item.status.map { " [\($0)]" } ?? ""
+            parts.append("- \(item.id)\(status)：\(item.detail ?? "无描述")")
+        }
+        if let probe = data.probe, let state = probe.bodyhubState, !state.isEmpty {
+            parts.append("BodyHub 状态：\(state)")
+        }
+        if let error = run.error, !error.isEmpty {
+            parts.append("错误：\(Fmt.truncate(error, 600))")
+        }
+        parts.append(
+            "以上是本次运行的只读证据。请据此判断下一步：证据足够就提议下一个动作，证据不足就说明还缺什么；不要重复结果相同的动作。"
+        )
+        return AppState.redactModelIps(parts.joined(separator: "\n"))
     }
 }
 
 // MARK: - 审批执行
 
 extension AppState {
-    func requestApproval() {
+    func requestApproval(robotAlias: String? = nil) {
         guard attention?.ok == true else {
             toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
             return
         }
-        guard let session = activeSession, session.robot != nil else {
+        guard let session = activeSession, !session.robots.isEmpty else {
             toast("请先连接机器人", "", tone: "warn")
             openConnect()
             return
         }
-        if let plan = session.lastPlan,
-           plan.isFresh, !plan.readyPlans.isEmpty, !plan.blockedBySafety {
+        if let alias = robotAlias, !alias.isEmpty,
+           !session.robots.contains(where: { $0.alias == alias || $0.host == alias }) {
+            toast("未知机器人", "当前会话没有 \(alias)", tone: "warn")
+            return
+        }
+        let target = session.robot(forAlias: robotAlias)
+        let plan = session.plan(forAlias: robotAlias)
+        if let plan, plan.isFresh, !plan.readyPlans.isEmpty, !plan.blockedBySafety {
+            approvalRobotAlias = target?.alias ?? robotAlias
+            approvalPlanHost = plan.host ?? target?.host
             approvalForm = ApprovalFormState()
             sheet = .approval
         } else {
             pendingApproval = true
-            startActionRun(action: "workflow", mode: "plan")
+            pendingApprovalAlias = robotAlias
+            startActionRun(action: "workflow", mode: "plan", robot: robotAlias)
         }
     }
 
     var approvalPlan: PlanSnapshot? {
-        activeSession?.lastPlan
+        guard let session = activeSession else { return nil }
+        if let host = approvalPlanHost, let plan = session.plansByHost[host] { return plan }
+        if let alias = approvalRobotAlias {
+            return session.plan(forAlias: alias)
+        }
+        return session.lastPlan
+    }
+
+    /// 审批弹窗对应的目标机器人（别名 + host）。
+    var approvalRobot: RobotInfo? {
+        guard let session = activeSession else { return nil }
+        if let alias = approvalRobotAlias {
+            return session.robots.first { $0.alias == alias }
+        }
+        if let host = approvalPlanHost {
+            return session.robots.first { $0.host == host }
+        }
+        return session.robot
     }
 
     func confirmApproval() {
@@ -417,8 +568,11 @@ extension AppState {
             stopPlan: motion.isEmpty ? nil : approvalForm.stopPlan,
             controlApproved: nil
         )
+        let robotAlias = approvalRobotAlias ?? approvalRobot?.alias
         sheet = nil
-        startActionRun(action: "workflow", mode: "auto", approval: approval)
+        approvalRobotAlias = nil
+        approvalPlanHost = nil
+        startActionRun(action: "workflow", mode: "auto", approval: approval, robot: robotAlias)
     }
 }
 
@@ -471,6 +625,14 @@ extension AppState {
         guard let run = runs.values.first(where: { $0.status == "running" }) else { return }
         sheet = nil
         runTasks[run.id]?.cancel()
+        // 取消后服务端可能不再发送 run-end：本地立即收尾，避免一直显示「运行中」并卡住自动跟随。
+        if var current = runs[run.id], current.status == "running" {
+            current.status = "failed"
+            current.error = "已在客户端停止；机器人端已排队的指令可能继续执行。"
+            current.endedAt = Date()
+            runs[run.id] = current
+            finalize(runID: run.id, sessionLocalID: current.sessionLocalID)
+        }
         Task {
             do {
                 let _: EmptyOK = try await api.post("/api/runs/\(run.id)/cancel")

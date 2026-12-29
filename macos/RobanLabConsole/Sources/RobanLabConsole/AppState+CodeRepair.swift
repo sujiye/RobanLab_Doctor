@@ -18,17 +18,138 @@ extension AppState {
         let generation = codeRepairGeneration
         codeRepair = CodeRepairState(
             targetPath: targetPath,
+            robotAlias: proposal.robot,
             edits: edits,
             reason: proposal.reason ?? ""
         )
         sheet = .codeRepair
         guard !edits.isEmpty else {
-            codeRepair.error = "模型没有给出具体替换内容（edits）。请让模型先只读检查脚本并给出最小替换，再重新提议。"
+            codeRepair.hint = "模型没有给出具体替换内容（edits）。可以点「Agent 自主诊断」让服务端多轮 Agent 自己读脚本、查手册与知识库后生成补丁。"
             return
         }
         await runCodePreview(generation: generation)
         guard generation == codeRepairGeneration else { return }
         await loadCodeBackups(generation: generation)
+    }
+
+    /// 服务端自主诊断 Agent：多轮工具调用（只读检查脚本、查手册、查知识库、读最近自检）
+    /// 得出软硬件分流结论；只有判定为学生软件问题时才让补丁生成器产出最小补丁，
+    /// 之后仍然要走「确认写入」，客户端不会自动落盘。
+    func runCodeAgent() async {
+        let generation = codeRepairGeneration
+        guard !codeRepair.busy else { return }
+        guard !codeRepair.targetPath.isEmpty else { return }
+        codeRepair.busy = true
+        codeRepair.agentRunning = true
+        codeRepair.error = nil
+        codeRepair.hint = nil
+        codeRepair.planId = nil
+        codeRepair.preview = nil
+        codeRepair.apply = nil
+        codeRepair.rollback = nil
+        codeRepair.pendingRollback = nil
+        codeRepair.edits = []
+        codeRepair.diagnosis = nil
+        codeRepair.agentTrace = []
+        codeRepair.agentModel = ""
+        codeRepair.agentRoundsUsed = nil
+        defer {
+            if generation == codeRepairGeneration {
+                codeRepair.busy = false
+                codeRepair.agentRunning = false
+            }
+        }
+        let targetPath = codeRepair.targetPath
+        let symptom = codeRepair.reason
+        let targetRobot = codeRepair.robotAlias
+        do {
+            let response: CodeAgentResponse = try await withCodeSession { sessionId in
+                try await api.postAgent("/api/code/diagnose", body: CodeAgentBody(
+                    sessionId: sessionId,
+                    targetPath: targetPath,
+                    mode: "auto",
+                    symptom: symptom.isEmpty ? nil : symptom,
+                    errorText: nil,
+                    protocol: "anthropic",
+                    maxRounds: 6,
+                    robot: targetRobot
+                ))
+            }
+            guard generation == codeRepairGeneration else { return }
+            let agent = response.agent
+            codeRepair.diagnosis = agent?.diagnosis
+            codeRepair.agentTrace = agent?.trace ?? []
+            codeRepair.agentModel = agent?.model?.model ?? ""
+            codeRepair.agentRoundsUsed = agent?.model?.roundsUsed
+            if let mode = agent?.mode, !mode.isEmpty {
+                codeRepair.resolvedMode = mode
+            }
+            if let path = agent?.targetPath, !path.isEmpty {
+                codeRepair.targetPath = path
+            }
+            guard let diagnosis = agent?.diagnosis else {
+                codeRepair.error = "Agent 没有返回结构化结论。"
+                return
+            }
+            guard diagnosis.shouldRepairCode == true else {
+                codeRepair.hint = "Agent 判定不需要改学生代码（\(categoryLabel(diagnosis.faultCategory))）。下面是它的判断依据。"
+                toast("Agent 诊断完成", diagnosis.summary ?? "", tone: "warn")
+                return
+            }
+            let mode = codeRepair.resolvedMode.isEmpty ? "auto" : codeRepair.resolvedMode
+            let fixTarget = codeRepair.targetPath
+            let fix: CodeFixResponse
+            do {
+                fix = try await withCodeSession { sessionId in
+                    try await api.postAgent("/api/code/generate-fix", body: CodeFixBody(
+                        sessionId: sessionId,
+                        targetPath: fixTarget,
+                        mode: mode,
+                        protocol: "anthropic",
+                        maxRounds: 3,
+                        robot: targetRobot
+                    ))
+                }
+            } catch let error as APIError where error.code == "DIAGNOSIS_REQUIRED" {
+                // 会话在重试中被重建，服务端丢掉了对应的诊断记录；这不是文件问题。
+                throw APIError(
+                    message: "服务端会话已重建，诊断记录丢失。请再点一次「Agent 自主诊断」。",
+                    status: error.status,
+                    code: error.code
+                )
+            }
+            guard generation == codeRepairGeneration else { return }
+            codeRepair.planId = fix.planId
+            codeRepair.preview = fix.fixer?.proposedPatch?.preview
+            codeRepair.edits = fix.fixer?.proposedPatch?.edits ?? []
+            if let reason = fix.fixer?.proposedPatch?.reason, !reason.isEmpty {
+                codeRepair.reason = reason
+            }
+            toast("Agent 已生成补丁", "请核对下方 Diff 后再确认写入", tone: "ok")
+            await loadCodeBackups(generation: generation)
+        } catch {
+            guard generation == codeRepairGeneration else { return }
+            codeRepair.error = error.localizedDescription
+            toast("Agent 诊断失败", error.localizedDescription, tone: "fail")
+        }
+    }
+
+    func categoryLabel(_ category: String?) -> String {
+        switch category {
+        case "student_software": return "学生软件问题"
+        case "robot_software": return "机器人软件问题"
+        case "suspected_device": return "疑似硬件"
+        default: return "证据不足"
+        }
+    }
+
+    func categoryTone(_ category: String?) -> String {
+        switch category {
+        case "student_software": return "orange"
+        case "robot_software": return "blue"
+        case "suspected_device": return "red"
+        default: return "muted"
+        }
     }
 
     func runCodePreview() async {
@@ -45,6 +166,7 @@ extension AppState {
         }
         codeRepair.busy = true
         codeRepair.error = nil
+        codeRepair.hint = nil
         codeRepair.planId = nil
         codeRepair.preview = nil
         codeRepair.apply = nil
@@ -53,6 +175,7 @@ extension AppState {
         let targetPath = codeRepair.targetPath
         let edits = codeRepair.edits
         let reason = codeRepair.reason
+        let targetRobot = codeRepair.robotAlias
         do {
             let response: CodePreviewResponse = try await withCodeSession { sessionId in
                 try await api.post("/api/code/preview", body: CodePreviewBody(
@@ -60,7 +183,8 @@ extension AppState {
                     targetPath: targetPath,
                     mode: "auto",
                     edits: edits,
-                    reason: reason.isEmpty ? nil : reason
+                    reason: reason.isEmpty ? nil : reason,
+                    robot: targetRobot
                 ))
             }
             guard generation == codeRepairGeneration else { return }
@@ -182,7 +306,8 @@ extension AppState {
                     targetPath: targetPath,
                     backupPath: backupPath,
                     mode: mode,
-                    confirm: true
+                    confirm: true,
+                    robot: codeRepair.robotAlias
                 ))
             }
             guard generation == codeRepairGeneration else { return }
@@ -211,12 +336,19 @@ extension AppState {
     private func loadCodeBackups(generation: Int) async {
         guard generation == codeRepairGeneration, !codeRepair.targetPath.isEmpty else { return }
         let targetPath = codeRepair.targetPath
+        // 多机器人：远端备份按目标机器人 host 隔离；未指定别名但处于 remote 时以主机器人过滤。
+        let robotSelector: String? = codeRepair.robotAlias
+            ?? (codeRepair.resolvedMode == "remote" ? "primary" : nil)
         do {
             let response: CodeBackupsResponse = try await withCodeSession { sessionId in
-                try await api.get("/api/code/backups", query: [
+                var query = [
                     URLQueryItem(name: "sessionId", value: sessionId),
                     URLQueryItem(name: "targetPath", value: targetPath)
-                ])
+                ]
+                if let robotSelector, !robotSelector.isEmpty {
+                    query.append(URLQueryItem(name: "robot", value: robotSelector))
+                }
+                return try await api.get("/api/code/backups", query: query)
             }
             guard generation == codeRepairGeneration, codeRepair.targetPath == targetPath else { return }
             codeRepair.backups = response.backups ?? []

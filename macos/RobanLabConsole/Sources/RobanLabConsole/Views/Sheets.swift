@@ -15,6 +15,8 @@ struct SheetHost: View {
                 ModelSheet()
             case .approval:
                 ApprovalSheet()
+            case .execConfirm:
+                ExecConfirmSheet()
             case .control:
                 ControlSheet()
             case .confirmStop:
@@ -43,97 +45,129 @@ struct ConnectSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.palette) private var palette
 
-    private var connected: Bool { app.activeSession?.robot != nil }
+    private var robots: [RobotInfo] { app.activeSession?.robots ?? [] }
+
+    private var hostCount: Int { AppState.parseHosts(app.connectHost).count }
+
+    private var connectButtonTitle: String {
+        if app.connectBusy { return "验证 SSH…" }
+        if hostCount > 1 { return "连接 \(hostCount) 台" }
+        return robots.isEmpty ? "连接" : "连接 / 更新"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(
-                title: connected ? "更换机器人地址" : "连接 Roban",
+                title: robots.isEmpty ? "连接 Roban" : (robots.count > 1 ? "已连接 \(robots.count) 台机器人" : "机器人已连接"),
                 sub: "登记地址 · 仅本次会话 · 先只读再修复",
                 symbol: "wifi"
             )
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let robot = app.activeSession?.robot {
-                        HStack(spacing: 7) {
-                            Image(systemName: "wifi").foregroundStyle(palette.accent)
-                            Text(robot.host).font(.system(size: 12, design: .monospaced))
-                            Spacer()
-                            Pill(
-                                text: robot.sshOk == true ? "SSH 已验证" : "已连接本次会话",
-                                tone: robot.sshOk == true ? "ok" : "accent"
-                            )
-                        }
-                        .padding(9)
-                        .background(palette.panelAlt, in: Radii.shape(Radii.control))
-                    }
-                    CalloutView(
-                        tone: "info",
-                        text: "地址只用于本次会话。不会写入知识库、报告、日志或本地偏好；关闭客户端后即失效。点击连接后会立即运行一次只读探测验证 SSH；IP 必须来自你当前知道且确认的机器人。",
-                        symbol: "shield"
-                    )
-                    LabeledField("机器人 IP / 主机名") {
-                        TextField("例如 192.0.2.10", text: $app.connectHost)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .fieldBox()
-                    }
-                    HStack(spacing: 10) {
-                        LabeledField("SSH 用户") {
-                            TextField("lemon", text: $app.connectUser)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12, design: .monospaced))
-                                .fieldBox()
-                        }
-                        LabeledField("SSH 端口") {
-                            TextField("22", text: $app.connectPort)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12, design: .monospaced))
-                                .fieldBox()
-                        }
-                        .frame(width: 110)
-                    }
-                    DisclosureGroup("高级：代理 / 跳板配置") {
-                        LabeledField("ProxyCommand / 代理") {
-                            TextField("可留空", text: $app.connectProxy)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .fieldBox()
-                        }
-                        .padding(.top, 6)
-                    }
-                    .font(.system(size: 10.5))
-                    Toggle(isOn: $app.connectAck) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("我确认这是机器人当前地址").font(.system(size: 11.5, weight: .semibold))
-                            Text("确认后先做只读 SSH 验证（hostname），成功才登记地址；不会自动执行修复。")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(palette.faint)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-                    CalloutView(tone: "warn", text: "SSH 使用密钥认证。客户端不会保存密码，也不会尝试猜密码。", symbol: "exclamationmark.triangle")
-                }
-                .padding(16)
+                ConnectSheetBody(robots: robots)
             }
             SheetFooter {
-                if connected {
-                    Button("断开…") { app.sheet = .confirmDisconnect }
+                if !robots.isEmpty {
+                    Button("断开全部…") { app.sheet = .confirmDisconnect }
                         .btn(.danger, small: true)
                 }
                 Spacer()
                 Button("取消") { app.sheet = nil }
                     .btn(.secondary)
-                Button(app.connectBusy ? "验证 SSH…" : (connected ? "更新地址" : "连接")) { app.connectRobot() }
+                Button(connectButtonTitle) { app.connectRobot() }
                     .btn(.primary)
-                    .disabled(app.connectBusy)
+                    .disabled(app.connectBusy || app.hasRunningRun)
                 Text("先只读，再决定")
                     .font(.system(size: 9))
                     .foregroundStyle(palette.faint)
             }
         }
-        .frame(width: 580, height: 540)
+        .frame(width: 600, height: 600)
         .background(palette.bg)
+    }
+}
+
+/// 连接弹窗主体（无 ScrollView 包裹，便于用 ImageRenderer 做离屏冒烟渲染）。
+struct ConnectSheetBody: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.palette) private var palette
+    var robots: [RobotInfo] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !robots.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(robots.enumerated()), id: \.element.host) { index, robot in
+                        HStack(spacing: 7) {
+                            Pill(text: robot.displayAlias, tone: index == 0 ? "accent" : "violet", symbol: "cpu")
+                            Text(robot.host)
+                                .font(.system(size: 12, design: .monospaced))
+                                .lineLimit(1)
+                            if index == 0 && robots.count > 1 {
+                                Pill(text: "主", tone: "muted")
+                            }
+                            Spacer()
+                            Pill(
+                                text: robot.sshOk == true ? "SSH 已验证" : "已连接本次会话",
+                                tone: robot.sshOk == true ? "ok" : "accent"
+                            )
+                            Button("断开") { app.disconnectRobot(host: robot.host) }
+                                .btn(.ghost, small: true)
+                                .disabled(app.hasRunningRun)
+                        }
+                        .padding(8)
+                        .background(palette.panelAlt, in: Radii.shape(Radii.control))
+                    }
+                }
+            }
+            CalloutView(
+                tone: "info",
+                text: "地址只用于本次会话。不会写入知识库、报告、日志或本地偏好；关闭客户端后即失效。每个地址都会先做一次只读 SSH 验证（hostname），成功才登记并分配别名（robot-1、robot-2…）；可在输入框里一次填写多个 IP，用空格、逗号或换行分隔。",
+                symbol: "shield"
+            )
+            LabeledField("机器人 IP / 主机名（可多个）") {
+                TextField("例如 192.0.2.10 192.0.2.11（空格、逗号或换行分隔）", text: $app.connectHost, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .lineLimit(1...3)
+                    .fieldBox()
+            }
+            HStack(spacing: 10) {
+                LabeledField("SSH 用户") {
+                    TextField("lemon", text: $app.connectUser)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .fieldBox()
+                }
+                LabeledField("SSH 端口") {
+                    TextField("22", text: $app.connectPort)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .fieldBox()
+                }
+                .frame(width: 110)
+            }
+            DisclosureGroup("高级：代理 / 跳板配置") {
+                LabeledField("ProxyCommand / 代理") {
+                    TextField("可留空", text: $app.connectProxy)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .fieldBox()
+                }
+                .padding(.top, 6)
+            }
+            .font(.system(size: 10.5))
+            Toggle(isOn: $app.connectAck) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("我确认这些是机器人当前地址").font(.system(size: 11.5, weight: .semibold))
+                    Text("确认后先做只读 SSH 验证（hostname），成功才登记地址；不会自动执行修复。")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.faint)
+                }
+            }
+            .toggleStyle(.checkbox)
+            CalloutView(tone: "warn", text: "SSH 使用密钥认证。客户端不会保存密码，也不会尝试猜密码。", symbol: "exclamationmark.triangle")
+        }
+        .padding(16)
     }
 }
 
@@ -419,7 +453,7 @@ struct ApprovalSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 6) {
                         Image(systemName: "wifi").foregroundStyle(palette.muted)
-                        Text(app.activeSession?.robot?.host ?? "未连接")
+                        Text(approvalTargetText)
                             .font(.system(size: 11.5, design: .monospaced))
                         Text("· BodyHub 前置条件由服务端再次检查")
                             .font(.system(size: 10))
@@ -570,6 +604,122 @@ struct ApprovalSheet: View {
 
 // MARK: - 控制读
 
+extension ApprovalSheet {
+    var approvalTargetText: String {
+        if let robot = app.approvalRobot {
+            return "\(robot.displayAlias) · \(robot.host)"
+        }
+        if let host = app.approvalPlan?.host, !host.isEmpty {
+            return host
+        }
+        return "未连接"
+    }
+}
+
+// MARK: - 高危命令确认（exec_confirm）
+
+struct ExecConfirmSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetHeader(title: "确认执行高危命令？", sub: "模型提议 · 需要你逐次批准", symbol: "exclamationmark.triangle", tone: "orange")
+            ScrollView {
+                ExecConfirmBody()
+            }
+            SheetFooter {
+                Spacer()
+                Button("取消") { app.cancelExecConfirm() }
+                    .btn(.secondary)
+                    .disabled(app.execForm.running)
+                Button(app.execForm.running ? "执行中…" : "批准并执行") {
+                    Task { await app.confirmExec() }
+                }
+                .btn(.amber)
+                .disabled(app.execForm.running || !app.execForm.checked)
+            }
+        }
+        .frame(width: 620, height: 540)
+        .background(palette.bg)
+    }
+}
+
+/// 高危命令确认弹窗主体（无 ScrollView 包裹，便于用 ImageRenderer 做离屏冒烟渲染）。
+struct ExecConfirmBody: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    private var targetText: String {
+        if let alias = app.execForm.robotAlias {
+            if let robot = app.activeSession?.robots.first(where: { $0.alias == alias }) {
+                return "\(robot.displayAlias) · \(robot.host)"
+            }
+            return alias
+        }
+        if let robot = app.activeSession?.robot {
+            return "\(robot.displayAlias) · \(robot.host)"
+        }
+        return "未连接"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "wifi").foregroundStyle(palette.muted)
+                Text(targetText)
+                    .font(.system(size: 11.5, design: .monospaced))
+                Spacer()
+                Pill(text: "高危 · 单次批准", tone: "orange")
+            }
+            CalloutView(
+                tone: "warn",
+                text: "该命令被服务端风险分级判为高危（如切换状态机、发布 ROS 话题/参数、启动控制包、sudo、后台执行等）。确认后只在目标机器人上执行一次；ATTENTION 规则 3 明令禁止的操作即使批准也会被服务端拒绝（ATTENTION_FORBIDDEN）。",
+                symbol: "exclamationmark.triangle"
+            )
+            if !app.execForm.reason.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("模型给出的原因")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.faint)
+                    Text(app.execForm.reason)
+                        .font(.system(size: 11.5))
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("原样命令（不可在此编辑）")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(palette.faint)
+                Text(app.execForm.command)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(9)
+            .background(palette.panelAlt, in: Radii.shape(Radii.control))
+            .overlay(Radii.shape(Radii.control).stroke(palette.line, lineWidth: 1))
+            Toggle(isOn: Binding(
+                get: { app.execForm.checked },
+                set: { app.execForm.checked = $0 }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("我已核对命令并确认风险，批准执行这一次").font(.system(size: 11.5, weight: .semibold))
+                    Text("批准仅对这一次执行有效；需要重新执行时必须再次批准。")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.faint)
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(app.execForm.running)
+            if let error = app.execForm.error {
+                CalloutView(tone: "fail", text: "执行失败：\(error)", symbol: "xmark.circle")
+            }
+        }
+        .padding(16)
+    }
+}
+
 struct ControlSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.palette) private var palette
@@ -683,7 +833,9 @@ struct ConfirmSheet: View {
     private var title: String {
         switch mode {
         case .stop: return "停止运行？"
-        case .disconnect: return "断开机器人？"
+        case .disconnect:
+            let n = app.activeSession?.robots.count ?? 0
+            return n > 1 ? "断开全部 \(n) 台机器人？" : "断开机器人？"
         case .clearKey: return "清除内存密钥？"
         case .resetSettings: return "恢复默认设置？"
         }
@@ -692,7 +844,9 @@ struct ConfirmSheet: View {
     private var sub: String {
         switch mode {
         case .stop: return "只停止本地进程"
-        case .disconnect: return "清除本次会话的机器人地址"
+        case .disconnect:
+            let n = app.activeSession?.robots.count ?? 0
+            return n > 1 ? "清除本次会话 \(n) 台机器人的地址与计划" : "清除本次会话的机器人地址"
         case .clearKey: return "API Key 只保存在进程内存"
         case .resetSettings: return "主题、SSH 默认与并发"
         }
@@ -721,7 +875,10 @@ struct ConfirmSheet: View {
         case .stop:
             return "停止本地进程不等于停止机器人。机器人端已排队的指令可能继续执行。请用硬件急停/断电优先，前台终端 Ctrl-C 次之；关闭窗口或断开 SSH 不算停止。"
         case .disconnect:
-            return "断开只会清除本次会话的机器人地址与计划，不会改变机器人状态，也不会停止机器人上正在执行的指令。"
+            let n = app.activeSession?.robots.count ?? 0
+            return n > 1
+                ? "断开只会清除本次会话全部 \(n) 台机器人的地址与计划，不会改变机器人状态，也不会停止机器人上正在执行的指令。"
+                : "断开只会清除本次会话的机器人地址与计划，不会改变机器人状态，也不会停止机器人上正在执行的指令。"
         case .clearKey:
             return "清除后如无服务端环境变量密钥，模型对话将不可用。机器人任务与安全门禁不受影响。"
         case .resetSettings:
@@ -732,7 +889,7 @@ struct ConfirmSheet: View {
     private var confirmLabel: String {
         switch mode {
         case .stop: return "停止本地进程"
-        case .disconnect: return "断开"
+        case .disconnect: return (app.activeSession?.robots.count ?? 0) > 1 ? "全部断开" : "断开"
         case .clearKey: return "清除"
         case .resetSettings: return "恢复默认"
         }

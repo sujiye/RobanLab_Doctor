@@ -166,6 +166,9 @@ struct ModelTestPayload: Decodable {
 // MARK: - 会话
 
 struct RobotInfo: Codable, Equatable {
+    /// 服务端分配的多机别名：robot-1、robot-2…（单机旧数据可能没有）。
+    var alias: String? = nil
+    var id: String? = nil
     var host: String
     var user: String
     var port: Int
@@ -175,6 +178,8 @@ struct RobotInfo: Codable, Equatable {
     var sshOk: Bool? = nil
     var sshCheckedAt: String? = nil
     var sshLatencyMs: Double? = nil
+
+    var displayAlias: String { alias ?? "robot-1" }
 }
 
 struct ServerSession: Decodable {
@@ -182,8 +187,16 @@ struct ServerSession: Decodable {
     var title: String?
     var createdAt: Double?
     var robot: RobotInfo?
+    /// 会话内所有已连接机器人（含别名）；单机旧响应可能没有，此时回退到 robot。
+    var robots: [RobotInfo]?
     var lastPlanAt: Double?
     var activeRunId: String?
+
+    var allRobots: [RobotInfo] {
+        if let robots, !robots.isEmpty { return robots }
+        if let robot { return [robot] }
+        return []
+    }
 }
 
 struct ServerSessionPayload: Decodable {
@@ -191,11 +204,17 @@ struct ServerSessionPayload: Decodable {
     var session: ServerSession?
 }
 
+struct RunRobotRef: Decodable, Equatable {
+    var alias: String?
+    var host: String?
+}
+
 struct RunStartResponse: Decodable {
     var ok: Bool?
     var runId: String
     var label: String?
     var demo: Bool?
+    var robot: RunRobotRef?
 }
 
 // MARK: - 运行事件与运行数据
@@ -868,6 +887,8 @@ struct RunBody: Encodable {
     var approval: ApprovalBody?
     var scenario: String?
     var settings: RunSettings?
+    /// 多机器人会话：目标机器人别名；nil 表示主机器人。
+    var robot: String? = nil
 }
 
 struct ConnectBody: Encodable {
@@ -876,10 +897,41 @@ struct ConnectBody: Encodable {
     var user: String?
     var port: Int?
     var proxy: String?
+    /// true：追加到会话已连接机器人列表（同 host 原地更新并保留别名）；false/nil：旧行为，替换全部。
+    var append: Bool? = nil
 }
 
 struct DisconnectBody: Encodable {
     var sessionId: String
+    /// 指定只断开这台机器人（host）；nil 表示断开全部。
+    var host: String? = nil
+}
+
+/// `/api/robot/exec`：高危 SSH 命令的人工确认执行（只有用户在确认弹窗勾选后才发 confirm=true）。
+struct ExecBody: Encodable {
+    var sessionId: String
+    var command: String
+    var confirm: Bool
+    var robot: String? = nil
+}
+
+struct ExecResult: Decodable {
+    var ok: Bool?
+    var exitCode: Int?
+    var timedOut: Bool?
+    var durationMs: Double?
+    var stdout: String?
+    var stderr: String?
+    var note: String?
+    var blocked: Bool?
+    var approvalRequired: Bool?
+    var reasons: [String]?
+}
+
+struct ExecResponse: Decodable {
+    var ok: Bool?
+    var exec: ExecResult?
+    var logs: [String]?
 }
 
 struct CreateSessionBody: Encodable {

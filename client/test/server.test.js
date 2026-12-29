@@ -1163,3 +1163,324 @@ test('robot_exec 全权限分级：grep 不再被关键词误拦，高危转 exe
     mock.server.close();
   }
 });
+
+/* ------------------- 单会话多机器人（append / robot 参数 / compare_robots） ------------------- */
+
+test('多机会话：append 连接第二台、别名稳定、替换同 host、断开单台与全部', async () => {
+  const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'multi-robot-session' }));
+  assert.equal(created.status, 201);
+  const sessionId = created.data.session.id;
+  const A = '192.0.2.101';
+  const B = '192.0.2.102';
+  const C = '192.0.2.103';
+  const D = '192.0.2.104';
+  const connect = async (host, extra = {}) => readJson(await jsonRequest('/api/connect', 'POST', {
+    sessionId, host, user: 'lemon', port: 22, ...extra
+  }));
+  const disconnect = async (extra = {}) => readJson(await jsonRequest('/api/disconnect', 'POST', { sessionId, ...extra }));
+
+  const first = await connect(A);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.session.robots.length, 1);
+  assert.equal(first.data.session.robots[0].alias, 'robot-1');
+  assert.equal(first.data.session.robot.host, A);
+  assert.equal(first.data.session.robot.alias, 'robot-1');
+
+  const second = await connect(B, { append: true });
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.data.session.robots.map((r) => r.alias), ['robot-1', 'robot-2']);
+  assert.deepEqual(second.data.session.robots.map((r) => r.host), [A, B]);
+  assert.equal(second.data.session.robot.host, A, '主机器人始终是第一台');
+  assert.equal(second.data.session.robots[1].sshOk, null);
+
+  // 再次 append 同 host：原位替换，别名不变，不新增
+  const refreshA = await connect(A, { append: true });
+  assert.equal(refreshA.status, 200);
+  assert.equal(refreshA.data.session.robots.length, 2);
+  assert.equal(refreshA.data.session.robots[0].host, A);
+  assert.equal(refreshA.data.session.robots[0].alias, 'robot-1');
+
+  const third = await connect(C, { append: true });
+  assert.equal(third.status, 200);
+  assert.deepEqual(third.data.session.robots.map((r) => r.alias), ['robot-1', 'robot-2', 'robot-3']);
+
+  // 断开单台：其余别名保持不变
+  const removedB = await disconnect({ host: B });
+  assert.equal(removedB.status, 200);
+  assert.deepEqual(removedB.data.session.robots.map((r) => r.host), [A, C]);
+  assert.deepEqual(removedB.data.session.robots.map((r) => r.alias), ['robot-1', 'robot-3']);
+
+  // 再 append 新机器：复用最小可用编号 robot-2
+  const addedD = await connect(D, { append: true });
+  assert.equal(addedD.status, 200);
+  assert.deepEqual(addedD.data.session.robots.map((r) => r.host), [A, C, D]);
+  assert.deepEqual(addedD.data.session.robots.map((r) => r.alias), ['robot-1', 'robot-3', 'robot-2']);
+
+  const missing = await disconnect({ host: '192.0.2.250' });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.data.code, 'ROBOT_NOT_FOUND');
+
+  // 补足到 MAX_SESSION_ROBOTS（8）台
+  for (const host of ['192.0.2.105', '192.0.2.106', '192.0.2.107', '192.0.2.108', '192.0.2.109']) {
+    const res = await connect(host, { append: true });
+    assert.equal(res.status, 200);
+  }
+  const full = await readJson(await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}`));
+  assert.equal(full.data.session.robots.length, 8);
+
+  // 已满时替换已有 host 的 append 仍允许，别名不变
+  const replaceAtLimit = await connect(A, { append: true });
+  assert.equal(replaceAtLimit.status, 200);
+  assert.equal(replaceAtLimit.data.session.robots.length, 8);
+  assert.equal(replaceAtLimit.data.session.robots[0].alias, 'robot-1');
+
+  // 第 9 台新机器 append → 400 TOO_MANY_ROBOTS
+  const overflow = await connect('192.0.2.110', { append: true });
+  assert.equal(overflow.status, 400);
+  assert.equal(overflow.data.code, 'TOO_MANY_ROBOTS');
+
+  // 不传 append 仍为单机器人替换语义（兼容单机客户端）
+  const legacy = await connect(A);
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.data.session.robots.length, 1);
+  assert.equal(legacy.data.session.robots[0].host, A);
+  assert.equal(legacy.data.session.robots[0].alias, 'robot-1');
+  assert.equal(legacy.data.session.robot.host, A);
+
+  // 无参数 disconnect：断开全部
+  const all = await disconnect();
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.data.session.robots, []);
+  assert.equal(all.data.session.robot, null);
+});
+
+test('多机会话：robot 参数解析与未连接/未知别名错误', async () => {
+  const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'multi-robot-resolve' }));
+  const sessionId = created.data.session.id;
+
+  // 未连接任何机器人时指定 robot → 409 ROBOT_NOT_CONNECTED
+  const unconnected = await readJson(await jsonRequest('/api/runs', 'POST', {
+    sessionId, action: 'workflow', mode: 'selfcheck', robot: 'robot-2'
+  }));
+  assert.equal(unconnected.status, 409);
+  assert.equal(unconnected.data.code, 'ROBOT_NOT_CONNECTED');
+
+  const A = '192.0.2.120';
+  const B = '192.0.2.121';
+  assert.equal((await jsonRequest('/api/connect', 'POST', { sessionId, host: A, append: true }).then(readJson)).status, 200);
+  assert.equal((await jsonRequest('/api/connect', 'POST', { sessionId, host: B, append: true }).then(readJson)).status, 200);
+
+  // 未知别名 → 409 ROBOT_NOT_FOUND 且列出可用别名（不泄露 host）
+  const unknown = await readJson(await jsonRequest('/api/runs', 'POST', {
+    sessionId, action: 'workflow', mode: 'selfcheck', robot: 'robot-9'
+  }));
+  assert.equal(unknown.status, 409);
+  assert.equal(unknown.data.code, 'ROBOT_NOT_FOUND');
+  assert.match(unknown.data.error, /robot-1, robot-2/);
+  assert.doesNotMatch(unknown.data.error, /192\.0\.2\./);
+
+  // 不传 robot 默认主机器人 robot-1（返回 robot 字段）
+  const defaultRun = await readJson(await jsonRequest('/api/runs', 'POST', {
+    sessionId, action: 'workflow', mode: 'selfcheck'
+  }));
+  assert.equal(defaultRun.status, 202);
+  assert.deepEqual(defaultRun.data.robot, { alias: 'robot-1', host: A });
+  assert.ok(defaultRun.data.runId);
+  // 取消子进程，释放设备锁供后续用例使用
+  const cancelled = await readJson(await jsonRequest(`/api/runs/${defaultRun.data.runId}/cancel`, 'POST', {}));
+  assert.equal(cancelled.status, 200);
+
+  const execUnknown = await readJson(await jsonRequest('/api/robot/exec', 'POST', {
+    sessionId, command: 'id', confirm: true, robot: 'robot-9'
+  }));
+  assert.equal(execUnknown.status, 409);
+  assert.equal(execUnknown.data.code, 'ROBOT_NOT_FOUND');
+});
+
+test('多机 compare_robots 工具：模型上下文收到别名、工具结果含判定矩阵且无 IP 泄漏', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'multi-compare' }));
+    const sessionId = created.data.session.id;
+    const A = '192.0.2.10';
+    const B = '192.0.2.11';
+    assert.equal((await jsonRequest('/api/connect', 'POST', {
+      sessionId, host: A, user: 'lemon', port: 22, append: true
+    }).then(readJson)).status, 200);
+    assert.equal((await jsonRequest('/api/connect', 'POST', {
+      sessionId, host: B, user: 'lemon', port: 22, append: true
+    }).then(readJson)).status, 200);
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'compare_robots', input: { focus: '相机' } }] },
+      { text: '对比完成' }
+    );
+    const response = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: `两台机器人 ${A} 和 ${B} 对比一下` }]
+    });
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    const starts = events.filter((ev) => ev.type === 'tool_start');
+    const done = events.find((ev) => ev.type === 'tool_done' && ev.name === 'compare_robots');
+    assert.ok(starts.some((ev) => ev.name === 'compare_robots' && /多机状态对比/.test(ev.label)));
+    assert.ok(done, '应收到 compare_robots 的 tool_done');
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.match(done.summary, /2 台/);
+    assert.equal(done.robot, '全部');
+    assert.equal(mock.state.chatRequests.length, 2);
+
+    const first = mock.state.chatRequests[0];
+    assert.match(first.system, /robot-1/);
+    assert.match(first.system, /robot-2/);
+    assert.match(first.system, /compare_robots/);
+    const firstMessages = JSON.stringify(first.messages);
+    assert.doesNotMatch(firstMessages, /192\.0\.2\.10/);
+    assert.doesNotMatch(firstMessages, /192\.0\.2\.11/);
+    // 第二次请求包含 compare_robots 的 tool_use 与 tool_result（判定矩阵结构）
+    const secondMessages = JSON.stringify(mock.state.chatRequests[1].messages);
+    assert.match(secondMessages, /compare_robots/);
+    assert.match(secondMessages, /matrix/);
+    assert.match(secondMessages, /unknownIds/);
+    assert.match(secondMessages, /robot-1/);
+    assert.match(secondMessages, /robot-2/);
+    // 整个 mock 请求 JSON（system / messages / tools）不含 TEST-NET IP
+    assert.doesNotMatch(JSON.stringify(mock.state.chatRequests), /192\.0\.2\.\d+/);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('多机 propose_action 透传 robot 参数', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'multi-proposal' }));
+    const sessionId = created.data.session.id;
+    await jsonRequest('/api/connect', 'POST', { sessionId, host: '192.0.2.130', append: true });
+    await jsonRequest('/api/connect', 'POST', { sessionId, host: '192.0.2.131', append: true });
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    mock.state.chatQueue.push({
+      tools: [{
+        name: 'propose_action',
+        input: { action: 'repair_confirm', robot: 'robot-2', reason: '为第二台机器人打开修复确认' }
+      }]
+    });
+    const first = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '先处理第二台机器人' }]
+    });
+    assert.equal(first.status, 200);
+    const firstProposal = (await readSseEvents(first)).events.find((ev) => ev.type === 'proposal');
+    assert.ok(firstProposal, '应收到 repair_confirm 动作卡');
+    assert.equal(firstProposal.action, 'repair_confirm');
+    assert.equal(firstProposal.params.robot, 'robot-2');
+
+    const command = 'sudo systemctl restart roban-demo';
+    mock.state.chatQueue.push({
+      tools: [{
+        name: 'propose_action',
+        input: { action: 'exec_confirm', command, robot: 'robot-1', reason: '这条命令需要人工批准' }
+      }]
+    });
+    const second = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '执行刚才那条需要批准的命令' }]
+    });
+    assert.equal(second.status, 200);
+    const secondProposal = (await readSseEvents(second)).events.find((ev) => ev.type === 'proposal');
+    assert.ok(secondProposal, '应收到 exec_confirm 动作卡');
+    assert.equal(secondProposal.action, 'exec_confirm');
+    assert.equal(secondProposal.params.command, command);
+    assert.equal(secondProposal.params.robot, 'robot-1');
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
+
+test('compare_robots 占位期间：同一机器人上的 SSH 执行/代码入口/连接与断开被独占锁拒绝', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'multi-lock' }));
+    const sessionId = created.data.session.id;
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+    const host = '192.0.2.10';
+    const connected = await readJson(await jsonRequest('/api/connect', 'POST', { sessionId, host, user: 'lemon', port: 22 }));
+    assert.equal(connected.status, 200);
+
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'compare_robots', input: {} }] },
+      { text: '对比完成' }
+    );
+    // 读取对比进行中的独占保护：chat 请求不等待结束，先让工具进入 SSH 探测（TEST-NET 会阻塞数秒）。
+    const chatPromise = jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '对比一下机器人状态' }],
+      context: {}
+    });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    const blockedExec = await readJson(await jsonRequest('/api/robot/exec', 'POST', {
+      sessionId, command: 'id', confirm: true
+    }));
+    assert.equal(blockedExec.status, 409, JSON.stringify(blockedExec.data));
+    assert.match(String(blockedExec.data.error || ''), /多机对比/);
+
+    const blockedPreview = await readJson(await jsonRequest('/api/code/preview', 'POST', {
+      sessionId, targetPath: '/home/lemon/student_ws/a.py', mode: 'remote', edits: []
+    }));
+    assert.equal(blockedPreview.status, 409, JSON.stringify(blockedPreview.data));
+    assert.match(String(blockedPreview.data.error || ''), /多机对比/);
+
+    const blockedConnect = await readJson(await jsonRequest('/api/connect', 'POST', {
+      sessionId, host: '192.0.2.99', append: true
+    }));
+    assert.equal(blockedConnect.status, 409, JSON.stringify(blockedConnect.data));
+    assert.equal(blockedConnect.data.code, 'RUN_IN_PROGRESS');
+
+    const blockedDisconnect = await readJson(await jsonRequest('/api/disconnect', 'POST', {
+      sessionId, host
+    }));
+    assert.equal(blockedDisconnect.status, 409, JSON.stringify(blockedDisconnect.data));
+    assert.equal(blockedDisconnect.data.code, 'RUN_IN_PROGRESS');
+
+    const response = await chatPromise;
+    assert.equal(response.status, 200);
+    const { events } = await readSseEvents(response);
+    const done = events.find((ev) => ev.type === 'tool_done' && ev.name === 'compare_robots');
+    assert.ok(done, '应收到 compare_robots 的 tool_done');
+    assert.equal(done.ok, true, JSON.stringify(done));
+
+    // 对比结束后锁释放：连接与断开恢复正常
+    const afterDisconnect = await readJson(await jsonRequest('/api/disconnect', 'POST', { sessionId, host }));
+    assert.equal(afterDisconnect.status, 200, JSON.stringify(afterDisconnect.data));
+    assert.equal(afterDisconnect.data.session.robots.length, 0);
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});

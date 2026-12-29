@@ -26,6 +26,10 @@ struct RunMessageView: View {
                 .foregroundStyle(run.isRunning ? palette.accent : palette.muted)
             Text(run.label)
                 .font(.system(size: 12, weight: .semibold))
+            if let alias = run.robotAlias, !alias.isEmpty {
+                Pill(text: alias, tone: "accent", symbol: "cpu")
+                    .help(run.robotHost ?? alias)
+            }
             if run.demo {
                 Pill(text: "演示", tone: "violet", symbol: "sparkle")
             }

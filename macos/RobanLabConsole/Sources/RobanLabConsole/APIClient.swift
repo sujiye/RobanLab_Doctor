@@ -13,6 +13,9 @@ final class APIClient {
     private(set) var baseURL: URL
     private let jsonSession: URLSession
     private let streamSession: URLSession
+    /// 自主 Agent 的 /api/code/diagnose 与 /api/code/generate-fix 服务端最多跑 6 轮模型调用
+    /// （每轮单调用 90s）加远端 SSH 检查，中途不返回任何字节；超时必须远大于普通 JSON 请求。
+    private let agentSession: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -31,6 +34,12 @@ final class APIClient {
         streamConfig.timeoutIntervalForResource = 3600
         streamConfig.waitsForConnectivity = false
         streamSession = URLSession(configuration: streamConfig)
+
+        let agentConfig = URLSessionConfiguration.ephemeral
+        agentConfig.timeoutIntervalForRequest = 600
+        agentConfig.timeoutIntervalForResource = 900
+        agentConfig.waitsForConnectivity = false
+        agentSession = URLSession(configuration: agentConfig)
     }
 
     func updateBaseURL(_ url: URL) {
@@ -76,11 +85,11 @@ final class APIClient {
         return APIError(message: "请求失败（HTTP \(status ?? 0)）", status: status, code: nil)
     }
 
-    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+    private func send<T: Decodable>(_ request: URLRequest, using session: URLSession? = nil) async throws -> T {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await jsonSession.data(for: request)
+            (data, response) = try await (session ?? jsonSession).data(for: request)
         } catch let error as URLError where error.code == .cancelled {
             throw APIError(message: "请求已取消", status: nil, code: nil)
         } catch let error as URLError where error.code == .timedOut {
@@ -117,6 +126,13 @@ final class APIClient {
     func post<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
         let data = try encoder.encode(body)
         return try await send(makeRequest(path, method: "POST", body: data))
+    }
+
+    /// 服务端自主 Agent 的长耗时接口（/api/code/diagnose、/api/code/generate-fix）：
+    /// 用更长的超时单独发送，避免客户端先超时、服务端其实还在跑。
+    func postAgent<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(makeRequest(path, method: "POST", body: data), using: agentSession)
     }
 
     func post<T: Decodable>(_ path: String) async throws -> T {

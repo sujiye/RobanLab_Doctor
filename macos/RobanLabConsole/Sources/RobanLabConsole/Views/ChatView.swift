@@ -226,6 +226,25 @@ struct ProposalCard: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(palette.text)
             }
+            if let robot = proposal.robot, !robot.isEmpty {
+                Text("目标机器人：\(robot)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.muted)
+            }
+            if let command = proposal.command, !command.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("待批准的高危命令")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.faint)
+                    Text(command)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(7)
+                .background(palette.panelAlt, in: Radii.shape(Radii.small))
+            }
             if let target = proposal.targetPath, !target.isEmpty {
                 Text("目标脚本：\(target)")
                     .font(.system(size: 10, design: .monospaced))
@@ -247,15 +266,24 @@ struct ProposalCard: View {
                 }
             }
             .btn(proposal.safe == false ? .amber : .primary, small: true)
-            Text(proposal.action == "code_repair"
-                 ? "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
-                 : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。")
+            Text(proposalFooter)
                 .font(.system(size: 9))
                 .foregroundStyle(palette.faint)
         }
         .padding(10)
         .background(palette.violet.opacity(0.06), in: Radii.shape(Radii.control))
         .overlay(Radii.shape(Radii.control).stroke(palette.violet.opacity(0.3), lineWidth: 1))
+    }
+
+    private var proposalFooter: String {
+        switch proposal.action {
+        case "code_repair":
+            return "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
+        case "exec_confirm":
+            return "按钮只会打开高危命令确认弹窗；需要你勾选并批准后才执行这一次，模型不会自动执行。"
+        default:
+            return "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。"
+        }
     }
 }
 

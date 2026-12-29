@@ -11,7 +11,7 @@ struct CodeRepairSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(
                 title: "学生代码受控修复",
-                sub: "只读预览 Diff · 明确确认后备份写入 · 仅静态复测",
+                sub: "Agent 自主取证 → 只读预览 Diff · 明确确认后备份写入 · 仅静态复测",
                 symbol: "chevron.left.forwardslash.chevron.right",
                 tone: "violet"
             )
@@ -49,13 +49,21 @@ struct CodeRepairBody: View {
             if let error = state.error, !error.isEmpty {
                 CalloutView(tone: "fail", text: error, symbol: "xmark.circle")
             }
+            if let hint = state.hint, !hint.isEmpty, state.preview == nil {
+                CalloutView(tone: "info", text: hint, symbol: "info.circle")
+            }
             if state.busy, state.preview == nil, state.apply == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在只读检查并生成 Diff 预览…")
+                    Text(state.agentRunning
+                         ? "Agent 正在自主取证：只读检查脚本、查手册与知识库…"
+                         : "正在只读检查并生成 Diff 预览…")
                         .font(.system(size: 11))
                         .foregroundStyle(palette.muted)
                 }
+            }
+            if let diagnosis = state.diagnosis {
+                agentSection(diagnosis)
             }
             if let apply = state.apply {
                 applySection(apply)
@@ -88,6 +96,11 @@ struct CodeRepairBody: View {
                             .foregroundStyle(palette.text)
                             .textSelection(.enabled)
                             .lineLimit(3)
+                        if let alias = state.robotAlias, !alias.isEmpty {
+                            Text("目标机器人：\(alias)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(palette.muted)
+                        }
                     }
                     Spacer()
                     if !state.resolvedMode.isEmpty {
@@ -104,13 +117,22 @@ struct CodeRepairBody: View {
                         .foregroundStyle(palette.muted)
                 }
                 HStack(spacing: 8) {
-                    if state.apply == nil {
-                        Button("重新预览") {
-                            Task { await app.runCodePreview() }
+                    Button {
+                        Task { await app.runCodeAgent() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "cpu")
+                            Text(state.agentRunning ? "Agent 运行中…" : "Agent 自主诊断")
                         }
-                        .btn(.secondary, small: true)
-                        .disabled(state.busy || state.edits.isEmpty)
                     }
+                    .btn(.primary, small: true)
+                    .disabled(state.busy)
+                    .help("服务端多轮 Agent：只读检查脚本、查手册与知识库、读本会话最近自检，得出软硬件分流结论；学生软件问题才生成补丁，写入仍需你确认。")
+                    Button("重新预览") {
+                        Task { await app.runCodePreview() }
+                    }
+                    .btn(.secondary, small: true)
+                    .disabled(state.busy || state.edits.isEmpty)
                     Spacer()
                     Text("预览只在服务端内存中生成，不写文件；写入前自动备份到 .roban-doctor-backups/。")
                         .font(.system(size: 9))
@@ -118,6 +140,125 @@ struct CodeRepairBody: View {
                         .multilineTextAlignment(.trailing)
                 }
             }
+        }
+    }
+
+    // MARK: - Agent 自主诊断
+
+    @ViewBuilder
+    private func agentSection(_ diagnosis: CodeAgentDiagnosis) -> some View {
+        PanelBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    SectionTitle(symbol: "cpu", "Agent 自主诊断")
+                    Spacer()
+                    Pill(text: app.categoryLabel(diagnosis.faultCategory), tone: app.categoryTone(diagnosis.faultCategory))
+                    if let confidence = diagnosis.confidence, !confidence.isEmpty {
+                        Pill(text: confidenceLabel(confidence), tone: confidence == "confirmed" ? "ok" : "warn")
+                    }
+                }
+                if let summary = diagnosis.summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(.system(size: 11.5))
+                        .lineSpacing(3)
+                        .foregroundStyle(palette.text)
+                        .textSelection(.enabled)
+                }
+                if let causes = diagnosis.rootCauses, !causes.isEmpty {
+                    findingsList(
+                        title: "候选根因",
+                        items: causes.map {
+                            CodeFindingDeltaItem(
+                                id: $0.category,
+                                line: nil,
+                                message: [
+                                    $0.cause ?? "",
+                                    $0.evidence.map { "（证据：\($0)）" } ?? ""
+                                ].joined()
+                            )
+                        },
+                        tone: "warn"
+                    )
+                }
+                if let next = diagnosis.nextSteps, !next.isEmpty {
+                    findingsList(
+                        title: "下一步建议",
+                        items: next.map { CodeFindingDeltaItem(message: $0) },
+                        tone: "info"
+                    )
+                }
+                if let refs = diagnosis.manualRefs, !refs.isEmpty {
+                    findingsList(
+                        title: "手册依据",
+                        items: refs.map {
+                            CodeFindingDeltaItem(
+                                id: nil,
+                                line: $0.page,
+                                message: "\($0.doc ?? "")\($0.note.map { " — \($0)" } ?? "")"
+                            )
+                        },
+                        tone: "muted"
+                    )
+                }
+                if !state.agentTrace.isEmpty {
+                    agentTraceList
+                }
+                if !state.agentModel.isEmpty {
+                    Text("模型 \(state.agentModel) · \(state.agentRoundsUsed ?? 0) 轮工具调用")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.faint)
+                }
+                CalloutView(
+                    tone: "info",
+                    text: "Agent 只读取证据与生成补丁预演；写入仍需你确认，且不会自动运行脚本或让机器人运动。",
+                    symbol: "info.circle"
+                )
+            }
+        }
+    }
+
+    private var agentTraceList: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("工具调用轨迹")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(palette.muted)
+            // 同一轮里可能有多次同名工具调用，摘要也可能相同：按位置取 id，避免重复。
+            ForEach(Array(state.agentTrace.enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 5) {
+                    Image(systemName: item.ok == true ? "checkmark.circle" : "xmark.circle")
+                        .font(.system(size: 9))
+                        .foregroundStyle(item.ok == true ? palette.ok : palette.red)
+                    Text("R\(item.round ?? 0)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(palette.faint)
+                        .frame(width: 30, alignment: .leading)
+                    Text(item.tool ?? "tool")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(palette.muted)
+                    Text("· \(item.summary ?? "")")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.faint)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if let ms = item.ms {
+                        Text("\(Int(ms))ms")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(palette.faint)
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.panelAlt, in: Radii.shape(Radii.small))
+    }
+
+    private func confidenceLabel(_ confidence: String) -> String {
+        switch confidence {
+        case "confirmed": return "已证实"
+        case "suspected": return "高度怀疑"
+        default: return "证据不足"
         }
     }
 

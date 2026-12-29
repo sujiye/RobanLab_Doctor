@@ -91,7 +91,9 @@ struct SidebarView: View {
                         .foregroundStyle(palette.text)
                     HStack(spacing: 4) {
                         Text(Fmt.relative(session.updatedAt))
-                        if session.robot != nil {
+                        if session.robots.count > 1 {
+                            Text("· 已连接 \(session.robots.count) 台")
+                        } else if session.robot != nil {
                             Text("· 已连接")
                         }
                     }

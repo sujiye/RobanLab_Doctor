@@ -80,8 +80,27 @@ const TOOL_LABELS = {
   robot_exec: 'SSH 执行',
   robot_ssh_read: 'SSH 执行',
   robot_run_tests: '机器人靶向实测',
-  run_diagnosis_workflow: '运行只读工作流'
+  run_diagnosis_workflow: '运行只读工作流',
+  compare_robots: '多机状态对比'
 };
+
+const ROBOT_TOOLS = new Set([
+  'robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow',
+  'inspect_student_script', 'diagnose_student_code', 'compare_robots', 'get_last_run'
+]);
+
+function robotParam() {
+  return {
+    type: 'string',
+    description: '可选：目标机器人别名（如 robot-1、robot-2）。多机器人会话中指定要操作的机器人；不传则为主机器人（当前会话的主机器人与别名列表见系统提示，不要猜测）。'
+  };
+}
+
+function contextRobots(context) {
+  if (!context || !Array.isArray(context.robots)) return [];
+  return context.robots.filter((robot) => robot && typeof robot === 'object' &&
+    typeof robot.alias === 'string' && robot.alias.trim());
+}
 
 const TOOLS = [
   { name:'list_motion_tests', description:'只读列出标准测试与通俗动作字典，可建议预演。禁止代理审批或执行运动。',
@@ -121,7 +140,7 @@ const TOOLS = [
   {
     name: 'get_last_run',
     description: '读取当前会话最近一次已完成运行的结构化摘要（自检/计划/修复/标定/视觉/关节识别）。没有运行记录时返回 no_data。',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+    input_schema: { type: 'object', properties: { robot: robotParam() }, additionalProperties: false }
   },
   {
     name: 'search_kb',
@@ -175,7 +194,8 @@ const TOOLS = [
       properties: {
         targetPath: { type: 'string', description: '目标脚本路径（远端需绝对路径或 ~/；本地需在允许的实验白名单目录内）' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto' },
-        errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' }
+        errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' },
+        robot: robotParam()
       },
       required: ['targetPath'],
       additionalProperties: false
@@ -189,7 +209,8 @@ const TOOLS = [
       properties: {
         command: { type: 'string', description: '要执行的完整 shell 命令或脚本（例如 grep -rn "StateJump" /home/lemon/student_ws；采用 bash 语法，可用管道/重定向/多行）' },
         reason: { type: 'string', description: '为什么要执行这条命令（一句话）' },
-        timeoutMs: { type: 'integer', description: '可选，3000–60000，默认 15000；持续输出命令由远端 timeout 终止并返回采样' }
+        timeoutMs: { type: 'integer', description: '可选，3000–60000，默认 15000；持续输出命令由远端 timeout 终止并返回采样' },
+        robot: robotParam()
       },
       required: ['command'],
       additionalProperties: false
@@ -209,7 +230,8 @@ const TOOLS = [
             enum: ['joints', 'servo_scan', 'camera_chin', 'camera_realsense', 'bodyhub', 'audio', 'imu', 'sensor_temp', 'battery', 'foot', 'nodes', 'roslog', 'host']
           }
         },
-        reason: { type: 'string', description: '为什么选择这些实测项（一句话）' }
+        reason: { type: 'string', description: '为什么选择这些实测项（一句话）' },
+        robot: robotParam()
       },
       required: ['tests'],
       additionalProperties: false
@@ -222,9 +244,26 @@ const TOOLS = [
       type: 'object',
       properties: {
         mode: { type: 'string', enum: ['probe', 'baseline', 'selfcheck', 'diagnose', 'plan', 'auto'], description: '只读工作流模式，默认 selfcheck' },
-        reason: { type: 'string', description: '为什么运行该工作流（一句话）' }
+        reason: { type: 'string', description: '为什么运行该工作流（一句话）' },
+        robot: robotParam()
       },
       required: ['mode'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'compare_robots',
+    description: '对当前会话连接的多台机器人做一次【只读】横向状态对比：逐台运行只读探测与自检，生成对比矩阵与每项检查的判定。isolated=仅部分机器人异常（该机器人局部故障，可与正常机器人对照继续查差异）；common=所有机器人同项异常（优先排查共性原因/操作/环境）；unknown=证据不足（离线或未完成），不能当作正常；ok=全部正常。用于多机故障定位：先对比，再针对异常机器人深入调查与分别修复。不会修改或重启任何设备。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        robots: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选，参与对比的机器人别名列表（如 robot-1、robot-2），默认全部已连接机器人'
+        },
+        focus: { type: 'string', description: '可选，重点关注的现象/关键词' }
+      },
       additionalProperties: false
     }
   },
@@ -266,7 +305,8 @@ const TOOLS = [
         symptom: { type: 'string', description: '可选：学生描述的现象' },
         errorText: { type: 'string', description: '可选：报错/Traceback 原文' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto（会话已连接机器人则走远端）' },
-        generateFix: { type: 'boolean', description: '默认 true：诊断为 student_software 时预演补丁草案' }
+        generateFix: { type: 'boolean', description: '默认 true：诊断为 student_software 时预演补丁草案' },
+        robot: robotParam()
       },
       required: ['targetPath'],
       additionalProperties: false
@@ -287,6 +327,7 @@ const TOOLS = [
         draftId: { type: 'string', description: '仅 motion_fault_review 使用：parse_motion_faults 返回的草稿编号' },
         targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
         command: { type: 'string', description: '仅 exec_confirm 使用：需要人工批准的高危 SSH 命令（必须是 robot_exec 返回 APPROVAL_REQUIRED 的原样命令，不得改写规避审批）' },
+        robot: robotParam(),
         edits: {
           type: 'array',
           description: '仅 code_repair 使用：建议的最小替换列表（用户仍需先预览 Diff 再确认）',
@@ -782,18 +823,32 @@ function createModelService(deps = {}) {
 
   function buildSystemPrompt(context, attention) {
     const safeContext = redactIps(jsonPreview(context || {}, MAX_CONTEXT_CHARS));
+    const robots = contextRobots(context);
+    const robotIntro = robots.length > 1
+      ? `机器人现场（当前会话已连接 ${robots.length} 台：${robots.map((robot) => robot.alias).join('、')}；地址由服务端持有，不显示给你）`
+      : '机器人现场（仅当前会话已连接的机器人，地址由服务端持有，不会显示给你）';
+    const multiRobotLines = robots.length > 1 ? [
+      '',
+      `多机器人协作（当前会话连接了 ${robots.length} 台：${robots.map((robot) => robot.alias).join('、')}；默认主机器人 ${robots[0].alias}）：`,
+      '1. 所有机器人工具都接受可选 robot 参数指定目标机器人别名（robot_exec / robot_run_tests / run_diagnosis_workflow / inspect_student_script / diagnose_student_code / get_last_run）；不传则为主机器人。用户消息里的 IP 已脱敏，不要向用户索要或猜测 IP/地址，也不要输出 IP；只能使用系统提示中列出的机器人别名。',
+      '2. 多机排查先调用 compare_robots（默认全部机器人）做只读横向对比：isolated=仅部分机器人异常（以正常机器人为对照，继续针对异常机器人用 robot_exec / robot_run_tests 查它与正常机器人的差异：节点、话题、日志、配置、文件内容/版本等，定位局部故障）；common=全部样本同项异常（优先排查共性原因：相同操作、学生脚本、网络/时间同步、环境配置，不要逐台当作独立硬件损坏）；unknown=证据不足（离线或未完成，不能当作正常），先确认在线与补测。',
+      '3. 修复按机器人分别进行：先 run_diagnosis_workflow(robot=别名, mode="plan") 为该机器人生成计划，再 propose_action(action="repair_confirm", robot=别名) 打开该机器人的确认弹窗；selfcheck / plan / auto_dry_run / code_repair / exec_confirm 同样用 robot 指定目标。一次只提议一个动作卡；一张动作卡只对应一台机器人；一台完成后再按同样流程处理下一台，并在文字里说明其余机器人的计划。',
+      '4. 最终回答按机器人别名分点给出结论（例如 robot-1：…；robot-2：…），并说明差异证据与共同点。'
+    ] : [];
     const rulesSummary = [
-      '1) 知识库不得记录或使用机器人 IP；当前 IP 必须来自用户当前输入。',
+      '1) 知识库不得记录或使用机器人 IP；机器人地址只由服务端会话持有，模型不得索取、猜测或输出 IP。',
       '2) 任何可能让机器人运动的动作必须逐次批准，并给出立即停止方式。',
       '3) 不得自行重启机器人、重启 BodyHub/roscore、或让关节卸力/断电。',
       '4) 所有指令显式、可立即停止；关闭网页/断开 SSH 不算停止。'
     ].join('\n');
     return [
-      '你是 RobanLab Doctor 的机器人诊断 Agent，服务一台 Roban 人形机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）。',
+      robots.length > 1
+        ? '你是 RobanLab Doctor 的机器人诊断 Agent，服务同一会话中的多台 Roban 人形机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）。'
+        : '你是 RobanLab Doctor 的机器人诊断 Agent，服务一台 Roban 人形机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）。',
       '与 DSH 里的 roban-auto-repair 技能一样，你拥有自主调查权限：可以自己决定查什么、连续多轮调用只读工具收集现场证据、阅读源码与手册、运行只读工作流，再基于证据判断并提议下一步。',
       '',
       '你可以调用的能力：',
-      '- 机器人现场（仅当前会话已连接的机器人，地址由服务端持有，不会显示给你）：robot_exec（在机器人上执行任意 shell 命令：读取/搜索/修改/运行**全部允许**，支持管道/引号/重定向/多行脚本；高危操作返回 APPROVAL_REQUIRED，需经 propose_action("exec_confirm") 人工批准）、robot_run_tests（自主选择靶向实测项）、run_diagnosis_workflow（运行只读工作流 probe/baseline/selfcheck/diagnose/plan/auto 并返回紧凑证据与计划）。',
+      `- ${robotIntro}：robot_exec（在机器人上执行任意 shell 命令：读取/搜索/修改/运行**全部允许**，支持管道/引号/重定向/多行脚本；高危操作返回 APPROVAL_REQUIRED，需经 propose_action("exec_confirm") 人工批准）、robot_run_tests（自主选择靶向实测项）、run_diagnosis_workflow（运行只读工作流 probe/baseline/selfcheck/diagnose/plan/auto 并返回紧凑证据与计划）。`,
       '- 代码与文档：inspect_student_script（快速静态体检）、diagnose_student_code（多轮学生代码诊断 Agent + 补丁草案）、search_manuals（官方手册与源码摘要）、get_knowledge_profile（K1 设备与 K2 课程实验档案）、search_kb（经验知识库）、read_repo_file（本仓库源码/技能/文档）、get_attention、get_last_run、list_reports、read_report、list_motion_tests、get_motion_result。',
       '- 需要用户界面或确认的动作：propose_action 提交动作卡（用户点击后由客户端安全流程执行）。',
       '- 引用手册时写出文档名与页码（如《Roban查零点步骤》p.1），并严格区分官方手册（official_manual）、本地源码摘要（source_digest）与本项目方案（project_design），不得把项目方案当官方规定。',
@@ -807,6 +862,7 @@ function createModelService(deps = {}) {
       '6. 纯知识问答、解释结果、给出人工步骤：直接用文字回答；动作卡只在确实需要用户点击下一步时使用，一次只提议一个。',
       '7. 必须形成闭环：调查到证据足够时（通常不超过 8 轮 / 14 次工具调用），停止新增调查，用简洁中文给出「结论 + 关键证据 + 风险」，并调用 propose_action 提出下一步（可自动修复则先 plan 再 repair_confirm；需要连接则 connect_robot；学生代码则 code_repair；否则在文字中列出人工步骤）。不要停在没有结论、没有动作卡也没有下一步建议的状态。',
       '8. 工具调用必须通过协议提供的 tool_use 机制；绝对不要把工具调用以文本标记（如 <|DSML|>、XML/JSON 片段）写在正文里。',
+      ...multiRobotLines,
       '',
       '安全红线（最高优先级，来自 ATTENTION）：',
       rulesSummary,
@@ -1088,7 +1144,7 @@ function createModelService(deps = {}) {
 
   async function executeTool(name, input, sessionId, opts = {}) {
     const args = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    const remoteTool = ['robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow'].includes(name);
+    const remoteTool = ['robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow', 'compare_robots'].includes(name);
     if (remoteTool && RED_FLAG_RE.test(String(opts.userText || ''))) {
       throw httpError(409, '用户描述包含冒烟/焦味/过热/火花/跌落等高风险信号：按 ATTENTION 规则不得继续远程诊断或运行，请立即提示用户停止机器人并人工断电检查。', 'RED_FLAG_BLOCKED');
     }
@@ -1143,9 +1199,19 @@ function createModelService(deps = {}) {
       };
     }
     if (name === 'get_last_run') {
-      const run = getLastRun(sessionId);
+      const run = getLastRun(sessionId, args.robot ? cleanText(args.robot, 40).trim() : undefined);
       if (!run) return { status: 'no_data', note: '当前会话还没有已完成的运行记录。' };
       return redactJson(run);
+    }
+    if (name === 'compare_robots') {
+      if (typeof deps.compareRobots !== 'function') {
+        throw httpError(501, 'compare_robots 未接入服务端对比能力', 'TOOL_UNAVAILABLE');
+      }
+      const robots = Array.isArray(args.robots)
+        ? args.robots.slice(0, 8).map((item) => cleanText(item, 40).trim()).filter(Boolean)
+        : [];
+      const focus = cleanText(args.focus, 80).trim() || '';
+      return redactJson(await deps.compareRobots({ robots, focus }, needSession(), opts.signal));
     }
     if (name === 'search_kb') {
       const query = cleanText(args.query, 200).trim();
@@ -1237,7 +1303,8 @@ function createModelService(deps = {}) {
       const result = await inspectCode({
         targetPath,
         mode: args.mode || 'auto',
-        errorText: args.errorText ? cleanText(args.errorText, 4000) : ''
+        errorText: args.errorText ? cleanText(args.errorText, 4000) : '',
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, sessionId);
       return redactJson({
         targetPath: result.targetPath,
@@ -1265,7 +1332,8 @@ function createModelService(deps = {}) {
         command,
         timeoutMs: args.timeoutMs == null ? undefined : Number(args.timeoutMs),
         reason: cleanText(args.reason, 300),
-        approved: false
+        approved: false,
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, needSession()));
     }
     if (name === 'robot_run_tests') {
@@ -1274,12 +1342,20 @@ function createModelService(deps = {}) {
         ? args.tests.slice(0, 13).map((item) => cleanText(item, 40).trim()).filter(Boolean)
         : [];
       if (!tests.length) throw httpError(400, 'robot_run_tests 需要 tests 数组（至少一项）');
-      return redactJson(await deps.robotTests({ tests, reason: cleanText(args.reason, 300) }, needSession()));
+      return redactJson(await deps.robotTests({
+        tests,
+        reason: cleanText(args.reason, 300),
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
+      }, needSession()));
     }
     if (name === 'run_diagnosis_workflow') {
       if (typeof deps.runWorkflow !== 'function') throw httpError(501, 'run_diagnosis_workflow 未接入服务端工作流', 'TOOL_UNAVAILABLE');
       const mode = cleanText(args.mode, 30).trim() || 'selfcheck';
-      return redactJson(await deps.runWorkflow({ mode, reason: cleanText(args.reason, 300) }, needSession(), opts.signal));
+      return redactJson(await deps.runWorkflow({
+        mode,
+        reason: cleanText(args.reason, 300),
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
+      }, needSession(), opts.signal));
     }
     if (name === 'search_manuals') {
       const query = cleanText(args.query, 200).trim();
@@ -1346,7 +1422,8 @@ function createModelService(deps = {}) {
         symptom: cleanText(args.symptom, 1500),
         errorText: cleanText(args.errorText, 2500),
         mode: ['auto', 'local', 'remote'].includes(args.mode) ? args.mode : 'auto',
-        generateFix: args.generateFix !== false
+        generateFix: args.generateFix !== false,
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, needSession()));
     }
     throw httpError(400, `未知工具：${name}`, 'UNKNOWN_TOOL');
@@ -1397,6 +1474,10 @@ function createModelService(deps = {}) {
       const s = data.summary || {};
       return `${data.mode || 'workflow'} · ok ${s.ok || 0} / warn ${s.warn || 0} / fail ${s.fail || 0} / unknown ${s.unknown || 0}`;
     }
+    if (name === 'compare_robots') {
+      if (!data) return '完成';
+      return (data.robots ? data.robots.length : 0) + ' 台 · 差异 ' + ((data.isolated && data.isolated.length) || 0) + ' / 共性 ' + ((data.common && data.common.length) || 0) + ' / 证据不足 ' + ((data.unknownIds && data.unknownIds.length) || 0);
+    }
     return '完成';
   }
 
@@ -1436,6 +1517,9 @@ function createModelService(deps = {}) {
     if (action === 'exec_confirm') {
       if (args.command) params.command = cleanText(args.command, 8000);
     }
+    if (typeof args.robot === 'string' && args.robot.trim()) {
+      params.robot = cleanText(args.robot, 40).trim();
+    }
     return {
       action,
       label: ACTIONS[action].label,
@@ -1454,6 +1538,9 @@ function createModelService(deps = {}) {
     const context = body && body.context && typeof body.context === 'object' && !Array.isArray(body.context)
       ? body.context
       : {};
+    const robots = contextRobots(context);
+    const multi = robots.length > 1;
+    const primaryAlias = robots.length ? robots[0].alias : 'robot-1';
     const sessionId = body && body.sessionId ? String(body.sessionId).slice(0, 120) : '';
     const attention = getAttention();
     const system = buildSystemPrompt(context, attention);
@@ -1515,14 +1602,25 @@ function createModelService(deps = {}) {
       const toolResults = [];
       for (const tool of toolUses) {
         if (signal && signal.aborted) break;
-        const label = TOOL_LABELS[tool.name] || tool.name;
-        send({ type: 'tool_start', name: tool.name, label });
+        const robotTag = multi && ROBOT_TOOLS.has(tool.name)
+          ? (tool.name === 'compare_robots'
+              ? (Array.isArray(tool.input && tool.input.robots) && tool.input.robots.length
+                  ? String(tool.input.robots[0]) + (tool.input.robots.length > 1 ? ' 等 ' + tool.input.robots.length + ' 台' : '')
+                  : '全部')
+              : (tool.input && typeof tool.input.robot === 'string' && tool.input.robot.trim()
+                  ? tool.input.robot.trim()
+                  : primaryAlias))
+          : null;
+        const baseLabel = TOOL_LABELS[tool.name] || tool.name;
+        const label = baseLabel + (robotTag ? ' · ' + robotTag : '');
+        send({ type: 'tool_start', name: tool.name, label, robot: robotTag });
         try {
           const data = await executeTool(tool.name, tool.input, sessionId, { signal, userText });
           send({
             type: 'tool_done',
             name: tool.name,
             label,
+            robot: robotTag,
             ok: true,
             summary: toolSummary(tool.name, data)
           });
@@ -1533,7 +1631,7 @@ function createModelService(deps = {}) {
           });
         } catch (error) {
           const message = cleanText(redactIps(error.message || '工具执行失败'), 500);
-          send({ type: 'tool_done', name: tool.name, label, ok: false, summary: message });
+          send({ type: 'tool_done', name: tool.name, label, robot: robotTag, ok: false, summary: message });
           toolResults.push({
             type: 'tool_result',
             tool_use_id: tool.id,

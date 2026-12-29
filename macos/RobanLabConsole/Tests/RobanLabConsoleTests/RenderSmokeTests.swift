@@ -100,6 +100,24 @@ final class RenderSmokeTests: XCTestCase {
         )]
         state.planId = "plan-demo"
         state.preview = preview
+        let diagnosisJSON = """
+        {
+          "faultCategory": "student_software",
+          "confidence": "confirmed",
+          "summary": "下巴相机话题名拼写错误，属于学生脚本问题",
+          "rootCauses": [{"cause": "CAM_TOPIC 写成 /chin_cam/image", "category": "ros_topic", "evidence": "L3"}],
+          "manualRefs": [{"doc": "使用入门", "page": 6, "note": "话题清单"}],
+          "nextSteps": ["修正话题名后重跑脚本"],
+          "shouldRepairCode": true
+        }
+        """
+        state.diagnosis = try JSONDecoder().decode(CodeAgentDiagnosis.self, from: Data(diagnosisJSON.utf8))
+        state.agentTrace = [
+            CodeAgentTraceItem(round: 1, tool: "inspect_student_script", ok: true, summary: "完成", ms: 120),
+            CodeAgentTraceItem(round: 2, tool: "search_manuals", ok: true, summary: "命中 2 条手册片段", ms: 8)
+        ]
+        state.agentModel = "deepseek-flash[1m]"
+        state.agentRoundsUsed = 3
         app.codeRepair = state
 
         // ImageRenderer 不渲染 ScrollView 内容，这里用同一套 SheetHeader + CodeRepairBody 离屏预览。
@@ -203,4 +221,39 @@ final class RenderSmokeTests: XCTestCase {
       "safety": {"approved": true, "execute": false, "violations": [], "motionActions": [], "rules": {"path": "ATTENTION/ATTENTION.md", "sha256": "abcdef", "loadedAt": "2026-12-10T10:00:00Z"}}
     }
     """
+
+
+    @MainActor
+    func testExecConfirmAndMultiRobotConnectSheetsRender() {
+        let app = AppState()
+        let robots = [
+            RobotInfo(alias: "robot-1", host: "192.0.2.10", user: "lemon", port: 22, proxy: nil, connectedAt: 1, sshOk: true),
+            RobotInfo(alias: "robot-2", host: "192.0.2.11", user: "lemon", port: 22, proxy: nil, connectedAt: 2, sshOk: true)
+        ]
+        app.sessions[0].robots = robots
+        app.execForm = ExecCommandFormState(
+            command: "rosservice call /MediumSize/BodyHub/StateJump '99 setStatus'",
+            reason: "模型建议切换状态机前需要人工批准",
+            robotAlias: "robot-2",
+            checked: true,
+            running: false,
+            error: nil
+        )
+        let exec = ExecConfirmBody()
+            .environmentObject(app)
+            .environment(\.palette, .light)
+            .background(Palette.light.bg)
+        let execImage = render(exec, width: 620, height: 470)
+        save(execImage, "robanlab-render-exec-confirm")
+        XCTAssertNotNil(execImage)
+
+        app.connectHost = "192.0.2.12 192.0.2.13"
+        let connect = ConnectSheetBody(robots: robots)
+            .environmentObject(app)
+            .environment(\.palette, .dark)
+            .background(Palette.dark.bg)
+        let connectImage = render(connect, width: 600, height: 520)
+        save(connectImage, "robanlab-render-connect-multi")
+        XCTAssertNotNil(connectImage)
+    }
 }

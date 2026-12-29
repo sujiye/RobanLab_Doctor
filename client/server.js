@@ -37,6 +37,7 @@ const knowledgeTelemetry = require('../skills/knowledge-telemetry.js');
 const fleetRegistry = require('../skills/fleet-registry.js');
 const { createFleetCompare } = require('../workflow/fleet-compare.js');
 const { groupLock, operations, fleetMarkdown } = require('../workflow/fleet-operations.js');
+const { buildComparison } = require('../workflow/session-compare.js');
 const motionDegrade = require('../skills/motion-degrade.js');
 const motionJointParser = require('../skills/motion-joint-parser.js');
 const motionFaultHybrid = require('../skills/motion-fault-hybrid.js');
@@ -62,6 +63,7 @@ const MAX_BODY = 2 * 1024 * 1024;
 const MAX_UPLOAD = 16 * 1024 * 1024;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PLAN_TTL_MS = 20 * 60 * 1000;
+const MAX_SESSION_ROBOTS = 8;
 
 const sessions = new Map();
 const runs = new Map();
@@ -87,6 +89,7 @@ function publicRobotRef(robot) {
   if (!robot) return null;
   return {
     id: robot.id || null,
+    alias: robot.alias || null,
     host: robot.host,
     user: robot.user,
     port: robot.port,
@@ -127,11 +130,16 @@ function classifySelfcheckStatus(sshOk, sum = {}, checks = []) {
   return { status: 'ok', criticalUnknown: false, criticalUnknownIds: [] };
 }
 
-async function withRemoteDeviceLock(session, label, fn) {
-  const host = session && session.robot && session.robot.host ? session.robot.host : null;
+async function withRemoteDeviceLock(session, label, fn, options = {}) {
+  const target = options && options.robot !== undefined ? options.robot : (session && session.robot);
+  const host = target && target.host ? target.host : null;
   if (!host) return fn();
   const lockKey = `host:${host}`;
   if (motionBusy || activeRunsByKey.has(lockKey)) {
+    const activeLock = runs.get(activeRunsByKey.get(lockKey));
+    if (activeLock && (activeLock.fleetCompare || activeLock.reserved)) {
+      throw Object.assign(new Error('该设备正在多机对比，请等待任务结束。'), { statusCode: 409 });
+    }
     throw Object.assign(new Error('该机器人正在执行运动测试或其他任务，请等待结束后再操作'), {
       statusCode: 409,
       code: 'RUN_IN_PROGRESS'
@@ -162,11 +170,12 @@ async function withRemoteDeviceLock(session, label, fn) {
     runs.delete(lockId);
   }
 }
+const fleetOperations = operations(require('../skills'), KB_ROOT);
 const fleetCompare = createFleetCompare({
   list: () => fleetRegistry.list(DATA_ROOT).robots.map(fleetRegistry.validateRobotEntry),
   lock: groupLock({ runs, activeRunsByKey, maxRuns: MAX_CONCURRENT_RUNS,
     motionBusy: () => motionBusy, notifyRunSlot }),
-  ...operations(require('../skills'), KB_ROOT)
+  ...fleetOperations
 });
 let listenStartedAt = Date.now();
 
@@ -179,7 +188,7 @@ function runLockKey(config, robot) {
 function anyActiveRun() {
   for (const runId of activeRunsByKey.values()) {
     const run = runs.get(runId);
-    if (run && run.status === 'running') return run;
+    if (run && run.status === 'running' && run.reserved !== true) return run;
   }
   return null;
 }
@@ -188,7 +197,7 @@ function listActiveRuns() {
   const out = [];
   for (const [lockKey, runId] of activeRunsByKey.entries()) {
     const run = runs.get(runId);
-    if (!run || run.status !== 'running') continue;
+    if (!run || run.status !== 'running' || run.reserved === true) continue;
     out.push({
       id: run.id,
       label: run.label,
@@ -206,11 +215,62 @@ function activeRunForSession(session) {
   if (!session) return null;
   for (const runId of activeRunsByKey.values()) {
     const run = runs.get(runId);
-    if (!run || run.status !== 'running') continue;
+    if (!run || run.status !== 'running' || run.reserved === true) continue;
     if (run.sessionId === session.id) return run;
-    if (session.robot && run.robot && run.robot.host === session.robot.host) return run;
+    if (run.robot && run.robot.host && (session.robots || []).some((r) => r && r.host === run.robot.host)) return run;
   }
   return null;
+}
+
+/** 只看 reserved 占位（compare_robots 只读对比进行中），用于连接/断开互斥。 */
+function reservedRunForHosts(hosts) {
+  const wanted = new Set((hosts || []).filter(Boolean));
+  if (!wanted.size) return null;
+  for (const runId of activeRunsByKey.values()) {
+    const run = runs.get(runId);
+    if (run && run.reserved && run.robot && wanted.has(run.robot.host)) return run;
+  }
+  return null;
+}
+
+/**
+ * 多机只读对比期间为每台机器人占位（reserved），阻止运动测试/其它运行并发占用同一设备；
+ * 日志与 activeRuns 列表会跳过 reserved 条目，work 拿到允许的 SSH 并发上限。
+ */
+async function withRobotReservations(group, work) {
+  const robots = Array.isArray(group) ? group : [];
+  const slots = MAX_CONCURRENT_RUNS - activeRunsByKey.size;
+  if (motionBusy || !(slots >= 1) || robots.some((r) => activeRunsByKey.has('host:' + r.host))) {
+    throw Object.assign(new Error('运动或其他任务占用设备，请稍后重试。'), { statusCode: 409 });
+  }
+  const reserved = robots.map((robot) => ({
+    id: crypto.randomUUID(),
+    reserved: true,
+    // 与舰队多机对比共用同一把设备锁：只读对比期间任何 SSH 写操作/代码修复都必须等待。
+    fleetCompare: true,
+    robot: { host: robot.host, alias: robot.alias || null },
+    lockKey: 'host:' + robot.host,
+    status: 'running',
+    startedAt: Date.now(),
+    label: '多机对比 · ' + (robot.alias || robot.host),
+    events: [],
+    clients: new Set(),
+    eventSeq: 0,
+    child: null
+  }));
+  for (const run of reserved) {
+    runs.set(run.id, run);
+    activeRunsByKey.set(run.lockKey, run.id);
+  }
+  try {
+    return await work(Math.max(1, Math.min(slots, robots.length)));
+  } finally {
+    for (const run of reserved) {
+      if (activeRunsByKey.get(run.lockKey) === run.id) activeRunsByKey.delete(run.lockKey);
+      runs.delete(run.id);
+    }
+    notifyRunSlot();
+  }
 }
 
 const CONTENT_TYPES = {
@@ -428,11 +488,102 @@ async function readJson(req, limit = MAX_BODY) {
   }
 }
 
+function clearSessionSecrets(session) {
+  if (!session) return;
+  for (const robot of session.robots || []) {
+    if (robot) robot._password = null;
+  }
+  if (session.robot) session.robot._password = null;
+}
+
+/**
+ * 会话机器人不变式：robots 按连接顺序保存；robot 永远等于 robots[0] || null；
+ * lastPlans 以 host 为键；lastPlan 永远等于 lastPlans 中 at 最大的条目或 null。
+ */
+function syncSessionRobots(session) {
+  if (!session) return session;
+  if (!Array.isArray(session.robots)) session.robots = [];
+  if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+  session.robot = session.robots[0] || null;
+  let latest = null;
+  for (const plan of session.lastPlans.values()) {
+    if (!plan) continue;
+    if (!latest || (Number(plan.at) || 0) >= (Number(latest.at) || 0)) latest = plan;
+  }
+  session.lastPlan = latest;
+  return session;
+}
+
+function assignRobotAlias(session, robot) {
+  const used = new Set();
+  for (const item of (session && Array.isArray(session.robots) ? session.robots : [])) {
+    if (!item || item === robot) continue;
+    if (item.alias) used.add(item.alias);
+  }
+  let n = 1;
+  while (used.has('robot-' + n)) n += 1;
+  return 'robot-' + n;
+}
+
+function resolveSessionRobot(session, selector) {
+  const list = session && Array.isArray(session.robots) ? session.robots : [];
+  if (!list.length) {
+    throw Object.assign(new Error('当前会话尚未连接机器人：请先调用 propose_action(connect_robot)，让用户填写当前 IP 并确认连接'), {
+      statusCode: 409,
+      code: 'ROBOT_NOT_CONNECTED'
+    });
+  }
+  const key = selector == null ? '' : String(selector).trim();
+  if (!key || key === 'primary' || key === '主机器人') return list[0];
+  const found = list.find((r) => r && (r.alias === key || r.host === key || (r.id && r.id === key)));
+  if (!found) {
+    throw Object.assign(new Error('未知的机器人：' + key + '（可用：' + list.map((r) => r.alias).join(', ') + '）'), {
+      statusCode: 409,
+      code: 'ROBOT_NOT_FOUND'
+    });
+  }
+  return found;
+}
+
+function robotStillConnected(session, host, connectSeq) {
+  if (!host) return false;
+  const cur = ((session && session.robots) || []).find((r) => r && r.host === host);
+  if (!cur) return false;
+  return connectSeq == null || cur.connectSeq == null || cur.connectSeq === connectSeq;
+}
+
+function publicRobot(robot) {
+  if (!robot) return null;
+  return {
+    id: robot.id || null,
+    alias: robot.alias || null,
+    host: robot.host,
+    user: robot.user,
+    port: robot.port,
+    proxy: robot.proxy || null,
+    connectedAt: robot.connectedAt,
+    authMode: robot._password ? 'password_memory' : 'key',
+    sshOk: robot.sshOk === true ? true : robot.sshOk === false ? false : null,
+    sshCheckedAt: robot.sshCheckedAt || null,
+    sshLatencyMs: robot.sshLatencyMs ?? null
+  };
+}
+
+function planForRobot(session, robot) {
+  if (!session || !robot) return null;
+  if (session.lastPlans instanceof Map) {
+    const plan = session.lastPlans.get(robot.host);
+    if (plan) return plan;
+  }
+  if (session.lastPlan && session.lastPlan.host === robot.host) return session.lastPlan;
+  return null;
+}
+
 function pruneSessions() {
   const cutoff = Date.now() - SESSION_TTL_MS;
   for (const [id, session] of sessions) {
     if (session.lastActiveAt < cutoff) {
-      if (session.robot) session.robot._password = null;
+      clearSessionSecrets(session);
       sessions.delete(id);
     }
   }
@@ -442,7 +593,7 @@ function getSession(id) {
   const session = sessions.get(id);
   if (!session) throw Object.assign(new Error('会话不存在或已过期'), { statusCode: 404 });
   if (Date.now() - session.lastActiveAt > SESSION_TTL_MS) {
-    if (session.robot) session.robot._password = null;
+    clearSessionSecrets(session);
     sessions.delete(id);
     throw Object.assign(new Error('会话不存在或已过期'), { statusCode: 404 });
   }
@@ -460,7 +611,9 @@ function createSession(title) {
     lastActiveAt: Date.now(),
     connectSeq: 0,
     robot: null,
+    robots: [],
     lastPlan: null,
+    lastPlans: new Map(),
     motionPlans: new Map(),
     invalidMotionPlans: new Set(),
     motionExecutions: new Map(),
@@ -478,24 +631,13 @@ function createSession(title) {
 
 function publicSession(session) {
   const active = activeRunForSession(session);
+  const robots = Array.isArray(session.robots) ? session.robots : [];
   return {
     id: session.id,
     title: session.title,
     createdAt: session.createdAt,
-    robot: session.robot
-      ? {
-          id: session.robot.id || null,
-          host: session.robot.host,
-          user: session.robot.user,
-          port: session.robot.port,
-          proxy: session.robot.proxy || null,
-          connectedAt: session.robot.connectedAt,
-          authMode: session.robot._password ? 'password_memory' : 'key',
-          sshOk: session.robot.sshOk === true ? true : session.robot.sshOk === false ? false : null,
-          sshCheckedAt: session.robot.sshCheckedAt || null,
-          sshLatencyMs: session.robot.sshLatencyMs ?? null
-        }
-      : null,
+    robot: publicRobot(robots[0]) || null,
+    robots: robots.map(publicRobot),
     lastPlanAt: session.lastPlan ? session.lastPlan.at : null,
     activeRunId: active && active.sessionId === session.id ? active.id : null
   };
@@ -659,6 +801,16 @@ function finishRun(run, ok, extra = {}) {
   }, 250);
 }
 
+function applyPlanSafety(session, robot, safety) {
+  if (!session || !safety) return;
+  const plan = planForRobot(session, robot);
+  if (plan) plan.safety = safety;
+  if (robot && robot.host && session.lastPlans instanceof Map) {
+    const entry = session.lastPlans.get(robot.host);
+    if (entry && entry !== plan) entry.safety = safety;
+  }
+}
+
 function rememberPlan(run, event) {
   if (run.demo) return;
   // 真实执行计划只消费一次：执行运行自身产生的 plan patch 不再回填，
@@ -667,27 +819,27 @@ function rememberPlan(run, event) {
   if (event.type === 'patch' && event.data && Array.isArray(event.data.plans) && event.data.planSummary) {
     const session = sessions.get(run.sessionId);
     if (!session) return;
-    session.lastPlan = {
+    const host = run.robot && run.robot.host ? run.robot.host : '';
+    if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+    const plan = {
       at: Date.now(),
-      host: session.robot ? session.robot.host : null,
+      host,
       runId: run.id,
       plans: event.data.plans,
       planSummary: event.data.planSummary,
       recurrences: event.data.recurrences || [],
       safety: null
     };
+    session.lastPlans.set(host, plan);
+    syncSessionRobots(session);
   }
   if (event.type === 'patch' && event.data && event.data.safety) {
     const session = sessions.get(run.sessionId);
-    if (session && session.lastPlan) {
-      session.lastPlan.safety = event.data.safety;
-    }
+    if (session) applyPlanSafety(session, run.robot, event.data.safety);
   }
   if (event.type === 'result' && event.data) {
     const session = sessions.get(run.sessionId);
-    if (session && session.lastPlan && event.data.safety) {
-      session.lastPlan.safety = event.data.safety;
-    }
+    if (session && event.data.safety) applyPlanSafety(session, run.robot, event.data.safety);
   }
 }
 
@@ -798,16 +950,17 @@ function spawnRun(run, rawRobot) {
   run.timeoutTimer.unref?.();
 }
 
-function startRun(session, config) {
-  const lockKey = runLockKey(config, session.robot);
+function startRun(session, config, robot) {
+  if (robot === undefined) robot = session.robot;
+  const lockKey = runLockKey(config, robot);
   const conflictId = activeRunsByKey.get(lockKey);
   if (motionBusy || conflictId || activeRunsByKey.size >= MAX_CONCURRENT_RUNS) {
     const active = conflictId ? runs.get(conflictId) : anyActiveRun();
     throw Object.assign(new Error(motionBusy ? '已有运动测试在运行' : conflictId ? '该机器人已有一个任务在运行' : `并行任务已达上限（${MAX_CONCURRENT_RUNS}）`), {
       statusCode: 409,
       code: 'RUN_IN_PROGRESS',
-      activeRunId: active ? active.id : null,
-      activeLabel: active ? active.label : (activeMotion ? `运动测试 ${activeMotion.testId}` : null)
+      activeRunId: active && !active.reserved ? active.id : null,
+      activeLabel: active && !active.reserved ? active.label : (activeMotion ? `运动测试 ${activeMotion.testId}` : null)
     });
   }
   const id = crypto.randomUUID();
@@ -820,7 +973,7 @@ function startRun(session, config) {
     label: config.label,
     demo: config.demo === true,
     args: config.args,
-    robot: publicRobotRef(session.robot),
+    robot: publicRobotRef(robot),
     settings: config.settings || {},
     approval: config.approval || {},
     status: 'running',
@@ -844,14 +997,15 @@ function startRun(session, config) {
     command: run.command,
     label: run.label,
     demo: run.demo,
+    robotAlias: (robot && robot.alias) || null,
     at: nowIso()
   });
-  spawnRun(run, session.robot);
+  spawnRun(run, robot);
   return run;
 }
 
-function assertPlanFresh(session) {
-  const plan = session.lastPlan;
+function assertPlanFresh(session, robot) {
+  const plan = planForRobot(session, robot);
   if (!plan || !plan.planSummary) {
     throw Object.assign(new Error('执行前必须先完成一次只读修复计划（dry-run）'), {
       statusCode: 428,
@@ -864,7 +1018,7 @@ function assertPlanFresh(session) {
       code: 'PLAN_EXPIRED'
     });
   }
-  if (!session.robot || plan.host !== session.robot.host) {
+  if (!robot || plan.host !== robot.host) {
     throw Object.assign(new Error('修复计划与当前机器人地址不一致，请重新计划'), {
       statusCode: 409,
       code: 'PLAN_HOST_MISMATCH'
@@ -908,9 +1062,9 @@ function normalizePathInput(value, roots) {
   return resolved;
 }
 
-function buildRunConfig(session, body) {
+function buildRunConfig(session, body, robot) {
   const action = String(body.action || 'workflow');
-  const robot = session.robot;
+  if (robot === undefined) robot = session.robot;
   const settings = body.settings || {};
   const approval = body.approval || {};
 
@@ -936,8 +1090,8 @@ function buildRunConfig(session, body) {
       if (approval.checked !== true) {
         throw Object.assign(new Error('执行修复需要用户明确勾选确认'), { statusCode: 428, code: 'CONFIRM_REQUIRED' });
       }
-      assertPlanFresh(session);
-      const motion = (session.lastPlan.safety && session.lastPlan.safety.motionActions) || [];
+      assertPlanFresh(session, robot);
+      const motion = (planForRobot(session, robot)?.safety?.motionActions) || [];
       if (motion.length > 0) {
         if (approval.motionAck !== true) {
           throw Object.assign(new Error('该计划包含运动动作，需要逐次运动批准'), {
@@ -1341,6 +1495,7 @@ function compactRunForModel(run) {
   const result = run.result || {};
   return {
     label: run.label || null,
+    robotAlias: (run.robot && run.robot.alias) || null,
     action: run.action || null,
     demo: run.demo === true,
     status: run.status || null,
@@ -1461,25 +1616,23 @@ function compactRunForModel(run) {
   };
 }
 
-function latestRunForModel(sessionId) {
-  const session = sessionId ? sessions.get(sessionId) : null;
-  const curHost = session && session.robot ? session.robot.host : null;
+function latestRunForModel(sessionId, host) {
+  if (host === '__none__') return null;
+  const hostFilter = typeof host === 'string' ? host : null;
   let latest = null;
   for (const run of runs.values()) {
     if (!sessionId || run.sessionId !== sessionId) continue;
     if (run.status !== 'completed' || !run.result) continue;
-    if (!run.demo && run.robot && run.robot.host) {
-      if (!curHost || run.robot.host !== curHost) continue;
-    }
+    if (hostFilter !== null && !(run.robot && run.robot.host === hostFilter)) continue;
     if (!latest || (run.startedAt || 0) > (latest.startedAt || 0)) latest = run;
   }
   return latest ? compactRunForModel(latest) : null;
 }
 
-function rememberCodeDiagnosis(session, agent, requestedPath) {
+function rememberCodeDiagnosis(session, agent, requestedPath, robot) {
   session.lastCodeDiagnosis = {
     requestedPath, targetPath: agent.targetPath, baseHash: agent.inspection.baseHash,
-    mode: agent.mode, host: agent.mode === 'remote' ? session.robot?.host : null,
+    mode: agent.mode, host: agent.mode === 'remote' ? ((robot && robot.host) || null) : null,
     diagnosis: agent.diagnosis
   };
 }
@@ -1490,14 +1643,19 @@ function rememberCodeInvalid(set, id) {
   if (set.size > 50) set.delete(set.values().next().value);
 }
 
-function clearRemoteCodePlans(session) {
-  if (session?.lastCodeDiagnosis?.mode === 'remote') session.lastCodeDiagnosis = null;
-  if (!session || !session.codePlans) return;
+function clearRemoteCodePlans(session, host) {
+  if (!session) return;
+  if (host === undefined) {
+    if (session?.lastCodeDiagnosis?.mode === 'remote') session.lastCodeDiagnosis = null;
+  } else if (session.lastCodeDiagnosis && session.lastCodeDiagnosis.host === host) {
+    session.lastCodeDiagnosis = null;
+  }
+  if (!session.codePlans) return;
   for (const [id, plan] of session.codePlans) {
-    if (plan.mode === 'remote') {
-      session.codePlans.delete(id);
-      rememberCodeInvalid(session.robotChangedCodePlans, id);
-    }
+    if (plan.mode !== 'remote') continue;
+    if (host !== undefined && plan.host !== host) continue;
+    session.codePlans.delete(id);
+    rememberCodeInvalid(session.robotChangedCodePlans, id);
   }
 }
 
@@ -1512,21 +1670,34 @@ function pruneCodePlans(session) {
   }
 }
 
-function resolveCodeMode(requestedMode, session) {
+function resolveCodeMode(requestedMode, session, robot) {
   const mode = requestedMode || 'auto';
   if (!['auto', 'local', 'remote'].includes(mode)) {
     throw Object.assign(new Error(`不支持的 mode：${mode}`), { statusCode: 400, code: 'INVALID_MODE' });
   }
-  const actual = mode === 'auto' ? (session && session.robot ? 'remote' : 'local') : mode;
-  if (actual === 'remote' && (!session || !session.robot)) {
+  const targetRobot = robot === undefined ? (session && session.robot) : robot;
+  const actual = mode === 'auto' ? (targetRobot ? 'remote' : 'local') : mode;
+  if (actual === 'remote' && !targetRobot) {
     throw Object.assign(new Error('远端代码检查/修复需要先在当前会话连接机器人'), { statusCode: 400, code: 'ROBOT_NOT_CONNECTED' });
   }
   return actual;
 }
 
-function makeCodeCtx(session, mode, { skipLockCheck = false } = {}) {
-  if (mode === 'remote' && session?.robot && !skipLockCheck) {
-    if (motionBusy || activeRunsByKey.has('host:' + session.robot.host)) {
+function codeTarget(session, body) {
+  return body && body.robot ? resolveSessionRobot(session, body.robot) : ((session && session.robot) || null);
+}
+
+function makeCodeCtx(session, mode, options = {}) {
+  const { skipLockCheck = false, robot } = options || {};
+  const targetRobot = robot === undefined ? (session && session.robot) : robot;
+  const activeLock = mode === 'remote' && targetRobot
+    ? runs.get(activeRunsByKey.get('host:' + targetRobot.host))
+    : null;
+  if (activeLock && (activeLock.fleetCompare || activeLock.reserved)) {
+    throw Object.assign(new Error('该设备正在多机对比，请等待任务结束。'), { statusCode: 409 });
+  }
+  if (mode === 'remote' && targetRobot && !skipLockCheck) {
+    if (motionBusy || activeRunsByKey.has('host:' + targetRobot.host)) {
       throw Object.assign(new Error('该机器人正在执行运动测试或其他任务，请等待结束后再操作'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
@@ -1534,13 +1705,13 @@ function makeCodeCtx(session, mode, { skipLockCheck = false } = {}) {
     }
   }
   const logs = [];
-  const remote = mode === 'remote' && session && session.robot
+  const remote = mode === 'remote' && targetRobot
     ? {
-        host: session.robot.host,
-        user: session.robot.user,
-        port: session.robot.port,
-        proxy: session.robot.proxy || undefined,
-        password: session.robot._password || undefined
+        host: targetRobot.host,
+        user: targetRobot.user,
+        port: targetRobot.port,
+        proxy: targetRobot.proxy || undefined,
+        password: targetRobot._password || undefined
       }
     : {};
   return {
@@ -1552,10 +1723,10 @@ function makeCodeCtx(session, mode, { skipLockCheck = false } = {}) {
   };
 }
 
-function serverAllowedCodeRoots(mode, session) {
+function serverAllowedCodeRoots(mode, session, robot) {
   // 绝不接受浏览器请求体传入任意 allowedRoots，目录白名单严格由服务端配置控制。
   if (mode === 'remote') {
-    const user = (session && session.robot && session.robot.user) || 'lemon';
+    const user = (robot || (session && session.robot) || {}).user || 'lemon';
     return codeCommon.getDefaultRemoteAllowlist(user);
   }
   return codeCommon.getDefaultLocalAllowlist();
@@ -1605,7 +1776,7 @@ function waitForRunEnd(run, timeoutMs) {
 }
 
 /** 运行一次只读 workflow（永远不会带 --confirm），供 Agent 自主取证；返回紧凑结果。 */
-async function runWorkflowForAgent(sessionId, mode, signal) {
+async function runWorkflowForAgent(sessionId, mode, signal, robotSelector) {
   const session = getSession(sessionId);
   const m = String(mode || 'selfcheck');
   if (!AGENT_WORKFLOW_MODES.includes(m)) {
@@ -1613,16 +1784,12 @@ async function runWorkflowForAgent(sessionId, mode, signal) {
       statusCode: 400, code: 'INVALID_WORKFLOW_MODE'
     });
   }
-  if (!session.robot) {
-    throw Object.assign(new Error('当前会话尚未连接机器人：请先调用 propose_action(connect_robot)，让用户在弹窗里填写当前 IP 并确认连接'), {
-      statusCode: 409, code: 'ROBOT_NOT_CONNECTED'
-    });
-  }
+  const robot = robotSelector ? resolveSessionRobot(session, robotSelector) : (session.robot || resolveSessionRobot(session, null));
   if (signal && signal.aborted) {
     throw Object.assign(new Error('模型对话已取消，未启动工作流'), { statusCode: 499, code: 'ABORTED' });
   }
-  const config = buildRunConfig(session, { action: 'workflow', mode: m, settings: {} });
-  const run = startRun(session, config);
+  const config = buildRunConfig(session, { action: 'workflow', mode: m, settings: {} }, robot);
+  const run = startRun(session, config, robot);
   const onAbort = () => {
     if (run.status !== 'running') return;
     run.error = '模型对话已停止，已取消由 Agent 启动的只读工作流。机器人端已开始的远端只读命令可能短暂继续。';
@@ -1646,6 +1813,7 @@ async function runWorkflowForAgent(sessionId, mode, signal) {
   }
   return {
     mode: m,
+    robot: robot.alias || null,
     ...compactRunForModel(run)
   };
 }
@@ -1653,8 +1821,21 @@ async function runWorkflowForAgent(sessionId, mode, signal) {
 /** 机器人 SSH 执行（模型工具入口：永不携带人工批准；高危命令返回 APPROVAL_REQUIRED 由模型转动作卡）。 */
 async function robotReadForAgent(args, sessionId) {
   const session = getSession(sessionId);
+  let robot;
+  if (args && args.robot) {
+    robot = resolveSessionRobot(session, args.robot);
+  } else {
+    try {
+      robot = resolveSessionRobot(session, null);
+    } catch (error) {
+      // 未连接机器人时仍让 robot-read 先做 ATTENTION/风险分级（禁止与需批准的命令优先拦截），
+      // 其余命令再由 robot-read 抛出 ROBOT_NOT_CONNECTED。
+      if (error && error.code === 'ROBOT_NOT_CONNECTED') robot = null;
+      else throw error;
+    }
+  }
   return withRemoteDeviceLock(session, 'Agent SSH 执行', async () => {
-    const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true });
+    const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true, robot });
     return robotRead.run(ctx, {
       command: args.command,
       timeoutMs: args.timeoutMs,
@@ -1666,13 +1847,9 @@ async function robotReadForAgent(args, sessionId) {
 /** 让 Agent 自主选择并执行靶向只读实测项（active-probe）。 */
 async function robotTestsForAgent(args, sessionId) {
   const session = getSession(sessionId);
-  if (!session.robot) {
-    throw Object.assign(new Error('当前会话尚未连接机器人：请先调用 propose_action(connect_robot)，让用户填写当前 IP 并确认连接'), {
-      statusCode: 409, code: 'ROBOT_NOT_CONNECTED'
-    });
-  }
+  const robot = resolveSessionRobot(session, args && args.robot);
   const out = await withRemoteDeviceLock(session, 'Agent 靶向实测', async () => {
-    const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true });
+    const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true, robot });
     return activeProbe.run(ctx, {
       description: String(args.description || '').slice(0, 500),
       tests: args.tests
@@ -1702,28 +1879,29 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
   if (!targetPath) throw Object.assign(new Error('diagnose_student_code 需要 targetPath'), { statusCode: 400 });
   const creds = modelService.getRuntimeCredentials();
   if (!creds.apiKey) throw Object.assign(new Error('模型未配置：无法启动学生代码诊断 Agent'), { statusCode: 428, code: 'MODEL_NOT_CONFIGURED' });
-  const mode = resolveCodeMode(args.mode || 'auto', session);
+  const robot = args.robot ? resolveSessionRobot(session, args.robot) : session.robot;
+  const mode = resolveCodeMode(args.mode || 'auto', session, robot);
   const runDiag = async () => {
-    const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
-    const startHost = mode === 'remote' && session.robot ? session.robot.host : null;
-    const startSeq = session.connectSeq;
+    const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
     const input = {
       targetPath,
       mode,
-      allowedRoots: serverAllowedCodeRoots(mode, session),
+      allowedRoots: serverAllowedCodeRoots(mode, session, robot),
       symptom: String(args.symptom || '').slice(0, 1500),
       errorText: String(args.errorText || '').slice(0, 2500),
-      lastSelfcheck: latestRunForModel(session.id),
+      lastSelfcheck: latestRunForModel(session.id, mode === 'remote' ? startHost : null),
       llm: { apiKey: creds.apiKey, baseUrl: creds.baseUrl, model: creds.model, sessionId: session.id },
       maxRounds: 6,
       writeReport: false
     };
     const diagnosed = await codeRepairWorkflow.runDiagnose(ctx, input);
-    if (mode === 'remote' && (session.connectSeq !== startSeq || !session.robot || session.robot.host !== startHost)) {
+    if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
       throw Object.assign(new Error('诊断期间机器人连接已变更，旧结果已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
     }
     const agent = diagnosed.agent;
-    rememberCodeDiagnosis(session, agent, targetPath);
+    rememberCodeDiagnosis(session, agent, targetPath, robot);
     const inspection = agent.inspection || {};
     const diagnosis = agent.diagnosis || null;
     let fix = null;
@@ -1765,7 +1943,7 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
     return { agent, inspection, diagnosis, fix, fixError };
   };
   const { agent, inspection, diagnosis, fix, fixError } = mode === 'remote'
-    ? await withRemoteDeviceLock(session, 'Agent 学生代码诊断', runDiag)
+    ? await withRemoteDeviceLock(session, 'Agent 学生代码诊断', runDiag, { robot })
     : await runDiag();
   return safetyRules.redactIps({
     targetPath: agent.targetPath,
@@ -1793,6 +1971,70 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
       ? '补丁仅为预演草案：请调用 propose_action(action="code_repair", targetPath, edits) 交给用户在修复弹窗里查看 Diff 并确认写入。'
       : '未生成可应用补丁；按诊断结论向用户说明下一步。'
   });
+}
+
+/**
+ * 多机只读横向对比：逐台运行只读探测/自检/计划（与实验室多机对比同一套 skill 管线），
+ * 用纯函数 buildComparison 汇总成判定矩阵；不修改/不重启任何设备，结果不含 host/IP 或原始 SSH 输出。
+ */
+async function compareRobotsForAgent(args, sessionId, signal) {
+  const session = getSession(sessionId);
+  const requested = args && Array.isArray(args.robots) ? args.robots : [];
+  let group = [];
+  if (requested.length) {
+    const seen = new Set();
+    for (const selector of requested) {
+      const robot = resolveSessionRobot(session, selector);
+      if (!robot || seen.has(robot.host)) continue;
+      seen.add(robot.host);
+      group.push(robot);
+    }
+  } else {
+    group = (session.robots || []).slice();
+  }
+  if (!group.length) resolveSessionRobot(session, null);
+  group = group.slice(0, MAX_SESSION_ROBOTS);
+  if (signal && signal.aborted) {
+    throw Object.assign(new Error('模型对话已取消，未启动多机对比'), { statusCode: 499, code: 'ABORTED' });
+  }
+  const samples = new Array(group.length);
+  await withRobotReservations(group, async (limit) => {
+    let cursor = 0;
+    async function worker() {
+      while (cursor < group.length) {
+        if (signal && signal.aborted) return;
+        const i = cursor++;
+        const robot = group[i];
+        try {
+          const out = await fleetOperations.inspect(
+            { id: robot.alias, host: robot.host, user: robot.user, port: robot.port, proxy: robot.proxy },
+            robot._password || undefined
+          );
+          if (signal && signal.aborted) return;
+          samples[i] = {
+            id: robot.alias,
+            probe: (out && out.probe) || { sshOk: false },
+            checks: Array.isArray(out && out.checks) ? out.checks : [],
+            plans: Array.isArray(out && out.plans) ? out.plans : []
+          };
+        } catch (_) {
+          samples[i] = { id: robot.alias, probe: { sshOk: false }, checks: [], plans: [], error: '检测失败' };
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, group.length)) }, worker));
+  });
+  if (signal && signal.aborted) {
+    throw Object.assign(new Error('模型对话已取消，多机对比已中止'), { statusCode: 499, code: 'ABORTED' });
+  }
+  const filled = samples.map((sample, i) => sample || {
+    id: group[i].alias, probe: { sshOk: false }, checks: [], plans: [], error: '检测失败'
+  });
+  const focus = args && typeof args.focus === 'string'
+    ? args.focus.replace(/\u0000/g, '').trim().slice(0, 80)
+    : '';
+  const comparison = buildComparison({ samples: filled, focus });
+  return JSON.parse(redactIps(JSON.stringify(comparison)));
 }
 
 /** 只读读取仓库内的源码 / 文档（Agent 自主查阅技能、工作流与客户端实现）。 */
@@ -2069,7 +2311,18 @@ const modelService = createModelService({
     };
   },
   getAttention: loadRulesInfo,
-  getLastRun: latestRunForModel,
+  getLastRun: (sessionId, selector) => {
+    const s = sessions.get(sessionId);
+    let host = null;
+    if (selector) {
+      // 未知别名按 ROBOT_NOT_FOUND 报错，不再静默当作“没有运行记录”。
+      host = resolveSessionRobot(s, selector).host;
+    } else if (s && Array.isArray(s.robots) && s.robots.length > 1) {
+      // 多机会话：不传 robot 时按 prompt/工具说明读取主机器人最近一次运行。
+      host = s.robots[0].host;
+    }
+    return latestRunForModel(sessionId, host);
+  },
   listKb,
   searchManuals: ({ query, doc, limit, caller }) =>
     knowledgeEngine.searchManuals(query, {
@@ -2131,25 +2384,27 @@ const modelService = createModelService({
   },
   inspectCode: async (args, sessionId) => {
     const session = sessionId && sessions.has(sessionId) ? getSession(sessionId) : null;
-    const mode = resolveCodeMode(args.mode, session);
+    const robot = args && args.robot ? resolveSessionRobot(session, args.robot) : ((session && session.robot) || null);
+    const mode = resolveCodeMode(args.mode, session, robot);
     const runInspect = async () => {
-      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
       const out = await codeRepairWorkflow.runInspect(ctx, {
         targetPath: args.targetPath,
         mode,
-        allowedRoots: serverAllowedCodeRoots(mode, session),
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
         errorText: args.errorText || '',
         writeReport: false
       });
       return out.inspection;
     };
     return mode === 'remote'
-      ? withRemoteDeviceLock(session, 'Agent 只读检查学生脚本', runInspect)
+      ? withRemoteDeviceLock(session, 'Agent 只读检查学生脚本', runInspect, { robot })
       : runInspect();
   },
   robotRead: robotReadForAgent,
   robotTests: robotTestsForAgent,
-  runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal),
+  runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal, args && args.robot),
+  compareRobots: (args, sessionId, signal) => compareRobotsForAgent(args, sessionId, signal),
   diagnoseCode: diagnoseStudentCodeForAgent,
   readRepoFile: readRepoFileForAgent,
   redactIps
@@ -2667,7 +2922,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === 'POST' && pathname === '/api/chat') {
-    const body = await readJson(req, 512 * 1024);
+    let body = await readJson(req, 512 * 1024);
     const modelStatus = modelService.status();
     if (!modelStatus.configured) {
       sendError(res, 428, '模型未配置：请先在客户端填写 API Key', { code: 'MODEL_NOT_CONFIGURED' });
@@ -2712,6 +2967,37 @@ async function handleApi(req, res, url) {
       try { res.write(': ping\n\n'); } catch (_) { closed = true; }
     }, 15000);
     heartbeat.unref?.();
+
+    // 服务端注入会话已连接机器人别名（不含地址），供模型按别名分机排查；
+    // 用户消息 IP 做脱敏纵深防御（与 Web/Windows 客户端一致）。
+    const chatSession = body.sessionId ? sessions.get(body.sessionId) : null;
+    if (chatSession) {
+      const baseContext = body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+        ? body.context
+        : {};
+      body = {
+        ...body,
+        context: {
+          ...baseContext,
+          connected: (chatSession.robots || []).length > 0,
+          robots: (chatSession.robots || []).map((r, i) => ({
+            alias: r.alias || ('robot-' + (i + 1)),
+            primary: i === 0,
+            sshOk: r.sshOk === true
+          }))
+        }
+      };
+    }
+    if (Array.isArray(body.messages)) {
+      body = {
+        ...body,
+        messages: body.messages.map((message) => (
+          message && typeof message === 'object' && !Array.isArray(message)
+            ? { ...message, content: redactIps(message.content) }
+            : message
+        ))
+      };
+    }
 
     let result = null;
     let failure = null;
@@ -3311,6 +3597,17 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/connect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
+    if (!Array.isArray(session.robots)) session.robots = [];
+    if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+    syncSessionRobots(session);
+    // 只有严格 append === true 才是多机追加模式；单机器人客户端不传该字段，保持替换语义。
+    const append = body.append === true;
+    if (reservedRunForHosts(session.robots.map((r) => r && r.host))) {
+      throw Object.assign(new Error('有机器人对比任务正在运行，不能切换连接地址'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
+    }
     if (motionBusy || activeRunForSession(session)) {
       throw Object.assign(new Error('有机器人任务或运动测试正在运行，不能切换连接地址'), {
         statusCode: 409,
@@ -3324,6 +3621,14 @@ async function handleApi(req, res, url) {
       });
     }
     const robot = validateRobot(body);
+    if (append && !session.robots.some((r) => r && r.host === robot.host) &&
+        session.robots.length >= MAX_SESSION_ROBOTS) {
+      robot._password = null;
+      throw Object.assign(new Error('当前会话最多连接 8 台机器人'), {
+        statusCode: 400,
+        code: 'TOO_MANY_ROBOTS'
+      });
+    }
     if (activeRunsByKey.has(`host:${robot.host}`)) {
       robot._password = null;
       throw Object.assign(new Error('目标机器人正在执行任务，请等待结束后再连接'), {
@@ -3365,13 +3670,36 @@ async function handleApi(req, res, url) {
         const known = fleetRegistry.findByHost(DATA_ROOT, robot.host);
         if (known) robot.id = known.id;
       }
-      if (session.robot && session.robot !== robot) {
-        session.robot._password = null;
+      if (append) {
+        const existingIdx = session.robots.findIndex((r) => r && r.host === robot.host);
+        if (existingIdx >= 0) {
+          const old = session.robots[existingIdx];
+          robot.alias = old.alias || 'robot-1';
+          robot.id = robot.id || old.id || null;
+          old._password = null;
+          session.robots[existingIdx] = robot;
+          // 只清理该 host 的修复计划与代码计划，不影响其它机器人。
+          session.lastPlans.delete(robot.host);
+          clearRemoteCodePlans(session, robot.host);
+        } else {
+          robot.alias = assignRobotAlias(session, robot);
+          session.robots.push(robot);
+        }
+      } else {
+        for (const old of session.robots) {
+          if (old) old._password = null;
+        }
+        if (session.robot && !session.robots.includes(session.robot)) session.robot._password = null;
+        robot.alias = 'robot-1';
+        session.robots = [robot];
+        session.lastPlans.clear();
+        clearRemoteCodePlans(session);
       }
-      session.robot = robot;
       session.connectSeq = (session.connectSeq || 0) + 1;
+      robot.connectSeq = session.connectSeq;
       committed = true;
-      session.lastPlan = null;
+      syncSessionRobots(session);
+      // 任何连接变更都保守作废进行中的运动计划（旧行为）。
       for (const id of session.motionPlans.keys()) {
         session.invalidMotionPlans.add(id);
         if (session.invalidMotionPlans.size > 100) {
@@ -3379,9 +3707,17 @@ async function handleApi(req, res, url) {
         }
       }
       session.motionPlans.clear();
-      session.faultDrafts.clear();
-      session.activeFaultConfirmation = null;
-      clearRemoteCodePlans(session);
+      if (!append) {
+        session.faultDrafts.clear();
+        session.activeFaultConfirmation = null;
+      } else {
+        // 追加/替换某台机器人时，只清理该机器人对应的故障草稿与活动确认。
+        for (const [draftId, draft] of session.faultDrafts) {
+          if (draft && draft.host === robot.host) session.faultDrafts.delete(draftId);
+        }
+        const conf = session.activeFaultConfirmation;
+        if (conf && conf.host === robot.host) session.activeFaultConfirmation = null;
+      }
       sendJson(res, 200, { ok: true, session: publicSession(session) });
     } finally {
       if (!committed) robot._password = null;
@@ -3393,16 +3729,51 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/disconnect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
+    if (!Array.isArray(session.robots)) session.robots = [];
+    if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+    syncSessionRobots(session);
+    const selector = (typeof body.host === 'string' && body.host.trim())
+      || (typeof body.alias === 'string' && body.alias.trim())
+      || '';
+    const reservedHosts = selector
+      ? session.robots.filter((r) => r && (r.host === String(selector).trim() || r.alias === String(selector).trim())).map((r) => r.host)
+      : session.robots.map((r) => r && r.host);
+    if (reservedRunForHosts(reservedHosts)) {
+      throw Object.assign(new Error('有机器人对比任务正在运行，请等待结束后再断开连接'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
+    }
     if (motionBusy || activeRunForSession(session)) {
       throw Object.assign(new Error('有机器人任务或运动测试正在运行，请先取消或等待结束后再断开连接'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
       });
     }
-    if (session.robot) session.robot._password = null;
-    session.robot = null;
     session.connectSeq = (session.connectSeq || 0) + 1;
-    session.lastPlan = null;
+    if (selector) {
+      const key = String(selector).trim();
+      const idx = session.robots.findIndex((r) => r && (r.host === key || r.alias === key));
+      if (idx < 0) {
+        throw Object.assign(new Error('未找到要断开的机器人：' + key), {
+          statusCode: 404,
+          code: 'ROBOT_NOT_FOUND'
+        });
+      }
+      const removed = session.robots[idx];
+      removed._password = null;
+      session.robots.splice(idx, 1);
+      session.lastPlans.delete(removed.host);
+      clearRemoteCodePlans(session, removed.host);
+      syncSessionRobots(session);
+    } else {
+      clearSessionSecrets(session);
+      session.robots = [];
+      session.lastPlans.clear();
+      session.lastPlan = null;
+      clearRemoteCodePlans(session);
+      syncSessionRobots(session);
+    }
     for (const id of session.motionPlans.keys()) {
       session.invalidMotionPlans.add(id);
       if (session.invalidMotionPlans.size > 100) {
@@ -3410,9 +3781,17 @@ async function handleApi(req, res, url) {
       }
     }
     session.motionPlans.clear();
-    session.faultDrafts.clear();
-    session.activeFaultConfirmation = null;
-    clearRemoteCodePlans(session);
+    if (selector) {
+      const remainingHosts = new Set(session.robots.map((r) => r && r.host).filter(Boolean));
+      for (const [draftId, draft] of session.faultDrafts) {
+        if (!draft || !draft.host || !remainingHosts.has(draft.host)) session.faultDrafts.delete(draftId);
+      }
+      const conf = session.activeFaultConfirmation;
+      if (conf && !remainingHosts.has(conf.host)) session.activeFaultConfirmation = null;
+    } else {
+      session.faultDrafts.clear();
+      session.activeFaultConfirmation = null;
+    }
     sendJson(res, 200, { ok: true, session: publicSession(session) });
     return true;
   }
@@ -3420,17 +3799,20 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/runs') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
-    const config = buildRunConfig(session, body);
-    const run = startRun(session, config);
-    // 一次确认只消费一次计划；之后必须重新运行只读计划。
-    if (body.approval && body.approval.confirmRepair === true) {
-      session.lastPlan = null;
+    const target = body.robot ? resolveSessionRobot(session, body.robot) : (session.robot || null);
+    const config = buildRunConfig(session, body, target);
+    const run = startRun(session, config, target);
+    // 一次确认只消费一次计划；之后必须重新运行只读计划（只消费目标机器人的计划）。
+    if (body.approval && body.approval.confirmRepair === true && target) {
+      session.lastPlans.delete(target.host);
+      syncSessionRobots(session);
     }
     sendJson(res, 202, {
       ok: true,
       runId: run.id,
       label: run.label,
-      demo: run.demo
+      demo: run.demo,
+      robot: target ? { alias: target.alias || null, host: target.host } : null
     });
     return true;
   }
@@ -3438,7 +3820,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'GET' && pathname.startsWith('/api/runs/') && pathname.endsWith('/events')) {
     const id = pathname.split('/')[3];
     const run = runs.get(id);
-    if (!run) {
+    if (!run || run.reserved) {
       sendError(res, 404, '运行不存在或已过期');
       return true;
     }
@@ -3476,7 +3858,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'GET' && pathname.startsWith('/api/runs/') && !pathname.endsWith('/events')) {
     const id = pathname.split('/')[3];
     const run = runs.get(id);
-    if (!run) {
+    if (!run || run.reserved) {
       sendError(res, 404, '运行不存在或已过期');
       return true;
     }
@@ -3498,6 +3880,10 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname.startsWith('/api/runs/') && pathname.endsWith('/cancel')) {
     const id = pathname.split('/')[3];
     const run = runs.get(id);
+    if (run && run.reserved) {
+      sendError(res, 409, '该运行是内部只读占位任务，不能手动取消');
+      return true;
+    }
     if (!run) {
       sendError(res, 404, '运行不存在');
       return true;
@@ -3580,13 +3966,14 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/code/inspect') {
     const body = await readJson(req);
     const session = body.sessionId ? getSession(body.sessionId) : null;
-    const mode = resolveCodeMode(body.mode, session);
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
     const doInspect = async () => {
-      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
       const out = await codeRepairWorkflow.runInspect(ctx, {
         targetPath: body.targetPath,
         mode,
-        allowedRoots: serverAllowedCodeRoots(mode, session),
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
         pythonBin: body.pythonBin,
         logPath: body.logPath,
         errorText: body.errorText,
@@ -3595,7 +3982,7 @@ async function handleApi(req, res, url) {
       return { out, logs: ctx._logs };
     };
     const { out, logs } = mode === 'remote'
-      ? await withRemoteDeviceLock(session, '远端代码检查', doInspect)
+      ? await withRemoteDeviceLock(session, '远端代码检查', doInspect, { robot })
       : await doInspect();
     sendJson(res, 200, {
       ok: true,
@@ -3616,17 +4003,18 @@ async function handleApi(req, res, url) {
       return true;
     }
 
-    const mode = resolveCodeMode(body.mode, session);
-    const startHost = mode === 'remote' && session.robot ? session.robot.host : null;
-    const startSeq = session.connectSeq;
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
     const doDiagOrFix = async () => {
-      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
-      const lastSelfcheck = latestRunForModel(session.id);
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+      const lastSelfcheck = latestRunForModel(session.id, mode === 'remote' ? startHost : null);
 
       const input = {
         targetPath: body.targetPath,
         mode,
-        allowedRoots: serverAllowedCodeRoots(mode, session),
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
         symptom: body.symptom || '',
         errorText: body.errorText || '',
         logPath: body.logPath || '',
@@ -3644,10 +4032,10 @@ async function handleApi(req, res, url) {
       };
       if (pathname === '/api/code/diagnose') {
         const { agent } = await codeRepairWorkflow.runDiagnose(ctx, input);
-        if (mode === 'remote' && (session.connectSeq !== startSeq || !session.robot || session.robot.host !== startHost)) {
+        if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
           throw Object.assign(new Error('机器人连接已变更，旧诊断结果已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
         }
-        rememberCodeDiagnosis(session, agent, body.targetPath);
+        rememberCodeDiagnosis(session, agent, body.targetPath, robot);
         return { kind: 'diagnose', payload: { ok: true, agent, logs: ctx._logs } };
       }
 
@@ -3664,7 +4052,7 @@ async function handleApi(req, res, url) {
       const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
         ...input, targetPath: saved.targetPath, diagnosis: saved.diagnosis, inspection
       });
-      if (mode === 'remote' && (session.connectSeq !== startSeq || !session.robot || session.robot.host !== startHost)) {
+      if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
         throw Object.assign(new Error('机器人连接已变更，旧补丁计划已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
       let planId = null;
@@ -3694,7 +4082,7 @@ async function handleApi(req, res, url) {
       return { kind: 'fix', payload: { ok: true, planId, expiresAt, fixer, logs: ctx._logs } };
     };
     const resObj = mode === 'remote'
-      ? await withRemoteDeviceLock(session, pathname === '/api/code/diagnose' ? '远端代码诊断' : '远端补丁生成', doDiagOrFix)
+      ? await withRemoteDeviceLock(session, pathname === '/api/code/diagnose' ? '远端代码诊断' : '远端补丁生成', doDiagOrFix, { robot })
       : await doDiagOrFix();
     sendJson(res, 200, resObj.payload);
     return true;
@@ -3704,15 +4092,16 @@ async function handleApi(req, res, url) {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
     pruneCodePlans(session);
-    const mode = resolveCodeMode(body.mode, session);
-    const startHost = mode === 'remote' && session.robot ? session.robot.host : null;
-    const startSeq = session.connectSeq;
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
     const doPreview = async () => {
-      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
       const out = await codeRepairWorkflow.runPreview(ctx, {
         targetPath: body.targetPath,
         mode,
-        allowedRoots: serverAllowedCodeRoots(mode, session),
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
         expectedBaseHash: body.expectedBaseHash,
         edits: body.edits,
         newContent: body.newContent,
@@ -3721,7 +4110,7 @@ async function handleApi(req, res, url) {
         logPath: body.logPath,
         errorText: body.errorText
       });
-      if (mode === 'remote' && (session.connectSeq !== startSeq || !session.robot || session.robot.host !== startHost)) {
+      if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
         throw Object.assign(new Error('预览期间机器人连接已变更，旧预览结果已作废，请重新预览'), {
           statusCode: 409,
           code: 'ROBOT_CHANGED'
@@ -3730,7 +4119,7 @@ async function handleApi(req, res, url) {
       return { out, logs: ctx._logs };
     };
     const { out, logs } = mode === 'remote'
-      ? await withRemoteDeviceLock(session, '远端代码补丁预览', doPreview)
+      ? await withRemoteDeviceLock(session, '远端代码补丁预览', doPreview, { robot })
       : await doPreview();
 
     const planId = crypto.randomUUID();
@@ -3790,7 +4179,10 @@ async function handleApi(req, res, url) {
       sendError(res, 428, '补丁预览计划已过期，请重新预览 Diff 后再应用', { code: 'PLAN_EXPIRED' });
       return true;
     }
-    if (plan.mode === 'remote' && (!session.robot || session.robot.host !== plan.host || (plan.connectSeq != null && plan.connectSeq !== session.connectSeq))) {
+    const robot = plan.mode === 'remote'
+      ? ((session.robots || []).find((r) => r && r.host === plan.host) || null)
+      : null;
+    if (plan.mode === 'remote' && (!robot || (plan.connectSeq != null && robot.connectSeq != null && plan.connectSeq !== robot.connectSeq))) {
       session.codePlans.delete(planId);
       sendError(res, 409, '机器人连接已变更，旧补丁计划已作废，请重新检查与预览', { code: 'ROBOT_CHANGED' });
       return true;
@@ -3803,17 +4195,17 @@ async function handleApi(req, res, url) {
     // 计划一次性消费，避免重复提交
     session.codePlans.delete(planId);
     const applyHost = plan.mode === 'remote' ? plan.host : null;
-    const applyConnectSeq = session.connectSeq;
+    const applyConnectSeq = robot ? robot.connectSeq : null;
     const doApply = async () => {
-      const ctx = makeCodeCtx(session, plan.mode, { skipLockCheck: plan.mode === 'remote' });
+      const ctx = makeCodeCtx(session, plan.mode, { skipLockCheck: plan.mode === 'remote', robot });
       const recheck = body.recheckAfterApply === true && modelService.hasKey();
       const out = await codeRepairWorkflow.runApply(ctx, {
         recheckWithDiagnose: recheck,
         llm: recheck ? modelService.getRuntimeCredentials() : undefined,
-        lastSelfcheck: recheck ? latestRunForModel(session.id) : undefined,
+        lastSelfcheck: recheck ? latestRunForModel(session.id, applyHost) : undefined,
         targetPath: plan.targetPath,
         mode: plan.mode,
-        allowedRoots: serverAllowedCodeRoots(plan.mode, session),
+        allowedRoots: serverAllowedCodeRoots(plan.mode, session, robot),
         expectedBaseHash: plan.baseHash,
         edits: plan.edits,
         newContent: plan.newContent,
@@ -3826,16 +4218,17 @@ async function handleApi(req, res, url) {
       return { out, logs: ctx._logs };
     };
     const { out, logs } = plan.mode === 'remote'
-      ? await withRemoteDeviceLock(session, '远端代码补丁写入', doApply)
+      ? await withRemoteDeviceLock(session, '远端代码补丁写入', doApply, { robot })
       : await doApply();
 
-    if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath);
+    if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath, robot);
     const backupRecord = {
       id: crypto.randomUUID(),
       appliedAt: out.apply.appliedAt,
       mode: plan.mode,
-      host: applyHost,
-      connectSeq: applyConnectSeq,
+      host: plan.mode === 'remote' ? (plan.host || null) : null,
+      robotAlias: robot ? (robot.alias || null) : null,
+      connectSeq: plan.mode === 'remote' ? applyConnectSeq : null,
       targetPath: out.apply.targetPath,
       baseHash: out.apply.baseHash,
       newHash: out.apply.newHash,
@@ -3872,20 +4265,21 @@ async function handleApi(req, res, url) {
       sendError(res, 400, '缺少 command', { code: 'INVALID_COMMAND' });
       return true;
     }
-    if (!session.robot) {
+    const robot = body.robot ? resolveSessionRobot(session, body.robot) : session.robot;
+    if (!robot) {
       sendError(res, 409, '当前会话尚未连接机器人', { code: 'ROBOT_NOT_CONNECTED' });
       return true;
     }
     try {
       const { out, logs } = await withRemoteDeviceLock(session, '人工批准 SSH 命令', async () => {
-        const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true });
+        const ctx = makeCodeCtx(session, 'remote', { skipLockCheck: true, robot });
         const execOut = await robotRead.run(ctx, {
           command,
           timeoutMs: body.timeoutMs,
           approved: true
         });
         return { out: execOut, logs: ctx._logs };
-      });
+      }, { robot });
       if (out && out.blocked) {
         sendError(res, 403, (out.reasons && out.reasons[0]) || 'ATTENTION 规则禁止该操作', {
           code: out.code || 'ATTENTION_FORBIDDEN',
@@ -3907,7 +4301,9 @@ async function handleApi(req, res, url) {
       sendError(res, 428, '执行回滚必须显式确认（confirm=true）', { code: 'CONFIRM_REQUIRED' });
       return true;
     }
-    const mode = resolveCodeMode(body.mode, session);
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const targetRobotHost = mode === 'remote' && robot ? robot.host : null;
     const reqTargetPath = body.targetPath ? String(body.targetPath).trim() : '';
     const reqBackupPath = body.backupPath ? String(body.backupPath).trim() : '';
     let targetPath = reqTargetPath;
@@ -3931,7 +4327,7 @@ async function handleApi(req, res, url) {
         b.mode === mode &&
         b.backupPath === reqBackupPath &&
         (!reqTargetPath || b.targetPath === reqTargetPath) &&
-        (mode !== 'remote' || (b.host && session.robot && b.host === session.robot.host))
+        (mode !== 'remote' || (b.host && targetRobotHost && b.host === targetRobotHost))
       ) || session.codeBackups.find((b) => b.backupPath === reqBackupPath && (!reqTargetPath || b.targetPath === reqTargetPath)) || null;
     }
     if (mode === 'remote') {
@@ -3939,7 +4335,7 @@ async function handleApi(req, res, url) {
         sendError(res, 404, '未找到归属当前机器人的有效远端备份记录，拒绝回滚', { code: 'BACKUP_NOT_FOUND' });
         return true;
       }
-      if (!session.robot || matchedBackup.host !== session.robot.host) {
+      if (!robot || matchedBackup.host !== robot.host) {
         sendError(res, 409, '该备份记录属于另一台机器人，禁止在当前连接设备上回滚', { code: 'ROBOT_CHANGED' });
         return true;
       }
@@ -3947,12 +4343,12 @@ async function handleApi(req, res, url) {
       backupPath = matchedBackup.backupPath;
     }
     const doRollback = async () => {
-      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote' });
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
       const out = await codeRepairWorkflow.runRollback(ctx, {
         targetPath,
         backupPath,
         mode,
-        allowedRoots: serverAllowedCodeRoots(mode, session),
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
         pythonBin: body.pythonBin,
         confirm: true,
         reportDir: codeReportDir()
@@ -3960,13 +4356,13 @@ async function handleApi(req, res, url) {
       return { out, logs: ctx._logs };
     };
     const { out, logs } = mode === 'remote'
-      ? await withRemoteDeviceLock(session, '远端代码回滚', doRollback)
+      ? await withRemoteDeviceLock(session, '远端代码回滚', doRollback, { robot })
       : await doRollback();
 
     const hit = matchedBackup || session.codeBackups.find((b) =>
       b.backupPath === out.rollback.backupPath &&
       b.targetPath === out.rollback.targetPath &&
-      (mode !== 'remote' || (b.host && b.host === session.robot?.host))
+      (mode !== 'remote' || (b.host && b.host === targetRobotHost))
     );
     if (hit) hit.rolledBackAt = out.rollback.rolledBackAt;
 
@@ -3982,9 +4378,11 @@ async function handleApi(req, res, url) {
   if (req.method === 'GET' && pathname === '/api/code/backups') {
     const session = getSession(url.searchParams.get('sessionId'));
     const targetPath = url.searchParams.get('targetPath') || '';
+    const robotSelector = url.searchParams.get('robot') || '';
     const curHost = session.robot ? session.robot.host : null;
+    const filterHost = robotSelector ? resolveSessionRobot(session, robotSelector).host : curHost;
     let items = session.codeBackups.filter((b) => {
-      if (b.mode === 'remote') return Boolean(curHost && b.host && b.host === curHost);
+      if (b.mode === 'remote') return Boolean(filterHost && b.host && b.host === filterHost);
       return true;
     });
     if (targetPath) items = items.filter((b) => b.targetPath === targetPath);

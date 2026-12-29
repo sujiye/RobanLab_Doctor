@@ -177,4 +177,243 @@ final class CoreTests: XCTestCase {
         let backups = try JSONDecoder().decode(CodeBackupsResponse.self, from: Data(backupsJSON.utf8))
         XCTAssertEqual(backups.backups?.count, 1)
     }
+
+    /// 服务端自主诊断 Agent（/api/code/diagnose）与补丁生成器（/api/code/generate-fix）可完整解码。
+    func testCodeAgentAndFixResponseDecode() throws {
+        let agentJSON = """
+        {
+          "ok": true,
+          "agent": {
+            "ok": true,
+            "mode": "remote",
+            "targetPath": "/home/lemon/student_ws/student_cam.py",
+            "model": {"model": "deepseek-flash[1m]", "protocol": "anthropic", "roundsUsed": 3},
+            "diagnosis": {
+              "faultCategory": "student_software",
+              "confidence": "confirmed",
+              "summary": "下巴相机话题名拼写错误，属于学生脚本问题",
+              "rootCauses": [{"cause": "CAM_TOPIC 写成 /chin_cam/image", "category": "ros_topic", "evidence": "L3"}],
+              "evidenceRefs": ["rosRefs: /chin_cam/image 不在话题清单"],
+              "manualRefs": [{"doc": "使用入门", "page": 6, "note": "话题清单"}],
+              "nextSteps": ["修正话题名后重跑脚本"],
+              "shouldRepairCode": true
+            },
+            "inspection": {
+              "targetPath": "/home/lemon/student_ws/student_cam.py",
+              "mode": "remote",
+              "baseHash": "abc123",
+              "lineCount": 12,
+              "syntax": {"ok": true, "errorType": null, "line": null, "message": null},
+              "summary": {"status": "FAIL", "blockingCount": 1, "warningCount": 0, "totalFindings": 1, "involvesMotion": false}
+            },
+            "trace": [{"round": 1, "tool": "inspect_student_script", "ok": true, "summary": "完成", "ms": 120}],
+            "diagnosedAt": "2026-12-24T02:00:00.000Z"
+          }
+        }
+        """
+        let agent = try JSONDecoder().decode(CodeAgentResponse.self, from: Data(agentJSON.utf8))
+        XCTAssertEqual(agent.agent?.diagnosis?.faultCategory, "student_software")
+        XCTAssertEqual(agent.agent?.diagnosis?.shouldRepairCode, true)
+        XCTAssertEqual(agent.agent?.diagnosis?.rootCauses?.first?.evidence, "L3")
+        XCTAssertEqual(agent.agent?.model?.roundsUsed, 3)
+        XCTAssertEqual(agent.agent?.trace?.first?.tool, "inspect_student_script")
+        XCTAssertEqual(agent.agent?.inspection?.syntax?.ok, true)
+
+        // 原始字符串：JSON 里的 \" 与 \n 原样保留，不被 Swift 再转义一次。
+        let fixJSON = #"""
+        {
+          "ok": true,
+          "planId": "plan-agent-1",
+          "expiresAt": 1790000000000,
+          "fixer": {
+            "ok": true,
+            "targetPath": "/home/lemon/student_ws/student_cam.py",
+            "proposedPatch": {
+              "targetPath": "/home/lemon/student_ws/student_cam.py",
+              "edits": [{"oldText": "CAM_TOPIC = \"/chin_cam/image\"", "newText": "CAM_TOPIC = \"/chin_camera/image\""}],
+              "reason": "修正话题名",
+              "preview": {
+                "ok": true, "status": "ready", "canApply": true, "mode": "remote",
+                "targetPath": "/home/lemon/student_ws/student_cam.py",
+                "baseHash": "abc123", "proposedHash": "def456",
+                "diff": {"unified": "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new", "added": 1, "removed": 1, "hunks": 1},
+                "preflightSyntax": {"ok": true}
+              }
+            }
+          }
+        }
+        """#
+        let fix = try JSONDecoder().decode(CodeFixResponse.self, from: Data(fixJSON.utf8))
+        XCTAssertEqual(fix.planId, "plan-agent-1")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.preview?.canApply, true)
+        XCTAssertEqual(fix.fixer?.proposedPatch?.edits?.first?.newText, "CAM_TOPIC = \"/chin_camera/image\"")
+    }
+
+    // MARK: - 多机器人 / exec_confirm 同步
+
+    func testServerSessionDecodeRobotsAndAliases() throws {
+        let json = """
+        {
+          "ok": true,
+          "session": {
+            "id": "s1",
+            "title": "多机",
+            "robot": {"alias": "robot-1", "host": "192.0.2.10", "user": "lemon", "port": 22, "sshOk": true},
+            "robots": [
+              {"alias": "robot-1", "host": "192.0.2.10", "user": "lemon", "port": 22, "proxy": null, "connectedAt": 1, "sshOk": true, "sshCheckedAt": "t", "sshLatencyMs": 12},
+              {"alias": "robot-2", "host": "192.0.2.11", "user": "lemon", "port": 22, "connectedAt": 2, "sshOk": null}
+            ]
+          }
+        }
+        """
+        let payload = try JSONDecoder().decode(ServerSessionPayload.self, from: Data(json.utf8))
+        let session = try XCTUnwrap(payload.session)
+        XCTAssertEqual(session.allRobots.count, 2)
+        XCTAssertEqual(session.robots?.map { $0.displayAlias }, ["robot-1", "robot-2"])
+        XCTAssertEqual(session.robots?.last?.host, "192.0.2.11")
+        XCTAssertEqual(session.robot?.displayAlias, "robot-1")
+
+        // 旧响应没有 robots 数组时回退到 robot 字段。
+        let legacy = """
+        {"id": "s2", "robot": {"host": "192.0.2.12", "user": "lemon", "port": 22}}
+        """
+        let old = try JSONDecoder().decode(ServerSession.self, from: Data(legacy.utf8))
+        XCTAssertEqual(old.allRobots.map { $0.host }, ["192.0.2.12"])
+        XCTAssertEqual(old.allRobots.first?.displayAlias, "robot-1")
+    }
+
+    func testExecConfirmProposalAndResponseDecode() throws {
+        let json = """
+        {
+          "type": "proposal",
+          "action": "exec_confirm",
+          "label": "高危命令 · 人工确认",
+          "button": "审核并批准执行",
+          "safe": false,
+          "reason": "切换状态机需要人工批准",
+          "params": {"command": "rosservice call /MediumSize/BodyHub/StateJump '99 setStatus'", "robot": "robot-2"}
+        }
+        """
+        let event = try JSONDecoder().decode(ChatEvent.self, from: Data(json.utf8))
+        let params = event.params?.objectValue
+        XCTAssertEqual(event.action, "exec_confirm")
+        XCTAssertEqual(params?["command"]?.stringValue, "rosservice call /MediumSize/BodyHub/StateJump '99 setStatus'")
+        XCTAssertEqual(params?["robot"]?.stringValue, "robot-2")
+
+        let responseJSON = """
+        {"ok": true, "exec": {"ok": false, "exitCode": 2, "timedOut": false, "stdout": "out", "stderr": "err", "note": "n"}, "logs": ["[robot-exec]"]}
+        """
+        let response = try JSONDecoder().decode(ExecResponse.self, from: Data(responseJSON.utf8))
+        XCTAssertEqual(response.exec?.exitCode, 2)
+        XCTAssertEqual(response.exec?.stdout, "out")
+        XCTAssertEqual(response.logs?.count, 1)
+
+        let runResponse = try JSONDecoder().decode(RunStartResponse.self, from: Data(#"{"ok":true,"runId":"r1","label":"只读自检","robot":{"alias":"robot-2","host":"192.0.2.11"}}"#.utf8))
+        XCTAssertEqual(runResponse.robot?.alias, "robot-2")
+    }
+
+    @MainActor
+    func testRobotsAndMessageParsingHelpers() {
+        XCTAssertEqual(AppState.parseHosts("192.0.2.10 192.0.2.11"), ["192.0.2.10", "192.0.2.11"])
+        XCTAssertEqual(AppState.parseHosts("192.0.2.10, 192.0.2.11\n192.0.2.10；192.0.2.12"), ["192.0.2.10", "192.0.2.11", "192.0.2.12"])
+        XCTAssertTrue(AppState.parseHosts("  ,，;； ").isEmpty)
+
+        XCTAssertEqual(AppState.extractIPv4s("两台 192.0.2.10 和 192.0.2.11 都黑屏了，不是 3.4"), ["192.0.2.10", "192.0.2.11"])
+        // 中文紧邻 IP（ICU 的 \b 在中文与数字之间不成立）：必须仍能识别。
+        XCTAssertEqual(AppState.extractIPv4s("机器人192.0.2.10和192.0.2.11都黑屏了"), ["192.0.2.10", "192.0.2.11"])
+        XCTAssertTrue(AppState.looksLikeProblem("右臂没反应，是不是坏了"))
+        XCTAssertFalse(AppState.looksLikeProblem("帮我看一下手册里怎么写"))
+        XCTAssertEqual(
+            AppState.redactModelIps("连接 192.0.2.10 的机器人，版本 1.2.3"),
+            "连接 [REDACTED_IP] 的机器人，版本 1.2.3"
+        )
+        XCTAssertEqual(
+            AppState.redactModelIps("连接192.0.2.10的机器人"),
+            "连接[REDACTED_IP]的机器人"
+        )
+    }
+
+    @MainActor
+    func testPerRobotPlansAndApprovalTargetSelection() async {
+        let app = AppState()
+        let robots = [
+            RobotInfo(alias: "robot-1", host: "192.0.2.10", user: "lemon", port: 22, proxy: nil, connectedAt: 1, sshOk: true),
+            RobotInfo(alias: "robot-2", host: "192.0.2.11", user: "lemon", port: 22, proxy: nil, connectedAt: 2, sshOk: true)
+        ]
+        let sessionID = try! XCTUnwrap(app.activeSessionID)
+        app.sessions[0].robots = robots
+        XCTAssertEqual(app.activeSession?.robot?.host, "192.0.2.10")
+        XCTAssertEqual(app.activeSession?.robot(forAlias: "robot-2")?.host, "192.0.2.11")
+
+        let plan1 = RepairPlan(unitId: "u1", status: "ready")
+        let plan2 = RepairPlan(unitId: "u2", status: "ready")
+        let summary = PlanSummary(units: 1, ready: 1, manual: 0, blocked: 0, kbHits: 0)
+        func data(_ plan: RepairPlan) -> RunData {
+            var d = RunData()
+            d.plans = [plan]
+            d.planSummary = summary
+            return d
+        }
+        let run1 = RunRecord(id: "r1", sessionLocalID: sessionID, robotAlias: "robot-1", robotHost: "192.0.2.10", label: "修复计划", action: "workflow", command: "plan", mode: "plan", demo: false, confirmed: false, status: "completed", startedAt: Date(), endedAt: Date(), phases: [], logs: [], data: RunData(), result: nil, error: nil, exitCode: nil, rules: nil)
+        let run2 = RunRecord(id: "r2", sessionLocalID: sessionID, robotAlias: "robot-2", robotHost: "192.0.2.11", label: "修复计划", action: "workflow", command: "plan", mode: "plan", demo: false, confirmed: false, status: "completed", startedAt: Date(), endedAt: Date(), phases: [], logs: [], data: RunData(), result: nil, error: nil, exitCode: nil, rules: nil)
+        app.registerPlan(run: run1, data: data(plan1), sessionLocalID: sessionID)
+        app.registerPlan(run: run2, data: data(plan2), sessionLocalID: sessionID)
+
+        XCTAssertEqual(app.activeSession?.plansByHost["192.0.2.10"]?.plans.first?.unitId, "u1")
+        XCTAssertEqual(app.activeSession?.plansByHost["192.0.2.11"]?.plans.first?.unitId, "u2")
+        XCTAssertEqual(app.activeSession?.plan(forAlias: "robot-2")?.plans.first?.unitId, "u2")
+
+        // 为 robot-2 请求审批时，打开的应是 robot-2 自己的计划（而不是最近生成的 robot-1 计划覆盖）。
+        app.attention = AttentionInfo(ok: true, path: nil, markdown: nil, sha256: nil, bytes: nil, loadedAt: nil, error: nil)
+        app.requestApproval(robotAlias: "robot-2")
+        XCTAssertEqual(app.sheet, .approval)
+        XCTAssertEqual(app.approvalRobot?.displayAlias, "robot-2")
+        XCTAssertEqual(app.approvalPlan?.plans.first?.unitId, "u2")
+
+        // 默认（不指定别名）应指向主机器人 robot-1 的计划。
+        app.sheet = nil
+        app.approvalRobotAlias = nil
+        app.approvalPlanHost = nil
+        app.requestApproval(robotAlias: nil)
+        XCTAssertEqual(app.sheet, .approval)
+        XCTAssertEqual(app.approvalRobot?.displayAlias, "robot-1")
+        XCTAssertEqual(app.approvalPlan?.plans.first?.unitId, "u1")
+        app.sheet = nil
+    }
+
+    @MainActor
+    func testExecConfirmFlowOpensSheetAndRequiresCheck() async {
+        let app = AppState()
+        app.sessions[0].robots = [
+            RobotInfo(alias: "robot-1", host: "192.0.2.10", user: "lemon", port: 22, proxy: nil, connectedAt: 1, sshOk: true)
+        ]
+        let proposal = ProposalInfo(
+            action: "exec_confirm",
+            label: "高危命令 · 人工确认",
+            button: "审核并批准执行",
+            safe: false,
+            reason: "需要人工批准",
+            description: nil,
+            targetPath: nil,
+            edits: nil,
+            command: "rosservice call /MediumSize/BodyHub/StateJump '99 setStatus'",
+            robot: nil
+        )
+        await app.runProposal(proposal)
+        XCTAssertEqual(app.sheet, .execConfirm)
+        XCTAssertEqual(app.execForm.command, proposal.command)
+        XCTAssertFalse(app.execForm.checked)
+
+        // 未勾选时不得发起执行请求。
+        await app.confirmExec()
+        XCTAssertEqual(app.sheet, .execConfirm)
+        XCTAssertNil(app.execForm.error)
+
+        app.cancelExecConfirm()
+        XCTAssertNil(app.sheet)
+
+        // 没有命令的动作卡不会打开弹窗。
+        await app.runProposal(ProposalInfo(action: "exec_confirm", label: "高危", button: "审核", safe: false, reason: "r", description: nil, targetPath: nil, edits: nil, command: nil, robot: nil))
+        XCTAssertNotEqual(app.sheet, .execConfirm)
+    }
 }

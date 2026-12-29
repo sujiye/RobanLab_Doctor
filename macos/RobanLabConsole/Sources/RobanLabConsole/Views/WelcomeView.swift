@@ -43,13 +43,20 @@ struct WelcomeView: View {
         .padding(.top, 6)
     }
 
+    private var connectedTitle: String {
+        let robots = app.activeSession?.robots ?? []
+        if robots.isEmpty { return "连接 Roban" }
+        if robots.count == 1 { return "已连接 \(robots[0].host)" }
+        return "已连接 \(robots.count) 台（\(robots.map { $0.displayAlias }.joined(separator: "、"))）"
+    }
+
     private var connectCard: some View {
         PanelBox {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     Image(systemName: "wifi")
                         .foregroundStyle(palette.accent)
-                    Text(app.activeSession?.robot == nil ? "连接 Roban" : "已连接 \(app.activeSession?.robot?.host ?? "")")
+                    Text(connectedTitle)
                         .font(.system(size: 12, weight: .semibold))
                     Spacer()
                     Pill(text: "IP 只在内存", tone: "accent", symbol: "lock")
