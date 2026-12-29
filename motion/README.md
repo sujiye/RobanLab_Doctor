@@ -1,6 +1,6 @@
 # 22 关节标准运动测试
 
-本目录定义 22 关节映射与 45 项基础标准轨迹，并由 `skills/motion-registry.js` 按镜像模板确定性展开 26 项单侧与中间关节损坏降级用例（共 71 项）。`skills/motion-degrade.js` 提供确定性降级决策树，`skills/acceptance-report.js` 聚合静态自检与 22 轴实机运动结果生成单机综合验收报告（落盘至 `<DATA_ROOT>/reports/fleet/`）。
+本目录定义 22 关节映射与 45 项基础标准轨迹，并由 `skills/motion-registry.js` 按镜像模板确定性展开 33 项单侧、合并悬空与中间关节损坏降级用例（共 78 项）。`skills/motion-joint-parser.js` 支持自然语言故障关节申报解析，`skills/motion-degrade.js` 提供确定性降级决策树，`skills/acceptance-report.js` 聚合静态自检与 22 轴实机运动结果生成单机综合验收报告（落盘至 `<DATA_ROOT>/reports/fleet/`）。
 
 ## 离线复现
 
@@ -18,11 +18,13 @@ CLI 从标准输入读取 JSON。`prepare` 将一次性计划保存至 `<DATA_RO
 
 ## HTTP 约定
 
-1. `GET /api/motion/registry` 获取 `joints`、`cases`、`coverage`、`suspensionKeys`。`GET /api/motion/case?id=SJ-21` 返回预演轨迹与 `schematicFrames` 3D 骨架坐标。
-2. `POST /api/motion/plan-suite` 提交 `sessionId` / `robotId`、`disabledJointIds`、`supportMode`（`standing` / `suspended` / `ground_then_suspended`），自动合并台账中的已知故障关节并返回标准/降级验机队列与决策树。
-3. `POST /api/motion/prepare` 与 `POST /api/motion/execute` 自动合并台账与请求中的 `disabledJointIds`；命中隔离轴或平地承重轴时返回 `409 JOINT_DISABLED` 并附带 `blockedJointIds`、`conflictingJointIds`、`recommendedAlternatives`、`decisionReason`、`needsSuspension`。
-4. `POST /api/motion/execute` 完成后，实机记录自动按 `robotId` 持久化至 `<DATA_ROOT>/fleet/motion-history/` 并更新台账；`POST /api/motion/observe` 同步更新持久化记录并支持服务重启后补录观察。
-5. `POST /api/fleet/report` 与 `GET /api/fleet/report?robotId=...` 生成并读取单机综合验收报告（写入 `reports/fleet/`，自动纳入 `GET /api/reports` 与 `GET /api/fleet/export`）。
+1. `GET /api/motion/registry` 获取 `joints`、`cases`、`coverage`、`suspensionKeys`、`symptomCatalog`（通俗动作速选字典）。`GET /api/motion/case?id=SJ-21` 返回预演轨迹与 `schematicFrames` 3D 骨架坐标。
+2. `POST /api/motion/parse-faults` 接收自然语言描述 `text`（如“右胳膊平举抬不起来”），返回 `status`（`needs_clarification` / `pending_confirmation`）、`draftId`、`resolvedJointIds`、`excluded`、歧义反问 `ambiguous`、`unmatched` 及 `suggestedPlan`。
+3. `POST /api/motion/confirm-faults` 由用户核对后在服务端确认本次隔离清单（可选 `saveToFleet: true` 写入台账，或通过 `clearJointIds` 解除已修复关节隔离），返回 `faultConfirmationId` 并在当前会话内自动贯穿后续 `plan-suite`、`prepare` 与 `execute`。
+4. `POST /api/motion/plan-suite` 提交 `sessionId` / `robotId`、`disabledJointIds`、可选 `faultConfirmationId` 或 `faultDescription`、`supportMode`（`standing` / `suspended` / `ground_then_suspended`），自动合并台账与已确认故障关节并返回标准/降级验机队列与决策树。
+5. `POST /api/motion/prepare` 与 `POST /api/motion/execute` 自动合并台账、已确认隔离清单与请求中的 `disabledJointIds`；命中隔离轴或平地承重轴时返回 `409 JOINT_DISABLED` 并附带 `blockedJointIds`、`conflictingJointIds`、`recommendedAlternatives`、`decisionReason`、`needsSuspension`。
+6. `POST /api/motion/execute` 完成后，实机记录自动按 `robotId` 持久化至 `<DATA_ROOT>/fleet/motion-history/` 并更新台账；`POST /api/motion/observe` 同步更新持久化记录并支持服务重启后补录观察。
+7. `POST /api/fleet/report` 与 `GET /api/fleet/report?robotId=...` 生成并读取单机综合验收报告（写入 `reports/fleet/`，自动纳入 `GET /api/reports` 与 `GET /api/fleet/export`）。
 
 ## 分段轨迹与隔离
 
@@ -38,7 +40,7 @@ CLI 和 HTTP 的 prepare、execute 均接受顶层 disabledJointIds 数组，例
 1. CP-HEAD-SWEEP 先转头再俯仰。CP-GRIPPERS-SYNC 以最高 18°/s 同步开合两次，默认角度为 0° → −32° → 0° → −32° → 0°。
 2. CP-ARMS-FULL 和 CP-ARM-LEFT-FULL 以左肩 J17 为 45°、右肩 J14 为 −45° 准备。默认左肩 J16 依次摆到 75°、−30°、0°，再前摆到 30°，左肘 J18 屈至 75°。伸肘回中后，J17 单独侧展至 10°，再经准备姿态回位。双臂用例中右臂镜像运动。后者只下发 16 至 18 号关节。
 3. CP-LEGS-SQUAT-STAND 保持 q3 + q4 − q5 = 0 并镜像右腿。CP-LEGS-SWAY-STAND 保持 2、6、8、12 号增量相等，默认相对初始角度侧摆 ±9°，最高 6°/s。两项均需平地、双足贴地和现场防跌保护。
-4. CP-LEGS-ROLL-SPREAD 和 CP-LEGS-YAW-STAGED 先向外分腿，均为吊挂草案。
+4. 悬空腿部主用例采用两组紧凑大行程设计：`CP-LEGS-PITCH-SUSPENDED`（22°/s、约 14.9 秒，覆盖接近伸直 `(3,-6,-3)` 至大屈曲 `(55,-90,-37)` 及屈曲位踝反转）与 `CP-LEGS-ROLL-YAW-SUSPENDED`（17°/s、约 20.7 秒，一次分腿 ±20° 连测双髋偏航 ±26° 与双踝滚转 ±16°）；单侧髋滚转损坏时采用 `CP-LEGS-ROLL-YAW-RIGHT/LEFT-CLEARANCE`（14°/s、约 19.8 秒），平地后仅补测 J1/J7 时沿用 `CP-LEGS-YAW-STAGED`（16°/s、约 14.0 秒）。
 
 mirrorPairs 中 [a,b,s] 表示 q_b = s × q_a。result.startSymmetry 和 evaluation.symmetry 给出起点偏差，maxTrackingResidualDeg 为反馈镜像残差扣除计划残差后的最大绝对值。可选 /imu/Torso 的首个有效样本作为基线，imuSummary 记录横滚和俯仰最大漂移。站立用例横滚超过 6° 或俯仰超过 8° 判异常。缺少 IMU 时 available 为 false。该指标仅供事后评估，无法主动防跌。
 

@@ -273,89 +273,123 @@ function planSuspendedLegs(disabledSet) {
     nodes.push(left.node, right.node);
   }
 
-  // B) 滚转与偏航 1,2,6 / 7,8,12（核心避碰轴为 J2、J8）
+  // B) 滚转与偏航 1,2,6 / 7,8,12（核心避碰轴为 J2、J8；方案 B 合并一次分腿连测偏航与踝滚转）
   const d1 = disabledSet.has(1), d2 = disabledSet.has(2), d6 = disabledSet.has(6);
   const d7 = disabledSet.has(7), d8 = disabledSet.has(8), d12 = disabledSet.has(12);
   const rollYawDisabled = [1, 2, 6, 7, 8, 12].filter(id => disabledSet.has(id));
 
   if (!d2 && !d8) {
-    // 双侧髋滚转正常，可稳定外展分腿避碰
-    if (!d6 && !d12) {
-      const reason = '悬空态滚转 4 轴正常，先外展分腿至 ±20° 后同步检测双踝滚转。';
-      const s = makeStep('CP-LEGS-ROLL-SPREAD', 'legs_roll', reason);
+    // 双侧髋滚转正常，可稳定外展分腿 ±20° 避碰
+    if (!d1 && !d7 && !d6 && !d12) {
+      const reason = '悬空态滚转与偏航 6 轴正常，一次分腿（±20°）连续检测双髋偏航（±26°）与双踝滚转（±16°）。';
+      const s = makeStep('CP-LEGS-ROLL-YAW-SUSPENDED', 'legs_roll_yaw', reason);
       steps.push(s);
-      nodes.push({ group: 'legs_roll', branch: 'legs_roll_full', disabled: [], reason, steps: [s.testId] });
-    } else if (!d6 && d12) {
-      const reason = 'J12（右踝滚转）已隔离，双髋分腿后降级检测左腿滚转（J2、J6）。';
-      const s = makeStep('CP-LEG-LEFT-ROLL-SPREAD', 'legs_roll', reason, { degraded: true });
+      nodes.push({ group: 'legs_roll_yaw', branch: 'legs_roll_yaw_full', disabled: [], reason, steps: [s.testId] });
+    } else if (d1 && !d7 && !d6 && !d12) {
+      const reason = 'J1（左髋偏航）已隔离，一次分腿合并检测右髋偏航 J7、双髋外展与双踝滚转。';
+      const s = makeStep('CP-LEGS-ROLL-YAW-NO-LEFT-YAW', 'legs_roll_yaw', reason, { degraded: true });
       steps.push(s);
-      nodes.push({ group: 'legs_roll', branch: 'legs_roll_no_r_ankle', disabled: [12], reason, steps: [s.testId] });
-    } else if (d6 && !d12) {
-      const reason = 'J6（左踝滚转）已隔离，双髋分腿后降级检测右腿滚转（J8、J12）。';
-      const s = makeStep('CP-LEG-RIGHT-ROLL-SPREAD', 'legs_roll', reason, { degraded: true });
+      nodes.push({ group: 'legs_roll_yaw', branch: 'legs_roll_yaw_no_l_yaw', disabled: [1], reason, steps: [s.testId] });
+    } else if (!d1 && d7 && !d6 && !d12) {
+      const reason = 'J7（右髋偏航）已隔离，一次分腿合并检测左髋偏航 J1、双髋外展与双踝滚转。';
+      const s = makeStep('CP-LEGS-ROLL-YAW-NO-RIGHT-YAW', 'legs_roll_yaw', reason, { degraded: true });
       steps.push(s);
-      nodes.push({ group: 'legs_roll', branch: 'legs_roll_no_l_ankle', disabled: [6], reason, steps: [s.testId] });
+      nodes.push({ group: 'legs_roll_yaw', branch: 'legs_roll_yaw_no_r_yaw', disabled: [7], reason, steps: [s.testId] });
+    } else if (d6 && !d12 && !d1 && !d7) {
+      const reason = 'J6（左踝滚转）已隔离，一次分腿合并检测双髋偏航、双髋外展与右踝滚转 J12。';
+      const s = makeStep('CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL', 'legs_roll_yaw', reason, { degraded: true });
+      steps.push(s);
+      nodes.push({ group: 'legs_roll_yaw', branch: 'legs_roll_yaw_no_l_ankle', disabled: [6], reason, steps: [s.testId] });
+    } else if (!d6 && d12 && !d1 && !d7) {
+      const reason = 'J12（右踝滚转）已隔离，一次分腿合并检测双髋偏航、双髋外展与左踝滚转 J6。';
+      const s = makeStep('CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL', 'legs_roll_yaw', reason, { degraded: true });
+      steps.push(s);
+      nodes.push({ group: 'legs_roll_yaw', branch: 'legs_roll_yaw_no_r_ankle', disabled: [12], reason, steps: [s.testId] });
     } else {
-      const reason = '双踝滚转（J6、J12）均已隔离，J2、J8 通过偏航分腿姿态或人工核验覆盖。';
-      nodes.push({ group: 'legs_roll', branch: 'legs_roll_both_ankles_disabled', disabled: [6, 12], reason, steps: [] });
-    }
+      // 多轴故障分支（J2、J8 正常但偏航/踝滚转组合缺失 >= 2 轴）：回退至分项安全轨迹
+      if (!d6 && !d12) {
+        const reason = '滚转 4 轴正常，先外展分腿至 ±20° 后同步检测双踝滚转。';
+        const s = makeStep('CP-LEGS-ROLL-SPREAD', 'legs_roll', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_roll', branch: 'legs_roll_full', disabled: [], reason, steps: [s.testId] });
+      } else if (!d6 && d12) {
+        const reason = 'J12（右踝滚转）已隔离，双髋分腿后降级检测左腿滚转（J2、J6）。';
+        const s = makeStep('CP-LEG-LEFT-ROLL-SPREAD', 'legs_roll', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_roll', branch: 'legs_roll_no_r_ankle', disabled: [12], reason, steps: [s.testId] });
+      } else if (d6 && !d12) {
+        const reason = 'J6（左踝滚转）已隔离，双髋分腿后降级检测右腿滚转（J8、J12）。';
+        const s = makeStep('CP-LEG-RIGHT-ROLL-SPREAD', 'legs_roll', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_roll', branch: 'legs_roll_no_l_ankle', disabled: [6], reason, steps: [s.testId] });
+      } else {
+        const reason = '双踝滚转（J6、J12）均已隔离，J2、J8 通过偏航分腿姿态或人工核验覆盖。';
+        nodes.push({ group: 'legs_roll', branch: 'legs_roll_both_ankles_disabled', disabled: [6, 12], reason, steps: [] });
+      }
 
-    if (!d1 && !d7) {
-      const reason = '悬空态双髋分腿（±14°）后同步检测 J1、J7 髋偏航（±22°）。';
-      const s = makeStep('CP-LEGS-YAW-STAGED', 'legs_yaw', reason);
-      steps.push(s);
-      nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_full', disabled: [], reason, steps: [s.testId] });
-    } else if (!d1 && d7) {
-      const reason = 'J7（右髋偏航）已隔离，双髋分腿后降级检测左髋偏航 J1。';
-      const s = makeStep('CP-LEG-LEFT-YAW-STAGED', 'legs_yaw', reason, { degraded: true });
-      steps.push(s);
-      nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_no_right', disabled: [7], reason, steps: [s.testId] });
-    } else if (d1 && !d7) {
-      const reason = 'J1（左髋偏航）已隔离，双髋分腿后降级检测右髋偏航 J7。';
-      const s = makeStep('CP-LEG-RIGHT-YAW-STAGED', 'legs_yaw', reason, { degraded: true });
-      steps.push(s);
-      nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_no_left', disabled: [1], reason, steps: [s.testId] });
-    } else {
-      const reason = 'J1、J7 均已隔离，跳过髋偏航检测。';
-      nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_all_disabled', disabled: [1, 7], reason, steps: [] });
-      if (d6 && d12) {
-        const repairReason = '双踝滚转与双髋偏航均已隔离，剩余 J2、J8 建议报修换机后复检。';
-        for (const id of [2, 8]) {
-          manualOrRepair.push({ jointId: id, group: 'legs_roll_yaw', action: 'repair_or_manual_clearance', reason: repairReason });
+      if (!d1 && !d7) {
+        const reason = '悬空态双髋分腿（±16°）后同步检测 J1、J7 髋偏航（±26°）。';
+        const s = makeStep('CP-LEGS-YAW-STAGED', 'legs_yaw', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_full', disabled: [], reason, steps: [s.testId] });
+      } else if (!d1 && d7) {
+        const reason = 'J7（右髋偏航）已隔离，双髋分腿后降级检测左髋偏航 J1。';
+        const s = makeStep('CP-LEG-LEFT-YAW-STAGED', 'legs_yaw', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_no_right', disabled: [7], reason, steps: [s.testId] });
+      } else if (d1 && !d7) {
+        const reason = 'J1（左髋偏航）已隔离，双髋分腿后降级检测右髋偏航 J7。';
+        const s = makeStep('CP-LEG-RIGHT-YAW-STAGED', 'legs_yaw', reason, { degraded: true });
+        steps.push(s);
+        nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_no_left', disabled: [1], reason, steps: [s.testId] });
+      } else {
+        const reason = 'J1、J7 均已隔离，跳过髋偏航检测。';
+        nodes.push({ group: 'legs_yaw', branch: 'legs_yaw_all_disabled', disabled: [1, 7], reason, steps: [] });
+        if (d6 && d12) {
+          const repairReason = '双踝滚转与双髋偏航均已隔离，剩余 J2、J8 建议报修换机后复检。';
+          for (const id of [2, 8]) {
+            manualOrRepair.push({ jointId: id, group: 'legs_roll_yaw', action: 'repair_or_manual_clearance', reason: repairReason });
+          }
         }
       }
     }
   } else if (d2 !== d8) {
-    // 仅一侧髋滚转损坏：借对侧健康髋滚转外展 ±20° 让路，隔离坏轴并小幅依次测剩余偏航与踝滚转
+    // 仅一侧髋滚转损坏：借对侧健康髋滚转外展 ±22° 让路，隔离坏轴并合并检测偏航与踝滚转
     const brokenRoll = d2 ? 2 : 8;
     const clearRoll = d2 ? 8 : 2;
     const dir = d2 ? 'RIGHT' : 'LEFT';
-    const clearZh = d2 ? '右腿 J8 (+20°)' : '左腿 J2 (-20°)';
+    const clearZh = d2 ? '右腿 J8 (+22°)' : '左腿 J2 (-22°)';
     const added = [];
 
-    if (!d1 && !d7) {
-      const reason = `J${brokenRoll}（髋滚转）已隔离，借对侧${clearZh}外展让路，依次小幅检测 J1、J7 髋偏航（±8°）。`;
-      const s = makeStep(`CP-LEGS-YAW-${dir}-CLEARANCE`, 'legs_yaw', reason, { degraded: true });
+    if (!d1 && !d7 && !d6 && !d12) {
+      const reason = `J${brokenRoll}（髋滚转）已隔离，借对侧${clearZh}单次外展让路，连续检测双髋偏航（±16°）与双踝滚转（±14°）。`;
+      const s = makeStep(`CP-LEGS-ROLL-YAW-${dir}-CLEARANCE`, 'legs_roll_yaw', reason, { degraded: true });
       steps.push(s);
       added.push(s.testId);
-    } else if (!d1 || !d7) {
-      const remainYaw = !d1 ? 1 : 7;
-      const reason = `J${brokenRoll} 与 J${d1 ? 1 : 7} 同时损坏，多轴硬件故障建议报修换机，J${remainYaw} 需人工确认净空后复检。`;
-      manualOrRepair.push({ jointId: remainYaw, group: 'legs_yaw', action: 'repair_or_manual_clearance', reason });
+    } else {
+      if (!d1 && !d7) {
+        const reason = `J${brokenRoll}（髋滚转）已隔离，借对侧${clearZh}外展让路，检测 J1、J7 髋偏航（±16°）。`;
+        const s = makeStep(`CP-LEGS-YAW-${dir}-CLEARANCE`, 'legs_yaw', reason, { degraded: true });
+        steps.push(s);
+        added.push(s.testId);
+      } else if (!d1 || !d7) {
+        const remainYaw = !d1 ? 1 : 7;
+        const reason = `J${brokenRoll} 与 J${d1 ? 1 : 7} 同时损坏，多轴硬件故障建议报修换机，J${remainYaw} 需人工确认净空后复检。`;
+        manualOrRepair.push({ jointId: remainYaw, group: 'legs_yaw', action: 'repair_or_manual_clearance', reason });
+      }
+
+      if (!d6 && !d12) {
+        const reason = `J${brokenRoll}（髋滚转）已隔离，借对侧${clearZh}外展让路，检测 J6、J12 踝滚转（±14°）。`;
+        const s = makeStep(`CP-LEGS-ANKLE-ROLL-${dir}-CLEARANCE`, 'legs_roll', reason, { degraded: true });
+        steps.push(s);
+        added.push(s.testId);
+      } else if (!d6 || !d12) {
+        const remainAnkle = !d6 ? 6 : 12;
+        const reason = `J${brokenRoll} 与 J${d6 ? 6 : 12} 同时损坏，多轴硬件故障建议报修换机，J${remainAnkle} 需人工确认净空后复检。`;
+        manualOrRepair.push({ jointId: remainAnkle, group: 'legs_roll', action: 'repair_or_manual_clearance', reason });
+      }
     }
 
-    if (!d6 && !d12) {
-      const reason = `J${brokenRoll}（髋滚转）已隔离，借对侧${clearZh}外展让路，依次小幅检测 J6、J12 踝滚转（±6°）。`;
-      const s = makeStep(`CP-LEGS-ANKLE-ROLL-${dir}-CLEARANCE`, 'legs_roll', reason, { degraded: true });
-      steps.push(s);
-      added.push(s.testId);
-    } else if (!d6 || !d12) {
-      const remainAnkle = !d6 ? 6 : 12;
-      const reason = `J${brokenRoll} 与 J${d6 ? 6 : 12} 同时损坏，多轴硬件故障建议报修换机，J${remainAnkle} 需人工确认净空后复检。`;
-      manualOrRepair.push({ jointId: remainAnkle, group: 'legs_roll', action: 'repair_or_manual_clearance', reason });
-    }
-
-    // 借对侧让路时，对侧髋滚转 clearRoll 仅作避碰辅助轴，若需完整测试仍归类为已参与运动但需注意单侧故障
     if (added.length === 0) {
       const reason = `J${brokenRoll} 与同组多个滚转/偏航轴同时损坏，建议报修换机。`;
       manualOrRepair.push({ jointId: clearRoll, group: 'legs_roll', action: 'repair_or_manual_clearance', reason });
@@ -405,7 +439,7 @@ function planLegs(disabledSet, supportMode) {
   if (!anyLegDisabled) {
     const sSway = makeStep('CP-LEGS-SWAY-STAND', 'legs_roll', '平地双脚贴地且承重轴完好，执行平行四边形左右侧摆（2, 6, 8, 12）。');
     const sSquat = makeStep('CP-LEGS-SQUAT-STAND', 'legs_pitch', '平地双脚贴地且承重轴完好，执行闭链同步深蹲（3, 4, 5, 9, 10, 11）。');
-    const sYaw = makeStep('CP-LEGS-YAW-STAGED', 'legs_yaw', 'J1、J7 髋偏航须提离或吊挂悬空后执行（16 秒）。');
+    const sYaw = makeStep('CP-LEGS-YAW-STAGED', 'legs_yaw', 'J1、J7 髋偏航须提离或吊挂悬空后执行（约 14 秒）。');
 
     if (supportMode === 'ground_then_suspended') {
       return {

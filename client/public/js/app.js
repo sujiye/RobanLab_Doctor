@@ -1782,6 +1782,72 @@ async function handleRunProposal(el) {
       if (description) toast('已把模型建议填入故障描述；请补充图片或可见事实后开始诊断。', { type: 'info' });
       return;
     }
+    if (action === 'motion_fault_review') {
+      const params = proposal && proposal.params ? proposal.params : {};
+      const supportMode = params.supportMode || 'ground_then_suspended';
+      try {
+        const serverId = await ensureModelServerSession(session);
+        let parsed = null;
+        if (params.text) {
+          parsed = await api.motionParseFaults({
+            sessionId: serverId,
+            text: params.text,
+            disabledJointIds: Array.isArray(params.resolvedJointIds) ? params.resolvedJointIds : undefined,
+            supportMode
+          });
+        } else if (params.draftId) {
+          parsed = await api.motionFaultDraft(serverId, params.draftId);
+        }
+        const hasExplicitIds = Array.isArray(params.resolvedJointIds);
+        const candidateIds = hasExplicitIds
+          ? params.resolvedJointIds
+          : (parsed ? (parsed.mergedDisabledJointIds || parsed.resolvedJointIds || []) : null);
+        const draftId = (parsed && parsed.draftId) || params.draftId || undefined;
+        if (candidateIds === null && !draftId) {
+          toast('动作卡缺少待核对的故障描述或草稿编号', { type: 'warn' });
+          return;
+        }
+        const lines = [];
+        if (params.text || (parsed && parsed.text)) lines.push(`故障描述：${params.text || parsed.text}`);
+        lines.push(`拟隔离关节：${candidateIds && candidateIds.length ? candidateIds.map((id) => `J${id}`).join('、') : '无（全健康）'}`);
+        if (parsed && parsed.excluded && parsed.excluded.length) {
+          lines.push(`正常/排除片段：${parsed.excluded.join('；')}`);
+        }
+        if (parsed && parsed.needsClarification) {
+          const hints = [
+            ...(parsed.ambiguous || []).map((a) => a.question),
+            ...(parsed.unmatched || []).map((u) => `未识别描述「${u}」`)
+          ];
+          lines.push(`待补充确认：\n- ${hints.join('\n- ')}`);
+        }
+        lines.push('\n点击“确定”将在当前会话临时生效该隔离清单并生成降级运动方案（不直接改写台账）。');
+        if (!window.confirm(lines.join('\n'))) return;
+
+        const confirmPayload = { sessionId: serverId, saveToFleet: false };
+        if (draftId) confirmPayload.draftId = draftId;
+        if (hasExplicitIds) confirmPayload.confirmedJointIds = params.resolvedJointIds;
+        else if (!draftId && candidateIds) confirmPayload.confirmedJointIds = candidateIds;
+        const confirmed = await api.motionConfirmFaults(confirmPayload);
+        const planned = await api.motionPlanSuite({
+          sessionId: serverId,
+          faultConfirmationId: confirmed.faultConfirmationId,
+          supportMode
+        });
+        const stepList = (planned.steps || []).map((s) => `${s.stepNo}. ${s.testId}`).join(' → ');
+        toast(
+          `已确认隔离 ${confirmed.effectiveDisabledJointIds.length ? confirmed.effectiveDisabledJointIds.map((id) => `J${id}`).join('、') : '无'}；规划 ${planned.steps.length} 步`,
+          { type: 'ok', title: '故障关节隔离已生效', timeout: 7000 }
+        );
+        addMessage(session, {
+          role: 'assistant',
+          text: `已确认本次运动隔离关节：${confirmed.effectiveDisabledJointIds.length ? confirmed.effectiveDisabledJointIds.map((id) => `J${id}`).join('、') : '无'}。\n降级验机队列（${supportMode}）：${stepList || '无可执行步骤（建议报修换机）'}`
+        });
+        render();
+      } catch (error) {
+        toast(error && error.message ? error.message : '故障关节核对失败', { type: 'error', title: '核对失败', timeout: 7000 });
+      }
+      return;
+    }
     if (action === 'demo') {
       await runDemo('模型建议：运行演示');
       return;

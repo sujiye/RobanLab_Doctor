@@ -53,6 +53,7 @@ const ACTIONS = {
   calibration: { label: '零位标定', button: '打开零位标定', safe: true },
   identify: { label: '关节 ID 识别', button: '打开关节识别', safe: true },
   visual_diagnosis: { label: '视觉诊断', button: '打开视觉诊断', safe: true },
+  motion_fault_review: { label: '核对故障关节与降级方案', button: '核对故障关节', safe: true },
   demo: { label: '演示模式', button: '运行演示', safe: true },
   connect_robot: { label: '连接机器人', button: '连接机器人', safe: true },
   open_kb: { label: '知识库', button: '打开知识库', safe: true },
@@ -63,6 +64,8 @@ const ACTIONS = {
 const TOOL_LABELS = {
   get_attention: '读取安全规则',
   list_motion_tests: '查看标准运动目录',
+  parse_motion_faults: '解析自然语言故障关节',
+  plan_motion_suite: '生成标准与降级运动方案',
   get_motion_result: '查看运动评估',
   get_last_run: '读取最近运行',
   search_manuals: '检索官方手册与源码摘要',
@@ -80,8 +83,33 @@ const TOOL_LABELS = {
 };
 
 const TOOLS = [
-  { name:'list_motion_tests', description:'只读列出标准测试，可建议预演。禁止代理审批或执行运动。',
+  { name:'list_motion_tests', description:'只读列出标准测试与通俗动作字典，可建议预演。禁止代理审批或执行运动。',
     input_schema:{type:'object',properties:{},additionalProperties:false} },
+  {
+    name: 'parse_motion_faults',
+    description: '只读解析学生对机器人关节异常的自然语言描述（如“右胳膊平举抬不起来，左膝盖弯不了”），返回精确关节编号、正常排除片段、歧义反问与未识别片段。存在歧义时应先用通俗中文向学生追问确认，明确后再调用 propose_action("motion_fault_review") 打开确认卡。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '学生描述关节异常的原话' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '可选，支撑模式，默认 ground_then_suspended' }
+      },
+      required: ['text'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'plan_motion_suite',
+    description: '只读根据已知或已确认的故障关节清单生成标准/降级验机队列与决策树，不修改台账，不执行运动。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        disabledJointIds: { type: 'array', items: { type: 'integer' }, description: '需隔离的关节编号列表（1–22）' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '支撑模式，默认 ground_then_suspended' }
+      },
+      additionalProperties: false
+    }
+  },
   { name:'get_motion_result', description:'只读查询本会话运动评估。仿真和软件缓存不能证明真实机械状态。',
     input_schema:{type:'object',properties:{executionId:{type:'string'}},additionalProperties:false} },
   {
@@ -252,6 +280,10 @@ const TOOLS = [
         action: { type: 'string', enum: Object.keys(ACTIONS) },
         reason: { type: 'string', description: '为什么建议这个动作，一句话；会展示给用户' },
         description: { type: 'string', description: '仅 visual_diagnosis 使用：预先填入视觉诊断的故障描述' },
+        text: { type: 'string', description: '仅 motion_fault_review 使用：学生故障描述原文' },
+        resolvedJointIds: { type: 'array', items: { type: 'integer' }, description: '仅 motion_fault_review 使用：建议用户核对确认的隔离关节编号列表（1–22）' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '仅 motion_fault_review 使用：建议的支撑模式' },
+        draftId: { type: 'string', description: '仅 motion_fault_review 使用：parse_motion_faults 返回的草稿编号' },
         targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
         command: { type: 'string', description: '仅 exec_confirm 使用：需要人工批准的高危 SSH 命令（必须是 robot_exec 返回 APPROVAL_REQUIRED 的原样命令，不得改写规避审批）' },
         edits: {
@@ -1065,8 +1097,38 @@ function createModelService(deps = {}) {
     };
     if (name === 'list_motion_tests') {
       const {coverage,cases} = require('../skills/motion-registry').run({});
-      return {coverage,cases:cases.map(({testId,jointIds,lifecycle,supportProfile}) =>
+      const { SYMPTOM_CATALOG } = require('../skills/motion-joint-parser');
+      return {coverage, symptomCatalog: SYMPTOM_CATALOG, cases:cases.map(({testId,jointIds,lifecycle,supportProfile}) =>
         ({testId,jointIds,lifecycle,supportProfile}))};
+    }
+    if (name === 'parse_motion_faults') {
+      const text = cleanText(args.text, 1000).trim();
+      if (!text) throw httpError(400, 'parse_motion_faults 需要 text');
+      const supportMode = ['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)
+        ? args.supportMode : 'ground_then_suspended';
+      if (typeof deps.parseMotionFaults === 'function') {
+        return redactJson(deps.parseMotionFaults({ text, supportMode }, sessionId));
+      }
+      const parser = require('../skills/motion-joint-parser');
+      const degrade = require('../skills/motion-degrade');
+      const parsed = parser.parseJointFaults(text);
+      const suggestedPlan = degrade.planInspectionSuite({
+        disabledJointIds: parsed.resolvedJointIds,
+        supportMode
+      });
+      return redactJson({ ...parsed, mergedDisabledJointIds: parsed.resolvedJointIds, suggestedPlan });
+    }
+    if (name === 'plan_motion_suite') {
+      const disabledJointIds = Array.isArray(args.disabledJointIds)
+        ? args.disabledJointIds.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+        : [];
+      const supportMode = ['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)
+        ? args.supportMode : 'ground_then_suspended';
+      if (typeof deps.planMotionSuite === 'function') {
+        return redactJson(deps.planMotionSuite({ disabledJointIds, supportMode }, sessionId));
+      }
+      const degrade = require('../skills/motion-degrade');
+      return redactJson(degrade.planInspectionSuite({ disabledJointIds, supportMode }));
     }
     if (name === 'get_motion_result') return deps.motionResult?.(sessionId,args.executionId) || {status:'no_data'};
     if (name === 'get_attention') {
@@ -1291,6 +1353,16 @@ function createModelService(deps = {}) {
 
   function toolSummary(name, data) {
     if (name === 'get_attention') return '已读取安全规则';
+    if (name === 'parse_motion_faults') {
+      const ids = (data && data.resolvedJointIds) || [];
+      const amb = (data && data.ambiguous && data.ambiguous.length) || 0;
+      const unm = (data && data.unmatched && data.unmatched.length) || 0;
+      return `命中 ${ids.length} 轴${amb || unm ? ` · 待澄清 ${amb + unm} 项` : ' · 待确认'}`;
+    }
+    if (name === 'plan_motion_suite') {
+      const steps = (data && data.steps && data.steps.length) || 0;
+      return `已规划 ${steps} 步（隔离 ${(data && data.disabledJointIds && data.disabledJointIds.length) || 0} 轴）`;
+    }
     if (name === 'get_last_run') return data && data.status === 'no_data' ? '没有运行记录' : '已读取最近运行';
     if (name === 'search_kb') return `${(data && data.matches && data.matches.length) || 0} 个案例`;
     if (name === 'search_manuals') return `${(data && data.hits && data.hits.length) || 0} 条手册/源码片段`;
@@ -1335,6 +1407,18 @@ function createModelService(deps = {}) {
     const params = {};
     if (action === 'visual_diagnosis' && args.description) {
       params.description = cleanText(args.description, 500);
+    }
+    if (action === 'motion_fault_review') {
+      if (args.text) params.text = cleanText(args.text, 500);
+      if (Array.isArray(args.resolvedJointIds)) {
+        params.resolvedJointIds = [...new Set(
+          args.resolvedJointIds.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+        )].sort((a, b) => a - b);
+      }
+      if (['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)) {
+        params.supportMode = args.supportMode;
+      }
+      if (args.draftId) params.draftId = cleanText(args.draftId, 80);
     }
     if (action === 'code_repair') {
       if (args.targetPath) params.targetPath = cleanText(args.targetPath, 400);

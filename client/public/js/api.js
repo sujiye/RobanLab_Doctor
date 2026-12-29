@@ -64,7 +64,12 @@ export const api = {
   codeRollback: (payload) => request('/api/code/rollback', { method: 'POST', body: payload }),
   codeBackups: (sessionId, targetPath) => request(`/api/code/backups?sessionId=${encodeURIComponent(sessionId)}&targetPath=${encodeURIComponent(targetPath)}`),
   // 高危 SSH 命令人工确认后执行（confirm=true 只能由确认交互传入）
-  robotExec: (payload) => request('/api/robot/exec', { method: 'POST', body: payload })
+  robotExec: (payload) => request('/api/robot/exec', { method: 'POST', body: payload }),
+  // 运动前自然语言故障关节解析、确认与降级规划
+  motionFaultDraft: (sessionId, draftId) => request(`/api/motion/fault-draft?sessionId=${encodeURIComponent(sessionId)}&draftId=${encodeURIComponent(draftId)}`),
+  motionParseFaults: (payload) => request('/api/motion/parse-faults', { method: 'POST', body: payload }),
+  motionConfirmFaults: (payload) => request('/api/motion/confirm-faults', { method: 'POST', body: payload }),
+  motionPlanSuite: (payload) => request('/api/motion/plan-suite', { method: 'POST', body: payload })
 };
 
 export function subscribeRun(runId, handlers = {}) {

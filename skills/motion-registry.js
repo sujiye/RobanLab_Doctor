@@ -192,28 +192,23 @@ function buildDegradedCases() {
   });
   const leftGripperOnly = mirrorCase(rightGripperOnly, 'CP-GRIPPER-LEFT-ONLY');
 
-  // 2) 悬空矢状面腿部全健康与单关节损坏降级模板
+  // 2) 悬空矢状面腿部全健康与单关节损坏降级模板（方案 B：扩幅提速、合并去冗余）
   const L3 = joints[2].initPoseDeg;
-  const L4 = joints[3].initPoseDeg;
   const L5 = joints[4].initPoseDeg;
 
   const leftLegPitch = makeCase({
     testId: 'CP-LEG-LEFT-PITCH-SUSPENDED',
+    version: 2,
     jointIds: [3, 4, 5],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 10,
-      holdMs: 400,
+      maxSpeedDegPerSec: 22,
+      holdMs: 320,
       returnToStart: true,
       targetWaypoints: [
-        { 3: 10, 4: L4, 5: L5, label: '左髋俯仰回摆' },
-        { 3: 40, 4: L4, 5: L5, label: '左髋俯仰前抬' },
-        { 3: L3, 4: L4, 5: L5, label: '左髋回中' },
-        { 3: L3, 4: -22, 5: L5, label: '左膝伸展' },
-        { 3: L3, 4: -65, 5: L5, label: '左膝屈曲' },
-        { 3: L3, 4: L4, 5: L5, label: '左膝回中' },
-        { 3: L3, 4: L4, 5: -8, label: '左踝俯仰正向' },
-        { 3: L3, 4: L4, 5: -28, label: '左踝俯仰反向' }
+        { 3: 3, 4: -6, 5: -3, label: '左腿接近伸直' },
+        { 3: 55, 4: -90, 5: -37, label: '左腿大幅屈曲' },
+        { 3: 55, 4: -90, 5: -6, label: '屈曲位左踝反转' }
       ]
     }
   });
@@ -221,34 +216,34 @@ function buildDegradedCases() {
 
   const bothLegsPitch = makeCase({
     testId: 'CP-LEGS-PITCH-SUSPENDED',
+    version: 2,
     jointIds: [3, 4, 5, 9, 10, 11],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 10,
-      holdMs: 400,
+      maxSpeedDegPerSec: 22,
+      holdMs: 320,
       returnToStart: true,
       targetWaypoints: leftLegPitch.trajectorySpec.targetWaypoints.map(wp => ({
         ...wp,
         ...mirrorPose(wp),
-        label: wp.label.replace(/^左/, '双腿')
+        label: wp.label.replace(/^左/, '双腿').replace(/左踝/, '双踝')
       }))
     }
   });
 
   const leftNoHipPitch = makeCase({
     testId: 'CP-LEG-LEFT-NO-HIP-PITCH',
+    version: 2,
     jointIds: [4, 5],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 10,
-      holdMs: 400,
+      maxSpeedDegPerSec: 22,
+      holdMs: 320,
       returnToStart: true,
       targetWaypoints: [
-        { 4: -22, 5: L5, label: '左膝伸展' },
-        { 4: -65, 5: L5, label: '左膝屈曲' },
-        { 4: L4, 5: L5, label: '左膝回中' },
-        { 4: L4, 5: -8, label: '左踝俯仰正向' },
-        { 4: L4, 5: -28, label: '左踝俯仰反向' }
+        { 4: -6, 5: -3, label: '左膝伸展与左踝上抬' },
+        { 4: -90, 5: -37, label: '左膝大幅屈曲与左踝下压' },
+        { 4: -90, 5: -6, label: '屈膝位左踝反转' }
       ]
     }
   });
@@ -256,18 +251,19 @@ function buildDegradedCases() {
 
   const leftNoKnee = makeCase({
     testId: 'CP-LEG-LEFT-NO-KNEE',
+    version: 2,
     jointIds: [3, 5],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 10,
-      holdMs: 400,
+      maxSpeedDegPerSec: 20,
+      holdMs: 320,
       returnToStart: true,
       targetWaypoints: [
-        { 3: 12, 5: L5, label: '定膝左髋俯仰回摆' },
-        { 3: 28, 5: L5, label: '定膝左髋俯仰前抬' },
+        { 3: 5, 5: L5, label: '定膝左髋伸展' },
+        { 3: 38, 5: L5, label: '定膝左髋前抬' },
         { 3: L3, 5: L5, label: '左髋回中' },
-        { 3: L3, 5: -8, label: '左踝俯仰正向' },
-        { 3: L3, 5: -28, label: '左踝俯仰反向' }
+        { 3: L3, 5: -3, label: '左踝大幅上勾' },
+        { 3: L3, 5: -37, label: '左踝大幅下压' }
       ]
     }
   });
@@ -275,59 +271,152 @@ function buildDegradedCases() {
 
   const leftNoAnklePitch = makeCase({
     testId: 'CP-LEG-LEFT-NO-ANKLE-PITCH',
+    version: 2,
     jointIds: [3, 4],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 10,
-      holdMs: 400,
+      maxSpeedDegPerSec: 20,
+      holdMs: 320,
       returnToStart: true,
       targetWaypoints: [
-        { 3: 10, 4: L4, label: '左髋俯仰回摆' },
-        { 3: 40, 4: L4, label: '左髋俯仰前抬' },
-        { 3: L3, 4: L4, label: '左髋回中' },
-        { 3: L3, 4: -22, label: '左膝伸展' },
-        { 3: L3, 4: -65, label: '左膝屈曲' }
+        { 3: 3, 4: -6, label: '左髋膝同步伸展' },
+        { 3: 55, 4: -90, label: '左髋膝同步大屈' }
       ]
     }
   });
   const rightNoAnklePitch = mirrorCase(leftNoAnklePitch, 'CP-LEG-RIGHT-NO-ANKLE-PITCH');
 
-  // 3) 悬空滚转与偏航单关节损坏降级模板
+  // 3) 悬空滚转与偏航合并模板及单关节损坏降级模板（一次分腿连测偏航与踝滚转）
+  const L6 = joints[5].initPoseDeg;
+  const R12 = joints[11].initPoseDeg;
+
+  const bothLegsRollYaw = makeCase({
+    testId: 'CP-LEGS-ROLL-YAW-SUSPENDED',
+    version: 1,
+    jointIds: [1, 2, 6, 7, 8, 12],
+    testedJointIds: [1, 2, 6, 7, 8, 12],
+    clearanceJointIds: [],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 17,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 1: 0, 2: -20, 6: L6, 7: 0, 8: 20, 12: R12 },
+      targetWaypoints: [
+        { 1: 26, 2: -20, 6: L6, 7: -26, 8: 20, 12: R12, label: '双髋偏航正向' },
+        { 1: -26, 2: -20, 6: L6, 7: 26, 8: 20, 12: R12, label: '双髋偏航反向' },
+        { 1: 0, 2: -20, 6: L6, 7: 0, 8: 20, 12: R12, label: '双髋偏航回中' },
+        { 1: 0, 2: -20, 6: 16, 7: 0, 8: 20, 12: -16, label: '双踝滚转第一侧' },
+        { 1: 0, 2: -20, 6: -16, 7: 0, 8: 20, 12: 16, label: '双踝滚转另一侧' }
+      ]
+    }
+  });
+
+  const rollYawNoLeftYaw = makeCase({
+    testId: 'CP-LEGS-ROLL-YAW-NO-LEFT-YAW',
+    version: 1,
+    jointIds: [2, 6, 7, 8, 12],
+    testedJointIds: [2, 6, 7, 8, 12],
+    clearanceJointIds: [],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 17,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 2: -20, 6: L6, 7: 0, 8: 20, 12: R12 },
+      targetWaypoints: [
+        { 2: -20, 6: L6, 7: -26, 8: 20, 12: R12, label: '右髋偏航正向' },
+        { 2: -20, 6: L6, 7: 26, 8: 20, 12: R12, label: '右髋偏航反向' },
+        { 2: -20, 6: L6, 7: 0, 8: 20, 12: R12, label: '右髋偏航回中' },
+        { 2: -20, 6: 16, 7: 0, 8: 20, 12: -16, label: '双踝滚转第一侧' },
+        { 2: -20, 6: -16, 7: 0, 8: 20, 12: 16, label: '双踝滚转另一侧' }
+      ]
+    }
+  });
+  const rollYawNoRightYaw = mirrorCase(rollYawNoLeftYaw, 'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW');
+
+  const rollYawNoLeftAnkleRoll = makeCase({
+    testId: 'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL',
+    version: 1,
+    jointIds: [1, 2, 7, 8, 12],
+    testedJointIds: [1, 2, 7, 8, 12],
+    clearanceJointIds: [],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 17,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 1: 0, 2: -20, 7: 0, 8: 20, 12: R12 },
+      targetWaypoints: [
+        { 1: 26, 2: -20, 7: -26, 8: 20, 12: R12, label: '双髋偏航正向' },
+        { 1: -26, 2: -20, 7: 26, 8: 20, 12: R12, label: '双髋偏航反向' },
+        { 1: 0, 2: -20, 7: 0, 8: 20, 12: R12, label: '双髋偏航回中' },
+        { 1: 0, 2: -20, 7: 0, 8: 20, 12: -16, label: '右踝滚转第一侧' },
+        { 1: 0, 2: -20, 7: 0, 8: 20, 12: 16, label: '右踝滚转另一侧' }
+      ]
+    }
+  });
+  const rollYawNoRightAnkleRoll = mirrorCase(rollYawNoLeftAnkleRoll, 'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL');
+
+  const rollYawRightClearance = makeCase({
+    testId: 'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE',
+    version: 1,
+    jointIds: [1, 6, 7, 8, 12],
+    testedJointIds: [1, 6, 7, 12],
+    clearanceJointIds: [8],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 14,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 1: 0, 6: L6, 7: 0, 8: 22, 12: R12 },
+      targetWaypoints: [
+        { 1: 16, 6: L6, 7: -16, 8: 22, 12: R12, label: '右腿让路位双髋偏航正向' },
+        { 1: -16, 6: L6, 7: 16, 8: 22, 12: R12, label: '右腿让路位双髋偏航反向' },
+        { 1: 0, 6: L6, 7: 0, 8: 22, 12: R12, label: '双髋偏航回中' },
+        { 1: 0, 6: 14, 7: 0, 8: 22, 12: -14, label: '右腿让路位双踝滚转第一侧' },
+        { 1: 0, 6: -14, 7: 0, 8: 22, 12: 14, label: '右腿让路位双踝滚转另一侧' }
+      ]
+    }
+  });
+  const rollYawLeftClearance = mirrorCase(rollYawRightClearance, 'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE');
+
+  // 兼容保留原有单项滚转/偏航降级用例（供多轴故障分支与旧客户端调用）
   const leftYawStaged = makeCase({
     testId: 'CP-LEG-LEFT-YAW-STAGED',
+    version: 2,
     jointIds: [1, 2, 8],
     testedJointIds: [1],
     clearanceJointIds: [2, 8],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 12,
-      holdMs: 400,
+      maxSpeedDegPerSec: 16,
+      holdMs: 320,
       returnToStart: true,
-      stagingPoseDeg: { 1: 0, 2: -14, 8: 14 },
+      stagingPoseDeg: { 1: 0, 2: -16, 8: 16 },
       targetWaypoints: [
-        { 1: 22, 2: -14, 8: 14, label: '左髋正向旋转' },
-        { 1: -22, 2: -14, 8: 14, label: '左髋反向旋转' }
+        { 1: 26, 2: -16, 8: 16, label: '左髋正向旋转' },
+        { 1: -26, 2: -16, 8: 16, label: '左髋反向旋转' }
       ]
     }
   });
   const rightYawStaged = mirrorCase(leftYawStaged, 'CP-LEG-RIGHT-YAW-STAGED');
 
-  const L6 = joints[5].initPoseDeg;
-  const R12 = joints[11].initPoseDeg;
   const leftRollSpread = makeCase({
     testId: 'CP-LEG-LEFT-ROLL-SPREAD',
+    version: 2,
     jointIds: [2, 6, 8],
     testedJointIds: [2, 6],
     clearanceJointIds: [8],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 12,
-      holdMs: 400,
+      maxSpeedDegPerSec: 16,
+      holdMs: 320,
       returnToStart: true,
       stagingPoseDeg: { 2: -20, 6: L6, 8: 20 },
       targetWaypoints: [
-        { 2: -20, 6: 12, 8: 20, label: '左踝滚转第一侧' },
-        { 2: -20, 6: -12, 8: 20, label: '左踝滚转另一侧' }
+        { 2: -20, 6: 16, 8: 20, label: '左踝滚转第一侧' },
+        { 2: -20, 6: -16, 8: 20, label: '左踝滚转另一侧' }
       ]
     }
   });
@@ -335,21 +424,19 @@ function buildDegradedCases() {
 
   const yawRightClearance = makeCase({
     testId: 'CP-LEGS-YAW-RIGHT-CLEARANCE',
+    version: 2,
     jointIds: [1, 7, 8],
     testedJointIds: [1, 7],
     clearanceJointIds: [8],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 6,
-      holdMs: 400,
+      maxSpeedDegPerSec: 14,
+      holdMs: 320,
       returnToStart: true,
-      stagingPoseDeg: { 1: 0, 7: 0, 8: 20 },
+      stagingPoseDeg: { 1: 0, 7: 0, 8: 22 },
       targetWaypoints: [
-        { 1: 8, 7: 0, 8: 20, label: '右腿让路位左髋正转' },
-        { 1: -8, 7: 0, 8: 20, label: '右腿让路位左髋反转' },
-        { 1: 0, 7: 0, 8: 20, label: '左髋回中' },
-        { 1: 0, 7: -8, 8: 20, label: '右腿让路位右髋正转' },
-        { 1: 0, 7: 8, 8: 20, label: '右腿让路位右髋反转' }
+        { 1: 16, 7: -16, 8: 22, label: '右腿让路位双髋正转' },
+        { 1: -16, 7: 16, 8: 22, label: '右腿让路位双髋反转' }
       ]
     }
   });
@@ -357,21 +444,19 @@ function buildDegradedCases() {
 
   const ankleRollRightClearance = makeCase({
     testId: 'CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE',
+    version: 2,
     jointIds: [6, 8, 12],
     testedJointIds: [6, 12],
     clearanceJointIds: [8],
     requiresSuspension: true,
     trajectorySpec: {
-      maxSpeedDegPerSec: 6,
-      holdMs: 400,
+      maxSpeedDegPerSec: 14,
+      holdMs: 320,
       returnToStart: true,
-      stagingPoseDeg: { 6: L6, 8: 20, 12: R12 },
+      stagingPoseDeg: { 6: L6, 8: 22, 12: R12 },
       targetWaypoints: [
-        { 6: 6, 8: 20, 12: R12, label: '右腿让路位左踝滚转正向' },
-        { 6: -6, 8: 20, 12: R12, label: '右腿让路位左踝滚转反向' },
-        { 6: L6, 8: 20, 12: R12, label: '左踝回中' },
-        { 6: L6, 8: 20, 12: -6, label: '右腿让路位右踝滚转正向' },
-        { 6: L6, 8: 20, 12: 6, label: '右腿让路位右踝滚转反向' }
+        { 6: 14, 8: 22, 12: -14, label: '右腿让路位双踝滚转第一侧' },
+        { 6: -14, 8: 22, 12: 14, label: '右腿让路位双踝滚转另一侧' }
       ]
     }
   });
@@ -387,6 +472,10 @@ function buildDegradedCases() {
     leftNoHipPitch, rightNoHipPitch,
     leftNoKnee, rightNoKnee,
     leftNoAnklePitch, rightNoAnklePitch,
+    bothLegsRollYaw,
+    rollYawNoLeftYaw, rollYawNoRightYaw,
+    rollYawNoLeftAnkleRoll, rollYawNoRightAnkleRoll,
+    rollYawRightClearance, rollYawLeftClearance,
     leftYawStaged, rightYawStaged,
     leftRollSpread, rightRollSpread,
     yawRightClearance, yawLeftClearance,
@@ -620,10 +709,38 @@ const CASE_TITLES = {
   'AX-L-SHOULDER-FLEX': '左肩前举单轴', 'AX-L-SHOULDER-ABD': '左肩外展单轴', 'AX-L-ELBOW': '左肘单轴',
   'CP-HEAD-SWEEP': '头部左右+俯仰联动', 'CP-ARMS-FULL': '双臂全幅联动',
   'CP-ARM-LEFT-FULL': '左臂联动（16/17/18）', 'CP-ARM-RIGHT-FULL': '右臂联动（13/14/15）',
+  'CP-ARM-RIGHT-NO-ABD': '右臂无外展降级（13/15/19）', 'CP-ARM-LEFT-NO-ABD': '左臂无外展降级（16/18/20）',
+  'CP-ARM-RIGHT-NO-FLEX': '右臂无前举降级（14/15/19）', 'CP-ARM-LEFT-NO-FLEX': '左臂无前举降级（17/18/20）',
+  'CP-ARM-RIGHT-NO-ELBOW': '右臂无肘降级（13/14/19）', 'CP-ARM-LEFT-NO-ELBOW': '左臂无肘降级（16/17/20）',
+  'CP-GRIPPER-RIGHT-ONLY': '右手爪单侧前抬开合', 'CP-GRIPPER-LEFT-ONLY': '左手爪单侧前抬开合',
   'CP-ARM-RIGHT-ALT': '右臂备用路线（13/15/19）', 'CP-GRIPPERS-SYNC': '双爪同步开合',
   'CP-LEGS-SQUAT-STAND': '平地闭链深蹲起立', 'CP-LEGS-SWAY-STAND': '平地闭链侧摆',
+  'CP-LEGS-ROLL-YAW-SUSPENDED': '悬空分腿+偏航与踝滚转合并（1/2/6/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': '悬空无左髋偏航合并（2/6/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': '悬空无右髋偏航合并（1/2/6/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': '悬空无左踝滚转合并（1/2/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': '悬空无右踝滚转合并（1/2/6/7/8）',
+  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': '悬空右腿让路偏航与踝滚转合并（J2 隔离）',
+  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': '悬空左腿让路偏航与踝滚转合并（J8 隔离）',
   'CP-LEGS-ROLL-SPREAD': '悬空分腿+双踝滚转', 'CP-LEGS-YAW-STAGED': '悬空分腿+双髋偏航',
-  'CP-LEGS-PITCH-SUSPENDED': '悬空双腿矢状面', 'CP-LEGS-SUSPENDED-FULL': '悬空双腿大幅度联动（草案）',
+  'CP-LEGS-PITCH-SUSPENDED': '悬空双腿大行程矢状面（3/4/5/9/10/11）',
+  'CP-LEG-LEFT-PITCH-SUSPENDED': '悬空左腿大行程矢状面（3/4/5）',
+  'CP-LEG-RIGHT-PITCH-SUSPENDED': '悬空右腿大行程矢状面（9/10/11）',
+  'CP-LEG-LEFT-NO-HIP-PITCH': '悬空左腿无髋俯仰降级（4/5）',
+  'CP-LEG-RIGHT-NO-HIP-PITCH': '悬空右腿无髋俯仰降级（10/11）',
+  'CP-LEG-LEFT-NO-KNEE': '悬空左腿无膝降级（3/5）',
+  'CP-LEG-RIGHT-NO-KNEE': '悬空右腿无膝降级（9/11）',
+  'CP-LEG-LEFT-NO-ANKLE-PITCH': '悬空左腿无踝俯仰降级（3/4）',
+  'CP-LEG-RIGHT-NO-ANKLE-PITCH': '悬空右腿无踝俯仰降级（9/10）',
+  'CP-LEG-LEFT-YAW-STAGED': '悬空分腿单测左髋偏航（J1）',
+  'CP-LEG-RIGHT-YAW-STAGED': '悬空分腿单测右髋偏航（J7）',
+  'CP-LEG-LEFT-ROLL-SPREAD': '悬空分腿左腿滚转（2/6）',
+  'CP-LEG-RIGHT-ROLL-SPREAD': '悬空分腿右腿滚转（8/12）',
+  'CP-LEGS-YAW-RIGHT-CLEARANCE': '悬空右腿让路双髋偏航（J2 隔离）',
+  'CP-LEGS-YAW-LEFT-CLEARANCE': '悬空左腿让路双髋偏航（J8 隔离）',
+  'CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE': '悬空右腿让路双踝滚转（J2 隔离）',
+  'CP-LEGS-ANKLE-ROLL-LEFT-CLEARANCE': '悬空左腿让路双踝滚转（J8 隔离）',
+  'CP-LEGS-SUSPENDED-FULL': '悬空双腿大幅度联动（草案）',
   'RP-ARMS-REFERENCE': '双臂参考姿态', 'CP-LR-SYMMETRY': '左右对称联动',
   'LG-HIP-SUSPENDED': '悬空髋关节', 'LG-KNEE-SUSPENDED': '悬空膝关节', 'LG-ANKLE-SUSPENDED': '悬空踝关节'
 };

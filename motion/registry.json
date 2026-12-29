@@ -2077,7 +2077,7 @@
     },
     {
       "testId": "CP-LEGS-ROLL-SPREAD",
-      "version": 1,
+      "version": 2,
       "jointIds": [
         2,
         6,
@@ -2090,22 +2090,22 @@
       "supportProfile": "approved_dynamic_suspension",
       "allowCommissioning": true,
       "trajectorySpec": {
-        "maxSpeedDegPerSec": 12,
-        "holdMs": 400,
+        "maxSpeedDegPerSec": 16,
+        "holdMs": 320,
         "returnToStart": true,
         "targetWaypoints": [
           {
             "2": -20,
-            "6": 15,
+            "6": 16,
             "8": 20,
-            "12": -15,
+            "12": -16,
             "label": "踝侧摆第一侧"
           },
           {
             "2": -20,
-            "6": -15,
+            "6": -16,
             "8": 20,
-            "12": 15,
+            "12": 16,
             "label": "踝侧摆另一侧"
           }
         ],
@@ -2136,7 +2136,7 @@
     },
     {
       "testId": "CP-LEGS-YAW-STAGED",
-      "version": 1,
+      "version": 2,
       "jointIds": [
         1,
         2,
@@ -2149,30 +2149,30 @@
       "supportProfile": "approved_dynamic_suspension",
       "allowCommissioning": true,
       "trajectorySpec": {
-        "maxSpeedDegPerSec": 12,
-        "holdMs": 400,
+        "maxSpeedDegPerSec": 16,
+        "holdMs": 320,
         "returnToStart": true,
         "targetWaypoints": [
           {
-            "1": 22,
-            "2": -14,
-            "7": -22,
-            "8": 14,
+            "1": 26,
+            "2": -16,
+            "7": -26,
+            "8": 16,
             "label": "双髋正向旋转"
           },
           {
-            "1": -22,
-            "2": -14,
-            "7": 22,
-            "8": 14,
+            "1": -26,
+            "2": -16,
+            "7": 26,
+            "8": 16,
             "label": "双髋反向旋转"
           }
         ],
         "stagingPoseDeg": {
           "1": 0,
-          "2": -14,
+          "2": -16,
           "7": 0,
-          "8": 14
+          "8": 16
         }
       },
       "thresholds": {
