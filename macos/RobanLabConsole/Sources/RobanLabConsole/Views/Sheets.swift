@@ -165,7 +165,7 @@ struct ConnectSheetBody: View {
                 }
             }
             .toggleStyle(.checkbox)
-            CalloutView(tone: "warn", text: "SSH 使用密钥认证。客户端不会保存密码，也不会尝试猜密码。", symbol: "exclamationmark.triangle")
+            CalloutView(tone: "warn", text: "SSH 默认账户 lemon：先尝试免密公钥；未配置公钥时自动依次尝试实验室默认密码（softdev → 123456）。密码只保存在本次服务进程内存，不写磁盘、日志或报告。", symbol: "exclamationmark.triangle")
         }
         .padding(16)
     }

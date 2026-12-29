@@ -58,6 +58,9 @@ const BIND = process.env.CLIENT_HOST || '127.0.0.1';
 const VERSION = '1.0.0';
 // 默认在用户确认地址时立即做一次只读 SSH 验证；测试/离线演示可显式关闭。
 const CONNECT_CHECK = process.env.ROBAN_CONNECT_CHECK !== '0';
+// 实验室新机器人通常尚未部署免密公钥：连接时默认以 lemon 账户自动尝试这些口令（先 softdev，再 123456）。
+// 口令只保存在本次会话服务进程内存，不写入磁盘、日志、报告，响应中只返回 authMode。
+const DEFAULT_SSH_PASSWORDS = Object.freeze(['softdev', '123456']);
 const RUN_TIMEOUT_MS = Number(process.env.CLIENT_RUN_TIMEOUT_MS || 20 * 60 * 1000);
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_UPLOAD = 16 * 1024 * 1024;
@@ -688,6 +691,41 @@ async function verifyRobotConnection(robot) {
     );
   }
   return { sshLatencyMs: Date.now() - startedAt, checkedAt: nowIso() };
+}
+
+function isSshAuthFailure(error) {
+  if (!error) return false;
+  const extra = error.extra || {};
+  const tail = Array.isArray(extra.stderrTail) ? extra.stderrTail.join('\n') : '';
+  const text = `${error.message || ''}\n${tail}`;
+  return /permission denied|认证失败|no supported authentication|authentication fail|too many authentication failures|publickey/i.test(text);
+}
+
+/**
+ * 连接验证的默认口令策略：显式提供 password 时只用该密码；未提供时按 DEFAULT_SSH_PASSWORDS
+ * 顺序自动尝试（ssh 仍优先公钥，公钥不可用时才走密码）。网络/端口/主机密钥类错误不换密码重试。
+ */
+async function verifyRobotConnectionWithDefaults(robot) {
+  if (robot._password) {
+    return verifyRobotConnection(robot);
+  }
+  const candidates = DEFAULT_SSH_PASSWORDS.length ? DEFAULT_SSH_PASSWORDS : [null];
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const password = candidates[i];
+    try {
+      const checked = await verifyRobotConnection({ ...robot, _password: password });
+      robot._password = password;
+      return checked;
+    } catch (error) {
+      lastError = error;
+      if (i === candidates.length - 1 || !isSshAuthFailure(error)) break;
+    }
+  }
+  if (lastError && candidates.length > 1 && candidates[candidates.length - 1] !== null && isSshAuthFailure(lastError)) {
+    lastError.message = `${lastError.message}（已自动尝试默认密码）`;
+  }
+  throw lastError;
 }
 
 function validateRobot(body) {
@@ -3650,7 +3688,7 @@ async function handleApi(req, res, url) {
           // 公钥安装并验证成功后，立刻丢弃内存中的临时密码
           robot._password = null;
         }
-        const checked = await verifyRobotConnection(robot);
+        const checked = await verifyRobotConnectionWithDefaults(robot);
         robot.sshOk = true;
         robot.sshCheckedAt = checked.checkedAt;
         robot.sshLatencyMs = checked.sshLatencyMs;

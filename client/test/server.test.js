@@ -1484,3 +1484,130 @@ test('compare_robots 占位期间：同一机器人上的 SSH 执行/代码入�
     mock.server.close();
   }
 });
+
+test('默认连接口令：未配公钥时自动用 lemon 依次尝试 softdev → 123456，显式密码优先且不回显', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-default-pw-'));
+  const attemptLog = path.join(tmpDir, 'attempts.log');
+  const fakeSSH = path.join(tmpDir, 'ssh');
+  fs.writeFileSync(fakeSSH, [
+    '#!/bin/sh',
+    'hostarg=""',
+    'for a in "$@"; do case "$a" in *@*) hostarg="$a" ;; esac; done',
+    'user="${hostarg%@*}"',
+    'host="${hostarg#*@}"',
+    'printf \'%s %s %s\\n\' "$user" "$host" "${_ROBAN_ASKPASS_SECRET:-}" >> "$ATTEMPT_LOG"',
+    'case "$host" in',
+    '  203.0.113.10) if [ "$_ROBAN_ASKPASS_SECRET" = "123456" ]; then echo host-a; exit 0; fi; echo "lemon@$host: Permission denied (publickey,password)." >&2; exit 255 ;;',
+    '  203.0.113.11) if [ "$_ROBAN_ASKPASS_SECRET" = "softdev" ]; then echo host-b; exit 0; fi; echo "lemon@$host: Permission denied (publickey,password)." >&2; exit 255 ;;',
+    '  203.0.113.12) echo "lemon@$host: Permission denied (publickey,password)." >&2; exit 255 ;;',
+    '  203.0.113.13) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;',
+    '  203.0.113.14) if [ "$_ROBAN_ASKPASS_SECRET" = "custom-pass" ]; then echo host-e; exit 0; fi; echo "lemon@$host: Permission denied (publickey,password)." >&2; exit 255 ;;',
+    '  *) echo "unexpected host $host" >&2; exit 255 ;;',
+    'esac',
+    ''
+  ].join('\n'), 'utf8');
+  fs.chmodSync(fakeSSH, 0o755);
+
+  let proc = null;
+  try {
+    proc = spawn(process.execPath, [path.join(REPO, 'client', 'server.js')], {
+      cwd: REPO,
+      env: {
+        ...process.env,
+        CLIENT_PORT: '0',
+        CLIENT_HOST: '127.0.0.1',
+        ROBAN_CONNECT_CHECK: '1',
+        ROBAN_SSH_BIN: fakeSSH,
+        ATTEMPT_LOG: attemptLog,
+        ROBAN_DATA_DIR: path.join(tmpDir, 'data'),
+        CLIENT_CODE_NO_REPORT: '1',
+        ROBAN_MODEL_API_KEY: '',
+        DEEPSEEK_API_KEY: '',
+        ANTHROPIC_AUTH_TOKEN: '',
+        ANTHROPIC_API_KEY: ''
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let errOut = '';
+    proc.stderr.on('data', (d) => { errOut += d.toString(); });
+    const urlBase = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`默认口令测试服务启动超时\n${errOut}`)), 12000);
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        const m = line.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+        if (m) { clearTimeout(timer); rl.close(); resolve(`http://127.0.0.1:${m[1]}`); }
+      });
+      proc.on('exit', (code) => { clearTimeout(timer); reject(new Error(`服务提前退出：${code}\n${errOut}`)); });
+    });
+    const post = async (p, body) => {
+      const r = await fetch(urlBase + p, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const text = await r.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch (_) { /* ignore */ }
+      return { status: r.status, json, text };
+    };
+    const attempts = () => fs.existsSync(attemptLog)
+      ? fs.readFileSync(attemptLog, 'utf8').trim().split('\n').filter(Boolean)
+      : [];
+    const clearAttempts = () => { try { fs.unlinkSync(attemptLog); } catch (_) { /* ignore */ } };
+
+    const sessionId = (await post('/api/sessions', { title: 'default-pw' })).json.session.id;
+
+    // 1) softdev 失败 → 自动改用 123456 成功；默认用户 lemon；响应不回显密码
+    const a = await post('/api/connect', { sessionId, host: '203.0.113.10' });
+    assert.equal(a.status, 200, a.text);
+    assert.equal(a.json.session.robot.sshOk, true);
+    assert.equal(a.json.session.robot.user, 'lemon');
+    assert.equal(a.json.session.robot.authMode, 'password_memory');
+    assert.ok(!a.text.includes('softdev') && !a.text.includes('123456'), '连接响应不得回显密码');
+    assert.deepEqual(attempts(), [
+      'lemon 203.0.113.10 softdev',
+      'lemon 203.0.113.10 123456'
+    ]);
+
+    // 2) softdev 直接成功 → 只尝试一次
+    clearAttempts();
+    const b = await post('/api/connect', { sessionId, host: '203.0.113.11', append: true });
+    assert.equal(b.status, 200, b.text);
+    assert.equal(b.json.session.robots.length, 2);
+    assert.deepEqual(attempts(), ['lemon 203.0.113.11 softdev']);
+
+    // 3) 两个默认口令都不对 → 502 且提示已自动尝试默认密码，不登记
+    clearAttempts();
+    const c = await post('/api/connect', { sessionId, host: '203.0.113.12', append: true });
+    assert.equal(c.status, 502, c.text);
+    assert.equal(c.json.code, 'SSH_CONNECT_FAILED');
+    assert.match(String(c.json.error || ''), /已自动尝试默认密码/);
+    assert.deepEqual(attempts(), [
+      'lemon 203.0.113.12 softdev',
+      'lemon 203.0.113.12 123456'
+    ]);
+    const afterFail = await (await fetch(`${urlBase}/api/sessions/${sessionId}`)).json();
+    assert.equal(afterFail.session.robots.length, 2, '认证失败不得登记新机器人');
+
+    // 4) 非认证类错误（连接被拒绝）不换密码重试
+    clearAttempts();
+    const d = await post('/api/connect', { sessionId, host: '203.0.113.13', append: true });
+    assert.equal(d.status, 502, d.text);
+    assert.deepEqual(attempts(), ['lemon 203.0.113.13 softdev']);
+    assert.ok(!String(d.json.error || '').includes('已自动尝试默认密码'));
+
+    // 5) 显式密码优先：只用显式密码，不回退默认口令
+    clearAttempts();
+    const e = await post('/api/connect', { sessionId, host: '203.0.113.14', append: true, password: 'custom-pass' });
+    assert.equal(e.status, 200, e.text);
+    assert.equal(e.json.session.robot.authMode, 'password_memory');
+    assert.ok(!e.text.includes('custom-pass'));
+    assert.deepEqual(attempts(), ['lemon 203.0.113.14 custom-pass']);
+    assert.equal(e.json.session.robots.length, 3);
+  } finally {
+    if (proc && !proc.killed) {
+      try { proc.kill(); } catch (_) { /* ignore */ }
+    }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+  }
+});
