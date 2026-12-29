@@ -263,22 +263,44 @@ async function run(ctx, { command, input = null, timeoutMs = 60000 } = {}) {
     });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    let stdinError = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`ssh-run 超时（${timeoutMs}ms）：${String(command).slice(0, 80)}`));
+      finish(reject, new Error(`ssh-run 超时（${timeoutMs}ms）：${String(command).slice(0, 80)}`));
     }, timeoutMs);
 
     child.stdout.on('data', (d) => { stdout += d.toString(); });
     child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.stdin.on('error', (err) => {
+      // SSH 提前断开或子进程退出会关闭管道，写入长脚本时触发 EOF/EPIPE；
+      // 交由 close 事件返回实际退出码与 stderr，避免未捕获错误终止进程。
+      if (err && (err.code === 'EPIPE' || err.code === 'EOF' || err.code === 'ERR_STREAM_DESTROYED')) {
+        return;
+      }
+      stdinError = err;
+    });
     child.on('error', (err) => {
-      clearTimeout(timer);
-      reject(new Error(`无法启动 SSH 客户端（${bin}）：${err.message}`));
+      finish(reject, new Error(`无法启动 SSH 客户端（${bin}）：${err.message}`));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout, stderr });
+      if (stdinError && code === 0) {
+        finish(reject, new Error(`写入 SSH 标准输入失败：${stdinError.message}`));
+        return;
+      }
+      finish(resolve, { code, stdout, stderr });
     });
-    child.stdin.end(stdin);
+    if (stdin.length > 0) {
+      child.stdin.end(stdin);
+    } else {
+      child.stdin.end();
+    }
   });
 }
 
