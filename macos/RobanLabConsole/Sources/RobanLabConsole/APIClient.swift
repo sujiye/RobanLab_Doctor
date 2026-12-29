@@ -150,7 +150,9 @@ final class APIClient {
                     try await self.checkStreamStatus(bytes: bytes, response: response)
                     for try await payload in SSE.dataPayloads(from: bytes) {
                         guard let data = payload.data(using: .utf8) else { continue }
-                        let event = try self.decoder.decode(RunEvent.self, from: data)
+                        // 单个事件字段与客户端模型不一致时不应让整条运行事件流报错断开：
+                        // 跳过该帧继续消费，后续 run-end 仍可正常收尾（subscribeRun 另有 /api/runs/{id} 兜底）。
+                        guard let event = try? self.decoder.decode(RunEvent.self, from: data) else { continue }
                         continuation.yield(event)
                         if event.type == "run-end" { break }
                     }
@@ -165,6 +167,25 @@ final class APIClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// 事件流异常结束/缺少 run-end 时，用 GET /api/runs/{id} 核对服务端真实终态。
+    /// 返回合成的 run-end 事件；服务端仍在运行或不可达时返回 nil。
+    func reconcileRunEnd(runID: String) async -> RunEvent? {
+        struct RunStatusProbe: Decodable {
+            var status: String?
+            var error: String?
+        }
+        guard let probe: RunStatusProbe = try? await get("/api/runs/\(runID)"),
+              let status = probe.status, status != "running" else { return nil }
+        var fields: [String: Any] = [
+            "type": "run-end",
+            "ok": status == "completed",
+            "status": status
+        ]
+        if let error = probe.error, !error.isEmpty { fields["error"] = error }
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        return try? decoder.decode(RunEvent.self, from: data)
     }
 
     // MARK: - SSE：模型对话

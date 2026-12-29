@@ -59,6 +59,24 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(merged.summary?.ok, 3, "未出现在第二个 patch 的字段应保留")
     }
 
+    /// 真实 learn 事件：kbWrite.casesWritten / casesUpdated 是案例 ID 数组（如 updated_cases=1），
+    /// 旧样例可能是计数数字；两种形状都必须能解码，否则事件流会在该帧中断并误报“事件流已断开”。
+    func testRunEventDecodesKbWriteArrayShape() throws {
+        let patch = Data(#"{"type":"patch","phase":"learn","data":{"kbWrite":{"dir":"kb","eventsFile":"kb/events.jsonl","eventsWritten":1,"casesWritten":[],"casesUpdated":["camera-chin-startup-order"],"skippedOutcomes":[]}}}"#.utf8)
+        let event = try JSONDecoder().decode(RunEvent.self, from: patch)
+        XCTAssertEqual(event.type, "patch")
+        XCTAssertEqual(event.data?.kbWrite?.eventsWritten, 1)
+        XCTAssertEqual(event.data?.kbWrite?.casesWritten, 0)
+        XCTAssertEqual(event.data?.kbWrite?.casesUpdated, 1)
+        XCTAssertEqual(event.data?.kbWrite?.skippedOutcomes?.count, 0)
+        XCTAssertEqual(event.data?.kbWrite?.dir, "kb")
+
+        let legacy = Data(#"{"type":"patch","data":{"kbWrite":{"eventsWritten":1,"casesWritten":1,"casesUpdated":0}}}"#.utf8)
+        let decoded = try JSONDecoder().decode(RunEvent.self, from: legacy)
+        XCTAssertEqual(decoded.data?.kbWrite?.casesWritten, 1)
+        XCTAssertEqual(decoded.data?.kbWrite?.casesUpdated, 0)
+    }
+
     func testPlanSnapshotGate() {
         let plan = RepairPlan(unitId: "u1", status: "ready")
         let summary = PlanSummary(units: 1, ready: 1, manual: 0, blocked: 0, kbHits: 0)

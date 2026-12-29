@@ -441,9 +441,37 @@ struct VerifyInfo: Decodable {
 struct KbWriteInfo: Decodable {
     var skipped: Bool?
     var reason: String?
+    var dir: String?
+    var eventsFile: String?
     var eventsWritten: Int?
+    /// 服务端 learn/kb.applyOutcomes 实际返回案例 ID 数组（如 ["camera-chin-startup-order"]），
+    /// 离线样例/旧数据可能是计数数字；统一折叠为计数供结果卡片展示。
     var casesWritten: Int?
     var casesUpdated: Int?
+    var skippedOutcomes: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case skipped, reason, dir, eventsFile, eventsWritten, casesWritten, casesUpdated, skippedOutcomes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        skipped = try? c.decodeIfPresent(Bool.self, forKey: .skipped)
+        reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+        dir = try? c.decodeIfPresent(String.self, forKey: .dir)
+        eventsFile = try? c.decodeIfPresent(String.self, forKey: .eventsFile)
+        eventsWritten = try? c.decodeIfPresent(Int.self, forKey: .eventsWritten)
+        casesWritten = Self.countOrList(c, .casesWritten)
+        casesUpdated = Self.countOrList(c, .casesUpdated)
+        skippedOutcomes = try? c.decodeIfPresent([String].self, forKey: .skippedOutcomes)
+    }
+
+    private static func countOrList(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
+        if let list = try? c.decodeIfPresent([String].self, forKey: key) { return list.count }
+        if let list = try? c.decodeIfPresent([JSONValue].self, forKey: key) { return list.count }
+        return nil
+    }
 }
 
 struct ProbeInfo: Decodable {

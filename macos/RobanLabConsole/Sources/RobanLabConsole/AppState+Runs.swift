@@ -236,13 +236,25 @@ extension AppState {
         runTasks[runID]?.cancel()
         runTasks[runID] = Task { [weak self] in
             guard let self else { return }
+            var ended = false
+            var failureMessage: String?
             do {
                 for try await event in self.api.runEvents(runID: runID) {
                     self.apply(event, runID: runID, sessionLocalID: sessionLocalID)
-                    if event.type == "run-end" { break }
+                    if event.type == "run-end" { ended = true; break }
                 }
             } catch {
-                self.handleStreamFailure(runID: runID, message: error.localizedDescription)
+                failureMessage = error.localizedDescription
+            }
+            if !Task.isCancelled, !ended, self.runs[runID]?.status == "running" {
+                // 流提前结束或个别事件无法解析时，先向服务端核对真实终态，避免误报“事件流已断开”。
+                if let end = await self.api.reconcileRunEnd(runID: runID) {
+                    self.apply(end, runID: runID, sessionLocalID: sessionLocalID)
+                    ended = true
+                }
+            }
+            if !Task.isCancelled, !ended, self.runs[runID]?.status == "running" {
+                self.handleStreamFailure(runID: runID, message: failureMessage ?? "本地服务未返回运行结果")
             }
             self.runTasks[runID] = nil
         }
