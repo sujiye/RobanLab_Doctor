@@ -177,6 +177,7 @@ async function confirmPending() {
     } catch (_) { /* ignore */ }
     setRobot(session, null);
     session.serverRobotKey = null;
+    session.sshPasswordMem = null;
     closeOverlay({ preservePending: true });
     renderAll();
     toast('已断开本次会话的机器人地址。', { type: 'ok' });

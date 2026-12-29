@@ -30,6 +30,8 @@ function renderSidebar(state) {
     { page: 'kb', label: '知识库', iconName: 'book', badge: kbCount },
     { page: 'reports', label: '报告', iconName: 'file-text', badge: reportCount },
     { page: 'calibration', label: '零位标定', iconName: 'sliders', badge: null },
+    { page: 'motion', label: '运动测试', iconName: 'activity', badge: null },
+    { page: 'fleet', label: '实验室台账', iconName: 'server', badge: (state.fleet && state.fleet.robots && state.fleet.robots.length) || null },
     { page: 'diagnosis', label: '视觉诊断', iconName: 'camera', badge: null },
     { page: 'safety', label: '安全规则', iconName: 'shield', badge: null }
   ].map((item) => `<a class="nav-item ${state.route === item.page ? 'is-active' : ''}" href="#/${item.page}" data-action="navigate" data-page="${item.page}">
@@ -94,6 +96,8 @@ const PAGE_META = {
   kb: { title: '知识库', sub: '经验 · 剧本 · 审计日志' },
   reports: { title: '报告', sub: '自检 / 诊断 / 标定记录' },
   calibration: { title: '零位标定', sub: '人工在环 · 只生成补丁' },
+  motion: { title: '运动测试', sub: '22 关节标准用例 · 预演 · 逐次审批' },
+  fleet: { title: '实验室台账', sub: '20 台验机 · 批量体检 · 验收报告' },
   diagnosis: { title: '视觉诊断', sub: '描述 + 图片 + 只读证据' },
   safety: { title: '安全规则', sub: 'ATTENTION · 最高优先级' }
 };

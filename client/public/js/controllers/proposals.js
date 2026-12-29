@@ -7,6 +7,7 @@ import { toast, openConnectModal } from './overlays.js';
 import { ensureModelServerSession } from './chat.js';
 import { go } from './navigation.js';
 import { runDemo } from './demo.js';
+import { handleMotionProposal } from './motion.js';
 
 async function handleRunProposal(el) {
   const action = el.dataset.kind;
@@ -78,6 +79,16 @@ async function handleRunProposal(el) {
       if (description) state.diagnosis.description = description;
       await go('diagnosis');
       if (description) toast('已把模型建议填入故障描述；请补充图片或可见事实后开始诊断。', { type: 'info' });
+      return;
+    }
+    if (action === 'motion_fault_review') {
+      const messageEl = el.closest('[data-msg]');
+      const session = activeSession();
+      const msg = session && messageEl ? session.messages.find((item) => item.id === messageEl.dataset.msg) : null;
+      const proposal = msg && msg.proposal ? msg.proposal : null;
+      const params = proposal && proposal.params ? proposal.params : {};
+      await go('motion');
+      await handleMotionProposal(params, (proposal && proposal.reason) || '');
       return;
     }
     if (action === 'demo') {

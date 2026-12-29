@@ -8,14 +8,19 @@ from .shared import SUGGESTION_TEXT
 class ComposerMixin:
     @Slot(str)
     def set_composer_text(self, text):
-        self.s["composerText"] = text or ""
-        self.notify()
+        # 输入框每次按键只更新 composerText （走轻量信号），不触发全量 stateChanged。
+        value = text or ""
+        if (self.s.get("composerText") or "") == value:
+            return
+        self.s["composerText"] = value
+        self.composerTextChanged.emit()
 
     @Slot(str, 'QVariant')
     def set_ui(self, key, value):
         if key in ("kbQuery", "kbSegment", "reportFilter", "reportQuery", "calVerifyJoint",
                    "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost", "connectUser",
-                   "connectPort", "connectProxy", "connectAck", "inspectorVisible", "calTab"):
+                   "connectPort", "connectProxy", "connectPassword", "connectInstallKey",
+                   "connectAck", "inspectorVisible", "calTab", "kbSearchQuery"):
             self.s[key] = value
             self.notify()
 
@@ -68,6 +73,7 @@ class ComposerMixin:
             self.toast("模型正在回复", "请先等回复结束或停止", "warn")
             return
         self.s["composerText"] = ""
+        self.composerTextChanged.emit()
         if pending:
             self.s["diagnosis"]["images"].extend(pending)
             self.s["pendingImages"] = []

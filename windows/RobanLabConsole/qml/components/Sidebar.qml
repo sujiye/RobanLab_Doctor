@@ -6,11 +6,12 @@ Rectangle {
     id: root
     color: pal.panel
 
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var routes: [
         { id: "kb", title: "知识库", symbol: "book" },
         { id: "reports", title: "报告", symbol: "doc.text" },
         { id: "calibration", title: "零位标定", symbol: "slider.horizontal.3" },
+        { id: "motion", title: "运动测试", symbol: "activity" },
         { id: "diagnosis", title: "视觉诊断", symbol: "camera" },
         { id: "safety", title: "安全规则", symbol: "shield" }
     ]
@@ -127,11 +128,12 @@ Rectangle {
                 width: sessionScroll.availableWidth - 12
                 spacing: 2
                 Repeater {
-                    model: root.st.sessions || []
+                    model: (root.st.sessions || []).length
                     delegate: Rectangle {
                         id: row
-                        required property var modelData
-                        readonly property bool active: modelData.id === root.st.activeSessionID
+                        required property int index
+                        readonly property var sessionItem: (root.st.sessions || [])[index] || ({})
+                        readonly property bool active: sessionItem.id === root.st.activeSessionID
                         width: sessionCol.width
                         height: 42
                         radius: 6
@@ -150,7 +152,7 @@ Rectangle {
                             spacing: 7
                             Rectangle {
                                 width: 6; height: 6; radius: 3
-                                color: root.statusColor(row.modelData.status || "idle")
+                                color: root.statusColor(row.sessionItem.status || "idle")
                                 Layout.alignment: Qt.AlignTop
                                 Layout.topMargin: 6
                             }
@@ -159,7 +161,7 @@ Rectangle {
                                 spacing: 1
                                 Text {
                                     Layout.fillWidth: true
-                                    text: row.modelData.title || "新的诊断会话"
+                                    text: row.sessionItem.title || "新的诊断会话"
                                     color: pal.text
                                     font.pixelSize: 14
                                     font.weight: row.active ? Font.DemiBold : Font.Normal
@@ -167,7 +169,7 @@ Rectangle {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: fmt.relative(row.modelData.updatedAt || 0) + (row.modelData.robot ? " · 已连接" : "")
+                                    text: fmt.relative(row.sessionItem.updatedAt || 0) + (row.sessionItem.robot ? " · 已连接" : "")
                                     color: pal.faint
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -182,12 +184,12 @@ Rectangle {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: function(mouse) {
                                 if (mouse.button === Qt.RightButton) {
-                                    root.contextSessionId = row.modelData.id;
+                                    root.contextSessionId = row.sessionItem.id;
                                     contextMenu.x = mouse.x;
                                     contextMenu.y = mouse.y;
                                     contextMenu.open();
                                 } else {
-                                    app.select_session(row.modelData.id);
+                                    app.select_session(row.sessionItem.id);
                                 }
                             }
                         }

@@ -12,8 +12,9 @@ function groupLock({ runs, activeRunsByKey, maxRuns, motionBusy, notifyRunSlot }
       throw Object.assign(new Error('运动或其他任务占用设备，请稍后重试。'), { statusCode: 409 });
     }
     const reserved = group.map(({ id, host }) => ({
-      id: randomUUID(), robot: { host }, fleetCompare: true, label: '多机对比 · ' + id,
-      lockKey: 'host:' + host, status: 'running', startedAt: Date.now()
+      id: randomUUID(), robot: { host }, fleetCompare: true, isFleetLock: true,
+      label: '多机对比 · ' + id, lockKey: 'host:' + host,
+      status: 'running', startedAt: Date.now(), events: [], clients: new Set()
     }));
     for (const run of reserved) {
       activeRunsByKey.set(run.lockKey, run.id);

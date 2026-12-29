@@ -8,6 +8,7 @@ const { fleetBatches, activity, activeRunsByKey, waitForRunSlot, runs, notifyRun
 const { sendError, sendJson, readJson } = require('../http/json.js');
 const { DATA_ROOT, MAX_CONCURRENT_RUNS, KB_ROOT } = require('../config.js');
 const { nowIso, dataPath, dataRel } = require('../paths.js');
+const { classifySelfcheckStatus } = require('../locks.js');
 
 async function handleBatch(req, res, url) {
   const { pathname } = url;
@@ -76,9 +77,23 @@ async function handleBatch(req, res, url) {
           const idx = cursor++;
           const target = targets[idx];
           const item = batch.items[idx];
+          const latestBefore = fleetRegistry.get(DATA_ROOT, target.id);
+          if (!latestBefore || latestBefore.host !== target.host) {
+            item.status = 'skipped_changed';
+            item.error = '设备台账在排队期间已删除或地址已变更，本次跳过';
+            batch.completed += 1;
+            continue;
+          }
           const lockKey = `host:${target.host}`;
           while (!activity.motionBusy && !activeRunsByKey.has(lockKey) && activeRunsByKey.size >= MAX_CONCURRENT_RUNS) {
             await waitForRunSlot();
+          }
+          const latestAfterWait = fleetRegistry.get(DATA_ROOT, target.id);
+          if (!latestAfterWait || latestAfterWait.host !== target.host) {
+            item.status = 'skipped_changed';
+            item.error = '设备台账在等待槽位期间已删除或地址已变更，本次跳过';
+            batch.completed += 1;
+            continue;
           }
           if (activity.motionBusy || activeRunsByKey.has(lockKey)) {
             item.status = 'skipped_busy';
@@ -87,7 +102,7 @@ async function handleBatch(req, res, url) {
             continue;
           }
           const runId = `fleet-${batchId.slice(0, 8)}-${idx}`;
-          const pseudoRun = { id: runId, lockKey, label: `批量体检 · ${target.id}`, status: 'running', robot: { host: target.host }, startedAt: Date.now() };
+          const pseudoRun = { id: runId, lockKey, label: `批量体检 · ${target.id}`, status: 'running', isFleetLock: true, robot: { host: target.host }, startedAt: Date.now(), events: [], clients: new Set() };
           runs.set(runId, pseudoRun);
           activeRunsByKey.set(lockKey, runId);
           item.status = 'running';
@@ -97,9 +112,9 @@ async function handleBatch(req, res, url) {
               fs,
               remote: {
                 host: target.host,
-                user: target.user || 'lemon',
-                port: target.port || 22,
-                proxy: target.proxy || undefined,
+                user: latestAfterWait.user || 'lemon',
+                port: latestAfterWait.port || 22,
+                proxy: latestAfterWait.proxy || undefined,
                 password: batchPassword || undefined
               },
               robotId: target.id,
@@ -111,26 +126,45 @@ async function handleBatch(req, res, url) {
             const st = out.state || {};
             const sum = st.summary || { ok: 0, warn: 0, fail: 0, unknown: 0 };
             const sshOk = st.probe && st.probe.sshOk === true;
-            const status = !sshOk ? 'unreachable' : sum.fail > 0 ? 'fail' : sum.warn > 0 ? 'warn' : 'ok';
+            const cls = classifySelfcheckStatus(sshOk, sum, st.checks || []);
+            const status = cls.status;
             const repPath = st.report && st.report.path ? dataRel(st.report.path) : null;
-            item.status = status;
-            item.summary = sum;
-            item.reportPath = repPath;
-            fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
-              status,
-              hostname: (st.probe && st.probe.host) || null,
-              robotModel: (st.probe && st.probe.robotModel) || null,
-              summary: sum,
-              reportPath: repPath,
-              error: sshOk ? null : 'SSH 不可达'
-            });
+            const latestNow = fleetRegistry.get(DATA_ROOT, target.id);
+            if (!latestNow || latestNow.host !== target.host) {
+              item.status = 'skipped_changed';
+              item.summary = null;
+              item.reportPath = null;
+              item.error = '设备台账在执行期间已删除或地址已变更，结果已作废';
+            } else {
+              item.status = status;
+              item.summary = sum;
+              item.reportPath = repPath;
+              fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
+                status,
+                criticalUnknown: cls.criticalUnknown,
+                criticalUnknownIds: cls.criticalUnknownIds,
+                hostname: (st.probe && st.probe.host) || null,
+                robotModel: (st.probe && st.probe.robotModel) || null,
+                summary: sum,
+                reportPath: repPath,
+                error: sshOk ? null : 'SSH 不可达'
+              });
+            }
           } catch (err) {
-            item.status = 'error';
-            item.error = err.message;
-            fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
-              status: 'unreachable',
-              error: err.message
-            });
+            const latestNow = fleetRegistry.get(DATA_ROOT, target.id);
+            if (!latestNow || latestNow.host !== target.host) {
+              item.status = 'skipped_changed';
+              item.summary = null;
+              item.reportPath = null;
+              item.error = '设备台账在执行期间已删除或地址已变更，结果已作废';
+            } else {
+              item.status = 'error';
+              item.error = err.message;
+              fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
+                status: 'unreachable',
+                error: err.message
+              });
+            }
           } finally {
             pseudoRun.status = 'completed';
             if (activeRunsByKey.get(lockKey) === runId) {

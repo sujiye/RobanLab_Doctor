@@ -12,27 +12,36 @@ const { modelService } = require('../agent/service.js');
 const { latestRunForModel } = require('../agent/context.js');
 const { PLAN_TTL_MS } = require('../config.js');
 const { dataRel } = require('../paths.js');
+const { codeTarget, robotStillConnected, resolveSessionRobot } = require('../robots.js');
+const { withRemoteDeviceLock } = require('../locks.js');
 
 async function handleCode(req, res, url) {
   const { pathname } = url;
   if (req.method === 'POST' && pathname === '/api/code/inspect') {
     const body = await readJson(req);
     const session = body.sessionId ? getSession(body.sessionId) : null;
-    const mode = resolveCodeMode(body.mode, session);
-    const ctx = makeCodeCtx(session, mode);
-    const out = await codeRepairWorkflow.runInspect(ctx, {
-      targetPath: body.targetPath,
-      mode,
-      allowedRoots: serverAllowedCodeRoots(mode, session),
-      pythonBin: body.pythonBin,
-      logPath: body.logPath,
-      errorText: body.errorText,
-      writeReport: false
-    });
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const doInspect = async () => {
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+      const out = await codeRepairWorkflow.runInspect(ctx, {
+        targetPath: body.targetPath,
+        mode,
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+        pythonBin: body.pythonBin,
+        logPath: body.logPath,
+        errorText: body.errorText,
+        writeReport: false
+      });
+      return { out, logs: ctx._logs };
+    };
+    const { out, logs } = mode === 'remote'
+      ? await withRemoteDeviceLock(session, '远端代码检查', doInspect, { robot })
+      : await doInspect();
     sendJson(res, 200, {
       ok: true,
       inspection: out.inspection,
-      logs: ctx._logs
+      logs
     });
     return true;
   }
@@ -48,82 +57,88 @@ async function handleCode(req, res, url) {
       return true;
     }
 
-    const mode = resolveCodeMode(body.mode, session);
-    const ctx = makeCodeCtx(session, mode);
-    const lastSelfcheck = latestRunForModel(session.id);
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
+    const doDiagOrFix = async () => {
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+      const lastSelfcheck = latestRunForModel(session.id, mode === 'remote' ? startHost : null);
 
-    const input = {
-      targetPath: body.targetPath,
-      mode,
-      allowedRoots: serverAllowedCodeRoots(mode, session),
-      symptom: body.symptom || '',
-      errorText: body.errorText || '',
-      logPath: body.logPath || '',
-      pythonBin: body.pythonBin,
-      lastSelfcheck,
-      llm: {
-        apiKey: creds.apiKey,
-        baseUrl: creds.baseUrl,
-        model: creds.model,
-        protocol: body.protocol,
-        sessionId: session.id
-      },
-      maxRounds: body.maxRounds,
-      writeReport: false
-    };
-    if (pathname === '/api/code/diagnose') {
-      const { agent } = await codeRepairWorkflow.runDiagnose(ctx, input);
-      rememberCodeDiagnosis(session, agent, body.targetPath);
-      sendJson(res, 200, { ok: true, agent, logs: ctx._logs });
-      return true;
-    }
-
-    // 只认同一会话、同一机器人和同一版本的诊断，客户端不能改写故障分类。
-    const saved = session.lastCodeDiagnosis;
-    if (!saved || saved.mode !== mode || ![saved.requestedPath, saved.targetPath].includes(body.targetPath) ||
-        saved.host !== (mode === 'remote' ? session.robot.host : null)) {
-      sendError(res, 428, '请先对当前文件执行诊断', { code: 'DIAGNOSIS_REQUIRED' });
-      return true;
-    }
-    const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
-    if (inspection.baseHash !== saved.baseHash || inspection.targetPath !== saved.targetPath) {
-      sendError(res, 409, '文件已变化，请重新诊断', { code: 'HASH_MISMATCH' });
-      return true;
-    }
-    const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
-      ...input, targetPath: saved.targetPath, diagnosis: saved.diagnosis, inspection
-    });
-    let planId = null;
-    let expiresAt = null;
-    const proposed = fixer.proposedPatch;
-    if (proposed && proposed.preview && proposed.preview.canApply) {
-      planId = crypto.randomUUID();
-      const createdAt = Date.now();
-      expiresAt = createdAt + PLAN_TTL_MS;
-      session.codePlans.set(planId, {
-        id: planId,
-        createdAt,
-        expiresAt,
+      const input = {
+        targetPath: body.targetPath,
         mode,
-        host: mode === 'remote' && session.robot ? session.robot.host : null,
-        targetPath: proposed.targetPath,
-        baseHash: proposed.preview.baseHash,
-        proposedHash: proposed.preview.proposedHash,
-        edits: proposed.edits,
-        newContent: undefined,
-        reason: proposed.reason || 'DeepSeek Agent 自动诊断修复',
-        pythonBin: body.pythonBin || null,
-        canApply: true
-      });
-    }
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+        symptom: body.symptom || '',
+        errorText: body.errorText || '',
+        logPath: body.logPath || '',
+        pythonBin: body.pythonBin,
+        lastSelfcheck,
+        llm: {
+          apiKey: creds.apiKey,
+          baseUrl: creds.baseUrl,
+          model: creds.model,
+          protocol: body.protocol,
+          sessionId: session.id
+        },
+        maxRounds: body.maxRounds,
+        writeReport: false
+      };
+      if (pathname === '/api/code/diagnose') {
+        const { agent } = await codeRepairWorkflow.runDiagnose(ctx, input);
+        if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
+          throw Object.assign(new Error('机器人连接已变更，旧诊断结果已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+        }
+        rememberCodeDiagnosis(session, agent, body.targetPath, robot);
+        return { kind: 'diagnose', payload: { ok: true, agent, logs: ctx._logs } };
+      }
 
-    sendJson(res, 200, {
-      ok: true,
-      planId,
-      expiresAt,
-      fixer,
-      logs: ctx._logs
-    });
+      // 只认同一会话、同一机器人和同一版本的诊断，客户端不能改写故障分类。
+      const saved = session.lastCodeDiagnosis;
+      if (!saved || saved.mode !== mode || ![saved.requestedPath, saved.targetPath].includes(body.targetPath) ||
+          saved.host !== (mode === 'remote' ? startHost : null)) {
+        throw Object.assign(new Error('请先对当前文件执行诊断'), { statusCode: 428, code: 'DIAGNOSIS_REQUIRED' });
+      }
+      const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
+      if (inspection.baseHash !== saved.baseHash || inspection.targetPath !== saved.targetPath) {
+        throw Object.assign(new Error('文件已变化，请重新诊断'), { statusCode: 409, code: 'HASH_MISMATCH' });
+      }
+      const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
+        ...input, targetPath: saved.targetPath, diagnosis: saved.diagnosis, inspection
+      });
+      if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
+        throw Object.assign(new Error('机器人连接已变更，旧补丁计划已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+      }
+      let planId = null;
+      let expiresAt = null;
+      const proposed = fixer.proposedPatch;
+      if (proposed && proposed.preview && proposed.preview.canApply) {
+        planId = crypto.randomUUID();
+        const createdAt = Date.now();
+        expiresAt = createdAt + PLAN_TTL_MS;
+        session.codePlans.set(planId, {
+          id: planId,
+          createdAt,
+          expiresAt,
+          mode,
+          host: startHost,
+          connectSeq: startSeq,
+          targetPath: proposed.targetPath,
+          baseHash: proposed.preview.baseHash,
+          proposedHash: proposed.preview.proposedHash,
+          edits: proposed.edits,
+          newContent: undefined,
+          reason: proposed.reason || 'DeepSeek Agent 自动诊断修复',
+          pythonBin: body.pythonBin || null,
+          canApply: true
+        });
+      }
+      return { kind: 'fix', payload: { ok: true, planId, expiresAt, fixer, logs: ctx._logs } };
+    };
+    const resObj = mode === 'remote'
+      ? await withRemoteDeviceLock(session, pathname === '/api/code/diagnose' ? '远端代码诊断' : '远端补丁生成', doDiagOrFix, { robot })
+      : await doDiagOrFix();
+    sendJson(res, 200, resObj.payload);
     return true;
   }
 
@@ -131,20 +146,35 @@ async function handleCode(req, res, url) {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
     pruneCodePlans(session);
-    const mode = resolveCodeMode(body.mode, session);
-    const ctx = makeCodeCtx(session, mode);
-    const out = await codeRepairWorkflow.runPreview(ctx, {
-      targetPath: body.targetPath,
-      mode,
-      allowedRoots: serverAllowedCodeRoots(mode, session),
-      expectedBaseHash: body.expectedBaseHash,
-      edits: body.edits,
-      newContent: body.newContent,
-      reason: body.reason,
-      pythonBin: body.pythonBin,
-      logPath: body.logPath,
-      errorText: body.errorText
-    });
+    const robot = codeTarget(session, body);
+    const mode = resolveCodeMode(body.mode, session, robot);
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
+    const doPreview = async () => {
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+      const out = await codeRepairWorkflow.runPreview(ctx, {
+        targetPath: body.targetPath,
+        mode,
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+        expectedBaseHash: body.expectedBaseHash,
+        edits: body.edits,
+        newContent: body.newContent,
+        reason: body.reason,
+        pythonBin: body.pythonBin,
+        logPath: body.logPath,
+        errorText: body.errorText
+      });
+      if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
+        throw Object.assign(new Error('预览期间机器人连接已变更，旧预览结果已作废，请重新预览'), {
+          statusCode: 409,
+          code: 'ROBOT_CHANGED'
+        });
+      }
+      return { out, logs: ctx._logs };
+    };
+    const { out, logs } = mode === 'remote'
+      ? await withRemoteDeviceLock(session, '远端代码补丁预览', doPreview, { robot })
+      : await doPreview();
 
     const planId = crypto.randomUUID();
     const createdAt = Date.now();
@@ -153,7 +183,8 @@ async function handleCode(req, res, url) {
       createdAt,
       expiresAt: createdAt + PLAN_TTL_MS,
       mode,
-      host: mode === 'remote' && session.robot ? session.robot.host : null,
+      host: startHost,
+      connectSeq: startSeq,
       targetPath: out.preview.targetPath,
       baseHash: out.preview.baseHash,
       proposedHash: out.preview.proposedHash,
@@ -169,7 +200,7 @@ async function handleCode(req, res, url) {
       planId,
       expiresAt: createdAt + PLAN_TTL_MS,
       preview: out.preview,
-      logs: ctx._logs
+      logs
     });
     return true;
   }
@@ -202,7 +233,10 @@ async function handleCode(req, res, url) {
       sendError(res, 428, '补丁预览计划已过期，请重新预览 Diff 后再应用', { code: 'PLAN_EXPIRED' });
       return true;
     }
-    if (plan.mode === 'remote' && (!session.robot || session.robot.host !== plan.host)) {
+    const robot = plan.mode === 'remote'
+      ? ((session.robots || []).find((r) => r && r.host === plan.host) || null)
+      : null;
+    if (plan.mode === 'remote' && (!robot || (plan.connectSeq != null && robot.connectSeq != null && plan.connectSeq !== robot.connectSeq))) {
       session.codePlans.delete(planId);
       sendError(res, 409, '机器人连接已变更，旧补丁计划已作废，请重新检查与预览', { code: 'ROBOT_CHANGED' });
       return true;
@@ -214,30 +248,41 @@ async function handleCode(req, res, url) {
 
     // 计划一次性消费，避免重复提交
     session.codePlans.delete(planId);
-    const ctx = makeCodeCtx(session, plan.mode);
-    const recheck = body.recheckAfterApply === true && modelService.hasKey();
-    const out = await codeRepairWorkflow.runApply(ctx, {
-      recheckWithDiagnose: recheck,
-      llm: recheck ? modelService.getRuntimeCredentials() : undefined,
-      lastSelfcheck: recheck ? latestRunForModel(session.id) : undefined,
-      targetPath: plan.targetPath,
-      mode: plan.mode,
-      allowedRoots: serverAllowedCodeRoots(plan.mode, session),
-      expectedBaseHash: plan.baseHash,
-      edits: plan.edits,
-      newContent: plan.newContent,
-      reason: plan.reason,
-      pythonBin: plan.pythonBin,
-      confirm: true,
-      autoRollbackOnVerifyFail: body.autoRollbackOnVerifyFail === true,
-      reportDir: codeReportDir()
-    });
+    const applyHost = plan.mode === 'remote' ? plan.host : null;
+    const applyConnectSeq = robot ? robot.connectSeq : null;
+    const doApply = async () => {
+      const ctx = makeCodeCtx(session, plan.mode, { skipLockCheck: plan.mode === 'remote', robot });
+      const recheck = body.recheckAfterApply === true && modelService.hasKey();
+      const out = await codeRepairWorkflow.runApply(ctx, {
+        recheckWithDiagnose: recheck,
+        llm: recheck ? modelService.getRuntimeCredentials() : undefined,
+        lastSelfcheck: recheck ? latestRunForModel(session.id, applyHost) : undefined,
+        targetPath: plan.targetPath,
+        mode: plan.mode,
+        allowedRoots: serverAllowedCodeRoots(plan.mode, session, robot),
+        expectedBaseHash: plan.baseHash,
+        edits: plan.edits,
+        newContent: plan.newContent,
+        reason: plan.reason,
+        pythonBin: plan.pythonBin,
+        confirm: true,
+        autoRollbackOnVerifyFail: body.autoRollbackOnVerifyFail === true,
+        reportDir: codeReportDir()
+      });
+      return { out, logs: ctx._logs };
+    };
+    const { out, logs } = plan.mode === 'remote'
+      ? await withRemoteDeviceLock(session, '远端代码补丁写入', doApply, { robot })
+      : await doApply();
 
-    if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath);
+    if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath, robot);
     const backupRecord = {
       id: crypto.randomUUID(),
       appliedAt: out.apply.appliedAt,
       mode: plan.mode,
+      host: plan.mode === 'remote' ? (plan.host || null) : null,
+      robotAlias: robot ? (robot.alias || null) : null,
+      connectSeq: plan.mode === 'remote' ? applyConnectSeq : null,
       targetPath: out.apply.targetPath,
       baseHash: out.apply.baseHash,
       newHash: out.apply.newHash,
@@ -256,7 +301,7 @@ async function handleCode(req, res, url) {
       recheckError: out.recheckError,
       reportPath: out.reportPath ? dataRel(out.reportPath) : null,
       backup: backupRecord,
-      logs: ctx._logs
+      logs
     });
     return true;
   }

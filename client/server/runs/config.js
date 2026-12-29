@@ -4,9 +4,10 @@ const path = require('path');
 const fs = require('fs');
 const { PLAN_TTL_MS, DATA_ROOT } = require('../config.js');
 const { within, dataPath } = require('../paths.js');
+const { planForRobot } = require('../robots.js');
 
-function assertPlanFresh(session) {
-  const plan = session.lastPlan;
+function assertPlanFresh(session, robot) {
+  const plan = planForRobot(session, robot);
   if (!plan || !plan.planSummary) {
     throw Object.assign(new Error('执行前必须先完成一次只读修复计划（dry-run）'), {
       statusCode: 428,
@@ -19,7 +20,7 @@ function assertPlanFresh(session) {
       code: 'PLAN_EXPIRED'
     });
   }
-  if (!session.robot || plan.host !== session.robot.host) {
+  if (!robot || plan.host !== robot.host) {
     throw Object.assign(new Error('修复计划与当前机器人地址不一致，请重新计划'), {
       statusCode: 409,
       code: 'PLAN_HOST_MISMATCH'
@@ -63,9 +64,9 @@ function normalizePathInput(value, roots) {
   return resolved;
 }
 
-function buildRunConfig(session, body) {
+function buildRunConfig(session, body, robot) {
   const action = String(body.action || 'workflow');
-  const robot = session.robot;
+  if (robot === undefined) robot = session.robot;
   const settings = body.settings || {};
   const approval = body.approval || {};
 
@@ -91,8 +92,8 @@ function buildRunConfig(session, body) {
       if (approval.checked !== true) {
         throw Object.assign(new Error('执行修复需要用户明确勾选确认'), { statusCode: 428, code: 'CONFIRM_REQUIRED' });
       }
-      assertPlanFresh(session);
-      const motion = (session.lastPlan.safety && session.lastPlan.safety.motionActions) || [];
+      assertPlanFresh(session, robot);
+      const motion = (planForRobot(session, robot)?.safety?.motionActions) || [];
       if (motion.length > 0) {
         if (approval.motionAck !== true) {
           throw Object.assign(new Error('该计划包含运动动作，需要逐次运动批准'), {

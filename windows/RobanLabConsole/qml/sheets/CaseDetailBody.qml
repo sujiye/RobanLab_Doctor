@@ -7,7 +7,7 @@ import "../labels.js" as L
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var item: st.selectedCase || null
     readonly property var playbook: item ? L.list(item.playbook) : []
     readonly property var checkIds: item ? L.list(item.checkIds) : []

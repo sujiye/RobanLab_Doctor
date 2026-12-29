@@ -43,13 +43,16 @@ async function ensureServerSession(session) {
   if (session.robot) {
     const key = robotKeyOf(session.robot);
     if (session.serverRobotKey !== key) {
-      await api.connect({
+      const reconnect = {
         sessionId: session.serverId,
         host: session.robot.host,
         user: session.robot.user,
         port: session.robot.port,
         proxy: session.robot.proxy || ''
-      });
+      };
+      // 密码认证的会话：服务端会话过期重建时，用本客户端进程内存中的临时密码重连（不落盘）。
+      if (session.sshPasswordMem) reconnect.password = session.sshPasswordMem;
+      await api.connect(reconnect);
       session.serverRobotKey = key;
     }
   } else if (session.serverRobotKey) {
@@ -67,17 +70,26 @@ async function connectRobot(session, data) {
     session.serverId = created.session.id;
     session.serverRobotKey = null;
   }
-  const connected = await api.connect({
+  const password = String(data.password || '');
+  const installKey = data.installKey === true && Boolean(password);
+  const payload = {
     sessionId: session.serverId,
     host: data.host,
     user: data.user,
     port: data.port,
     proxy: data.proxy || ''
-  });
+  };
+  if (password) {
+    payload.password = password;
+    if (installKey) payload.installKey = true;
+  }
+  const connected = await api.connect(payload);
   const applied = connected && connected.session && connected.session.robot
     ? connected.session.robot
     : data;
   session.serverRobotKey = robotKeyOf(applied);
+  // 临时密码只留在本次页面/客户端内存中，用于服务端会话重建；安装公钥后不再需要。
+  session.sshPasswordMem = password && !installKey ? password : null;
   setRobot(session, applied);
   return applied;
 }

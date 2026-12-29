@@ -47,6 +47,9 @@ function serveStatic(req, res, pathname) {
   }
   const ext = path.extname(file).toLowerCase();
   const data = fs.readFileSync(file);
+  // 随客户端打包的交互式运动总览示意图（含内联脚本/样式）允许同源 iframe 嵌入与内联脚本；
+  // 其余页面继续保持严格 CSP。
+  const isMotionOverview = decoded === '/motion-overview.html';
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
     'Content-Length': data.length,
@@ -57,12 +60,12 @@ function serveStatic(req, res, pathname) {
       "default-src 'self'",
       "img-src 'self' data: blob:",
       "style-src 'self' 'unsafe-inline'",
-      "script-src 'self'",
+      isMotionOverview ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'",
       "connect-src 'self'",
       "font-src 'self'",
       "object-src 'none'",
       "base-uri 'none'",
-      "frame-ancestors 'none'"
+      isMotionOverview ? "frame-ancestors 'self'" : "frame-ancestors 'none'"
     ].join('; ')
   });
   res.end(data);

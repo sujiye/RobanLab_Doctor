@@ -9,7 +9,7 @@ import "sheets"
 Rectangle {
     id: root
     color: pal.bg
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
 
     BlueprintBackground { anchors.fill: parent; z: 0 }
 
@@ -87,6 +87,7 @@ Rectangle {
                     : root.st.route === "kb" ? kbComp
                     : root.st.route === "reports" ? reportsComp
                     : root.st.route === "calibration" ? calibrationComp
+                    : root.st.route === "motion" ? motionComp
                     : root.st.route === "diagnosis" ? diagnosisComp
                     : root.st.route === "safety" ? safetyComp : chatComp
             }
@@ -124,7 +125,7 @@ Rectangle {
         Connections {
             target: app
             function onStateChanged() {
-                if (sheetLoader.item) sheetLoader.item.kind = app.state.sheet;
+                if (sheetLoader.item) sheetLoader.item.kind = app.stateStore.data.sheet;
             }
         }
     }
@@ -211,6 +212,7 @@ Rectangle {
     Component { id: kbComp; KBPage {} }
     Component { id: reportsComp; ReportsPage {} }
     Component { id: calibrationComp; CalibrationPage {} }
+    Component { id: motionComp; MotionPage {} }
     Component { id: diagnosisComp; DiagnosisPage {} }
     Component { id: safetyComp; SafetyPage {} }
     Component { id: sheetComp; SheetHost {} }

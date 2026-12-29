@@ -31,6 +31,98 @@ INIT = [0, -1.81067, 19.2848, -34.5006, -15.2158, -1.81067,
         0, 1.81067, -19.2848, 34.5006, 15.2158, 1.81067,
         0, -70, -15, 0, 70, 15, 0, 0, 0, 0]
 
+# (parent, offset_xyz, axis_xyz, length_m, visual_sign, visual_zero_deg)
+SKELETON = [
+    (0, (-0.06, 0.0, 0.0), (0.0, 1.0, 0.0), 0.03, 1.0, 0.0),
+    (1, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.03, 1.0, 0.0),
+    (2, (0.0, -0.03, 0.0), (1.0, 0.0, 0.0), 0.15, -1.0, 0.0),
+    (3, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.15, -1.0, 0.0),
+    (4, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.03, 1.0, 0.0),
+    (5, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.03, -1.0, 0.0),
+    (0, (0.06, 0.0, 0.0), (0.0, 1.0, 0.0), 0.03, 1.0, 0.0),
+    (7, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.03, 1.0, 0.0),
+    (8, (0.0, -0.03, 0.0), (1.0, 0.0, 0.0), 0.15, 1.0, 0.0),
+    (9, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.15, 1.0, 0.0),
+    (10, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.03, -1.0, 0.0),
+    (11, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.03, -1.0, 0.0),
+    (0, (0.15, 0.28, 0.0), (1.0, 0.0, 0.0), 0.03, 1.0, 0.0),
+    (13, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.15, 1.0, -90.0),
+    (14, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.15, 1.0, 0.0),
+    (0, (-0.15, 0.28, 0.0), (1.0, 0.0, 0.0), 0.03, -1.0, 0.0),
+    (16, (0.0, -0.03, 0.0), (0.0, 0.0, 1.0), 0.15, 1.0, 90.0),
+    (17, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.15, -1.0, 0.0),
+    (15, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.03, 1.0, 0.0),
+    (18, (0.0, -0.15, 0.0), (1.0, 0.0, 0.0), 0.03, -1.0, 0.0),
+    (0, (0.0, 0.36, 0.0), (0.0, 1.0, 0.0), 0.03, 1.0, 0.0),
+    (21, (0.0, 0.04, 0.0), (1.0, 0.0, 0.0), 0.03, 1.0, 0.0),
+]
+
+
+def _fk_end_effectors(angles22):
+    origins = [(0.0, 0.0, 0.0)] * 23
+
+    def point(parent, offset):
+        vx, vy, vz = offset
+        cur = parent
+        while cur:
+            p_idx, _, axis, _, vsign, vzero = SKELETON[cur - 1]
+            rad = vsign * (angles22[cur - 1] - vzero) * math.pi / 180.0
+            c = math.cos(rad)
+            s = math.sin(rad)
+            ax, ay, az = axis
+            dot = ax * vx + ay * vy + az * vz
+            nx = c * vx + s * (ay * vz - az * vy) + (1.0 - c) * dot * ax
+            ny = c * vy + s * (az * vx - ax * vz) + (1.0 - c) * dot * ay
+            nz = c * vz + s * (ax * vy - ay * vx) + (1.0 - c) * dot * az
+            vx, vy, vz = nx, ny, nz
+            cur = p_idx
+        ox, oy, oz = origins[parent]
+        return (vx + ox, vy + oy, vz + oz)
+
+    ee = {}
+    for jid in range(1, 23):
+        parent, offset, _, length, _, _ = SKELETON[jid - 1]
+        origins[jid] = point(parent, offset)
+        if jid in (6, 12, 19, 20):
+            ee[jid] = point(jid, (0.0, -length, 0.0))
+    return ee
+
+
+def check_envelope_clearance(base_angles, samples, ids):
+    check_legs = any(i <= 12 for i in ids)
+    check_arms = any(13 <= i <= 20 for i in ids)
+    if not check_legs and not check_arms:
+        return {}
+    min_foot = float('inf')
+    min_rhand = float('inf')
+    min_lhand = float('inf')
+    ang = list(base_angles)
+    id_pairs = [(i - 1, str(i)) for i in ids]
+    for sample in samples:
+        targets = sample['targets']
+        for idx, key in id_pairs:
+            ang[idx] = targets[key]
+        ee = _fk_end_effectors(ang)
+        if check_legs:
+            l6, r12 = ee[6], ee[12]
+            d = math.sqrt((l6[0] - r12[0]) ** 2 + (l6[1] - r12[1]) ** 2 + (l6[2] - r12[2]) ** 2)
+            if d < min_foot:
+                min_foot = d
+        if check_arms:
+            if ee[19][0] < min_rhand:
+                min_rhand = ee[19][0]
+            if -ee[20][0] < min_lhand:
+                min_lhand = -ee[20][0]
+    res = {}
+    if check_legs:
+        res['minFootDistM'] = round(min_foot, 4)
+        check(min_foot >= 0.12, 'CLEARANCE_VIOLATION')
+    if check_arms:
+        res['minRightHandSideClearanceM'] = round(min_rhand, 4)
+        res['minLeftHandSideClearanceM'] = round(min_lhand, 4)
+        check(min_rhand >= 0.08 and min_lhand >= 0.08, 'CLEARANCE_VIOLATION')
+    return res
+
 
 # Independent mechanical envelope (minimum, maximum, peak speed).
 BOUNDS = [(-35, 35, 18), (-30, 15, 18), (-5, 65, 25), (-102, 2, 30), (-45, 5, 25), (-25, 25, 18),
@@ -145,6 +237,7 @@ def ros_run(p, out):
     deadline = clock() + p['timeoutSec']
     cancelled = threading.Event()
     acquired = threading.Event()
+    ownership = dict(state='idle')
     lock = threading.RLock()
     streaming = threading.Event()
     ids = p['jointIds']
@@ -195,24 +288,59 @@ def ros_run(p, out):
         cancelled.set()
         streaming.clear()
         with lock:
-            if not acquired.is_set():
+            if not acquired.is_set() and ownership['state'] not in ('acquiring', 'partial_acquire', 'held'):
                 return
+            prev_state = ownership['state']
             acquired.clear()
-            for attempt in range(3):
-                try:
-                    jump('stop')
-                    break
-                except Exception as exc:
-                    if attempt == 2:
-                        out['errors'].append('STOP: '+str(exc))
+            try:
+                cur_master = master()
+            except Exception as exc:
+                out['errors'].append('CLEANUP_MASTER_CHECK: ' + str(exc))
+                ownership['state'] = 'unknown'
+                return
+            if cur_master != 98:
+                if cur_master == 0:
+                    try:
+                        cur_status = status().data
+                    except Exception:
+                        cur_status = 'unknown'
+                    out['postState'] = dict(status=cur_status, masterId=0)
+                    if prev_state == 'held' and cur_status == 'preReady':
+                        out['stoppedSafely'] = True
+                        ownership['state'] = 'released'
                     else:
-                        time.sleep(.3)
+                        ownership['state'] = 'idle'
+                else:
+                    ownership['state'] = 'lost'
+                    out['postState'] = dict(status='unknown', masterId=cur_master)
+                    out['errors'].append('CONTROL_LOST_SKIP_RESET: masterId=' + str(cur_master))
+                return
+            if prev_state == 'held':
+                for attempt in range(3):
+                    try:
+                        if master() != 98:
+                            ownership['state'] = 'lost'
+                            out['errors'].append('CONTROL_LOST_BEFORE_STOP')
+                            return
+                        jump('stop')
+                        break
+                    except Exception as exc:
+                        if attempt == 2:
+                            out['errors'].append('STOP: '+str(exc))
+                        else:
+                            time.sleep(.3)
             for attempt in range(3):
                 try:
+                    if master() != 98:
+                        ownership['state'] = 'lost'
+                        out['errors'].append('CONTROL_LOST_BEFORE_RESET')
+                        return
                     reset = jump('reset')
                     out['postState'] = dict(status=status().data, masterId=master())
                     check(reset == 21 and out['postState'] == dict(status='preReady', masterId=0), 'RELEASE_FAILED')
-                    out['stoppedSafely'] = True
+                    ownership['state'] = 'released'
+                    if prev_state == 'held':
+                        out['stoppedSafely'] = True
                     out['postState']['angles'] = cache()
                     break
                 except Exception as exc:
@@ -289,11 +417,25 @@ def ros_run(p, out):
             for d in disabled_ids:
                 if (has_leg and d <= 12) or (has_arm and 13 <= d <= 20) or (has_head and d >= 21):
                     same_region.append(d)
-            tol = p.get('disabledPoseToleranceDeg', 5)
-            offset_disabled = [d for d in same_region if abs(pre['angles'][d - 1] - INIT[d - 1]) > tol]
+            default_tol = p.get('disabledPoseToleranceDeg', 5)
+            offset_disabled = []
+            for d in same_region:
+                # Hip roll/yaw disabled joints affect foot spacing closely; tighten default check to 3 deg.
+                tol = min(default_tol, 3) if d in (1, 2, 7, 8) else default_tol
+                if abs(pre['angles'][d - 1] - INIT[d - 1]) > tol:
+                    offset_disabled.append(d)
             if offset_disabled:
                 pre['offsetDisabledJointIds'] = offset_disabled
                 check(False, 'DISABLED_JOINT_OFFSET')
+        support_ids = p.get('supportJointIds') or []
+        if support_ids:
+            bad_support = [
+                sid for sid in support_ids
+                if isinstance(sid, int) and 1 <= sid <= 22 and abs(pre['angles'][sid - 1] - INIT[sid - 1]) > p['startPoseToleranceDeg']
+            ]
+            if bad_support:
+                pre['offsetSupportJointIds'] = bad_support
+                check(False, 'SUPPORT_POSE')
         first = p['samples'][0]['targets']
         delta = dict((str(i), pre['angles'][i-1]-first[str(i)]) for i in ids)
         check(max(map(abs, delta.values())) <= p['startPoseToleranceDeg'], 'START_POSE')
@@ -304,6 +446,8 @@ def ros_run(p, out):
                 lo, hi = p['softLimits'][k]
                 check(lo < sample['targets'][k] < hi, 'LIMIT_EXCEEDED')
             check_chain(p, dict((k, sample['targets'][k] - d) for k, d in delta.items()))
+        # Always verify full translated 50Hz envelope clearance against actual observed 22-axis start pose.
+        pre['envelopeCheck'] = check_envelope_clearance(pre['angles'], p['samples'], ids)
         current = status()
         has_head_queue_srv = True
         if hasattr(rospy, 'get_master'):
@@ -325,15 +469,23 @@ def ros_run(p, out):
               head_queue_zero, 'BUSY')
         with lock:
             guard()
-            acquired.set()
-            check(jump('setStatus') == 22 and master() == 98, 'ACQUIRE_FAILED')
+            ownership['state'] = 'acquiring'
+            jump_res = jump('setStatus')
+            cur_master = master()
+            if jump_res == 22 and cur_master == 98:
+                ownership['state'] = 'held'
+                acquired.set()
+            elif cur_master == 98:
+                ownership['state'] = 'partial_acquire'
+            else:
+                ownership['state'] = 'lost'
+            check(jump_res == 22 and cur_master == 98, 'ACQUIRE_FAILED')
         epoch = start_epoch(out)
         streaming.set()
         for n, s in enumerate(p['samples']):
             if n % 25 == 0:
                 state = status()
-                check(master() == 98 and state.data in ('ready', 'running', 'pause')
-                      and state.jointQueueSize < 12, 'CONTROL_LOST')
+                check(state.data in ('ready', 'running', 'pause') and state.jointQueueSize < 12, 'CONTROL_LOST')
             due = epoch+s['t']
             if n:
                 previous = out['targetSeries'][-1]
@@ -349,8 +501,18 @@ def ros_run(p, out):
             values = [s['targets'][str(i)] for i in ids]
             msg = (JointControlPoint(positions=values, mainControlID=98) if head else
                    JointState(name=list(map(str, ids+[98])), position=values))
+            cur_master = master()
             with lock:
                 guard()
+                if cur_master != 98:
+                    ownership['state'] = 'lost'
+                    acquired.clear()
+                    check(False, 'CONTROL_LOST')
+                elapsed = clock()-epoch
+                check(elapsed-s['t'] < .25 and pub.get_num_connections(), 'STREAM_LATE_OR_DISCONNECTED')
+                feedback = out['feedbackSeries']
+                if elapsed > .25:
+                    check(elapsed-(feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
                 pub.publish(msg)
             out['targetSeries'].append(dict(t=elapsed, targets=s['targets']))
         while True:

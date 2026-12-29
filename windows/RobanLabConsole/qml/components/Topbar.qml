@@ -5,7 +5,7 @@ Rectangle {
     id: root
     color: pal.panel
 
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
     readonly property var model: st.modelStatus || null
@@ -30,7 +30,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.st.route === "chat" ? ((root.active && root.active.title) || "会话") : ({
                     "kb": "知识库", "reports": "报告", "calibration": "零位标定",
-                    "diagnosis": "视觉诊断", "safety": "安全规则"
+                    "motion": "运动测试", "diagnosis": "视觉诊断", "safety": "安全规则"
                 }[root.st.route] || "会话")
                 color: pal.text
                 font.pixelSize: 16

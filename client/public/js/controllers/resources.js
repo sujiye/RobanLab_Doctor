@@ -12,15 +12,26 @@ let reportToken = 0;
 
 async function ensureKb(force = false) {
   if (kbPromise) return kbPromise;
-  if (state.kb && !force) return state.kb;
+  if (state.kb && !force) {
+    if (!state.kbHeatmap) ensureKbHeatmap().catch(() => {});
+    return state.kb;
+  }
   state.loadingKb = true;
   if (state.route === 'kb') renderPageOnly();
   kbPromise = (async () => {
     try {
-      const data = await api.kb();
-      state.kb = data;
+      const [kbRes, heatRes] = await Promise.allSettled([
+        api.kb(),
+        api.kbHeatmap(state.kbHeatmapDays ? { days: state.kbHeatmapDays, limit: 80 } : { limit: 80 })
+      ]);
+      if (kbRes.status === 'fulfilled') {
+        state.kb = kbRes.value;
+      } else {
+        throw kbRes.reason;
+      }
+      if (heatRes.status === 'fulfilled') state.kbHeatmap = heatRes.value;
       if (state.inspectorTab === 'kb') renderInspectorOnly();
-      return data;
+      return state.kb;
     } catch (error) {
       toast(error.message, { type: 'error', title: '知识库加载失败' });
       return null;
@@ -31,6 +42,55 @@ async function ensureKb(force = false) {
     }
   })();
   return kbPromise;
+}
+
+let heatmapPromise = null;
+async function ensureKbHeatmap(force = false) {
+  if (heatmapPromise) return heatmapPromise;
+  if (state.kbHeatmap && !force) return state.kbHeatmap;
+  state.kbHeatmapLoading = true;
+  heatmapPromise = (async () => {
+    try {
+      const params = { limit: 80 };
+      if (state.kbHeatmapDays) params.days = state.kbHeatmapDays;
+      const data = await api.kbHeatmap(params);
+      state.kbHeatmap = data;
+      return data;
+    } catch (error) {
+      toast(error.message, { type: 'error', title: '知识热力图加载失败' });
+      return null;
+    } finally {
+      state.kbHeatmapLoading = false;
+      if (state.route === 'kb') renderPageOnly();
+      heatmapPromise = null;
+    }
+  })();
+  return heatmapPromise;
+}
+
+async function refreshKbHeatmap(days = '') {
+  state.kbHeatmapDays = days === '' || days == null ? '' : String(days);
+  state.kbHeatmap = null;
+  return ensureKbHeatmap(true);
+}
+
+async function searchKnowledgeApi(query) {
+  const q = String(query || '').trim();
+  if (!q) {
+    state.kbSearch = { query: '', loading: false, result: null };
+    if (state.route === 'kb') renderPageOnly();
+    return;
+  }
+  state.kbSearch = { query: q, loading: true, result: state.kbSearch.result };
+  if (state.route === 'kb') renderPageOnly();
+  try {
+    const result = await api.knowledgeSearch({ q, limit: 8 });
+    if (state.kbSearch.query !== q) return;
+    state.kbSearch = { query: q, loading: false, result };
+  } catch (error) {
+    state.kbSearch = { query: q, loading: false, result: null, error: error.message || '检索失败' };
+  }
+  if (state.route === 'kb') renderPageOnly();
 }
 
 async function ensureReports(force = false) {
@@ -130,4 +190,4 @@ async function reloadAttention({ silent = false } = {}) {
   }
 }
 
-export { ensureKb, ensureReports, ensureCalibration, refreshStatus, loadReport, reloadAttention };
+export { ensureKb, ensureKbHeatmap, refreshKbHeatmap, searchKnowledgeApi, ensureReports, ensureCalibration, refreshStatus, loadReport, reloadAttention };

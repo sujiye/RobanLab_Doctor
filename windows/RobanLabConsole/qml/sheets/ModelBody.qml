@@ -7,7 +7,7 @@ import "../labels.js" as L
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var ms: st.modelStatus || null
     readonly property bool configured: !!(ms && ms.configured === true)
     readonly property var test: st.modelTest || null

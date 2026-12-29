@@ -35,16 +35,27 @@ async function run(ctx, {
     throw new Error(`读取 ${remotePath} 失败：${read.stderr.slice(-1000)}`);
   }
   const current = parseOffset(read.stdout, idNum);
-  const expected = expectedOffset == null ? null : Number(expectedOffset);
-  const matches = expected === null ? null : Math.abs(current - expected) <= Number(tolerance);
+  const expected = expectedOffset == null || expectedOffset === '' ? null : Number(expectedOffset);
+  if (expected !== null && !Number.isFinite(expected)) {
+    throw new Error('expectedOffset 必须是有限数字');
+  }
+  const tol = Number(tolerance);
+  if (!Number.isFinite(tol) || tol < 0) {
+    throw new Error('tolerance 必须是非负有限数字');
+  }
+  const hasCurrent = Number.isFinite(current);
+  const matches = expected === null
+    ? (hasCurrent ? null : false)
+    : (hasCurrent && Math.abs(current - expected) <= tol);
 
   const result = {
     jointId: idNum,
     layer,
     remotePath,
-    currentOffset: current,
+    currentOffset: hasCurrent ? current : null,
     expectedOffset: expected,
-    tolerance: Number(tolerance),
+    tolerance: tol,
+    missingJoint: !hasCurrent,
     matches,
     requiresVisualConfirmation: true,
     humanChecklist: [

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     property string quickHost: ""
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
     readonly property var model: st.modelStatus || null

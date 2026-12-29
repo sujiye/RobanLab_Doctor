@@ -2,12 +2,17 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { normalizeEvent, normalizeLayer } = require('./domains.js');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const USAGE_FILENAME = 'knowledge-usage.jsonl';
 const MAX_READ_EVENTS = 5000;
 const MAX_TAIL_BYTES = 2 * 1024 * 1024;
+
+function newRequestId(prefix = 'req') {
+  return `${prefix}-${crypto.randomBytes(6).toString('hex')}`;
+}
 
 function resolveUsageFile(opts = {}) {
   if (opts.usageFile) return path.resolve(opts.usageFile);
@@ -65,10 +70,10 @@ function recordBatch(events = [], opts = {}) {
   }
 }
 
-function readTailUtf8(file, maxBytes = MAX_TAIL_BYTES) {
+function readTailUtf8WithMeta(file, maxBytes = MAX_TAIL_BYTES) {
   const stat = fs.statSync(file);
   if (stat.size <= maxBytes) {
-    return fs.readFileSync(file, 'utf8');
+    return { text: fs.readFileSync(file, 'utf8'), fileBytes: stat.size, byteTruncated: false };
   }
   const fd = fs.openSync(file, 'r');
   try {
@@ -78,22 +83,25 @@ function readTailUtf8(file, maxBytes = MAX_TAIL_BYTES) {
     const bytesRead = fs.readSync(fd, buf, 0, len, start);
     const text = buf.subarray(0, bytesRead).toString('utf8');
     const nl = text.indexOf('\n');
-    return nl === -1 ? '' : text.slice(nl + 1);
+    return { text: nl === -1 ? '' : text.slice(nl + 1), fileBytes: stat.size, byteTruncated: true };
   } finally {
     fs.closeSync(fd);
   }
 }
 
-function readUsageEvents(opts = {}) {
+function readUsageEventsMeta(opts = {}) {
   const file = resolveUsageFile(opts);
-  if (!fs.existsSync(file)) return [];
-  let raw = '';
-  try {
-    raw = readTailUtf8(file, MAX_TAIL_BYTES);
-  } catch (_) {
-    return [];
+  if (!fs.existsSync(file)) {
+    return { events: [], truncated: false, fileBytes: 0, eventsScanned: 0 };
   }
-  const lines = raw.split(/\r?\n/).filter(Boolean);
+  let readRes;
+  try {
+    readRes = readTailUtf8WithMeta(file, MAX_TAIL_BYTES);
+  } catch (_) {
+    return { events: [], truncated: false, fileBytes: 0, eventsScanned: 0 };
+  }
+  const lines = readRes.text.split(/\r?\n/).filter(Boolean);
+  const lineTruncated = lines.length > MAX_READ_EVENTS;
   const tail = lines.slice(-MAX_READ_EVENTS);
   const nowMs = Date.now();
   const cutoffMs = opts.days && Number(opts.days) > 0
@@ -118,7 +126,19 @@ function readUsageEvents(opts = {}) {
       // 跳过损坏行，不阻断聚合
     }
   }
-  return events;
+  return {
+    events,
+    truncated: Boolean(readRes.byteTruncated || lineTruncated),
+    fileBytes: readRes.fileBytes,
+    eventsScanned: tail.length
+  };
 }
 
-module.exports = { readUsageEvents, USAGE_FILENAME, resolveUsageFile, recordUsage, recordBatch };
+function readUsageEvents(opts = {}) {
+  return readUsageEventsMeta(opts).events;
+}
+
+module.exports = {
+  readUsageEvents, readUsageEventsMeta, USAGE_FILENAME, MAX_READ_EVENTS, MAX_TAIL_BYTES,
+  resolveUsageFile, recordUsage, recordBatch, newRequestId
+};

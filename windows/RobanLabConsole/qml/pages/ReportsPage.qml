@@ -5,7 +5,7 @@ import "../components"
 
 Item {
     id: root
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     FleetCompare { id: fleet }
     readonly property var reports: st.reports || []
     readonly property var active: {
@@ -47,8 +47,11 @@ Item {
             kicker: "REPORTS"
             title: "报告"
             desc: "自检、自动修复、视觉诊断和零位标定的 Markdown 产物。报告可能包含历史 IP，仅作证据记录，不会用于连接。"
-            Btn { text: "多机对比"; small: true; onClicked: fleet.open() }
-            Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.load_reports(true) }
+            Row {
+                spacing: 6
+                Btn { text: "多机对比"; small: true; onClicked: fleet.open() }
+                Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.load_reports(true) }
+            }
         }
 
         RowLayout {

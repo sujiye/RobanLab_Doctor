@@ -14,9 +14,12 @@ for distro in kinetic noetic melodic; do
     break
   fi
 done
-if [ -f "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" ]; then
-  . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash"
-fi
+for ws in "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" "$HOME/robot_ros_application_newest/catkin_ws/devel/setup.bash"; do
+  if [ -f "$ws" ]; then
+    . "$ws"
+    break
+  fi
+done
 
 echo "LIVE_HOST=$(hostname 2>/dev/null)"
 echo "LIVE_TIME=$(date '+%F %T %z' 2>/dev/null)"
@@ -157,11 +160,25 @@ fi
 # ---- 最近 rosout/roslaunch 错误（只读日志） ----
 if has_test roslog; then
   LOG_DIR="$(readlink -f "$HOME/.ros/log/latest" 2>/dev/null || echo "$HOME/.ros/log/latest")"
-  ERR_LINES="$(grep -h '\[ERROR\]' "$LOG_DIR/rosout.log" 2>/dev/null | tail -6 | tr '\n' '|' | tr -d '\r' | cut -c1-900)"
-  echo "LIVE_ROSLOG_ERROR_COUNT=$(grep -h '\[ERROR\]' "$LOG_DIR/rosout.log" 2>/dev/null | wc -l | tr -d ' ')"
-  echo "LIVE_ROSLOG_ERRORS=${ERR_LINES:-NONE}"
-  echo "LIVE_ROSLOG_DEAD_COUNT=$(grep -h 'process has died' "$LOG_DIR"/roslaunch-*.log 2>/dev/null | wc -l | tr -d ' ')"
-  echo "LIVE_ROSLOG_DEAD=$(grep -h 'process has died' "$LOG_DIR"/roslaunch-*.log 2>/dev/null | tail -3 | tr '\n' '|' | tr -d '\r' | cut -c1-600)"
+  if [ -r "$LOG_DIR/rosout.log" ]; then
+    ERR_LINES="$(grep -h '\[ERROR\]' "$LOG_DIR/rosout.log" 2>/dev/null | tail -6 | tr '\n' '|' | tr -d '\r' | cut -c1-900)"
+    echo "LIVE_ROSLOG_ERROR_COUNT=$(grep -h '\[ERROR\]' "$LOG_DIR/rosout.log" 2>/dev/null | wc -l | tr -d ' ')"
+    echo "LIVE_ROSLOG_ERRORS=${ERR_LINES:-NONE}"
+  else
+    echo "LIVE_ROSLOG_ERROR_COUNT=UNAVAILABLE"
+    echo "LIVE_ROSLOG_ERRORS=UNAVAILABLE"
+  fi
+  LAUNCH_LOGS=""
+  for f in "$LOG_DIR"/roslaunch-*.log; do
+    if [ -r "$f" ]; then LAUNCH_LOGS="$LAUNCH_LOGS $f"; fi
+  done
+  if [ -n "$LAUNCH_LOGS" ]; then
+    echo "LIVE_ROSLOG_DEAD_COUNT=$(grep -h 'process has died' $LAUNCH_LOGS 2>/dev/null | wc -l | tr -d ' ')"
+    echo "LIVE_ROSLOG_DEAD=$(grep -h 'process has died' $LAUNCH_LOGS 2>/dev/null | tail -3 | tr '\n' '|' | tr -d '\r' | cut -c1-600)"
+  else
+    echo "LIVE_ROSLOG_DEAD_COUNT=UNAVAILABLE"
+    echo "LIVE_ROSLOG_DEAD=UNAVAILABLE"
+  fi
 fi
 
 # ---- 主机资源 ----
@@ -171,3 +188,4 @@ if has_test host; then
   echo "LIVE_MEM_AVAIL_MB=$(free -m 2>/dev/null | awk '/^Mem:/{print $7}')"
   echo "LIVE_DISK_PCT=$(df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5); print $5}')"
 fi
+echo "LIVE_DONE=OK"

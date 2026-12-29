@@ -6,7 +6,7 @@ import "../labels.js" as L
 
 Item {
     id: root
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var calData: st.calibrationData || null
     readonly property var groups: (calData && calData.groups) ? calData.groups : ({})
     readonly property var form: st.calibrationForm || ({})

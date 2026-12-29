@@ -16,11 +16,11 @@ test('Web: the two themes retain navigation, session markup and every main page'
     assert.match(sidebar, /data-action="theme-toggle"/);
     assert.match(sidebar, /data-action="new-session"/);
     const html = new Set([shell.renderThread(state, session)]);
-    for (const route of ['kb', 'reports', 'calibration', 'diagnosis', 'safety']) {
+    for (const route of ['kb', 'reports', 'calibration', 'motion', 'fleet', 'diagnosis', 'safety']) {
       assert.ok(sidebar.includes('data-page="' + route + '"'), route);
       html.add(renderPage({ ...state, route }));
     }
-    assert.equal(html.size, 6);
+    assert.equal(html.size, 8);
     for (const page of html) assert.ok(page.length > 100);
   }
 });

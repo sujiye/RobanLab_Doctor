@@ -78,6 +78,7 @@ class LiveDiagnosisMixin:
                     sess["robot"] = robot
                     sess["serverConnectKey"] = f"{ip}|{user}|{port}|"
                     sess["lastPlan"] = None
+                    sess["sshPasswordMem"] = None
                     self.s["sessions"][idx] = sess
                     self.toast("SSH 已验证", ip, "ok")
                     self.notify()

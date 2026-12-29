@@ -11,7 +11,7 @@ windows/RobanLabConsole/
 ├─ py/
 │  ├─ main.py              QMainWindow + QQuickWidget，菜单、窗口状态、关闭警告
 │  ├─ state.py             AppState 组合入口、信号、共享状态、UI 线程派发
-│  ├─ console_state/       会话、运行 SSE、审批、模型、标定、诊断、知识库、报告和多机对比
+│  ├─ console_state/       会话、运行 SSE、审批、模型、标定、诊断、知识库（含热力图/检索）、运动测试、报告和多机台账
 │  ├─ api.py               APIClient：requests JSON + 字节级 SSE 解析
 │  ├─ server_launcher.py   本地 Node 服务启动与工作区播种（%APPDATA%\RobanLab Doctor\workspace）
 │  ├─ theme.py             Hypergryph 浅色/深色双主题调色板（QML 上下文属性 pal）
@@ -20,10 +20,11 @@ windows/RobanLabConsole/
 │  └─ markdown_util.py     SwiftUI Markdown.swift 的 Python 移植
 ├─ qml/
 │  ├─ Main.qml             三栏骨架：Sidebar 246 / 内容 / Inspector 296 + sheet + toast
-│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡等
-│  ├─ pages/               KBPage、ReportsPage、CalibrationPage、DiagnosisPage、SafetyPage
+│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演）等
+│  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、CalibrationPage、MotionPage、DiagnosisPage、SafetyPage
 │  └─ sheets/              Connect / Settings / Model / Approval / Control / Confirm / Artifact / CaseDetail
 ├─ assets/icon.ico         应用图标
+├─ assets/motion-overview.html  可交互 3D 运动示意与降级决策树总览完整版（随包分发；页面内置原生 3D 预演见 components/MotionPreview.qml）
 └─ package_native.py       PyInstaller 打包脚本（含 backend 与 node.exe）
 ```
 
@@ -44,7 +45,7 @@ python py\main.py
 | `--screenshot PATH` | 抓取窗口界面到 PNG 后退出 |
 | `--screenshot-delay MS` | 截图前等待毫秒数（默认 2200） |
 | `--no-boot` | 不自动启动本地服务 |
-| `--route NAME` | 启动后跳转 `kb` / `reports` / `calibration` / `diagnosis` / `safety` |
+| `--route NAME` | 启动后跳转 `kb` / `reports` / `calibration` / `motion` / `diagnosis` / `safety` |
 | `--sheet KIND` | 启动后打开指定弹窗（`connect` / `settings` / `model` / …） |
 | `--demo` | 启动后运行一次合成证据演示（不接触机器人） |
 | `--theme light\|dark` | 临时指定主题（不写入设置） |
@@ -83,6 +84,9 @@ python package_native.py
   字体使用 Windows 的 Segoe UI / Consolas 替代 SF Pro / SF Mono；SF Symbols 以 Lucide 图标 + data URI 渲染。
 - 「连接」沿用新逻辑：确认地址后立即执行只读 SSH `hostname` 验证，成功才登记会话地址；
   失败在弹窗内保留并由 toast 展示 stderr；确认后仍不会自动自检或修复。
+  未配置免密公钥的机器人可在连接弹窗填写 **SSH 密码（可选）**：密码只保存在本地服务进程 / 客户端内存中
+  （不写入设置、磁盘、日志、报告或知识库），断开连接或关闭客户端即清除；勾选「同时把本机公钥安装到机器人」
+  后会在验证阶段写入 `~/.ssh/authorized_keys`（不覆盖已有内容）并随即丢弃临时密码，下次可免密连接。
 - 「学生代码受控修复」：模型提出 `code_repair` 动作卡（targetPath + edits）后，点击按钮打开修复弹窗，
   显示服务端内存生成的 Unified Diff 预览；点击“确认写入并静态复测”后走一次性 `planId`（20 分钟有效）写入，
   写入前自动备份到目标目录 `.roban-doctor-backups/`，写入后只做静态复测，不会运行脚本；可在“本会话备份”中回滚。

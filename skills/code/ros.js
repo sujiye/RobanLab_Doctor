@@ -20,9 +20,9 @@ const EXTRA_KNOWN_ROS = {
   ],
   services: [
     { name: '/MediumSize/BodyHub/GetStatus', type: 'bodyhub/SrvString', purpose: '查询 BodyHub 状态', motion: false },
-    { name: '/MediumSize/BodyHub/GetMasterID', type: 'bodyhub/SrvString', purpose: '查询当前控制权 masterID', motion: false },
-    { name: '/MediumSize/BodyHub/GetJointAngle', type: 'bodyhub/SrvState', purpose: '读取关节软件缓存角', motion: false },
-    { name: '/MediumSize/BodyHub/ScanServo', type: 'bodyhub/SrvString', purpose: '扫描在线舵机', motion: false },
+    { name: '/MediumSize/BodyHub/GetMasterID', type: 'bodyhub/SrvTLSstring', purpose: '查询当前控制权 masterID', motion: false },
+    { name: '/MediumSize/BodyHub/GetJointAngle', type: 'bodyhub/SrvServoAllRead', purpose: '读取关节软件缓存角', motion: false },
+    { name: '/MediumSize/BodyHub/ScanServo', type: 'bodyhub/SrvServoScan', purpose: '扫描在线舵机', motion: false },
     { name: '/MediumSize/BodyHub/StateJump', type: 'bodyhub/SrvState', purpose: 'BodyHub 状态切换（非只读）', motion: true },
     { name: '/MediumSize/BodyHub/DirectMethod/GetServoPositionAll', type: 'bodyhub/SrvServoAllRead', purpose: '读取舵机位置（可能触发状态变化）', motion: false },
     { name: '/MediumSize/BodyHub/DirectMethod/GetServoLockStateAll', type: 'bodyhub/SrvServoAllRead', purpose: '读取舵机力矩使能状态', motion: false },

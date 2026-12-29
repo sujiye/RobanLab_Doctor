@@ -5,11 +5,56 @@ import "../components"
 
 Item {
     id: root
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var kb: st.kb || null
     readonly property var cases: kb ? (kb.cases || []) : []
     readonly property var events: kb ? (kb.events || []) : []
     readonly property var summary: kb ? (kb.summary || {}) : {}
+    readonly property var hm: st.kbHeatmap || null
+    readonly property var hmRows: hm ? ((hm.axes && hm.axes.rows) || []) : []
+    readonly property var hmCols: hm ? ((hm.axes && hm.axes.cols) || []) : []
+    readonly property var searchResult: st.kbSearchResult || null
+    readonly property var dayOptions: [
+        { key: "all", label: "全部时间" }, { key: "7", label: "最近 7 天" },
+        { key: "30", label: "最近 30 天" }, { key: "90", label: "最近 90 天" }
+    ]
+
+    function heatCell(layerId, colId) {
+        var matrix = (root.hm && root.hm.matrix) || [];
+        for (var i = 0; i < matrix.length; i++) {
+            if (matrix[i].rowId === layerId && matrix[i].colId === colId) return matrix[i];
+        }
+        return { calls: 0, hits: 0, hitRate: null, intensity: 0, topCitations: [] };
+    }
+    function heatLayerSummary(layerId) {
+        var ls = (root.hm && root.hm.layerSummary) || [];
+        for (var i = 0; i < ls.length; i++) if (ls[i].layer === layerId) return ls[i];
+        return { calls: 0, hits: 0, hitRate: null };
+    }
+    function heatTip(layer, col) {
+        var cell = root.heatCell(layer.id, col.id);
+        if (!cell.calls) return layer.id + " × " + col.label + "：暂无调用";
+        var txt = layer.id + " × " + col.label + "\n调用 " + cell.calls + " 次 · 命中 " + cell.hits + " 次";
+        if (cell.hitRate !== null && cell.hitRate !== undefined) txt += " · 命中率 " + cell.hitRate + "%";
+        var tops = cell.topCitations || [];
+        if (tops.length) txt += "\n代表引用：" + tops.map(function(t){ return (t.targetTitle || t.targetId || "") + (t.page ? " p." + t.page : "") + " ×" + (t.calls || 1); }).join("；");
+        return txt;
+    }
+    function searchHits() {
+        var res = root.searchResult;
+        if (!res || !res.layers) return [];
+        var out = [];
+        var keys = Object.keys(res.layers);
+        for (var k = 0; k < keys.length; k++) {
+            var list = res.layers[keys[k]] || [];
+            for (var i = 0; i < list.length && i < 4; i++) {
+                var item = list[i] || {};
+                out.push({ layer: keys[k], title: item.title || item.id || "", snippet: item.snippet || "", score: item.score, sourceKind: item.sourceKind, page: item.page });
+            }
+        }
+        out.sort(function(a, b) { return Number(b.score || 0) - Number(a.score || 0); });
+        return out.slice(0, 8);
+    }
 
     function filteredCases() {
         var query = String(root.st.kbQuery || "").trim().toLowerCase();
@@ -88,6 +133,362 @@ Item {
                     label: "审计事件"
                     value: String((root.summary.events !== undefined && root.summary.events !== null) ? root.summary.events : root.events.length)
                     sub: (root.summary.degraded || 0) + " 个 degraded"
+                }
+            }
+
+            // 跨层检索（/api/knowledge/search）
+            PanelBox {
+                visible: root.kb !== null
+                Layout.fillWidth: true
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Icon { name: "magnifyingglass"; color: pal.muted; size: 12 }
+                    ColumnLayout {
+                        spacing: 1
+                        Text { text: "跨层知识检索"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { text: "K1 设备档案 + K2 课程实验 + K3 官方手册/源码摘要 + K4 经验案例 · 检索计入热力图"; color: pal.faint; font.pixelSize: 12 }
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    SearchBox {
+                        Layout.fillWidth: true
+                        placeholder: "例如：下巴相机 / 零点 / StateJump / 舵机温度 / 代码报错"
+                        text: root.st.kbSearchQuery || ""
+                        onEdited: function(t) { app.set_ui("kbSearchQuery", t); }
+                    }
+                    Btn {
+                        text: root.st.kbSearchLoading === true ? "检索中…" : "跨层检索"
+                        kind: "primary"
+                        small: true
+                        enabled: root.st.kbSearchLoading !== true
+                        onClicked: app.kb_search()
+                    }
+                }
+                Text {
+                    visible: root.searchResult !== null
+                    Layout.fillWidth: true
+                    text: root.searchResult ? ("查询「" + (root.searchResult.query || root.st.kbSearchQuery || "") + "」 · 故障域 " + (root.searchResult.domain || "—") + " · " + root.searchHits().length + " 条相关结果") : ""
+                    color: pal.muted
+                    font.pixelSize: 12
+                }
+                ColumnLayout {
+                    visible: root.searchHits().length > 0
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Repeater {
+                        model: root.searchHits()
+                        delegate: Rectangle {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: hitCol.implicitHeight + 12
+                            radius: 6
+                            color: pal.panelAlt
+                            ColumnLayout {
+                                id: hitCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 6
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+                                    Pill { text: modelData.layer || ""; tone: "muted" }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.title || ""
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Text {
+                                        visible: modelData.score !== undefined && modelData.score !== null
+                                        text: "score " + modelData.score
+                                        color: pal.faint
+                                        font.pixelSize: 11
+                                        font.family: "Consolas"
+                                    }
+                                }
+                                Text {
+                                    visible: (modelData.snippet || "").length > 0
+                                    Layout.fillWidth: true
+                                    text: String(modelData.snippet || "").slice(0, 260)
+                                    color: pal.muted
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 知识调用热力图（/api/knowledge/heatmap）
+            PanelBox {
+                visible: root.kb !== null
+                Layout.fillWidth: true
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Icon { name: "activity"; color: pal.muted; size: 12 }
+                    ColumnLayout {
+                        spacing: 1
+                        Text { text: "知识调用热力图"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { text: "K1–K4 知识层 × 故障域 · 真实检索/调用埋点（已脱敏 IP）"; color: pal.faint; font.pixelSize: 12 }
+                    }
+                    Item { Layout.fillWidth: true }
+                    SelectField {
+                        Layout.preferredWidth: 130
+                        options: root.dayOptions
+                        currentKey: root.st.kbHeatmapDays ? String(root.st.kbHeatmapDays) : "all"
+                        onPicked: function(key) { app.load_kb_heatmap(key === "all" ? "" : key); }
+                    }
+                    Btn {
+                        text: root.st.kbHeatmapLoading === true ? "加载中…" : "刷新热力图"
+                        kind: "secondary"
+                        small: true
+                        enabled: root.st.kbHeatmapLoading !== true
+                        onClicked: app.load_kb_heatmap(root.st.kbHeatmapDays || "")
+                    }
+                }
+                EmptyState {
+                    visible: root.hm === null
+                    Layout.fillWidth: true
+                    symbol: "activity"
+                    title: "暂无热力图数据"
+                    detail: "执行自检、代码诊断、知识检索或模型问答后会自动累积调用记录。"
+                }
+                RowLayout {
+                    visible: root.hm !== null
+                    Layout.fillWidth: true
+                    spacing: 8
+                    StatTile {
+                        label: "总调用"
+                        value: String((root.hm && root.hm.totals && root.hm.totals.totalCalls) || 0)
+                        sub: "命中 " + ((root.hm && root.hm.totals && root.hm.totals.totalHits) || 0) + " 次 · 命中率 " + ((root.hm && root.hm.totals && root.hm.totals.hitRate !== null && root.hm.totals.hitRate !== undefined) ? (root.hm.totals.hitRate + "%") : "—")
+                    }
+                    StatTile {
+                        label: "活跃知识层"
+                        value: String((root.hm && root.hm.totals && root.hm.totals.activeLayers) || 0) + " / " + root.hmRows.length
+                        sub: "K1–K4 分层埋点"
+                    }
+                    StatTile {
+                        label: "覆盖条目"
+                        value: String((root.hm && root.hm.totals && root.hm.totals.uniqueTargets) || 0)
+                        sub: "手册/档案/案例/接口"
+                    }
+                    StatTile {
+                        label: "单格峰值"
+                        value: String((root.hm && root.hm.totals && root.hm.totals.maxCellCalls) || 0)
+                        sub: "颜色越深调用越多"
+                    }
+                }
+                ColumnLayout {
+                    visible: root.hm !== null && root.hmRows.length > 0 && root.hmCols.length > 0
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Row {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            width: 112
+                            height: 30
+                            text: "知识层 \\ 故障域"
+                            color: pal.faint
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        Repeater {
+                            model: root.hmCols
+                            delegate: Text {
+                                required property var modelData
+                                width: Math.max(46, (content.width - 112 - 12 - (root.hmCols.length + 1) * 2) / (root.hmCols.length + 1))
+                                height: 30
+                                text: modelData.label || modelData.id || ""
+                                color: pal.muted
+                                font.pixelSize: 10
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Text {
+                            width: Math.max(46, (content.width - 112 - 12 - (root.hmCols.length + 1) * 2) / (root.hmCols.length + 1))
+                            height: 30
+                            text: "合计"
+                            color: pal.muted
+                            font.pixelSize: 10
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    Repeater {
+                        model: root.hmRows
+                        delegate: Row {
+                            id: heatRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                width: 112
+                                height: 38
+                                text: modelData.shortLabel || modelData.label || modelData.id || ""
+                                color: pal.text
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                verticalAlignment: Text.AlignVCenter
+                                wrapMode: Text.Wrap
+                            }
+                            Repeater {
+                                model: root.hmCols
+                                delegate: Rectangle {
+                                    id: heatCellRect
+                                    required property var modelData
+                                    readonly property var cell: {
+                                        var h = root.hm;
+                                        return root.heatCell(heatRow.modelData.id, modelData.id);
+                                    }
+                                    width: Math.max(46, (content.width - 112 - 12 - (root.hmCols.length + 1) * 2) / (root.hmCols.length + 1))
+                                    height: 38
+                                    radius: 4
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: pal.line
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 4
+                                        visible: heatCellRect.cell && heatCellRect.cell.calls > 0
+                                        color: pal.accent
+                                        opacity: heatCellRect.cell && heatCellRect.cell.calls > 0 ? Math.max(0.14, Number(heatCellRect.cell.intensity || 0) * 0.8) : 0
+                                    }
+                                    Column {
+                                        anchors.centerIn: parent
+                                        spacing: 0
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: heatCellRect.cell && heatCellRect.cell.calls ? String(heatCellRect.cell.calls) : "·"
+                                            color: pal.text
+                                            font.pixelSize: 12
+                                            font.family: "Consolas"
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            visible: heatCellRect.cell && heatCellRect.cell.calls > 0
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: heatCellRect.cell && heatCellRect.cell.hitRate !== null && heatCellRect.cell.hitRate !== undefined ? (heatCellRect.cell.hitRate + "%") : ""
+                                            color: pal.muted
+                                            font.pixelSize: 9
+                                            font.family: "Consolas"
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: app.toast(heatRow.modelData.id + " × " + (heatCellRect.modelData.label || heatCellRect.modelData.id), root.heatTip(heatRow.modelData, heatCellRect.modelData), "info")
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: Math.max(46, (content.width - 112 - 12 - (root.hmCols.length + 1) * 2) / (root.hmCols.length + 1))
+                                height: 38
+                                radius: 4
+                                color: pal.panelAlt
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: {
+                                        var ls = root.heatLayerSummary(modelData.id);
+                                        return String(ls.calls || 0) + (ls.hitRate !== null && ls.hitRate !== undefined ? "\n" + ls.hitRate + "%" : "");
+                                    }
+                                    color: pal.muted
+                                    font.pixelSize: 11
+                                    font.family: "Consolas"
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: root.hm !== null
+                    Layout.fillWidth: true
+                    spacing: 14
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        spacing: 4
+                        Text { text: "高频溯源条目"; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                        Repeater {
+                            model: root.hm ? (root.hm.topItems || []).slice(0, 8) : []
+                            delegate: Text {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                text: ((root.hm && root.hm.topItems) ? "[" + (modelData.layer || "") + "] " : "") + (modelData.targetTitle || modelData.targetId || "—") + " · 调用 " + (modelData.calls || 0) + " · 命中 " + (modelData.hits || 0) + (modelData.page ? " · p." + modelData.page : "")
+                                color: pal.muted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        Text {
+                            visible: !root.hm || (root.hm.topItems || []).length === 0
+                            text: "暂无调用记录"
+                            color: pal.faint
+                            font.pixelSize: 12
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        spacing: 4
+                        Text {
+                            text: "最近引用溯源" + (root.hm ? "（最近 " + ((root.hm.recentCitations || []).length) + " 条）" : "")
+                            color: pal.text
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: root.hm ? (root.hm.recentCitations || []).slice(0, 10) : []
+                            delegate: ColumnLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 1
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+                                    Pill { text: modelData.hit ? "命中" : "未命中"; tone: modelData.hit ? "ok" : "warn" }
+                                    Pill { text: modelData.layer || ""; tone: "muted" }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: (modelData.targetTitle || modelData.targetId || "—") + (modelData.page ? " · p." + modelData.page : "")
+                                        color: pal.text
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: (modelData.ts ? fmt.dateTime(modelData.ts) : "") + " · " + (modelData.domainLabel || modelData.domain || "") + " · caller " + (modelData.caller || "—") + (modelData.query ? " · 查询「" + String(modelData.query).slice(0, 50) + "」" : "")
+                                    color: pal.faint
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                        Text {
+                            visible: !root.hm || (root.hm.recentCitations || []).length === 0
+                            text: "暂无真实调用；执行一次自检/模型问答/知识检索后这里会出现引用溯源。"
+                            color: pal.faint
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
                 }
             }
 

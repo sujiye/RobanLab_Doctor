@@ -2,13 +2,16 @@
 
 const { createPromptBuilder } = require('./prompt.js');
 const { httpError, providerLabel, cleanText, jsonPreview } = require('./protocol.js');
-const { TOOLS, TOOL_LABELS } = require('./catalog.js');
+const { TOOLS, TOOL_LABELS, ROBOT_TOOLS, contextRobots } = require('./catalog.js');
 const { proposalFromTool, toolSummary } = require('./proposals.js');
 
 const MAX_TOOL_RESULT_CHARS = 9000;
-// Agent 自主调查需要多轮工具调用（DSH 里模型可以连续 bash/read/ssh 数十步）。
-// 最后一轮不再提供工具，强制模型基于已有证据给出文字结论。
-const MAX_TOOL_ROUNDS = Math.max(2, Math.min(20, Number(process.env.ROBAN_AGENT_MAX_ROUNDS) || 10));
+// 默认不限制工具调用轮数：模型可自主持续多轮取证，直到自行给出结论/动作卡或用户点击停止。
+// 仅当显式设置正整数环境变量 ROBAN_AGENT_MAX_ROUNDS 时才启用调试用的轮数上限（如 10）。
+const CONFIGURED_ROUNDS = Number(process.env.ROBAN_AGENT_MAX_ROUNDS || 0);
+const MAX_TOOL_ROUNDS = Number.isFinite(CONFIGURED_ROUNDS) && CONFIGURED_ROUNDS > 0
+  ? Math.max(2, Math.floor(CONFIGURED_ROUNDS))
+  : 0;
 
 function createChat({ currentKey, settings, getAttention, redactIps, executeTool, requestStream }) {
   const { normalizeHistory, buildSystemPrompt } = createPromptBuilder(redactIps);
@@ -20,6 +23,9 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
     const context = body && body.context && typeof body.context === 'object' && !Array.isArray(body.context)
       ? body.context
       : {};
+    const robots = contextRobots(context);
+    const multi = robots.length > 1;
+    const primaryAlias = robots.length ? robots[0].alias : 'robot-1';
     const sessionId = body && body.sessionId ? String(body.sessionId).slice(0, 120) : '';
     const attention = getAttention();
     const system = buildSystemPrompt(context, attention);
@@ -32,9 +38,13 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
 
     send({ type: 'start', model: settings.model, provider: providerLabel(settings.baseUrl) });
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-      const finalRound = round === MAX_TOOL_ROUNDS - 1;
-      const closingRound = round === MAX_TOOL_ROUNDS - 2;
+    for (let round = 0; ; round += 1) {
+      if (MAX_TOOL_ROUNDS > 0 && round >= MAX_TOOL_ROUNDS) break;
+      if (signal && signal.aborted) {
+        return { ok: false, stopReason: 'aborted', usage, durationMs: Date.now() - started };
+      }
+      const finalRound = MAX_TOOL_ROUNDS > 0 && round === MAX_TOOL_ROUNDS - 1;
+      const closingRound = MAX_TOOL_ROUNDS > 0 && round === MAX_TOOL_ROUNDS - 2;
       const roundSystem = finalRound
         ? `${system}\n\n（这是最后一轮：工具已关闭，请基于已收集的证据直接给出最终中文回答，不要再调用工具。）`
         : closingRound
@@ -81,14 +91,25 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
       const toolResults = [];
       for (const tool of toolUses) {
         if (signal && signal.aborted) break;
-        const label = TOOL_LABELS[tool.name] || tool.name;
-        send({ type: 'tool_start', name: tool.name, label });
+        const robotTag = multi && ROBOT_TOOLS.has(tool.name)
+          ? (tool.name === 'compare_robots'
+              ? (Array.isArray(tool.input && tool.input.robots) && tool.input.robots.length
+                  ? String(tool.input.robots[0]) + (tool.input.robots.length > 1 ? ' 等 ' + tool.input.robots.length + ' 台' : '')
+                  : '全部')
+              : (tool.input && typeof tool.input.robot === 'string' && tool.input.robot.trim()
+                  ? tool.input.robot.trim()
+                  : primaryAlias))
+          : null;
+        const baseLabel = TOOL_LABELS[tool.name] || tool.name;
+        const label = baseLabel + (robotTag ? ' · ' + robotTag : '');
+        send({ type: 'tool_start', name: tool.name, label, robot: robotTag });
         try {
           const data = await executeTool(tool.name, tool.input, sessionId, { signal, userText });
           send({
             type: 'tool_done',
             name: tool.name,
             label,
+            robot: robotTag,
             ok: true,
             summary: toolSummary(tool.name, data)
           });
@@ -99,7 +120,7 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
           });
         } catch (error) {
           const message = cleanText(redactIps(error.message || '工具执行失败'), 500);
-          send({ type: 'tool_done', name: tool.name, label, ok: false, summary: message });
+          send({ type: 'tool_done', name: tool.name, label, robot: robotTag, ok: false, summary: message });
           toolResults.push({
             type: 'tool_result',
             tool_use_id: tool.id,

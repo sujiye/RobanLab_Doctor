@@ -86,18 +86,21 @@ const CHECK_TO_DOMAIN = {
 };
 
 function scrubSecrets(text) {
-  let out = safety.redactIps(String(text == null ? '' : text));
+  let out = String(text == null ? '' : text);
+  // 优先脱敏完整 Bearer 凭据（支持中英文引号并在中文标点处停止），防止被后续 IPv4 替换拆出尾段或吞掉后续字段
+  out = out.replace(/\b(Bearer\s+)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，。;；:：、'"`{}“”‘’()（）【】]+)/gi, '$1[REDACTED_TOKEN]');
+  out = safety.redactIps(out);
   // 捕获紧邻字母等非数字边界的 IPv4（如 x192.0.2.1x）
   out = out.replace(/(?<![0-9])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])/g, '[REDACTED_IP]');
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_KEY]');
   // 英文凭据键（支持普通引号、转义引号、JSON 键值、无引号键值）
   out = out.replace(
-    /((?:["'])?(?:password|passwd|api[_-]?key|token|secret)(?:["'])?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,;'"`{}]+)/gi,
+    /((?:["'])?(?:password|passwd|api[_-]?key|token|secret)(?:["'])?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，;；'"`{}]+)/gi,
     '$1[REDACTED]'
   );
-  // 中文凭据字段（支持 JSON 引号键、中文全角引号与转义引号）
+  // 中文凭据字段（支持“密码：alpha:demo123”“密码是： demo123”“密码为 demo123”等写法，不截断值内冒号）
   out = out.replace(
-    /((?:["'“‘])?(?:密码|口令|密钥|令牌)(?:["'”’])?\s*[:：=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，;；'"`{}“”‘’]+)/g,
+    /((?:["'“‘])?(?:密码|口令|密钥|令牌)(?:["'”’])?\s*(?:(?:是|为)\s*[:：=]?|[:：=])\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，。;；'"`{}“”‘’]+)/g,
     '$1[REDACTED]'
   );
   return out;
@@ -172,18 +175,24 @@ function normalizeEvent(raw = {}) {
   const pageNum = raw.page != null && Number.isFinite(Number(raw.page)) ? Number(raw.page) : null;
   const scoreNum = raw.score != null && Number.isFinite(Number(raw.score)) ? Number(Number(raw.score).toFixed(3)) : null;
 
+  const targetId = scrubSecrets(String(raw.targetId || 'unknown')).slice(0, 120);
+  const requestId = raw.requestId ? scrubSecrets(String(raw.requestId)).slice(0, 80) : null;
+  const isPlaceholder = Boolean(raw.isPlaceholder || /:miss$/i.test(targetId));
+
   return {
     ts: raw.ts || new Date().toISOString(),
+    requestId,
     layer,
     sourceKind: String(raw.sourceKind || (layer === 'K4' ? 'kb_case' : layer === 'K2' ? 'experiment_profile' : layer === 'K1' ? 'robot_profile' : 'official_manual')).slice(0, 40),
-    targetId: scrubSecrets(String(raw.targetId || 'unknown')).slice(0, 120),
+    targetId,
     targetTitle: scrubSecrets(String(raw.targetTitle || raw.targetId || '未知条目')).slice(0, MAX_TITLE_CHARS),
     page: pageNum,
     section: raw.section ? scrubSecrets(String(raw.section)).slice(0, MAX_SECTION_CHARS) : null,
     domain,
     caller: scrubSecrets(String(raw.caller || 'unknown')).slice(0, 60),
     query: raw.query ? scrubSecrets(String(raw.query)).slice(0, MAX_QUERY_CHARS) : null,
-    hit: raw.hit !== false,
+    hit: raw.hit !== false && !isPlaceholder,
+    isPlaceholder,
     score: scoreNum
   };
 }

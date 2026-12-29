@@ -7,7 +7,7 @@ import "../labels.js" as L
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var cr: st.codeRepair || ({})
     readonly property var preview: (cr && cr.preview) ? cr.preview : null
     readonly property var applyData: (cr && cr.apply) ? cr.apply : null

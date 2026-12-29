@@ -64,7 +64,42 @@ export const api = {
   codeRollback: (payload) => request('/api/code/rollback', { method: 'POST', body: payload }),
   codeBackups: (sessionId, targetPath) => request(`/api/code/backups?sessionId=${encodeURIComponent(sessionId)}&targetPath=${encodeURIComponent(targetPath)}`),
   // 高危 SSH 命令人工确认后执行（confirm=true 只能由确认交互传入）
-  robotExec: (payload) => request('/api/robot/exec', { method: 'POST', body: payload })
+  robotExec: (payload) => request('/api/robot/exec', { method: 'POST', body: payload }),
+  // 知识库分层检索与调用热力图
+  kbHeatmap: (params = {}) => {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') query.set(k, String(v));
+    return request('/api/knowledge/heatmap' + (query.toString() ? `?${query}` : ''));
+  },
+  knowledgeSearch: (params = {}) => {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') query.set(k, String(v));
+    return request('/api/knowledge/search' + (query.toString() ? `?${query}` : ''));
+  },
+  knowledgeCatalog: () => request('/api/knowledge/catalog'),
+  // 运动测试：故障关节申报/确认、验机方案、单用例预演与执行/观察
+  motionRegistry: () => request('/api/motion/registry'),
+  motionCase: (id) => request(`/api/motion/case?id=${encodeURIComponent(id)}`),
+  motionExecutions: (sessionId, robotId) => request(`/api/motion/executions?sessionId=${encodeURIComponent(sessionId || '')}${robotId ? `&robotId=${encodeURIComponent(robotId)}` : ''}`),
+  motionFaultDraft: (sessionId, draftId) => request(`/api/motion/fault-draft?sessionId=${encodeURIComponent(sessionId)}&draftId=${encodeURIComponent(draftId)}`),
+  motionParseFaults: (payload) => request('/api/motion/parse-faults', { method: 'POST', body: payload }),
+  motionConfirmFaults: (payload) => request('/api/motion/confirm-faults', { method: 'POST', body: payload }),
+  motionPlanSuite: (payload) => request('/api/motion/plan-suite', { method: 'POST', body: payload }),
+  motionPrepare: (payload) => request('/api/motion/prepare', { method: 'POST', body: payload }),
+  motionExecute: (payload) => request('/api/motion/execute', { method: 'POST', body: payload }),
+  motionObserve: (payload) => request('/api/motion/observe', { method: 'POST', body: payload }),
+  // 实验室台账、批量体检与单机验收报告
+  fleetList: () => request('/api/fleet'),
+  fleetSaveRobot: (payload) => request('/api/fleet/robot', { method: 'POST', body: payload }),
+  fleetDeleteRobot: (id) => request(`/api/fleet/robot?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  fleetCompare: (payload) => request('/api/fleet/compare', { method: 'POST', body: payload }),
+  fleetCompareRepair: (payload) => request('/api/fleet/compare/repair', { method: 'POST', body: payload }),
+  fleetReportGet: (robotId) => request(`/api/fleet/report?robotId=${encodeURIComponent(robotId)}`),
+  fleetReportGenerate: (payload) => request('/api/fleet/report', { method: 'POST', body: payload }),
+  fleetSelfcheck: (payload) => request('/api/fleet/selfcheck', { method: 'POST', body: payload }),
+  fleetBatch: (id) => request(`/api/fleet/batch/${encodeURIComponent(id)}`),
+  fleetExportMd: () => request('/api/fleet/export?format=md'),
+  fleetExportUrl: (format = 'md') => `/api/fleet/export?format=${encodeURIComponent(format)}`
 };
 
 export function subscribeRun(runId, handlers = {}) {

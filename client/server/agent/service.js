@@ -4,6 +4,8 @@ const codeRepairWorkflow = require('../../../workflow/code-repair-workflow.js');
 const safetyRules = require('../../../skills/safety.js');
 const { createModelService } = require('../../model.js');
 const knowledgeEngine = require('../../../skills/knowledge-engine.js');
+const motionDegrade = require('../../../skills/motion-degrade.js');
+const motionState = require('../motion-state.js');
 const fs = require('fs');
 const { getSession } = require('../sessions.js');
 const { resolveCodeMode, makeCodeCtx, serverAllowedCodeRoots, rememberCodeDiagnosis } = require('../code/plans.js');
@@ -13,7 +15,11 @@ const { redactIps, dataRel } = require('../paths.js');
 const { sessions } = require('../runtime.js');
 const { loadRulesInfo, listKb, listReports, resolveReport } = require('../artifacts.js');
 const { KB_ROOT } = require('../config.js');
-const { robotReadForAgent, robotTestsForAgent, runWorkflowForAgent } = require('./tasks.js');
+const {
+  robotReadForAgent, robotTestsForAgent, runWorkflowForAgent, compareRobotsForAgent
+} = require('./tasks.js');
+const { resolveSessionRobot, robotStillConnected } = require('../robots.js');
+const { withRemoteDeviceLock } = require('../locks.js');
 
 /** Agent 调用既有学生代码诊断（多轮）与补丁预演（可选），供其随后 propose_action(code_repair)。 */
 async function diagnoseStudentCodeForAgent(args, sessionId) {
@@ -22,60 +28,72 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
   if (!targetPath) throw Object.assign(new Error('diagnose_student_code 需要 targetPath'), { statusCode: 400 });
   const creds = modelService.getRuntimeCredentials();
   if (!creds.apiKey) throw Object.assign(new Error('模型未配置：无法启动学生代码诊断 Agent'), { statusCode: 428, code: 'MODEL_NOT_CONFIGURED' });
-  const mode = resolveCodeMode(args.mode || 'auto', session);
-  const ctx = makeCodeCtx(session, mode);
-  const input = {
-    targetPath,
-    mode,
-    allowedRoots: serverAllowedCodeRoots(mode, session),
-    symptom: String(args.symptom || '').slice(0, 1500),
-    errorText: String(args.errorText || '').slice(0, 2500),
-    lastSelfcheck: latestRunForModel(session.id),
-    llm: { apiKey: creds.apiKey, baseUrl: creds.baseUrl, model: creds.model, sessionId: session.id },
-    maxRounds: 6,
-    writeReport: false
-  };
-  const diagnosed = await codeRepairWorkflow.runDiagnose(ctx, input);
-  const agent = diagnosed.agent;
-  rememberCodeDiagnosis(session, agent, targetPath);
-  const inspection = agent.inspection || {};
-  const diagnosis = agent.diagnosis || null;
-  let fix = null;
-  let fixError = null;
-  if (args.generateFix !== false && diagnosis && diagnosis.shouldRepairCode) {
-    try {
-      const generated = await codeRepairWorkflow.runGenerateFix(ctx, {
-        ...input,
-        targetPath: agent.targetPath,
-        diagnosis,
-        inspection: agent.inspection
-      });
-      const proposed = generated.fixer && generated.fixer.proposedPatch;
-      if (proposed && proposed.preview) {
-        const unified = clipAgentText(proposed.preview.diff && proposed.preview.diff.unified, 3500);
-        fix = {
-          targetPath: proposed.targetPath,
-          reason: proposed.reason || '',
-          edits: (proposed.edits || []).slice(0, 12).map((e) => ({
-            oldText: e.oldText, newText: e.newText,
-            ...(e.replaceAll === true ? { replaceAll: true } : {})
-          })),
-          canApply: proposed.preview.canApply === true,
-          status: proposed.preview.status,
-          baseHash: proposed.preview.baseHash,
-          proposedHash: proposed.preview.proposedHash,
-          preflightSyntax: proposed.preview.preflightSyntax || null,
-          warnings: (proposed.preview.warnings || []).slice(0, 6),
-          added: proposed.preview.diff ? proposed.preview.diff.added : null,
-          removed: proposed.preview.diff ? proposed.preview.diff.removed : null,
-          unifiedDiff: unified.text,
-          unifiedDiffTruncated: unified.truncated
-        };
-      }
-    } catch (err) {
-      fixError = { code: err.code || 'PATCH_GENERATION_FAILED', message: redactIps(err.message || '补丁生成失败') };
+  const robot = args.robot ? resolveSessionRobot(session, args.robot) : session.robot;
+  const mode = resolveCodeMode(args.mode || 'auto', session, robot);
+  const runDiag = async () => {
+    const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
+    const input = {
+      targetPath,
+      mode,
+      allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+      symptom: String(args.symptom || '').slice(0, 1500),
+      errorText: String(args.errorText || '').slice(0, 2500),
+      lastSelfcheck: latestRunForModel(session.id, mode === 'remote' ? startHost : null),
+      llm: { apiKey: creds.apiKey, baseUrl: creds.baseUrl, model: creds.model, sessionId: session.id },
+      maxRounds: 6,
+      writeReport: false
+    };
+    const diagnosed = await codeRepairWorkflow.runDiagnose(ctx, input);
+    if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
+      throw Object.assign(new Error('诊断期间机器人连接已变更，旧结果已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
     }
-  }
+    const agent = diagnosed.agent;
+    rememberCodeDiagnosis(session, agent, targetPath, robot);
+    const inspection = agent.inspection || {};
+    const diagnosis = agent.diagnosis || null;
+    let fix = null;
+    let fixError = null;
+    if (args.generateFix !== false && diagnosis && diagnosis.shouldRepairCode) {
+      try {
+        const generated = await codeRepairWorkflow.runGenerateFix(ctx, {
+          ...input,
+          targetPath: agent.targetPath,
+          diagnosis,
+          inspection: agent.inspection
+        });
+        const proposed = generated.fixer && generated.fixer.proposedPatch;
+        if (proposed && proposed.preview) {
+          const unified = clipAgentText(proposed.preview.diff && proposed.preview.diff.unified, 3500);
+          fix = {
+            targetPath: proposed.targetPath,
+            reason: proposed.reason || '',
+            edits: (proposed.edits || []).slice(0, 12).map((e) => ({
+              oldText: e.oldText, newText: e.newText,
+              ...(e.replaceAll === true ? { replaceAll: true } : {})
+            })),
+            canApply: proposed.preview.canApply === true,
+            status: proposed.preview.status,
+            baseHash: proposed.preview.baseHash,
+            proposedHash: proposed.preview.proposedHash,
+            preflightSyntax: proposed.preview.preflightSyntax || null,
+            warnings: (proposed.preview.warnings || []).slice(0, 6),
+            added: proposed.preview.diff ? proposed.preview.diff.added : null,
+            removed: proposed.preview.diff ? proposed.preview.diff.removed : null,
+            unifiedDiff: unified.text,
+            unifiedDiffTruncated: unified.truncated
+          };
+        }
+      } catch (err) {
+        fixError = { code: err.code || 'PATCH_GENERATION_FAILED', message: redactIps(err.message || '补丁生成失败') };
+      }
+    }
+    return { agent, inspection, diagnosis, fix, fixError };
+  };
+  const { agent, inspection, diagnosis, fix, fixError } = mode === 'remote'
+    ? await withRemoteDeviceLock(session, 'Agent 学生代码诊断', runDiag, { robot })
+    : await runDiag();
   return safetyRules.redactIps({
     targetPath: agent.targetPath,
     mode: agent.mode,
@@ -111,8 +129,50 @@ const modelService = createModelService({
     return record ? {executionId:record.executionId, testId:record.testId, mode:record.mode,
       evaluation:record.evaluation, observation:record.observation} : {status:'no_data'};
   },
+  parseMotionFaults: async ({ text, supportMode, llmMode, useLlm }, sessionId) => {
+    const session = sessionId && sessions.has(sessionId) ? getSession(sessionId) : null;
+    const out = await motionState.parseMotionFaultsForSession(
+      session,
+      { text, supportMode, llmMode, useLlm },
+      () => (modelService.hasKey() ? modelService.getRuntimeCredentials() : null)
+    );
+    return {
+      draftId: out.draftId,
+      robotId: out.robotId,
+      ...out.parsed,
+      fleetDisabledJointIds: out.fleetDisabledJointIds,
+      mergedDisabledJointIds: out.mergedDisabledJointIds,
+      suggestedPlan: out.suggestedPlan
+    };
+  },
+  planMotionSuite: ({ disabledJointIds, supportMode }, sessionId) => {
+    const session = sessionId && sessions.has(sessionId) ? getSession(sessionId) : null;
+    const fleetRobot = motionState.resolveMotionRobot(session, {});
+    const targetId = fleetRobot ? fleetRobot.id : null;
+    const conf = motionState.resolveActiveConfirmation(session, fleetRobot, null, targetId);
+    const merged = motionState.mergeMotionDisabled(fleetRobot, session, targetId, disabledJointIds);
+    return {
+      robotId: targetId,
+      faultConfirmationId: conf ? conf.faultConfirmationId : null,
+      ...motionDegrade.planInspectionSuite({
+        disabledJointIds: merged,
+        supportMode: supportMode || 'ground_then_suspended'
+      })
+    };
+  },
   getAttention: loadRulesInfo,
-  getLastRun: latestRunForModel,
+  getLastRun: (sessionId, selector) => {
+    const s = sessions.get(sessionId);
+    let host = null;
+    if (selector) {
+      // 未知别名按 ROBOT_NOT_FOUND 报错，不再静默当作“没有运行记录”。
+      host = resolveSessionRobot(s, selector).host;
+    } else if (s && Array.isArray(s.robots) && s.robots.length > 1) {
+      // 多机会话：不传 robot 时按 prompt/工具说明读取主机器人最近一次运行。
+      host = s.robots[0].host;
+    }
+    return latestRunForModel(sessionId, host);
+  },
   listKb,
   searchManuals: ({ query, doc, limit, caller }) =>
     knowledgeEngine.searchManuals(query, {
@@ -174,20 +234,27 @@ const modelService = createModelService({
   },
   inspectCode: async (args, sessionId) => {
     const session = sessionId && sessions.has(sessionId) ? getSession(sessionId) : null;
-    const mode = resolveCodeMode(args.mode, session);
-    const ctx = makeCodeCtx(session, mode);
-    const out = await codeRepairWorkflow.runInspect(ctx, {
-      targetPath: args.targetPath,
-      mode,
-      allowedRoots: serverAllowedCodeRoots(mode, session),
-      errorText: args.errorText || '',
-      writeReport: false
-    });
-    return out.inspection;
+    const robot = args && args.robot ? resolveSessionRobot(session, args.robot) : ((session && session.robot) || null);
+    const mode = resolveCodeMode(args.mode, session, robot);
+    const runInspect = async () => {
+      const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+      const out = await codeRepairWorkflow.runInspect(ctx, {
+        targetPath: args.targetPath,
+        mode,
+        allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+        errorText: args.errorText || '',
+        writeReport: false
+      });
+      return out.inspection;
+    };
+    return mode === 'remote'
+      ? withRemoteDeviceLock(session, 'Agent 只读检查学生脚本', runInspect, { robot })
+      : runInspect();
   },
   robotRead: robotReadForAgent,
   robotTests: robotTestsForAgent,
-  runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal),
+  runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal, args && args.robot),
+  compareRobots: (args, sessionId, signal) => compareRobotsForAgent(args, sessionId, signal),
   diagnoseCode: diagnoseStudentCodeForAgent,
   readRepoFile: readRepoFileForAgent,
   redactIps

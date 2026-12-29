@@ -52,11 +52,25 @@ class MockApp(QObject, FleetMixin):
     s = {}
     api = FakeAPI()
 
+    def __init__(self):
+        super().__init__()
+        import warnings
+        from PySide6.QtQml import QQmlPropertyMap
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            self._store = QQmlPropertyMap(self)
+        self._store.insert("data", self.s)
+
     @Property("QVariant", notify=stateChanged)
     def state(self):
         return self.s
 
+    @Property(QObject, constant=True)
+    def stateStore(self):
+        return self._store
+
     def notify(self):
+        self._store.insert("data", self.s)
         self.stateChanged.emit()
 
     @Slot()

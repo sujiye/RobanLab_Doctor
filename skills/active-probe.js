@@ -102,6 +102,7 @@ async function run(ctx, input = {}) {
   let steps;
   let activeChecks;
   let readings;
+  const incomplete = res.code !== 0 || raw.LIVE_DONE !== 'OK';
   if (!raw.LIVE_HOST && res.code !== 0) {
     const tail = redactIp(stderr.trim().slice(-800));
     steps = [{
@@ -115,6 +116,25 @@ async function run(ctx, input = {}) {
     steps = evaluated.steps;
     activeChecks = evaluated.checks;
     readings = evaluated.readings;
+    if (incomplete) {
+      const tail = redactIp(stderr.trim().slice(-400));
+      const reason = res.code !== 0
+        ? `现场实测脚本中途异常退出（exit=${res.code}）${tail ? `：${tail}` : ''}`
+        : '现场实测脚本缺少结束标记（LIVE_DONE=OK），采集结果可能不完整';
+      steps.unshift({
+        id: 'ssh_incomplete',
+        title: 'SSH 实测完整性',
+        command: 'ssh <robot> bash -s（只读实测脚本）',
+        status: 'fail',
+        detail: reason
+      });
+      activeChecks.unshift({
+        id: 'live_ssh_incomplete',
+        status: 'fail',
+        detail: reason,
+        evidence: { exitCode: res.code, doneMarker: raw.LIVE_DONE || null }
+      });
+    }
   }
 
   const checks = [...priorChecks, ...activeChecks];
@@ -123,6 +143,8 @@ async function run(ctx, input = {}) {
     ranAt: new Date().toISOString(),
     host: raw.LIVE_HOST || '',
     time: raw.LIVE_TIME || '',
+    incomplete,
+    exitCode: res.code,
     tests,
     steps,
     readings

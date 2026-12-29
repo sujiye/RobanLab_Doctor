@@ -15,10 +15,10 @@ ResultCard {
     readonly property var recurrences: L.list(planData.recurrences)
     readonly property bool demo: planData.demo === true || (run && run.demo === true)
     readonly property bool safetyBlocked: !!(planData.safety && planData.safety.approved === false)
-    readonly property var activeSession: app.state.activeSession
+    readonly property var activeSession: app.stateStore.data.activeSession
     readonly property bool planFresh: !!(activeSession && activeSession.lastPlan && fmt.planFresh(activeSession.lastPlan.at))
     readonly property bool hasRobot: !!(activeSession && activeSession.robot)
-    readonly property bool hasRunning: app.state.hasRunningRun === true
+    readonly property bool hasRunning: app.stateStore.data.hasRunningRun === true
     readonly property bool canExecute: ready.length > 0 && !demo && hasRobot && !safetyBlocked && planFresh
     readonly property int kbHits: lookups.filter(function (x) { return x.matched === true; }).length
     readonly property int kbSummaryHits: (summary && summary.kbHits) || 0

@@ -5,7 +5,7 @@ const runs = new Map();
 const activeRunsByKey = new Map();
 const slotWaiters = new Set();
 const fleetBatches = new Map();
-const activity = { motionBusy: false, activeMotion: null, activeModelChats: 0, listenStartedAt: Date.now() };
+const activity = { motionBusy: false, activeMotion: null, activeMotionAbort: null, activeModelChats: 0, listenStartedAt: Date.now() };
 
 function notifyRunSlot() {
   for (const fn of [...slotWaiters]) {
@@ -24,6 +24,7 @@ function publicRobotRef(robot) {
   if (!robot) return null;
   return {
     id: robot.id || null,
+    alias: robot.alias || null,
     host: robot.host,
     user: robot.user,
     port: robot.port,
@@ -39,7 +40,7 @@ function runLockKey(config, robot) {
 function anyActiveRun() {
   for (const runId of activeRunsByKey.values()) {
     const run = runs.get(runId);
-    if (run && run.status === 'running') return run;
+    if (run && run.status === 'running' && run.reserved !== true) return run;
   }
   return null;
 }
@@ -48,7 +49,7 @@ function listActiveRuns() {
   const out = [];
   for (const [lockKey, runId] of activeRunsByKey.entries()) {
     const run = runs.get(runId);
-    if (!run || run.status !== 'running') continue;
+    if (!run || run.status !== 'running' || run.reserved === true) continue;
     out.push({
       id: run.id,
       label: run.label,
@@ -66,9 +67,9 @@ function activeRunForSession(session) {
   if (!session) return null;
   for (const runId of activeRunsByKey.values()) {
     const run = runs.get(runId);
-    if (!run || run.status !== 'running') continue;
+    if (!run || run.status !== 'running' || run.reserved === true) continue;
     if (run.sessionId === session.id) return run;
-    if (session.robot && run.robot && run.robot.host === session.robot.host) return run;
+    if (run.robot && run.robot.host && (session.robots || []).some((r) => r && r.host === run.robot.host)) return run;
   }
   return null;
 }

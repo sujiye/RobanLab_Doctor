@@ -5,6 +5,16 @@ const { httpError, cleanText } = require('./protocol.js');
 
 function toolSummary(name, data) {
   if (name === 'get_attention') return '已读取安全规则';
+  if (name === 'parse_motion_faults') {
+    const ids = (data && data.resolvedJointIds) || [];
+    const amb = (data && data.ambiguous && data.ambiguous.length) || 0;
+    const unm = (data && data.unmatched && data.unmatched.length) || 0;
+    return `命中 ${ids.length} 轴${amb || unm ? ` · 待澄清 ${amb + unm} 项` : ' · 待确认'}`;
+  }
+  if (name === 'plan_motion_suite') {
+    const steps = (data && data.steps && data.steps.length) || 0;
+    return `已规划 ${steps} 步（隔离 ${(data && data.disabledJointIds && data.disabledJointIds.length) || 0} 轴）`;
+  }
   if (name === 'get_last_run') return data && data.status === 'no_data' ? '没有运行记录' : '已读取最近运行';
   if (name === 'search_kb') return `${(data && data.matches && data.matches.length) || 0} 个案例`;
   if (name === 'search_manuals') return `${(data && data.hits && data.hits.length) || 0} 条手册/源码片段`;
@@ -38,6 +48,10 @@ function toolSummary(name, data) {
     const s = data.summary || {};
     return `${data.mode || 'workflow'} · ok ${s.ok || 0} / warn ${s.warn || 0} / fail ${s.fail || 0} / unknown ${s.unknown || 0}`;
   }
+  if (name === 'compare_robots') {
+    if (!data) return '完成';
+    return (data.robots ? data.robots.length : 0) + ' 台 · 差异 ' + ((data.isolated && data.isolated.length) || 0) + ' / 共性 ' + ((data.common && data.common.length) || 0) + ' / 证据不足 ' + ((data.unknownIds && data.unknownIds.length) || 0);
+  }
   return '完成';
 }
 
@@ -49,6 +63,18 @@ function proposalFromTool(input) {
   const params = {};
   if (action === 'visual_diagnosis' && args.description) {
     params.description = cleanText(args.description, 500);
+  }
+  if (action === 'motion_fault_review') {
+    if (args.text) params.text = cleanText(args.text, 500);
+    if (Array.isArray(args.resolvedJointIds)) {
+      params.resolvedJointIds = [...new Set(
+        args.resolvedJointIds.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+      )].sort((a, b) => a - b);
+    }
+    if (['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)) {
+      params.supportMode = args.supportMode;
+    }
+    if (args.draftId) params.draftId = cleanText(args.draftId, 80);
   }
   if (action === 'code_repair') {
     if (args.targetPath) params.targetPath = cleanText(args.targetPath, 400);
@@ -64,6 +90,9 @@ function proposalFromTool(input) {
   }
   if (action === 'exec_confirm') {
     if (args.command) params.command = cleanText(args.command, 8000);
+  }
+  if (typeof args.robot === 'string' && args.robot.trim()) {
+    params.robot = cleanText(args.robot, 40).trim();
   }
   return {
     action,

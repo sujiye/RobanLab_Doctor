@@ -6,7 +6,7 @@ import "../components"
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property string text: String(st.artifactText || "")
     readonly property string err: st.artifactError ? String(st.artifactError) : ""
     clip: true

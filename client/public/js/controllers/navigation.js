@@ -1,8 +1,10 @@
 import { state, setRouteFromHash } from '../store.js';
 import { renderAll, dom } from './view.js';
 import { ensureKb, ensureReports, ensureCalibration } from './resources.js';
+import { ensureMotion } from './motion.js';
+import { ensureFleet } from './fleet.js';
 
-const ALLOWED_PAGES = new Set(['chat', 'kb', 'reports', 'calibration', 'diagnosis', 'safety']);
+const ALLOWED_PAGES = new Set(['chat', 'kb', 'reports', 'calibration', 'diagnosis', 'safety', 'motion', 'fleet']);
 
 /* -------------------------------- routing ------------------------------ */
 
@@ -48,6 +50,8 @@ async function loadRouteData() {
   if (state.route === 'kb') await ensureKb();
   else if (state.route === 'reports') await ensureReports();
   else if (state.route === 'calibration') await ensureCalibration();
+  else if (state.route === 'motion') await ensureMotion();
+  else if (state.route === 'fleet') await ensureFleet();
 }
 
 function closeMobileChrome() {

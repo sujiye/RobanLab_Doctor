@@ -10,6 +10,8 @@ const {
   activeRunsByKey, notifyRunSlot, sessions, runLockKey, activity, runs, anyActiveRun,
   publicRobotRef
 } = require('../runtime.js');
+const { planForRobot, syncSessionRobots } = require('../robots.js');
+const { classifySelfcheckStatus } = require('../locks.js');
 
 function adapterEnv({ robot, settings, approval }) {
   const env = { ...process.env };
@@ -90,6 +92,16 @@ function finishRun(run, ok, extra = {}) {
   }, 250);
 }
 
+function applyPlanSafety(session, robot, safety) {
+  if (!session || !safety) return;
+  const plan = planForRobot(session, robot);
+  if (plan) plan.safety = safety;
+  if (robot && robot.host && session.lastPlans instanceof Map) {
+    const entry = session.lastPlans.get(robot.host);
+    if (entry && entry !== plan) entry.safety = safety;
+  }
+}
+
 function rememberPlan(run, event) {
   if (run.demo) return;
   // 真实执行计划只消费一次：执行运行自身产生的 plan patch 不再回填，
@@ -98,27 +110,27 @@ function rememberPlan(run, event) {
   if (event.type === 'patch' && event.data && Array.isArray(event.data.plans) && event.data.planSummary) {
     const session = sessions.get(run.sessionId);
     if (!session) return;
-    session.lastPlan = {
+    const host = run.robot && run.robot.host ? run.robot.host : '';
+    if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+    const plan = {
       at: Date.now(),
-      host: session.robot ? session.robot.host : null,
+      host,
       runId: run.id,
       plans: event.data.plans,
       planSummary: event.data.planSummary,
       recurrences: event.data.recurrences || [],
       safety: null
     };
+    session.lastPlans.set(host, plan);
+    syncSessionRobots(session);
   }
   if (event.type === 'patch' && event.data && event.data.safety) {
     const session = sessions.get(run.sessionId);
-    if (session && session.lastPlan) {
-      session.lastPlan.safety = event.data.safety;
-    }
+    if (session) applyPlanSafety(session, run.robot, event.data.safety);
   }
   if (event.type === 'result' && event.data) {
     const session = sessions.get(run.sessionId);
-    if (session && session.lastPlan && event.data.safety) {
-      session.lastPlan.safety = event.data.safety;
-    }
+    if (session && event.data.safety) applyPlanSafety(session, run.robot, event.data.safety);
   }
 }
 
@@ -132,9 +144,11 @@ function handleAdapterEvent(run, event) {
         if (matched) {
           const sum = event.data.summary;
           const sshOk = event.data.probe ? event.data.probe.sshOk !== false : true;
-          const status = !sshOk ? 'unreachable' : (sum.fail > 0 ? 'fail' : (sum.warn > 0 ? 'warn' : 'ok'));
+          const cls = classifySelfcheckStatus(sshOk, sum, event.data.checks || []);
           fleetRegistry.updateSelfcheck(DATA_ROOT, matched.id, {
-            status,
+            status: cls.status,
+            criticalUnknown: cls.criticalUnknown,
+            criticalUnknownIds: cls.criticalUnknownIds,
             hostname: (event.data.probe && event.data.probe.host) || null,
             robotModel: (event.data.probe && event.data.probe.robotModel) || null,
             summary: sum,
@@ -227,16 +241,17 @@ function spawnRun(run, rawRobot) {
   run.timeoutTimer.unref?.();
 }
 
-function startRun(session, config) {
-  const lockKey = runLockKey(config, session.robot);
+function startRun(session, config, robot) {
+  if (robot === undefined) robot = session.robot;
+  const lockKey = runLockKey(config, robot);
   const conflictId = activeRunsByKey.get(lockKey);
   if (activity.motionBusy || conflictId || activeRunsByKey.size >= MAX_CONCURRENT_RUNS) {
     const active = conflictId ? runs.get(conflictId) : anyActiveRun();
     throw Object.assign(new Error(activity.motionBusy ? '已有运动测试在运行' : conflictId ? '该机器人已有一个任务在运行' : `并行任务已达上限（${MAX_CONCURRENT_RUNS}）`), {
       statusCode: 409,
       code: 'RUN_IN_PROGRESS',
-      activeRunId: active ? active.id : null,
-      activeLabel: active ? active.label : (activity.activeMotion ? `运动测试 ${activity.activeMotion.testId}` : null)
+      activeRunId: active && !active.reserved ? active.id : null,
+      activeLabel: active && !active.reserved ? active.label : (activity.activeMotion ? `运动测试 ${activity.activeMotion.testId}` : null)
     });
   }
   const id = crypto.randomUUID();
@@ -249,7 +264,7 @@ function startRun(session, config) {
     label: config.label,
     demo: config.demo === true,
     args: config.args,
-    robot: publicRobotRef(session.robot),
+    robot: publicRobotRef(robot),
     settings: config.settings || {},
     approval: config.approval || {},
     status: 'running',
@@ -273,9 +288,10 @@ function startRun(session, config) {
     command: run.command,
     label: run.label,
     demo: run.demo,
+    robotAlias: (robot && robot.alias) || null,
     at: nowIso()
   });
-  spawnRun(run, session.robot);
+  spawnRun(run, robot);
   return run;
 }
 

@@ -1,208 +1,513 @@
 'use strict';
 
+const crypto = require('crypto');
 const fleetRegistry = require('../../../skills/fleet-registry.js');
 const motionGate = require('../../../skills/motion-gate.js');
 const motionDegrade = require('../../../skills/motion-degrade.js');
+const motionJointParser = require('../../../skills/motion-joint-parser.js');
 const motion = require('../../../workflow/motion-test-workflow');
 const acceptanceReport = require('../../../skills/acceptance-report.js');
 const motionEvaluate = require('../../../skills/motion-evaluate.js');
-const { sendJson, readJson } = require('../http/json.js');
-const { DATA_ROOT } = require('../config.js');
+const { sendJson, readJson, sendError } = require('../http/json.js');
+const { DATA_ROOT, PLAN_TTL_MS } = require('../config.js');
 const { getSession } = require('../sessions.js');
 const { makeCodeCtx } = require('../code/plans.js');
 const { dataPath, redactIps } = require('../paths.js');
 const { activity, activeRunsByKey, notifyRunSlot } = require('../runtime.js');
+const { modelService } = require('../agent/service.js');
+
+const modelCredentials = () => (modelService.hasKey() ? modelService.getRuntimeCredentials() : null);
+const {
+  sameJointSet,
+  findUnclarifiedFaultDrafts,
+  resolveMotionRobot,
+  resolveActiveConfirmation,
+  mergeMotionDisabled,
+  parseMotionFaultsForSession
+} = require('../motion-state.js');
 
 async function handleMotion(req, res, url) {
   const { pathname } = url;
-  if (pathname.startsWith('/api/motion/')) {
-    const action = pathname.slice('/api/motion/'.length);
-    const reply = data => { sendJson(res, 200, { ok: true, ...data }); return true; };
-    const resolveMotionRobot = (session, body = {}, { strictSessionHost = false } = {}) => {
-      const requestedId = body.robotId ? String(body.robotId).trim() : '';
-      const sessionHost = session && session.robot && session.robot.host ? session.robot.host : null;
-      const byHost = sessionHost ? fleetRegistry.findByHost(DATA_ROOT, sessionHost) : null;
-      const byId = requestedId ? fleetRegistry.get(DATA_ROOT, requestedId) : null;
-      if (strictSessionHost && sessionHost) {
-        if (requestedId && (!byId || byId.host !== sessionHost)) {
-          throw Object.assign(new Error('请求中的 robotId 与当前已连接机器人地址不一致'), {
-            statusCode: 409,
-            code: 'ROBOT_CHANGED'
+  if (!pathname.startsWith('/api/motion/')) return false;
+  const action = pathname.slice('/api/motion/'.length);
+  const reply = data => { sendJson(res, 200, { ok: true, ...data }); return true; };
+  const attachDegradeHint = (err, testId, disabledJointIds, supportMode = 'standing') => {
+    if (err && err.code === 'JOINT_DISABLED') {
+      const alt = motionDegrade.recommendAlternatives({ testId, disabledJointIds, supportMode });
+      err.extra = {
+        ...(err.extra || {}),
+        disabledJointIds,
+        blockedJointIds: alt.blockedJointIds,
+        recommendedAlternatives: alt.recommendedAlternatives,
+        decisionReason: alt.decisionReason,
+        needsSuspension: alt.needsSuspension
+      };
+    }
+    throw err;
+  };
+
+  if (req.method === 'GET') {
+    if (action === 'registry') {
+      return reply({ ...motion.list({}), symptomCatalog: motionJointParser.SYMPTOM_CATALOG });
+    }
+    if (action === 'case') return reply(motion.prepare({}, { testId: url.searchParams.get('id') }));
+    if (action === 'executions') {
+      const session = getSession(url.searchParams.get('sessionId'));
+      const fleetRobot = resolveMotionRobot(session, { robotId: url.searchParams.get('robotId') });
+      const persisted = fleetRobot ? acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).executions : [];
+      return reply({ executions: [...session.motionExecutions.values()], persistedExecutions: persisted });
+    }
+    if (action === 'fault-draft') {
+      const session = getSession(url.searchParams.get('sessionId'));
+      const draftId = String(url.searchParams.get('draftId') || '').trim();
+      const draft = draftId ? session.faultDrafts.get(draftId) : null;
+      if (!draft || draft.expiresAt <= Date.now()) {
+        if (draftId) session.faultDrafts.delete(draftId);
+        throw Object.assign(new Error('故障申报草稿不存在或已过期，请重新解析'), { statusCode: 404, code: 'DRAFT_NOT_FOUND' });
+      }
+      const sessionHost = session.robot ? session.robot.host : null;
+      if (draft.host !== sessionHost) {
+        session.faultDrafts.delete(draftId);
+        throw Object.assign(new Error('机器人连接已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+      }
+      const fleetRobot = resolveMotionRobot(session, { robotId: draft.robotId });
+      const mergedDisabled = mergeMotionDisabled(fleetRobot, session, draft.robotId, draft.parsed.resolvedJointIds);
+      return reply({
+        draftId: draft.draftId,
+        robotId: draft.robotId,
+        ...draft.parsed,
+        fleetDisabledJointIds: [...draft.fleetDisabledJointIds],
+        mergedDisabledJointIds: mergedDisabled
+      });
+    }
+  }
+
+  if (req.method === 'POST' && action === 'parse-faults') {
+    const body = await readJson(req);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (text.length > 1000) {
+      sendError(res, 400, '故障描述长度不能超过 1000 字符');
+      return true;
+    }
+    const session = body.sessionId ? getSession(body.sessionId) : null;
+    const out = await parseMotionFaultsForSession(session, {
+      text,
+      robotId: body.robotId,
+      disabledJointIds: body.disabledJointIds,
+      disabledPoseOverrides: body.disabledPoseOverrides || null,
+      supportMode: body.supportMode || 'ground_then_suspended',
+      includeHead: body.includeHead !== false,
+      includeArms: body.includeArms !== false,
+      includeLegs: body.includeLegs !== false,
+      llmMode: body.llmMode,
+      useLlm: body.useLlm
+    }, modelCredentials);
+    return reply({
+      draftId: out.draftId,
+      robotId: out.robotId,
+      ...out.parsed,
+      fleetDisabledJointIds: out.fleetDisabledJointIds,
+      mergedDisabledJointIds: out.mergedDisabledJointIds,
+      suggestedPlan: out.suggestedPlan
+    });
+  }
+
+  if (req.method === 'POST' && action === 'confirm-faults') {
+    const body = await readJson(req);
+    const session = body.sessionId ? getSession(body.sessionId) : null;
+    const fleetRobot = resolveMotionRobot(session, body, { strictSessionHost: true });
+    const sessionHost = session && session.robot ? session.robot.host : null;
+    const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
+    let draft = null;
+    if (body.draftId) {
+      const id = String(body.draftId).trim();
+      if (!session) {
+        throw Object.assign(new Error('校验 draftId 需要提供 sessionId'), { statusCode: 400, code: 'SESSION_REQUIRED' });
+      }
+      draft = session.faultDrafts.get(id) || null;
+      if (!draft || draft.expiresAt <= Date.now()) {
+        session.faultDrafts.delete(id);
+        throw Object.assign(new Error('故障申报草稿不存在或已过期，请重新解析'), { statusCode: 404, code: 'DRAFT_NOT_FOUND' });
+      }
+      const draftRobotMismatch = Boolean(
+        (draft.robotId || targetRobotId) && (draft.robotId || null) !== (targetRobotId || null)
+      );
+      if (draft.host !== sessionHost || draftRobotMismatch) {
+        session.faultDrafts.delete(id);
+        throw Object.assign(new Error('机器人连接或编号已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+      }
+    }
+
+    // 校验未澄清草稿：只删除本次显式解决的草稿，绝不静默清空其他无关待澄清草稿
+    const otherPending = findUnclarifiedFaultDrafts(session, targetRobotId, {
+      excludeDraftId: draft ? draft.draftId : null
+    });
+    let draftsToDelete = [];
+    if (draft) {
+      if (draft.parsed && draft.parsed.needsClarification) {
+        if (body.clarificationResolved !== true || !Array.isArray(body.confirmedJointIds)) {
+          throw Object.assign(new Error('草稿仍存在未澄清的歧义、分歧或未识别描述，必须由用户逐项选择并显式提交 clarificationResolved=true 与合法 confirmedJointIds 数组'), {
+            statusCode: 400,
+            code: 'CLARIFICATION_REQUIRED'
           });
         }
-        return byHost;
       }
-      if (requestedId && sessionHost && byId && byId.host !== sessionHost) {
-        throw Object.assign(new Error('请求中的 robotId 与当前已连接机器人地址不一致'), {
+      draftsToDelete = [draft.draftId];
+    } else if (otherPending.length > 0) {
+      if (body.clarificationResolved !== true || !Array.isArray(body.confirmedJointIds)) {
+        throw Object.assign(new Error('当前设备存在未澄清的故障关节申报草稿，请逐项澄清并显式提交 clarificationResolved=true 与合法 confirmedJointIds 数组'), {
+          statusCode: 400,
+          code: 'CLARIFICATION_REQUIRED',
+          extra: { pendingDraftIds: otherPending.map((d) => d.draftId) }
+        });
+      }
+      if (Array.isArray(body.resolvedDraftIds) && body.resolvedDraftIds.length > 0) {
+        const validIds = new Set(otherPending.map((d) => d.draftId));
+        draftsToDelete = body.resolvedDraftIds.map((x) => String(x || '').trim()).filter((id) => validIds.has(id));
+      } else if (otherPending.length === 1) {
+        draftsToDelete = [otherPending[0].draftId];
+      } else {
+        throw Object.assign(new Error('存在多条未澄清草稿，请指定具体 draftId 或 resolvedDraftIds 逐条确认'), {
+          statusCode: 400,
+          code: 'CLARIFICATION_REQUIRED',
+          extra: { pendingDraftIds: otherPending.map((d) => d.draftId) }
+        });
+      }
+    }
+
+    if (body.confirmedJointIds !== undefined && !Array.isArray(body.confirmedJointIds)) {
+      throw Object.assign(new Error('confirmedJointIds 必须为 1–22 整数数组'), {
+        statusCode: 400,
+        code: 'INVALID_DISABLED_JOINTS'
+      });
+    }
+
+    let confirmedJointIds;
+    if (body.confirmedJointIds !== undefined) {
+      confirmedJointIds = motionDegrade.normalizeDisabledJoints(body.confirmedJointIds);
+    } else if (draft) {
+      confirmedJointIds = [...draft.parsed.resolvedJointIds];
+    } else {
+      confirmedJointIds = [];
+    }
+
+    const clearJointIds = body.clearJointIds !== undefined
+      ? motionDegrade.normalizeDisabledJoints(body.clearJointIds)
+      : [];
+    const clearSet = new Set(clearJointIds);
+    const prevConf = resolveActiveConfirmation(session, fleetRobot, null, targetRobotId);
+    const currentBase = prevConf
+      ? prevConf.effectiveDisabledJointIds
+      : (fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? fleetRobot.disabledJointIds : []);
+    const keptBase = currentBase.filter(id => !clearSet.has(id));
+    const effectiveDisabledJointIds = motionGate.collectDisabled(keptBase, confirmedJointIds);
+
+    let savedToFleet = false;
+    if (body.saveToFleet === true) {
+      if (!fleetRobot) {
+        throw Object.assign(new Error('写入台账前需先登记机器人编号'), { statusCode: 404, code: 'ROBOT_NOT_FOUND' });
+      }
+      if (activity.motionBusy || activeRunsByKey.has(`host:${fleetRobot.host}`)) {
+        throw Object.assign(new Error('目标机器人正在执行任务，暂不能更新故障关节台账'), {
+          statusCode: 409,
+          code: 'RUN_IN_PROGRESS'
+        });
+      }
+      fleetRegistry.upsert(DATA_ROOT, {
+        id: fleetRobot.id,
+        name: fleetRobot.name,
+        host: fleetRobot.host,
+        user: fleetRobot.user,
+        port: fleetRobot.port,
+        proxy: fleetRobot.proxy,
+        model: fleetRobot.model,
+        notes: fleetRobot.notes,
+        disabledJointIds: effectiveDisabledJointIds
+      });
+      savedToFleet = true;
+    }
+
+    const now = Date.now();
+    const expiresAt = now + PLAN_TTL_MS;
+    const faultConfirmationId = `fc-${crypto.randomBytes(6).toString('hex')}`;
+    if (session) {
+      for (const delId of draftsToDelete) session.faultDrafts.delete(delId);
+      session.activeFaultConfirmation = {
+        faultConfirmationId,
+        host: sessionHost,
+        robotId: targetRobotId,
+        confirmedJointIds,
+        clearJointIds,
+        effectiveDisabledJointIds,
+        fleetSnapshot: savedToFleet ? [...effectiveDisabledJointIds] : [...(fleetRobot?.disabledJointIds || [])],
+        createdAt: now,
+        expiresAt
+      };
+    }
+
+    return reply({
+      status: 'confirmed',
+      faultConfirmationId,
+      robotId: targetRobotId,
+      confirmedJointIds,
+      clearJointIds,
+      effectiveDisabledJointIds,
+      savedToFleet,
+      expiresAt
+    });
+  }
+
+  if (req.method === 'POST' && action === 'plan-suite') {
+    const body = await readJson(req);
+    const session = body.sessionId ? getSession(body.sessionId) : null;
+    const fleetRobot = resolveMotionRobot(session, body);
+    const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
+    if (body.faultConfirmationId) {
+      resolveActiveConfirmation(session, fleetRobot, String(body.faultConfirmationId).trim(), targetRobotId);
+    }
+    const faultText = typeof body.faultDescription === 'string' ? body.faultDescription.trim() : '';
+    if (faultText.length > 1000) {
+      sendError(res, 400, 'faultDescription 长度不能超过 1000 字符');
+      return true;
+    }
+    // 带未确认的自然语言首次申报时走共享混合解析并保持完全只读，不修改台账也不刷新活跃批次
+    if (faultText) {
+      const out = await parseMotionFaultsForSession(session, {
+        text: faultText,
+        robotId: body.robotId,
+        disabledJointIds: body.disabledJointIds,
+        disabledPoseOverrides: body.disabledPoseOverrides || null,
+        supportMode: body.supportMode || 'ground_then_suspended',
+        includeHead: body.includeHead !== false,
+        includeArms: body.includeArms !== false,
+        includeLegs: body.includeLegs !== false,
+        llmMode: body.llmMode,
+        useLlm: body.useLlm
+      }, modelCredentials);
+      return reply({
+        status: out.parsed.status,
+        draftId: out.draftId,
+        robotId: out.robotId,
+        faultParse: out.parsed,
+        ...out.suggestedPlan
+      });
+    }
+
+    const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds);
+    const supportMode = body.supportMode || 'ground_then_suspended';
+    const plan = motionDegrade.planInspectionSuite({
+      disabledJointIds: mergedDisabled,
+      disabledPoseOverrides: body.disabledPoseOverrides || null,
+      supportMode,
+      includeHead: body.includeHead !== false,
+      includeArms: body.includeArms !== false,
+      includeLegs: body.includeLegs !== false
+    });
+
+    const inspectionId = body.inspectionId
+      ? String(body.inspectionId).trim().slice(0, 64)
+      : (fleetRobot ? (acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).activeInspectionId || `insp-${Date.now().toString(36)}`) : `insp-${Date.now().toString(36)}`);
+    const activeConf = resolveActiveConfirmation(session, fleetRobot, null, targetRobotId);
+    if (fleetRobot && body.newInspection === true) {
+      const freshId = `insp-${Date.now().toString(36)}`;
+      acceptanceReport.setActiveInspectionId(DATA_ROOT, fleetRobot.id, freshId);
+      return reply({
+        status: 'confirmed',
+        faultConfirmationId: activeConf ? activeConf.faultConfirmationId : null,
+        robotId: fleetRobot.id,
+        inspectionId: freshId,
+        ...plan
+      });
+    }
+    if (fleetRobot) {
+      acceptanceReport.setActiveInspectionId(DATA_ROOT, fleetRobot.id, inspectionId);
+    }
+    return reply({
+      status: 'confirmed',
+      faultConfirmationId: activeConf ? activeConf.faultConfirmationId : null,
+      robotId: targetRobotId,
+      inspectionId,
+      ...plan
+    });
+  }
+
+  if (req.method === 'POST' && action === 'cancel') {
+    if (!activity.motionBusy || !activity.activeMotionAbort) {
+      throw Object.assign(new Error('当前没有正在执行的标准运动测试'), {
+        statusCode: 409,
+        code: 'NO_ACTIVE_MOTION'
+      });
+    }
+    const testId = activity.activeMotion ? activity.activeMotion.testId : null;
+    try { activity.activeMotionAbort.abort(); } catch (_) { /* ignore */ }
+    return reply({ cancelled: true, testId });
+  }
+
+  if (req.method === 'POST' && ['prepare', 'execute', 'observe'].includes(action)) {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    const strictHost = action === 'prepare' || action === 'execute';
+    const fleetRobot = resolveMotionRobot(session, body, { strictSessionHost: strictHost });
+    const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
+    const activeConf = strictHost
+      ? resolveActiveConfirmation(session, fleetRobot, body.faultConfirmationId ? String(body.faultConfirmationId).trim() : null, targetRobotId)
+      : null;
+    const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds);
+    const ctx = {
+      ...makeCodeCtx(session, 'remote', { skipLockCheck: true }),
+      debug: body.debug === true,
+      debugDir: dataPath('reports', 'motion-debug'),
+      disabledJointIds: mergedDisabled
+    };
+    const plans = session.motionPlans;
+    for (const [id, p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
+    if (action === 'prepare') {
+      const unclarified = findUnclarifiedFaultDrafts(session, targetRobotId);
+      if (unclarified.length > 0 && body.mode !== 'simulate') {
+        throw Object.assign(new Error('当前设备存在未澄清的故障关节申报草稿，请先核对确认后再准备运动计划'), {
+          statusCode: 400,
+          code: 'CLARIFICATION_REQUIRED',
+          extra: { pendingDraftIds: unclarified.map((d) => d.draftId) }
+        });
+      }
+      try {
+        const p = motion.prepare(ctx, { ...body, disabledJointIds: mergedDisabled });
+        if (plans.size >= 20) plans.delete(plans.keys().next().value);
+        p._binding = {
+          host: session.robot ? session.robot.host : null,
+          connectSeq: session.connectSeq,
+          robotId: targetRobotId,
+          faultConfirmationId: activeConf ? activeConf.faultConfirmationId : null,
+          fleetDisabledSnapshot: [...(fleetRobot?.disabledJointIds || [])],
+          effectiveDisabledSnapshot: [...mergedDisabled]
+        };
+        plans.set(p.motionPlanId, p);
+        return reply(p);
+      } catch (err) {
+        attachDegradeHint(err, body.testId, mergedDisabled, body.supportMode || 'standing');
+      }
+    }
+    const records = session.motionExecutions;
+    if (action === 'observe') {
+      const obsInput = body.observation || body;
+      let rec = records.get(body.executionId);
+      if (rec) {
+        rec = motion.observe(ctx, rec, obsInput);
+        acceptanceReport.updatePersistedObservation(DATA_ROOT, {
+          executionId: rec.executionId,
+          observation: rec.observation,
+          evaluation: rec.evaluation
+        });
+        return reply(rec);
+      }
+      // 服务重启后从持久化运动历史恢复补录观察
+      const persisted = acceptanceReport.findPersistedExecution(DATA_ROOT, body.executionId);
+      if (!persisted) {
+        throw Object.assign(new Error('EXECUTION_NOT_FOUND'), { statusCode: 404, code: 'EXECUTION_NOT_FOUND' });
+      }
+      const entry = persisted.entry;
+      const obs = {};
+      for (const key of ['physicalMotionMatchesPreview', 'directionCorrect', 'visiblePoseOffset', 'unusualNoiseOrSlip', 'inabilityToHold']) {
+        if (obsInput[key] == null) continue;
+        if (typeof obsInput[key] !== 'boolean') {
+          throw Object.assign(new Error('INVALID_OBSERVATION'), { statusCode: 400, code: 'INVALID_OBSERVATION' });
+        }
+        obs[key] = obsInput[key];
+      }
+      obs.notes = redactIps(String(obsInput.notes || '').slice(0, 2000));
+      const softwareStatus = entry.softwareStatus || (
+        (!entry.stoppedSafely || (entry.errors && entry.errors.length)) ? 'aborted' :
+        (entry.verdict === 'abnormal' && entry.triage === 'suspected_device') ? 'abnormal' :
+        'insufficient_evidence'
+      );
+      const decision = motionEvaluate.evaluateWithObservation(softwareStatus, obs);
+      const reasons = [...(entry.reasons || [])];
+      const updated = acceptanceReport.updatePersistedObservation(DATA_ROOT, {
+        executionId: entry.executionId,
+        observation: obs,
+        evaluation: { verdict: decision.verdict, triage: decision.triage, reasons }
+      });
+      return reply({ ...updated, observation: obs, evaluation: { verdict: decision.verdict, triage: decision.triage, softwareStatus, reasons } });
+    }
+    if (session.invalidMotionPlans.has(body.motionPlanId)) {
+      throw Object.assign(Error('ROBOT_CHANGED'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+    }
+    const targetPlan = plans.get(body.motionPlanId);
+    const effectiveMode = body.mode || targetPlan?.mode || null;
+    if (effectiveMode !== 'simulate') {
+      const unclarified = findUnclarifiedFaultDrafts(session, targetRobotId);
+      if (unclarified.length > 0) {
+        throw Object.assign(new Error('当前设备存在未澄清的故障关节申报草稿，禁止执行实机运动，请先核对确认'), {
+          statusCode: 400,
+          code: 'CLARIFICATION_REQUIRED',
+          extra: { pendingDraftIds: unclarified.map((d) => d.draftId) }
+        });
+      }
+    }
+    if (targetPlan && targetPlan._binding) {
+      const b = targetPlan._binding;
+      const curHost = session.robot ? session.robot.host : null;
+      const curConfId = activeConf ? activeConf.faultConfirmationId : null;
+      const curFleetDisabled = fleetRobot?.disabledJointIds || [];
+      if (b.host !== curHost || b.connectSeq !== session.connectSeq || (b.robotId || null) !== (targetRobotId || null)) {
+        plans.delete(body.motionPlanId);
+        throw Object.assign(new Error('机器人连接已变更，旧运动计划已作废，请重新预演'), {
           statusCode: 409,
           code: 'ROBOT_CHANGED'
         });
       }
-      return byHost || byId || null;
-    };
-    const mergeDisabled = (fleetRobot, ...sources) => motionGate.collectDisabled(
-      fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? fleetRobot.disabledJointIds : undefined,
-      ...sources
-    );
-    const attachDegradeHint = (err, testId, disabledJointIds, supportMode = 'standing') => {
-      if (err && err.code === 'JOINT_DISABLED') {
-        const alt = motionDegrade.recommendAlternatives({ testId, disabledJointIds, supportMode });
-        err.extra = {
-          ...(err.extra || {}),
-          disabledJointIds,
-          blockedJointIds: alt.blockedJointIds,
-          recommendedAlternatives: alt.recommendedAlternatives,
-          decisionReason: alt.decisionReason,
-          needsSuspension: alt.needsSuspension
-        };
-      }
-      throw err;
-    };
-
-    if (req.method === 'GET') {
-      if (action === 'registry') return reply(motion.list({}));
-      if (action === 'case') return reply(motion.prepare({}, { testId: url.searchParams.get('id') }));
-      if (action === 'executions') {
-        const session = getSession(url.searchParams.get('sessionId'));
-        const fleetRobot = resolveMotionRobot(session, { robotId: url.searchParams.get('robotId') });
-        const persisted = fleetRobot ? acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).executions : [];
-        return reply({ executions: [...session.motionExecutions.values()], persistedExecutions: persisted });
-      }
-    }
-    if (req.method === 'POST' && action === 'plan-suite') {
-      const body = await readJson(req);
-      const session = body.sessionId ? getSession(body.sessionId) : null;
-      const fleetRobot = resolveMotionRobot(session, body);
-      const mergedDisabled = mergeDisabled(fleetRobot, body.disabledJointIds);
-      const supportMode = body.supportMode || 'ground_then_suspended';
-      const plan = motionDegrade.planInspectionSuite({
-        disabledJointIds: mergedDisabled,
-        disabledPoseOverrides: body.disabledPoseOverrides || null,
-        supportMode,
-        includeHead: body.includeHead !== false,
-        includeArms: body.includeArms !== false,
-        includeLegs: body.includeLegs !== false
-      });
-      const inspectionId = body.inspectionId
-        ? String(body.inspectionId).trim().slice(0, 64)
-        : (fleetRobot ? (acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).activeInspectionId || `insp-${Date.now().toString(36)}`) : `insp-${Date.now().toString(36)}`);
-      if (fleetRobot && body.newInspection === true) {
-        const freshId = `insp-${Date.now().toString(36)}`;
-        acceptanceReport.setActiveInspectionId(DATA_ROOT, fleetRobot.id, freshId);
-        return reply({ robotId: fleetRobot.id, inspectionId: freshId, ...plan });
-      }
-      if (fleetRobot) {
-        acceptanceReport.setActiveInspectionId(DATA_ROOT, fleetRobot.id, inspectionId);
-      }
-      return reply({ robotId: fleetRobot ? fleetRobot.id : (body.robotId || null), inspectionId, ...plan });
-    }
-    if (req.method === 'POST' && ['prepare', 'execute', 'observe'].includes(action)) {
-      const body = await readJson(req);
-      const session = getSession(body.sessionId);
-      const strictHost = action === 'prepare' || action === 'execute';
-      const fleetRobot = resolveMotionRobot(session, body, { strictSessionHost: strictHost });
-      const mergedDisabled = mergeDisabled(fleetRobot, body.disabledJointIds);
-      const ctx = {
-        ...makeCodeCtx(session, 'remote'),
-        debug: body.debug === true,
-        debugDir: dataPath('reports', 'motion-debug'),
-        disabledJointIds: mergedDisabled
-      };
-      const plans = session.motionPlans;
-      for (const [id, p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
-      if (action === 'prepare') {
-        try {
-          const p = motion.prepare(ctx, { ...body, disabledJointIds: mergedDisabled });
-          if (plans.size >= 20) plans.delete(plans.keys().next().value);
-          plans.set(p.motionPlanId, p);
-          return reply(p);
-        } catch (err) {
-          attachDegradeHint(err, body.testId, mergedDisabled, body.supportMode || 'standing');
-        }
-      }
-      const records = session.motionExecutions;
-      if (action === 'observe') {
-        const obsInput = body.observation || body;
-        let rec = records.get(body.executionId);
-        if (rec) {
-          rec = motion.observe(ctx, rec, obsInput);
-          acceptanceReport.updatePersistedObservation(DATA_ROOT, {
-            executionId: rec.executionId,
-            observation: rec.observation,
-            evaluation: rec.evaluation
-          });
-          return reply(rec);
-        }
-        // 服务重启后从持久化运动历史恢复补录观察
-        const persisted = acceptanceReport.findPersistedExecution(DATA_ROOT, body.executionId);
-        if (!persisted) {
-          throw Object.assign(new Error('EXECUTION_NOT_FOUND'), { statusCode: 404, code: 'EXECUTION_NOT_FOUND' });
-        }
-        const entry = persisted.entry;
-        const obs = {};
-        for (const key of ['physicalMotionMatchesPreview', 'directionCorrect', 'visiblePoseOffset', 'unusualNoiseOrSlip', 'inabilityToHold']) {
-          if (obsInput[key] == null) continue;
-          if (typeof obsInput[key] !== 'boolean') {
-            throw Object.assign(new Error('INVALID_OBSERVATION'), { statusCode: 400, code: 'INVALID_OBSERVATION' });
-          }
-          obs[key] = obsInput[key];
-        }
-        obs.notes = redactIps(String(obsInput.notes || '').slice(0, 2000));
-        const softwareStatus = entry.softwareStatus || (
-          (!entry.stoppedSafely || (entry.errors && entry.errors.length)) ? 'aborted' :
-          (entry.verdict === 'abnormal' && entry.triage === 'suspected_device') ? 'abnormal' :
-          'insufficient_evidence'
-        );
-        const decision = motionEvaluate.evaluateWithObservation(softwareStatus, obs);
-        const reasons = [...(entry.reasons || [])];
-        const updated = acceptanceReport.updatePersistedObservation(DATA_ROOT, {
-          executionId: entry.executionId,
-          observation: obs,
-          evaluation: { verdict: decision.verdict, triage: decision.triage, reasons }
+      if (b.faultConfirmationId !== curConfId || !sameJointSet(b.fleetDisabledSnapshot, curFleetDisabled)) {
+        plans.delete(body.motionPlanId);
+        throw Object.assign(new Error('故障关节确认状态或台账已变更，旧运动计划已作废，请重新预演'), {
+          statusCode: 409,
+          code: 'PLAN_STALE'
         });
-        return reply({ ...updated, observation: obs, evaluation: { verdict: decision.verdict, triage: decision.triage, softwareStatus, reasons } });
       }
-      if (session.invalidMotionPlans.has(body.motionPlanId))
-        throw Object.assign(Error('ROBOT_CHANGED'), { statusCode: 409, code: 'ROBOT_CHANGED' });
-      if (activity.motionBusy || activeRunsByKey.size > 0)
-        throw Object.assign(Error('RUN_IN_PROGRESS'), { statusCode: 409, code: 'RUN_IN_PROGRESS' });
-      const targetPlan = plans.get(body.motionPlanId);
-      const execDisabled = mergeDisabled(fleetRobot, targetPlan && targetPlan.disabledJointIds, body.disabledJointIds);
-      ctx.disabledJointIds = execDisabled;
-      activity.motionBusy = true;
-      activity.activeMotion = {
-        motionPlanId: body.motionPlanId || null,
-        testId: targetPlan?.testCase?.testId || body.testId || null,
-        mode: body.mode || targetPlan?.mode || null,
-        sessionId: session.id,
-        startedAt: Date.now()
-      };
+    }
+    if (activity.motionBusy || activeRunsByKey.size > 0) {
+      throw Object.assign(Error('RUN_IN_PROGRESS'), { statusCode: 409, code: 'RUN_IN_PROGRESS' });
+    }
+    const execDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, targetPlan && targetPlan.disabledJointIds, body.disabledJointIds);
+    ctx.disabledJointIds = execDisabled;
+    const abortController = new AbortController();
+    ctx.signal = abortController.signal;
+    activity.motionBusy = true;
+    activity.activeMotionAbort = abortController;
+    activity.activeMotion = {
+      motionPlanId: body.motionPlanId || null,
+      testId: targetPlan?.testCase?.testId || body.testId || null,
+      mode: effectiveMode,
+      sessionId: session.id,
+      startedAt: Date.now()
+    };
+    try {
+      let record;
       try {
-        let record;
-        try {
-          record = await motion.execute(ctx, targetPlan, { ...body, disabledJointIds: execDisabled }, () => plans.delete(body.motionPlanId));
-        } catch (err) {
-          attachDegradeHint(err, targetPlan?.testCase?.testId || body.testId, execDisabled, body.supportMode || 'standing');
-        }
-        if (records.size >= 20) records.delete(records.keys().next().value);
-        records.set(record.executionId, record);
-        if (record.mode === 'remote' && fleetRobot) {
-          acceptanceReport.recordExecution(DATA_ROOT, {
-            robotId: fleetRobot.id,
-            host: session.robot ? session.robot.host : fleetRobot.host,
-            model: fleetRobot.model || null,
-            inspectionId: body.inspectionId || null,
-            record
-          });
-        }
-        return reply(record);
-      } finally {
-        activity.motionBusy = false;
-        activity.activeMotion = null;
-        notifyRunSlot();
+        record = await motion.execute(ctx, targetPlan, { ...body, disabledJointIds: execDisabled, signal: abortController.signal }, () => plans.delete(body.motionPlanId));
+      } catch (err) {
+        attachDegradeHint(err, targetPlan?.testCase?.testId || body.testId, execDisabled, body.supportMode || 'standing');
       }
+      if (records.size >= 20) records.delete(records.keys().next().value);
+      records.set(record.executionId, record);
+      if (record.mode === 'remote' && fleetRobot) {
+        acceptanceReport.recordExecution(DATA_ROOT, {
+          robotId: fleetRobot.id,
+          host: session.robot ? session.robot.host : fleetRobot.host,
+          model: fleetRobot.model || null,
+          inspectionId: body.inspectionId || null,
+          record
+        });
+      }
+      return reply(record);
+    } finally {
+      activity.motionBusy = false;
+      activity.activeMotion = null;
+      activity.activeMotionAbort = null;
+      notifyRunSlot();
     }
   }
+
+  return false;
 }
 
 module.exports = { handleMotion };

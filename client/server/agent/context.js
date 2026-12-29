@@ -27,6 +27,7 @@ function compactRunForModel(run) {
   const result = run.result || {};
   return {
     label: run.label || null,
+    robotAlias: (run.robot && run.robot.alias) || null,
     action: run.action || null,
     demo: run.demo === true,
     status: run.status || null,
@@ -147,11 +148,14 @@ function compactRunForModel(run) {
   };
 }
 
-function latestRunForModel(sessionId) {
+function latestRunForModel(sessionId, host) {
+  if (host === '__none__') return null;
+  const hostFilter = typeof host === 'string' ? host : null;
   let latest = null;
   for (const run of runs.values()) {
     if (!sessionId || run.sessionId !== sessionId) continue;
     if (run.status !== 'completed' || !run.result) continue;
+    if (hostFilter !== null && !(run.robot && run.robot.host === hostFilter)) continue;
     if (!latest || (run.startedAt || 0) > (latest.startedAt || 0)) latest = run;
   }
   return latest ? compactRunForModel(latest) : null;

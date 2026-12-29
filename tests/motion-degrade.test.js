@@ -9,8 +9,11 @@ const { spawn, spawnSync } = require('node:child_process');
 const registry = require('../skills/motion-registry');
 const gate = require('../skills/motion-gate');
 const degrade = require('../skills/motion-degrade');
+const jointParser = require('../skills/motion-joint-parser');
+const faultHybrid = require('../skills/motion-fault-hybrid');
 const fleetRegistry = require('../skills/fleet-registry');
 const acceptanceReport = require('../skills/acceptance-report');
+const modelModule = require('../client/model');
 const flow = require('../workflow/motion-test-workflow');
 const { joints } = require('../motion/joint-map.json');
 
@@ -76,6 +79,12 @@ test('degradation decision tree handles all 22 single-joint failures across all 
     }
   }
 
+  // 经典案例：全健康悬空 -> 合并为 2 组紧凑大行程用例（总轨迹时长 <= 36s）
+  const healthySusp = degrade.planInspectionSuite({ disabledJointIds: [], supportMode: 'suspended', includeHead: false, includeArms: false });
+  assert.deepEqual(healthySusp.steps.map(s => s.testId), ['CP-LEGS-PITCH-SUSPENDED', 'CP-LEGS-ROLL-YAW-SUSPENDED']);
+  const totalHealthySuspSec = healthySusp.steps.reduce((acc, s) => acc + registry.prepare(s.testId, s.recommendedParams).plan.samples.at(-1).t, 0);
+  assert.ok(totalHealthySuspSec <= 36.0, `全健康悬空总时长过长: ${totalHealthySuspSec.toFixed(2)}s`);
+
   // 经典案例：J14（右肩外展）坏损 -> 左臂完整 + 右臂无外展避碰路线
   const j14Plan = degrade.planInspectionSuite({ disabledJointIds: [14], supportMode: 'ground_then_suspended' });
   const ids14 = j14Plan.steps.map(s => s.testId);
@@ -83,11 +92,18 @@ test('degradation decision tree handles all 22 single-joint failures across all 
   assert.ok(ids14.includes('CP-ARM-RIGHT-NO-ABD'));
   assert.ok(!ids14.includes('CP-ARMS-FULL'));
 
-  // 经典案例：J2（左髋滚转）坏损 -> 悬空态借右腿 J8 (+20°) 让路测偏航与踝滚转
+  // 经典案例：J2（左髋滚转）坏损 -> 悬空态借右腿 J8 (+22°) 单次外展合并检测偏航与踝滚转（<= 20.5s）
   const j2Plan = degrade.planInspectionSuite({ disabledJointIds: [2], supportMode: 'suspended' });
   const ids2 = j2Plan.steps.map(s => s.testId);
-  assert.ok(ids2.includes('CP-LEGS-YAW-RIGHT-CLEARANCE'));
-  assert.ok(ids2.includes('CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE'));
+  assert.ok(ids2.includes('CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE'));
+  const j2Dur = registry.prepare('CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE').plan.samples.at(-1).t;
+  assert.ok(j2Dur <= 20.5, `单侧让路合并时长过长: ${j2Dur.toFixed(2)}s`);
+
+  // 单轴偏航/踝滚转故障走合并模板
+  assert.ok(degrade.planInspectionSuite({ disabledJointIds: [1], supportMode: 'suspended' }).steps.some(s => s.testId === 'CP-LEGS-ROLL-YAW-NO-LEFT-YAW'));
+  assert.ok(degrade.planInspectionSuite({ disabledJointIds: [7], supportMode: 'suspended' }).steps.some(s => s.testId === 'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW'));
+  assert.ok(degrade.planInspectionSuite({ disabledJointIds: [6], supportMode: 'suspended' }).steps.some(s => s.testId === 'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL'));
+  assert.ok(degrade.planInspectionSuite({ disabledJointIds: [12], supportMode: 'suspended' }).steps.some(s => s.testId === 'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL'));
 
   // 多轴故障：J2 与 J8 同时坏损 -> 不强跑复杂错腿轨迹，明确标记建议报修换机
   const j28Plan = degrade.planInspectionSuite({ disabledJointIds: [2, 8], supportMode: 'suspended' });
@@ -127,7 +143,7 @@ test('controlled suspended commissioning enforces 7-item checklist and commissio
     suspensionChecklist
   };
 
-  for (const testId of ['CP-LEGS-YAW-STAGED', 'CP-LEGS-ROLL-SPREAD', 'CP-LEGS-PITCH-SUSPENDED', 'CP-LEGS-YAW-RIGHT-CLEARANCE']) {
+  for (const testId of ['CP-LEGS-YAW-STAGED', 'CP-LEGS-ROLL-YAW-SUSPENDED', 'CP-LEGS-PITCH-SUSPENDED', 'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE']) {
     const prepared = flow.prepare(ctx, { testId, mode: 'remote', params: { scale: 1 } });
     gate.run(ctx, { prepared, approval: { ...baseApproval, testId, trajectoryHash: prepared.trajectoryHash } });
     assert.throws(
@@ -273,10 +289,14 @@ test('acceptance report, persistent motion history, 409 recommendations and HTTP
   });
 
   const port = 18890 + Math.floor(Math.random() * 500);
+  const cleanEnv = { ...process.env };
+  for (const k of ['ROBAN_MODEL_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'api_key']) {
+    delete cleanEnv[k];
+  }
   const srvProc = spawn(process.execPath, [path.join(REPO, 'client', 'server.js')], {
     cwd: REPO,
     env: {
-      ...process.env,
+      ...cleanEnv,
       CLIENT_PORT: String(port),
       CLIENT_HOST: '127.0.0.1',
       ROBAN_DATA_DIR: tmpRoot,
@@ -395,6 +415,480 @@ test('acceptance report, persistent motion history, 409 recommendations and HTTP
   const altJ34 = degrade.recommendAlternatives({ testId: 'CP-LEG-LEFT-PITCH-SUSPENDED', disabledJointIds: [3, 4], supportMode: 'suspended' });
   assert.equal(altJ34.recommendedAlternatives.length, 0);
   assert.match(altJ34.decisionReason, /多轴故障|报修换机/);
+
+  // 6) 自然语言故障关节申报 -> 服务端确认 -> 自动贯穿 prepare 与断连失效闭环
+  const regRes = await (await fetch(`${baseUrl}/api/motion/registry`)).json();
+  assert.ok(Array.isArray(regRes.symptomCatalog) && regRes.symptomCatalog.length >= 10);
+
+  // 6a) 模糊描述触发 needs_clarification；未传 clarificationResolved=true 时即使带 confirmedJointIds 也不得绕过
+  const ambRes = await post('/api/motion/parse-faults', { sessionId, text: '右手抬不起来' });
+  assert.equal(ambRes.status, 200);
+  assert.equal(ambRes.body.status, 'needs_clarification');
+  assert.equal(ambRes.body.needsClarification, true);
+  assert.equal(ambRes.body.source, 'rules');
+  assert.ok(ambRes.body.draftId);
+  const badConfirm = await post('/api/motion/confirm-faults', { sessionId, draftId: ambRes.body.draftId });
+  assert.equal(badConfirm.status, 400);
+  assert.equal(badConfirm.body.code, 'CLARIFICATION_REQUIRED');
+  const bypassConfirm = await post('/api/motion/confirm-faults', {
+    sessionId,
+    draftId: ambRes.body.draftId,
+    confirmedJointIds: [14]
+  });
+  assert.equal(bypassConfirm.status, 400);
+  assert.equal(bypassConfirm.body.code, 'CLARIFICATION_REQUIRED');
+  // 省略 draftId 或传 confirmedJointIds=null 均不得绕过未澄清草稿
+  const omitDraftBypass = await post('/api/motion/confirm-faults', {
+    sessionId,
+    confirmedJointIds: [14]
+  });
+  assert.equal(omitDraftBypass.status, 400);
+  assert.equal(omitDraftBypass.body.code, 'CLARIFICATION_REQUIRED');
+  const nullIdsBypass = await post('/api/motion/confirm-faults', {
+    sessionId,
+    draftId: ambRes.body.draftId,
+    confirmedJointIds: null,
+    clarificationResolved: true
+  });
+  assert.equal(nullIdsBypass.status, 400);
+  assert.equal(nullIdsBypass.body.code, 'CLARIFICATION_REQUIRED');
+  // 用户显式人工澄清并传 clarificationResolved=true 后才允许确认
+  const resolvedConfirm = await post('/api/motion/confirm-faults', {
+    sessionId,
+    draftId: ambRes.body.draftId,
+    confirmedJointIds: [14],
+    clarificationResolved: true,
+    saveToFleet: false
+  });
+  assert.equal(resolvedConfirm.status, 200);
+  assert.deepEqual(resolvedConfirm.body.effectiveDisabledJointIds, [14]);
+
+  // 6b) 明确描述“左臂没事，就是左膝盖弯不了” -> 解析为 [4]，与 R-14 台账 [14] 合并为 [4, 14]
+  const parsedRes = await post('/api/motion/parse-faults', { sessionId, text: '左臂没事，就是左膝盖弯不了', supportMode: 'suspended' });
+  assert.equal(parsedRes.status, 200);
+  assert.equal(parsedRes.body.status, 'pending_confirmation');
+  assert.deepEqual(parsedRes.body.resolvedJointIds, [4]);
+  assert.deepEqual(parsedRes.body.mergedDisabledJointIds, [4, 14]);
+  assert.deepEqual(parsedRes.body.excluded, ['左臂没事']);
+
+  // 仅持 draftId 时可通过 GET /api/motion/fault-draft 取回完整草稿供确认弹窗核对
+  const draftRead = await (await fetch(`${baseUrl}/api/motion/fault-draft?sessionId=${encodeURIComponent(sessionId)}&draftId=${encodeURIComponent(parsedRes.body.draftId)}`)).json();
+  assert.equal(draftRead.ok, true);
+  assert.deepEqual(draftRead.resolvedJointIds, [4]);
+  assert.deepEqual(draftRead.mergedDisabledJointIds, [4, 14]);
+
+  // plan-suite 携带 faultDescription 保持只读，不修改台账中的 disabledJointIds
+  const previewSuite = await post('/api/motion/plan-suite', { sessionId, faultDescription: '左膝盖弯不了', supportMode: 'suspended' });
+  assert.equal(previewSuite.status, 200);
+  assert.equal(previewSuite.body.status, 'pending_confirmation');
+  assert.deepEqual(fleetRegistry.get(tmpRoot, 'R-14').disabledJointIds, [14]);
+
+  // 6c) confirm-faults 仅临时生效（saveToFleet:false），后续 prepare 即使不传 disabledJointIds 也自动拦截 J4
+  const confRes = await post('/api/motion/confirm-faults', {
+    sessionId,
+    draftId: parsedRes.body.draftId,
+    saveToFleet: false
+  });
+  assert.equal(confRes.status, 200);
+  assert.equal(confRes.body.status, 'confirmed');
+  assert.equal(confRes.body.savedToFleet, false);
+  assert.deepEqual(confRes.body.effectiveDisabledJointIds, [4, 14]);
+  assert.deepEqual(fleetRegistry.get(tmpRoot, 'R-14').disabledJointIds, [14]);
+
+  // 6c2) 连续第二次申报 J10 并确认时，不得丢失已确认的临时隔离 J4
+  const parsed2 = await post('/api/motion/parse-faults', { sessionId, text: '右膝盖弯不了', supportMode: 'suspended' });
+  assert.equal(parsed2.status, 200);
+  assert.deepEqual(parsed2.body.mergedDisabledJointIds, [4, 10, 14]);
+  const conf2 = await post('/api/motion/confirm-faults', {
+    sessionId,
+    draftId: parsed2.body.draftId,
+    saveToFleet: false
+  });
+  assert.equal(conf2.status, 200);
+  assert.deepEqual(conf2.body.effectiveDisabledJointIds, [4, 10, 14]);
+
+  const blockedByTempConf = await post('/api/motion/prepare', {
+    sessionId,
+    testId: 'CP-LEG-LEFT-PITCH-SUSPENDED',
+    mode: 'remote'
+  });
+  assert.equal(blockedByTempConf.status, 409);
+  assert.equal(blockedByTempConf.body.code, 'JOINT_DISABLED');
+  assert.ok(blockedByTempConf.body.blockedJointIds.includes(4));
+
+  // 6d) 显式解除已修复关节（clearJointIds）+ saveToFleet:true 可写回台账
+  const clearRes = await post('/api/motion/confirm-faults', {
+    sessionId,
+    confirmedJointIds: [4],
+    clearJointIds: [10, 14],
+    saveToFleet: true
+  });
+  assert.equal(clearRes.status, 200);
+  assert.equal(clearRes.body.savedToFleet, true);
+  assert.deepEqual(clearRes.body.effectiveDisabledJointIds, [4]);
+  assert.deepEqual(fleetRegistry.get(tmpRoot, 'R-14').disabledJointIds, [4]);
+
+  // 6e) 断开连接后，旧 faultConfirmationId 失效；未连接状态下 A 机草稿不可跨机确认写入 B 机台账
+  await post('/api/disconnect', { sessionId });
+  const staleConf = await post('/api/motion/plan-suite', {
+    sessionId,
+    faultConfirmationId: clearRes.body.faultConfirmationId
+  });
+  assert.equal(staleConf.status, 428);
+  assert.equal(staleConf.body.code, 'CONFIRMATION_REQUIRED');
+
+  fleetRegistry.upsert(tmpRoot, { id: 'R-B', name: 'B号机', host: '192.0.2.77', user: 'lemon', disabledJointIds: [6] });
+  const draftA = await post('/api/motion/parse-faults', { sessionId, robotId: 'R-14', text: '右膝盖弯不了' });
+  assert.equal(draftA.status, 200);
+  const crossConfirm = await post('/api/motion/confirm-faults', {
+    sessionId,
+    robotId: 'R-B',
+    draftId: draftA.body.draftId,
+    saveToFleet: true
+  });
+  assert.equal(crossConfirm.status, 409);
+  assert.equal(crossConfirm.body.code, 'ROBOT_CHANGED');
+  assert.deepEqual(fleetRegistry.get(tmpRoot, 'R-B').disabledJointIds, [6]);
+});
+
+test('natural-language joint fault parser handles negation, contrast, side inheritance, ID boundaries and conflicts', () => {
+  const cases = [
+    ['右胳膊平举抬不起来', [14], false],
+    ['左膝盖弯不了', [4], false],
+    ['左臂没事，就是右腿分不开', [8], false],
+    ['不是左腿是右膝', [10], false],
+    ['左膝正常，右膝卡死', [10], false],
+    ['右肩前平举不行', [13], false],
+    ['右脚掌左右翻不动', [12], false],
+    ['右膝卡了两次', [10], false],
+    ['右肩前举正常但侧举扫齿', [14], false],
+    ['右手指头卡了', [19], false],
+    ['14、15号关节卡死', [14, 15], false],
+    ['右胳膊平举抬不起来，左膝盖弯不了', [4, 14], false],
+    ['左膝不能正常弯曲', [4], false],
+    ['右肩不能正常侧举', [14], false],
+    ['J12转动不顺畅', [12], false],
+    ['左膝盖弯曲不顺畅', [4], false],
+    ['左膝无异常', [], false],
+    ['左膝没卡住', [], false],
+    ['左膝没异响', [], false],
+    ['左膝没有坏', [], false],
+    ['左膝没发烫', [], false],
+    ['左膝没有卡住', [], false],
+    ['都正常', [], false]
+  ];
+  for (const [text, expectedIds, expectedClarify] of cases) {
+    const out = jointParser.parseJointFaults(text);
+    assert.deepEqual(out.resolvedJointIds, expectedIds, `解析失败: ${text}`);
+    assert.equal(out.needsClarification, expectedClarify, `澄清标记错误: ${text}`);
+  }
+
+  // 歧义与未识别必须触发 needsClarification
+  const ambHand = jointParser.parseJointFaults('右手抬不起来');
+  assert.equal(ambHand.needsClarification, true);
+  assert.deepEqual(ambHand.ambiguous[0].candidates.map(c => c.id), [14, 13]);
+
+  const bareLift = jointParser.parseJointFaults('抬不起来');
+  assert.equal(bareLift.needsClarification, true);
+  assert.deepEqual(bareLift.resolvedJointIds, []);
+
+  assert.deepEqual(jointParser.parseJointFaults('114号机器').resolvedJointIds, []);
+  assert.deepEqual(jointParser.parseJointFaults('第3次测试').resolvedJointIds, []);
+
+  // 部分命中 + 未识别（如“腰也歪了”）不得放行，且触发 poseCheckRequired
+  const partial = jointParser.parseJointFaults('左膝坏了，腰也歪了');
+  assert.deepEqual(partial.resolvedJointIds, [4]);
+  assert.equal(partial.needsClarification, true);
+  assert.equal(partial.poseCheckRequired, true);
+  assert.deepEqual(partial.unmatched, ['腰也歪了']);
+
+  // 显式编号与部位冲突进入确认
+  const conflict = jointParser.parseJointFaults('J14左膝卡死');
+  assert.equal(conflict.needsClarification, true);
+  assert.deepEqual(conflict.resolvedJointIds, []);
+  assert.deepEqual(conflict.ambiguous[0].candidates.map(c => c.id), [4, 14]);
+
+  // 提及已修复只生成解除建议，不直接删除
+  const rep = jointParser.parseJointFaults('右肩外展修好了，左肘还在响');
+  assert.deepEqual(rep.resolvedJointIds, [18]);
+  assert.deepEqual(rep.repairedSuggestions.map(x => x.id), [14]);
+
+  // 模型层工具与动作卡注册完整，前端具备 motion_fault_review 分支
+  assert.ok(modelModule.ACTIONS.motion_fault_review);
+  assert.ok(modelModule.TOOLS.some(t => t.name === 'parse_motion_faults'));
+  assert.ok(modelModule.TOOLS.some(t => t.name === 'plan_motion_suite'));
+  const proposalsJs = fs.readFileSync(path.join(REPO, 'client', 'public', 'js', 'controllers', 'proposals.js'), 'utf8');
+  assert.match(proposalsJs, /action === 'motion_fault_review'/);
+  const apiJs = fs.readFileSync(path.join(REPO, 'client', 'public', 'js', 'api.js'), 'utf8');
+  assert.match(apiJs, /motionConfirmFaults:/);
+});
+
+test('hybrid rule+LLM fault parser handles auto-trigger, 4 merge scenarios, timeout/invalid fallback and ID conflict protection', async () => {
+  // 1) 触发策略：简单明确短句不调模型；长句/现象词/未识别/always 才调模型；useLlm=false 关闭优先
+  const shortRule = jointParser.parseJointFaults('左膝盖弯不了');
+  assert.equal(faultHybrid.shouldInvokeLlm('左膝盖弯不了', shortRule, { hasKey: true, llmMode: 'auto' }), false);
+  assert.equal(faultHybrid.shouldInvokeLlm('左膝盖弯不了', shortRule, { hasKey: true, llmMode: 'always' }), true);
+  assert.equal(faultHybrid.shouldInvokeLlm('左膝盖弯不了', shortRule, { hasKey: true, llmMode: 'always', useLlm: false }), false);
+  assert.equal(faultHybrid.shouldInvokeLlm('蹲下去右脚外侧翘起来', jointParser.parseJointFaults('蹲下去右脚外侧翘起来'), { hasKey: true, llmMode: 'auto' }), true);
+  assert.equal(faultHybrid.shouldInvokeLlm('蹲下去右脚外侧翘起来', jointParser.parseJointFaults('蹲下去右脚外侧翘起来'), { hasKey: false, llmMode: 'auto' }), false);
+
+  const mockTurn = (payloadObj) => async () => ({
+    content: [{ type: 'text', text: JSON.stringify(payloadObj) }],
+    stopReason: 'end_turn'
+  });
+
+  // 2) 场景 A：规则未识别现象（“蹲下去右脚外侧翘起来”）-> 模型补全为 J12 + poseCheckRequired
+  const resA = await faultHybrid.parseJointFaultsHybrid('蹲下去右脚外侧翘起来', {
+    llmMode: 'auto',
+    llmClient: mockTurn({
+      matches: [{ id: 12, clause: '蹲下去右脚外侧翘起来', reason: '右脚掌外侧翘起对应右踝滚转' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: [],
+      poseCheckRequired: true,
+      summary: '右脚掌侧翻，建议核对右踝滚转（J12）。'
+    })
+  });
+  assert.equal(resA.source, 'hybrid');
+  assert.equal(resA.llmUsed, true);
+  assert.deepEqual(resA.resolvedJointIds, [12]);
+  assert.equal(resA.status, 'pending_confirmation');
+  assert.equal(resA.poseCheckRequired, true);
+  assert.equal(resA.unmatched.length, 0);
+
+  // 3) 场景 B：规则歧义 -> 模型结合上下文在原候选内消歧
+  const resB = await faultHybrid.parseJointFaultsHybrid('右胳膊抬不起来，刚试了往前抬其实挺顺的', {
+    llmMode: 'auto',
+    llmClient: mockTurn({
+      matches: [{ id: 14, clause: '右胳膊抬不起来', reason: '往前抬正常，仅侧平举受限' }],
+      excluded: ['刚试了往前抬其实挺顺的'],
+      ambiguous: [],
+      unmatched: [],
+      poseCheckRequired: false,
+      summary: '定位为右肩外展（J14）。'
+    })
+  });
+  assert.equal(resB.source, 'hybrid');
+  assert.deepEqual(resB.resolvedJointIds, [14]);
+  assert.equal(resB.needsClarification, false);
+
+  // 4) 场景 C：规则与模型对同一分句给出不同编号 -> 标为 kind='disagreement'，必须人工选择
+  const resC = await faultHybrid.parseJointFaultsHybrid('右胳膊平举抬不起来', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [{ id: 13, clause: '右胳膊平举抬不起来', reason: '模型误判为前举' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: [],
+      poseCheckRequired: false
+    })
+  });
+  assert.equal(resC.source, 'hybrid');
+  assert.equal(resC.status, 'needs_clarification');
+  assert.equal(resC.disagreements.length, 1);
+  assert.equal(resC.disagreements[0].kind, 'disagreement');
+  assert.deepEqual(resC.disagreements[0].candidates.map(c => c.id), [13, 14]);
+  assert.deepEqual(resC.resolvedJointIds, []);
+
+  // 5) 场景 D：规则判故障，模型却判正常 -> 保留规则证据并标为 fault_vs_normal 分歧，绝不静默放行
+  const resD = await faultHybrid.parseJointFaultsHybrid('左膝盖弯不了', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [],
+      excluded: ['左膝盖弯不了'],
+      ambiguous: [],
+      unmatched: [],
+      poseCheckRequired: false
+    })
+  });
+  assert.equal(resD.status, 'needs_clarification');
+  assert.equal(resD.disagreements.length, 1);
+  assert.equal(resD.disagreements[0].disagreementType, 'fault_vs_normal');
+  assert.deepEqual(resD.disagreements[0].candidates.map(c => c.id), [4]);
+
+  // 6) 显式编号与部位冲突（J14左膝卡死）永不被模型自动覆盖
+  const resConflict = await faultHybrid.parseJointFaultsHybrid('J14左膝卡死', {
+    llmMode: 'auto',
+    llmClient: mockTurn({
+      matches: [{ id: 4, clause: 'J14左膝卡死', reason: '按部位选左膝' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resConflict.status, 'needs_clarification');
+  assert.deepEqual(resConflict.resolvedJointIds, []);
+  assert.deepEqual(resConflict.ambiguous[0].candidates.map(c => c.id), [4, 14]);
+
+  // 7) 超时 / 非法 JSON / 越界编号 / tool_use -> 优雅回退本地规则结果
+  const resTimeout = await faultHybrid.parseJointFaultsHybrid('蹲下去右脚外侧翘起来', {
+    llmMode: 'auto',
+    llmClient: async () => { throw Object.assign(new Error('timeout'), { code: 'MODEL_TIMEOUT' }); }
+  });
+  assert.equal(resTimeout.source, 'rules');
+  assert.equal(resTimeout.fallbackReason, 'MODEL_TIMEOUT');
+
+  const resBadId = await faultHybrid.parseJointFaultsHybrid('蹲下去右脚外侧翘起来', {
+    llmMode: 'auto',
+    llmClient: mockTurn({ matches: [{ id: 99, clause: '蹲下去右脚外侧翘起来', reason: '越界' }] })
+  });
+  assert.equal(resBadId.source, 'rules');
+  assert.equal(resBadId.fallbackReason, 'llm_invalid_match_id');
+
+  const resToolUse = await faultHybrid.parseJointFaultsHybrid('蹲下去右脚外侧翘起来', {
+    llmMode: 'auto',
+    llmClient: async () => ({ content: [{ type: 'tool_use', name: 'x', input: {} }], stopReason: 'tool_use' })
+  });
+  assert.equal(resToolUse.source, 'rules');
+  assert.equal(resToolUse.fallbackReason, 'llm_unexpected_tool_use');
+
+  // 7b) 反向分歧：规则排除“J12正常”，模型判 J12 异常 -> 标为 normal_vs_fault 分歧，不静默并入 resolvedJointIds
+  const resNormVsFault = await faultHybrid.parseJointFaultsHybrid('J12正常', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [{ id: 12, clause: 'J12正常', reason: '模型怀疑异常' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resNormVsFault.status, 'needs_clarification');
+  assert.deepEqual(resNormVsFault.resolvedJointIds, []);
+  assert.equal(resNormVsFault.disagreements[0].disagreementType, 'normal_vs_fault');
+
+  // 跨分句覆盖正常排除项（J12正常，躯干异响）同样拦截为 normal_vs_fault 分歧
+  const resCrossExcl = await faultHybrid.parseJointFaultsHybrid('J12正常，躯干异响', {
+    llmMode: 'auto',
+    llmClient: mockTurn({
+      matches: [{ id: 12, clause: 'J12正常，躯干异响', reason: '跨分句覆盖' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resCrossExcl.status, 'needs_clarification');
+  assert.deepEqual(resCrossExcl.resolvedJointIds, []);
+  assert.equal(resCrossExcl.disagreements[0].disagreementType, 'normal_vs_fault');
+
+  // 7c) 模型凭空编造原文不存在的分句、追加虚构长句、或单字证据 -> 均拒收 ungrounded_clause 并回退规则
+  const resHallucinate = await faultHybrid.parseJointFaultsHybrid('J12坏了', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [
+        { id: 12, clause: 'J12坏了', reason: '原话显式编号' },
+        { id: 13, clause: '右肩故障', reason: '凭空编造' }
+      ],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resHallucinate.source, 'rules');
+  assert.equal(resHallucinate.fallbackReason, 'llm_ungrounded_clause');
+  assert.deepEqual(resHallucinate.resolvedJointIds, [12]);
+
+  const resAppendFake = await faultHybrid.parseJointFaultsHybrid('躯干异响', {
+    llmMode: 'auto',
+    llmClient: mockTurn({
+      matches: [{ id: 13, clause: '躯干异响，J13坏了', reason: '虚构追加' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resAppendFake.source, 'rules');
+  assert.equal(resAppendFake.fallbackReason, 'llm_ungrounded_clause');
+
+  const resSingleChar = await faultHybrid.parseJointFaultsHybrid('J12坏了', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [
+        { id: 12, clause: 'J12坏了', reason: '原话' },
+        { id: 13, clause: '坏', reason: '单字凑证据' }
+      ],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resSingleChar.source, 'rules');
+  assert.equal(resSingleChar.fallbackReason, 'llm_ungrounded_clause');
+
+  const resPunctOnly = await faultHybrid.parseJointFaultsHybrid('？！', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [{ id: 13, clause: '坏', reason: '纯标点输入虚构' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: []
+    })
+  });
+  assert.equal(resPunctOnly.source, 'rules');
+  assert.equal(resPunctOnly.fallbackReason, 'llm_ungrounded_clause');
+  assert.deepEqual(resPunctOnly.resolvedJointIds, []);
+
+  // 7d) 空对象 {} 拒绝；模型新增 unmatched 保留；发往模型的提示词自动脱敏 IP 与密钥
+  const resEmpty = await faultHybrid.parseJointFaultsHybrid('蹲下去右脚外侧翘起来', {
+    llmMode: 'auto',
+    llmClient: mockTurn({})
+  });
+  assert.equal(resEmpty.source, 'rules');
+  assert.equal(resEmpty.fallbackReason, 'llm_missing_required_fields');
+
+  const resUnmKeep = await faultHybrid.parseJointFaultsHybrid('左膝盖弯不了且躯干异响', {
+    llmMode: 'always',
+    llmClient: mockTurn({
+      matches: [{ id: 4, clause: '左膝盖弯不了', reason: '左膝异常' }],
+      excluded: [],
+      ambiguous: [],
+      unmatched: ['躯干异响']
+    })
+  });
+  assert.equal(resUnmKeep.status, 'needs_clarification');
+  assert.ok(resUnmKeep.unmatched.includes('躯干异响'));
+
+  const promptSafe = faultHybrid.buildHybridPrompt('192.168.1.99 密码:mySecret sk-abcdef sk-abcdefghijklmno 右膝卡死', jointParser.parseJointFaults('右膝卡死'));
+  assert.ok(!promptSafe.userContent.includes('192.168.1.99'));
+  assert.ok(!promptSafe.userContent.includes('mySecret'));
+  assert.ok(!promptSafe.userContent.includes('sk-abcdef'));
+  assert.ok(!promptSafe.userContent.includes('sk-abcdefghijklmno'));
+
+  // 8) deepseek-client.js 在 tools=[] 时省略 tools 与 tool_choice（验证请求载荷构造）
+  const deepseekClient = require('../skills/deepseek-client');
+  const origFetch = global.fetch;
+  const capturedBodies = [];
+  global.fetch = async (_url, opts) => {
+    capturedBodies.push(JSON.parse(opts.body));
+    return {
+      ok: true,
+      json: async () => ({
+        content: [{ type: 'text', text: '{}' }],
+        choices: [{ message: { content: '{}' }, finish_reason: 'stop' }],
+        usage: {}
+      })
+    };
+  };
+  try {
+    await deepseekClient.callDeepSeekTurn({
+      config: { apiKey: 'test-key-ascii', baseUrl: 'https://api.deepseek.com/anthropic', protocol: 'anthropic', model: 'm', timeoutMs: 5000, sessionId: '' },
+      system: 'sys',
+      conversation: [{ role: 'user', content: 'hi' }],
+      tools: []
+    });
+    await deepseekClient.callDeepSeekTurn({
+      config: { apiKey: 'test-key-ascii', baseUrl: 'https://api.deepseek.com/v1', protocol: 'openai', model: 'm', timeoutMs: 5000, sessionId: '' },
+      system: 'sys',
+      conversation: [{ role: 'user', content: 'hi' }],
+      tools: []
+    });
+  } finally {
+    global.fetch = origFetch;
+  }
+  assert.equal(capturedBodies.length, 2);
+  assert.equal('tools' in capturedBodies[0], false);
+  assert.equal('tool_choice' in capturedBodies[0], false);
+  assert.equal('tools' in capturedBodies[1], false);
+  assert.equal('tool_choice' in capturedBodies[1], false);
 });
 
 test('deflected disabled joint triggers clearance block in planner and preflight DISABLED_JOINT_OFFSET in executor', () => {
@@ -403,17 +897,17 @@ test('deflected disabled joint triggers clearance block in planner and preflight
   const pitchStep = normalJ1.steps.find(s => s.testId === 'CP-LEGS-PITCH-SUSPENDED');
   assert.ok(pitchStep && pitchStep.clearanceNotice);
 
-  // J1 偏转至 -15° 时，50Hz 包络复核应检出双脚最小间距 < 0.12m 并标记 clearanceBlocked
-  const deflectedJ1 = degrade.planInspectionSuite({
-    disabledJointIds: [1],
-    disabledPoseOverrides: { 1: -15 },
+  // J2 隔离且向内偏转至 +3° 时，50Hz 包络复核应检出双脚最小间距 < 0.12m 并标记 clearanceBlocked
+  const deflectedJ2 = degrade.planInspectionSuite({
+    disabledJointIds: [2],
+    disabledPoseOverrides: { 2: 3 },
     supportMode: 'suspended',
     includeHead: false,
     includeArms: false
   });
-  const blockedPitch = deflectedJ1.steps.find(s => s.testId === 'CP-LEGS-PITCH-SUSPENDED');
-  assert.equal(blockedPitch.clearanceBlocked, true);
-  assert.ok(blockedPitch.envelopeCheck.minFootDistM < 0.12);
+  const blockedClearance = deflectedJ2.steps.find(s => s.testId === 'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE');
+  assert.equal(blockedClearance.clearanceBlocked, true);
+  assert.ok(blockedClearance.envelopeCheck.minFootDistM < 0.12);
 
   // motion_executor.py 预检拦截同部位偏转隔离关节
   const runner = require('../skills/motion-run');
@@ -460,6 +954,51 @@ exec(compile(sys.stdin.read(), 'motion_executor.py', 'exec'))
   const out = JSON.parse(res.stdout);
   assert.deepEqual(out.errors, ['DISABLED_JOINT_OFFSET']);
   assert.deepEqual(out.preflight.offsetDisabledJointIds, [14]);
+
+  // 髋滚转 J2 隔离且向内偏转 4° 时，按 3° 收紧容差必须拦截（避免单侧让路双脚间距跌破 12 cm）
+  const pHip = { ...registry.prepare('CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE').plan, executionId: 'hip-offset-check', disabledJointIds: [2] };
+  pHip.samples = [pHip.samples[0], pHip.samples[1], { t: 0.04, targets: pHip.samples[0].targets }];
+  const hipScript = runner.remoteScript(pHip).split("<<'ROBAN_EXECUTOR'\n")[1].split('\nROBAN_EXECUTOR')[0];
+  const hipMock = mock.replace(
+    'angles = [0,-1.81067,19.2848,-34.5006,-15.2158,-1.81067,0,1.81067,-19.2848,34.5006,15.2158,1.81067,0,-55.0,-15,0,70,15,0,0,0,0]',
+    'angles = [0,2.18933,19.2848,-34.5006,-15.2158,-1.81067,0,1.81067,-19.2848,34.5006,15.2158,1.81067,0,-70,-15,0,70,15,0,0,0,0]'
+  );
+  const hipRes = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', hipMock], {
+    input: hipScript,
+    encoding: 'utf8',
+    timeout: 8000
+  });
+  assert.equal(hipRes.status, 0, hipRes.stderr);
+  const hipOut = JSON.parse(hipRes.stdout);
+  assert.deepEqual(hipOut.errors, ['DISABLED_JOINT_OFFSET']);
+  assert.deepEqual(hipOut.preflight.offsetDisabledJointIds, [2]);
+
+  // 双髋同时向内偏转 2.9°（均在单轴 3° 内），平移后 50Hz 联合净空复核必须拦截 CLEARANCE_VIOLATION
+  const dualMock = mock.replace(
+    'angles = [0,-1.81067,19.2848,-34.5006,-15.2158,-1.81067,0,1.81067,-19.2848,34.5006,15.2158,1.81067,0,-55.0,-15,0,70,15,0,0,0,0]',
+    'angles = [0,1.08933,19.2848,-34.5006,-15.2158,-1.81067,0,-1.08933,-19.2848,34.5006,15.2158,1.81067,0,-70,-15,0,70,15,0,0,0,0]'
+  );
+  const dualRes = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', dualMock], {
+    input: hipScript,
+    encoding: 'utf8',
+    timeout: 8000
+  });
+  assert.equal(dualRes.status, 0, dualRes.stderr);
+  const dualOut = JSON.parse(dualRes.stdout);
+  assert.deepEqual(dualOut.errors, ['CLEARANCE_VIOLATION']);
+  assert.ok(dualOut.preflight.envelopeCheck == null || dualOut.preflight.envelopeCheck.minFootDistM < 0.12);
+
+  // 即使设置了 allowOffsetDisabledJoints=true，联合净空复核仍不可被绕过
+  const pHipAllow = { ...pHip, allowOffsetDisabledJoints: true };
+  const hipAllowScript = runner.remoteScript(pHipAllow).split("<<'ROBAN_EXECUTOR'\n")[1].split('\nROBAN_EXECUTOR')[0];
+  const dualAllowRes = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', dualMock], {
+    input: hipAllowScript,
+    encoding: 'utf8',
+    timeout: 8000
+  });
+  assert.equal(dualAllowRes.status, 0, dualAllowRes.stderr);
+  const dualAllowOut = JSON.parse(dualAllowRes.stdout);
+  assert.deepEqual(dualAllowOut.errors, ['CLEARANCE_VIOLATION']);
 });
 
 test('cross-batch observation never overwrites active batch ledger and static selfcheck status matrix is strict', (t) => {

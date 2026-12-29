@@ -6,6 +6,7 @@ const safety = require('../safety.js');
 const telemetry = require('../knowledge-telemetry.js');
 const { tokenizeQuery } = require('./tokens.js');
 const { resolveKbDir } = require('./sources.js');
+const { newRequestId } = require('./events.js');
 
 /* ----------------------------- K4 Search ------------------------------- */
 
@@ -14,7 +15,28 @@ function searchKbCases(query, opts = {}) {
   if (!tokens.normalized) return { query: '', matches: [] };
   const kbDir = resolveKbDir(opts.kbDir);
   const casesDir = path.join(kbDir, 'cases');
-  if (!fs.existsSync(casesDir)) return { query: tokens.raw, matches: [] };
+  if (!fs.existsSync(casesDir)) {
+    if (opts.recordTelemetry !== false) {
+      const requestId = opts.requestId || newRequestId('k4');
+      telemetry.recordUsage(
+        {
+          requestId,
+          layer: 'K4',
+          sourceKind: 'kb_case',
+          targetId: 'kb:miss',
+          targetTitle: '历史案例库检索未命中',
+          domain: telemetry.inferDomain({ domain: opts.domain, query: tokens.raw }),
+          caller: opts.caller || 'search_kb',
+          query: tokens.raw,
+          hit: false,
+          isPlaceholder: true,
+          score: 0
+        },
+        { kbDir, usageFile: opts.usageFile }
+      );
+    }
+    return { query: tokens.raw, matches: [] };
+  }
 
   const maxHits = Math.max(1, Math.min(15, Number(opts.limit) || 5));
   const files = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).sort();
@@ -87,9 +109,11 @@ function searchKbCases(query, opts = {}) {
   const matches = scored.slice(0, maxHits).map((s) => s.item);
 
   if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k4');
     if (matches.length) {
       telemetry.recordBatch(
-        matches.slice(0, 3).map((m) => ({
+        matches.map((m) => ({
+          requestId,
           layer: 'K4',
           sourceKind: 'kb_case',
           targetId: m.id,
@@ -105,6 +129,7 @@ function searchKbCases(query, opts = {}) {
     } else {
       telemetry.recordUsage(
         {
+          requestId,
           layer: 'K4',
           sourceKind: 'kb_case',
           targetId: 'kb:miss',
@@ -113,6 +138,7 @@ function searchKbCases(query, opts = {}) {
           caller: opts.caller || 'search_kb',
           query: tokens.raw,
           hit: false,
+          isPlaceholder: true,
           score: 0
         },
         { kbDir, usageFile: opts.usageFile }

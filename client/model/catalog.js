@@ -10,6 +10,8 @@ const ACTIONS = {
   calibration: { label: '零位标定', button: '打开零位标定', safe: true },
   identify: { label: '关节 ID 识别', button: '打开关节识别', safe: true },
   visual_diagnosis: { label: '视觉诊断', button: '打开视觉诊断', safe: true },
+  motion_fault_review: { label: '核对故障关节与降级方案', button: '核对故障关节', safe: true },
+  motion_test: { label: '标准关节运动测试', button: '打开运动测试预演', safe: false },
   demo: { label: '演示模式', button: '运行演示', safe: true },
   connect_robot: { label: '连接机器人', button: '连接机器人', safe: true },
   open_kb: { label: '知识库', button: '打开知识库', safe: true },
@@ -20,6 +22,8 @@ const ACTIONS = {
 const TOOL_LABELS = {
   get_attention: '读取安全规则',
   list_motion_tests: '查看标准运动目录',
+  parse_motion_faults: '解析自然语言故障关节',
+  plan_motion_suite: '生成标准与降级运动方案',
   get_motion_result: '查看运动评估',
   get_last_run: '读取最近运行',
   search_manuals: '检索官方手册与源码摘要',
@@ -33,12 +37,56 @@ const TOOL_LABELS = {
   robot_exec: 'SSH 执行',
   robot_ssh_read: 'SSH 执行',
   robot_run_tests: '机器人靶向实测',
-  run_diagnosis_workflow: '运行只读工作流'
+  run_diagnosis_workflow: '运行只读工作流',
+  compare_robots: '多机状态对比'
 };
 
+const ROBOT_TOOLS = new Set([
+  'robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow',
+  'inspect_student_script', 'diagnose_student_code', 'compare_robots', 'get_last_run'
+]);
+
+function robotParam() {
+  return {
+    type: 'string',
+    description: '可选：目标机器人别名（如 robot-1、robot-2）。多机器人会话中指定要操作的机器人；不传则为主机器人（当前会话的主机器人与别名列表见系统提示，不要猜测）。'
+  };
+}
+
+function contextRobots(context) {
+  if (!context || !Array.isArray(context.robots)) return [];
+  return context.robots.filter((robot) => robot && typeof robot === 'object' &&
+    typeof robot.alias === 'string' && robot.alias.trim());
+}
+
 const TOOLS = [
-  { name:'list_motion_tests', description:'只读列出标准测试，可建议预演。禁止代理审批或执行运动。',
+  { name:'list_motion_tests', description:'只读列出标准测试与通俗动作字典，可建议预演。禁止代理审批或执行运动。',
     input_schema:{type:'object',properties:{},additionalProperties:false} },
+  {
+    name: 'parse_motion_faults',
+    description: '只读解析学生对机器人关节异常的自然语言描述（如“右胳膊平举抬不起来，左膝盖弯不了”），返回精确关节编号、正常排除片段、歧义反问与未识别片段。存在歧义时应先用通俗中文向学生追问确认，明确后再调用 propose_action("motion_fault_review") 打开确认卡。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '学生描述关节异常的原话' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '可选，支撑模式，默认 ground_then_suspended' }
+      },
+      required: ['text'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'plan_motion_suite',
+    description: '只读根据已知或已确认的故障关节清单生成标准/降级验机队列与决策树，不修改台账，不执行运动。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        disabledJointIds: { type: 'array', items: { type: 'integer' }, description: '需隔离的关节编号列表（1–22）' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '支撑模式，默认 ground_then_suspended' }
+      },
+      additionalProperties: false
+    }
+  },
   { name:'get_motion_result', description:'只读查询本会话运动评估。仿真和软件缓存不能证明真实机械状态。',
     input_schema:{type:'object',properties:{executionId:{type:'string'}},additionalProperties:false} },
   {
@@ -49,7 +97,7 @@ const TOOLS = [
   {
     name: 'get_last_run',
     description: '读取当前会话最近一次已完成运行的结构化摘要（自检/计划/修复/标定/视觉/关节识别）。没有运行记录时返回 no_data。',
-    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+    input_schema: { type: 'object', properties: { robot: robotParam() }, additionalProperties: false }
   },
   {
     name: 'search_kb',
@@ -76,11 +124,11 @@ const TOOLS = [
   },
   {
     name: 'list_reports',
-    description: '列出本地自检/修复/视觉诊断/标定报告，可按类型筛选。需要引用报告或查找历史时使用。',
+    description: '列出本地自检/实验室验机/修复/视觉诊断/标定报告，可按类型筛选。需要引用报告或查找历史时使用。',
     input_schema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['all', 'selfcheck', 'diagnosis', 'calibration'] }
+        kind: { type: 'string', enum: ['all', 'selfcheck', 'fleet', 'diagnosis', 'calibration'] }
       },
       additionalProperties: false
     }
@@ -103,7 +151,8 @@ const TOOLS = [
       properties: {
         targetPath: { type: 'string', description: '目标脚本路径（远端需绝对路径或 ~/；本地需在允许的实验白名单目录内）' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto' },
-        errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' }
+        errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' },
+        robot: robotParam()
       },
       required: ['targetPath'],
       additionalProperties: false
@@ -117,7 +166,8 @@ const TOOLS = [
       properties: {
         command: { type: 'string', description: '要执行的完整 shell 命令或脚本（例如 grep -rn "StateJump" /home/lemon/student_ws；采用 bash 语法，可用管道/重定向/多行）' },
         reason: { type: 'string', description: '为什么要执行这条命令（一句话）' },
-        timeoutMs: { type: 'integer', description: '可选，3000–60000，默认 15000；持续输出命令由远端 timeout 终止并返回采样' }
+        timeoutMs: { type: 'integer', description: '可选，3000–60000，默认 15000；持续输出命令由远端 timeout 终止并返回采样' },
+        robot: robotParam()
       },
       required: ['command'],
       additionalProperties: false
@@ -137,7 +187,8 @@ const TOOLS = [
             enum: ['joints', 'servo_scan', 'camera_chin', 'camera_realsense', 'bodyhub', 'audio', 'imu', 'sensor_temp', 'battery', 'foot', 'nodes', 'roslog', 'host']
           }
         },
-        reason: { type: 'string', description: '为什么选择这些实测项（一句话）' }
+        reason: { type: 'string', description: '为什么选择这些实测项（一句话）' },
+        robot: robotParam()
       },
       required: ['tests'],
       additionalProperties: false
@@ -150,9 +201,26 @@ const TOOLS = [
       type: 'object',
       properties: {
         mode: { type: 'string', enum: ['probe', 'baseline', 'selfcheck', 'diagnose', 'plan', 'auto'], description: '只读工作流模式，默认 selfcheck' },
-        reason: { type: 'string', description: '为什么运行该工作流（一句话）' }
+        reason: { type: 'string', description: '为什么运行该工作流（一句话）' },
+        robot: robotParam()
       },
       required: ['mode'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'compare_robots',
+    description: '对当前会话连接的多台机器人做一次【只读】横向状态对比：逐台运行只读探测与自检，生成对比矩阵与每项检查的判定。isolated=仅部分机器人异常（该机器人局部故障，可与正常机器人对照继续查差异）；common=所有机器人同项异常（优先排查共性原因/操作/环境）；unknown=证据不足（离线或未完成），不能当作正常；ok=全部正常。用于多机故障定位：先对比，再针对异常机器人深入调查与分别修复。不会修改或重启任何设备。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        robots: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选，参与对比的机器人别名列表（如 robot-1、robot-2），默认全部已连接机器人'
+        },
+        focus: { type: 'string', description: '可选，重点关注的现象/关键词' }
+      },
       additionalProperties: false
     }
   },
@@ -194,7 +262,8 @@ const TOOLS = [
         symptom: { type: 'string', description: '可选：学生描述的现象' },
         errorText: { type: 'string', description: '可选：报错/Traceback 原文' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto（会话已连接机器人则走远端）' },
-        generateFix: { type: 'boolean', description: '默认 true：诊断为 student_software 时预演补丁草案' }
+        generateFix: { type: 'boolean', description: '默认 true：诊断为 student_software 时预演补丁草案' },
+        robot: robotParam()
       },
       required: ['targetPath'],
       additionalProperties: false
@@ -209,8 +278,13 @@ const TOOLS = [
         action: { type: 'string', enum: Object.keys(ACTIONS) },
         reason: { type: 'string', description: '为什么建议这个动作，一句话；会展示给用户' },
         description: { type: 'string', description: '仅 visual_diagnosis 使用：预先填入视觉诊断的故障描述' },
+        text: { type: 'string', description: '仅 motion_fault_review 使用：学生故障描述原文' },
+        resolvedJointIds: { type: 'array', items: { type: 'integer' }, description: '仅 motion_fault_review 使用：建议用户核对确认的隔离关节编号列表（1–22）' },
+        supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '仅 motion_fault_review 使用：建议的支撑模式' },
+        draftId: { type: 'string', description: '仅 motion_fault_review 使用：parse_motion_faults 返回的草稿编号' },
         targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
         command: { type: 'string', description: '仅 exec_confirm 使用：需要人工批准的高危 SSH 命令（必须是 robot_exec 返回 APPROVAL_REQUIRED 的原样命令，不得改写规避审批）' },
+        robot: robotParam(),
         edits: {
           type: 'array',
           description: '仅 code_repair 使用：建议的最小替换列表（用户仍需先预览 Diff 再确认）',
@@ -232,4 +306,4 @@ const TOOLS = [
   }
 ];
 
-module.exports = { ACTIONS, TOOLS, TOOL_LABELS };
+module.exports = { ACTIONS, TOOLS, TOOL_LABELS, ROBOT_TOOLS, robotParam, contextRobots };

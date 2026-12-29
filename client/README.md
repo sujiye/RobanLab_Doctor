@@ -61,6 +61,7 @@ npm run client
 
 - **没有机器人**：点击首页“运行一次演示”，用合成证据 + 真实规则/知识库体验完整流程。
 - **连接机器人**：在首页或顶部“连接机器人”里输入**当前** IP。IP 只保存在本次进程内存。
+  未配置免密公钥时可在连接弹窗填写 **SSH 密码（可选）**：仅保存在本次会话服务进程/页面内存，不写入设置、磁盘、日志、报告或知识库，断开连接即清除；可勾选“同时把本机公钥安装到机器人”把公钥写入 `~/.ssh/authorized_keys` 后丢弃临时密码，下次免密连接。
 - **接入模型（可选）**：点顶栏模型chip，或输入 `/model`，填写 API Key、Base URL 和模型名。
   Key 只进入本地客户端服务进程内存；保存后浏览器不再携带它，也不会写入磁盘、`localStorage`、
   报告或知识库。重启客户端后需要重新输入（服务端环境变量密钥除外）。
@@ -130,8 +131,8 @@ npm run client
   提案卡明确标注“由客户端安全流程执行；模型不会自动运行”，真实修复/代码写入仍需用户在确认框批准。
   Agent 工具：`robot_exec`（机器人 SSH 全权限执行；高危需 `exec_confirm` 人工确认）、`robot_run_tests`（自选靶向实测项）、
   `run_diagnosis_workflow`（只读工作流）、`diagnose_student_code`（学生代码诊断+补丁草案）、
-  `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script` 等，工具循环最多 10 轮
-  （最后 1 轮强制文字回答，可用 `ROBAN_AGENT_MAX_ROUNDS` 调整）。
+  `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script` 等；工具循环默认不限制轮数，
+  由模型自行收尾或用户点击“停止”中止（如需调试限制可显式设置 `ROBAN_AGENT_MAX_ROUNDS` 为正整数）。
 - **零位标定**：关节选择、期望/实测角、capture JSON、候选 offset、备份/补丁/apply 脚本、复检。
 - **关节识别**：基线 → 手动转动 → 识别变化量 → 手动归零 → 生成 offset。
 - **视觉诊断**：描述 + 图片 + 结构化视觉观察 + 可选只读 probe/selfcheck。
@@ -204,7 +205,7 @@ client/server.js（零依赖 HTTP）
 | GET | `/api/status` | 服务、安全规则、报告/KB 计数、活动任务 |
 | GET | `/api/attention` | 完整 ATTENTION + SHA-256 |
 | POST | `/api/sessions` | 新建内存会话 |
-| POST | `/api/connect` | 登记地址前立即执行只读 SSH 验证（`hostname`），成功才写入会话内存 |
+| POST | `/api/connect` | 登记地址前立即执行只读 SSH 验证（`hostname`，支持密钥或内存临时密码 `password`；可选 `installKey` 安装公钥），成功才写入会话内存，响应不回显密码 |
 | POST | `/api/runs` | 白名单运行：workflow / calibration / joint-identify / visual / demo |
 | GET | `/api/runs/:id/events` | SSE 事件流（支持重连回放） |
 | POST | `/api/runs/:id/cancel` | 终止本地进程（不保证停止机器人） |

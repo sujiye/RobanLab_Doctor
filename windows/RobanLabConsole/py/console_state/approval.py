@@ -139,12 +139,18 @@ class ApprovalMixin:
 
     @Slot(str)
     def open_sheet(self, kind):
+        if kind != "connect":
+            self.s["connectPassword"] = ""
+            self.s["connectInstallKey"] = False
         self.s["sheet"] = kind or None
         self.notify()
 
     @Slot()
     @Slot(str)
     def close_sheet(self, *_):
+        # 关闭任何弹窗都不在界面状态里保留临时 SSH 密码。
+        self.s["connectPassword"] = ""
+        self.s["connectInstallKey"] = False
         self.s["sheet"] = None
         self.notify()
 

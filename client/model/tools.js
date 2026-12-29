@@ -26,7 +26,7 @@ function createToolExecutor(deps, getAttention, redactIps) {
 
   async function executeTool(name, input, sessionId, opts = {}) {
     const args = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    const remoteTool = ['robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow'].includes(name);
+    const remoteTool = ['robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow', 'compare_robots'].includes(name);
     if (remoteTool && RED_FLAG_RE.test(String(opts.userText || ''))) {
       throw httpError(409, '用户描述包含冒烟/焦味/过热/火花/跌落等高风险信号：按 ATTENTION 规则不得继续远程诊断或运行，请立即提示用户停止机器人并人工断电检查。', 'RED_FLAG_BLOCKED');
     }
@@ -36,8 +36,38 @@ function createToolExecutor(deps, getAttention, redactIps) {
     };
     if (name === 'list_motion_tests') {
       const {coverage,cases} = require('../../skills/motion-registry').run({});
-      return {coverage,cases:cases.map(({testId,jointIds,lifecycle,supportProfile}) =>
+      const { SYMPTOM_CATALOG } = require('../../skills/motion-joint-parser');
+      return {coverage, symptomCatalog: SYMPTOM_CATALOG, cases:cases.map(({testId,jointIds,lifecycle,supportProfile}) =>
         ({testId,jointIds,lifecycle,supportProfile}))};
+    }
+    if (name === 'parse_motion_faults') {
+      const text = cleanText(args.text, 1000).trim();
+      if (!text) throw httpError(400, 'parse_motion_faults 需要 text');
+      const supportMode = ['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)
+        ? args.supportMode : 'ground_then_suspended';
+      if (typeof deps.parseMotionFaults === 'function') {
+        return redactJson(await deps.parseMotionFaults({ text, supportMode }, sessionId));
+      }
+      const parser = require('../../skills/motion-joint-parser');
+      const degrade = require('../../skills/motion-degrade');
+      const parsed = parser.parseJointFaults(text);
+      const suggestedPlan = degrade.planInspectionSuite({
+        disabledJointIds: parsed.resolvedJointIds,
+        supportMode
+      });
+      return redactJson({ ...parsed, mergedDisabledJointIds: parsed.resolvedJointIds, suggestedPlan });
+    }
+    if (name === 'plan_motion_suite') {
+      const disabledJointIds = Array.isArray(args.disabledJointIds)
+        ? args.disabledJointIds.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+        : [];
+      const supportMode = ['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)
+        ? args.supportMode : 'ground_then_suspended';
+      if (typeof deps.planMotionSuite === 'function') {
+        return redactJson(deps.planMotionSuite({ disabledJointIds, supportMode }, sessionId));
+      }
+      const degrade = require('../../skills/motion-degrade');
+      return redactJson(degrade.planInspectionSuite({ disabledJointIds, supportMode }));
     }
     if (name === 'get_motion_result') return deps.motionResult?.(sessionId,args.executionId) || {status:'no_data'};
     if (name === 'get_attention') {
@@ -51,9 +81,19 @@ function createToolExecutor(deps, getAttention, redactIps) {
       };
     }
     if (name === 'get_last_run') {
-      const run = getLastRun(sessionId);
+      const run = getLastRun(sessionId, args.robot ? cleanText(args.robot, 40).trim() : undefined);
       if (!run) return { status: 'no_data', note: '当前会话还没有已完成的运行记录。' };
       return redactJson(run);
+    }
+    if (name === 'compare_robots') {
+      if (typeof deps.compareRobots !== 'function') {
+        throw httpError(501, 'compare_robots 未接入服务端对比能力', 'TOOL_UNAVAILABLE');
+      }
+      const robots = Array.isArray(args.robots)
+        ? args.robots.slice(0, 8).map((item) => cleanText(item, 40).trim()).filter(Boolean)
+        : [];
+      const focus = cleanText(args.focus, 80).trim() || '';
+      return redactJson(await deps.compareRobots({ robots, focus }, needSession(), opts.signal));
     }
     if (name === 'search_kb') {
       const query = cleanText(args.query, 200).trim();
@@ -109,7 +149,7 @@ function createToolExecutor(deps, getAttention, redactIps) {
       };
     }
     if (name === 'list_reports') {
-      const kind = args.kind && ['all', 'selfcheck', 'diagnosis', 'calibration'].includes(args.kind)
+      const kind = args.kind && ['all', 'selfcheck', 'fleet', 'diagnosis', 'calibration'].includes(args.kind)
         ? args.kind : 'all';
       const reports = listReports()
         .filter((item) => kind === 'all' || item.kind === kind)
@@ -145,7 +185,8 @@ function createToolExecutor(deps, getAttention, redactIps) {
       const result = await inspectCode({
         targetPath,
         mode: args.mode || 'auto',
-        errorText: args.errorText ? cleanText(args.errorText, 4000) : ''
+        errorText: args.errorText ? cleanText(args.errorText, 4000) : '',
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, sessionId);
       return redactJson({
         targetPath: result.targetPath,
@@ -173,7 +214,8 @@ function createToolExecutor(deps, getAttention, redactIps) {
         command,
         timeoutMs: args.timeoutMs == null ? undefined : Number(args.timeoutMs),
         reason: cleanText(args.reason, 300),
-        approved: false
+        approved: false,
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, needSession()));
     }
     if (name === 'robot_run_tests') {
@@ -182,12 +224,20 @@ function createToolExecutor(deps, getAttention, redactIps) {
         ? args.tests.slice(0, 13).map((item) => cleanText(item, 40).trim()).filter(Boolean)
         : [];
       if (!tests.length) throw httpError(400, 'robot_run_tests 需要 tests 数组（至少一项）');
-      return redactJson(await deps.robotTests({ tests, reason: cleanText(args.reason, 300) }, needSession()));
+      return redactJson(await deps.robotTests({
+        tests,
+        reason: cleanText(args.reason, 300),
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
+      }, needSession()));
     }
     if (name === 'run_diagnosis_workflow') {
       if (typeof deps.runWorkflow !== 'function') throw httpError(501, 'run_diagnosis_workflow 未接入服务端工作流', 'TOOL_UNAVAILABLE');
       const mode = cleanText(args.mode, 30).trim() || 'selfcheck';
-      return redactJson(await deps.runWorkflow({ mode, reason: cleanText(args.reason, 300) }, needSession(), opts.signal));
+      return redactJson(await deps.runWorkflow({
+        mode,
+        reason: cleanText(args.reason, 300),
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
+      }, needSession(), opts.signal));
     }
     if (name === 'search_manuals') {
       const query = cleanText(args.query, 200).trim();
@@ -254,7 +304,8 @@ function createToolExecutor(deps, getAttention, redactIps) {
         symptom: cleanText(args.symptom, 1500),
         errorText: cleanText(args.errorText, 2500),
         mode: ['auto', 'local', 'remote'].includes(args.mode) ? args.mode : 'auto',
-        generateFix: args.generateFix !== false
+        generateFix: args.generateFix !== false,
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, needSession()));
     }
     throw httpError(400, `未知工具：${name}`, 'UNKNOWN_TOOL');

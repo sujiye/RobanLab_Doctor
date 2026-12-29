@@ -5,7 +5,7 @@ ColumnLayout {
     id: root
     property var msg: ({})
     readonly property string runId: msg.runId || ""
-    readonly property var run: app.state.runs[runId] || null
+    readonly property var run: app.stateStore.data.runs[runId] || null
     property int tick: 0
     width: parent ? parent.width : 0
     spacing: 10

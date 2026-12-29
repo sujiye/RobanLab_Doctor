@@ -2,7 +2,8 @@
 
 const { sendJson, readJson, sendError } = require('../http/json.js');
 const { modelService } = require('../agent/service.js');
-const { activity } = require('../runtime.js');
+const { activity, sessions } = require('../runtime.js');
+const { redactIps } = require('../paths.js');
 
 async function handleChat(req, res, url) {
   const { pathname } = url;
@@ -35,7 +36,7 @@ async function handleChat(req, res, url) {
   }
 
   if (req.method === 'POST' && pathname === '/api/chat') {
-    const body = await readJson(req, 512 * 1024);
+    let body = await readJson(req, 512 * 1024);
     const modelStatus = modelService.status();
     if (!modelStatus.configured) {
       sendError(res, 428, '模型未配置：请先在客户端填写 API Key', { code: 'MODEL_NOT_CONFIGURED' });
@@ -80,6 +81,37 @@ async function handleChat(req, res, url) {
       try { res.write(': ping\n\n'); } catch (_) { closed = true; }
     }, 15000);
     heartbeat.unref?.();
+
+    // 服务端注入会话已连接机器人别名（不含地址），供模型按别名分机排查；
+    // 用户消息 IP 做脱敏纵深防御（与 Web/Windows 客户端一致）。
+    const chatSession = body.sessionId ? sessions.get(body.sessionId) : null;
+    if (chatSession) {
+      const baseContext = body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+        ? body.context
+        : {};
+      body = {
+        ...body,
+        context: {
+          ...baseContext,
+          connected: (chatSession.robots || []).length > 0,
+          robots: (chatSession.robots || []).map((r, i) => ({
+            alias: r.alias || ('robot-' + (i + 1)),
+            primary: i === 0,
+            sshOk: r.sshOk === true
+          }))
+        }
+      };
+    }
+    if (Array.isArray(body.messages)) {
+      body = {
+        ...body,
+        messages: body.messages.map((message) => (
+          message && typeof message === 'object' && !Array.isArray(message)
+            ? { ...message, content: redactIps(message.content) }
+            : message
+        ))
+      };
+    }
 
     let result = null;
     let failure = null;

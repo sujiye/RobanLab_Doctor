@@ -107,15 +107,20 @@ class ServiceMixin:
         self._launch_server(repo)
 
     def _launch_server(self, repo):
-        self.ui(lambda: (self.s.__setitem__("serverLaunching", True), self.notify()))
-        try:
-            self.launcher.launch(repo, self.settings["serverURL"])
-        except Exception as e:
-            self.ui(lambda err=str(e): (self.s.__setitem__("serverLaunching", False),
-                                        self.toast("无法自动启动本地服务", err, "warn")))
-            return
+        # 启动本地服务（含首次工作区拷贝、等待就绪）全部放到后台线程，避免阻塞 UI 线程。
+        def work():
+            self.ui(lambda: (self.s.__setitem__("serverLaunching", True), self.notify()))
+            try:
+                self.launcher.launch(repo, self.settings["serverURL"])
+            except Exception as e:
+                err = str(e)
 
-        def wait():
+                def fail(msg=err):
+                    self.s["serverLaunching"] = False
+                    self.toast("无法自动启动本地服务", msg, "warn")
+
+                self.ui(fail)
+                return
             ready = ServerLauncher.wait_ready(self.api.base_url)
             self.ui(lambda: self.s.__setitem__("serverLaunching", False))
             self._refresh_all_sync()
@@ -123,7 +128,7 @@ class ServiceMixin:
                 self.ui(lambda: self.toast("本地服务已启动", repo, "ok"))
             else:
                 self.ui(lambda: self.toast("本地服务未响应", "请检查 node 与仓库路径，或在设置里手动启动", "fail"))
-        self.bg(wait)
+        self.bg(work)
 
     @Slot()
     def launch_local_server(self):

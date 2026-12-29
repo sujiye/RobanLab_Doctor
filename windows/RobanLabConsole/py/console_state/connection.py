@@ -14,6 +14,9 @@ class ConnectionMixin:
             self.s["connectUser"] = self.settings.get("sshUser", "lemon")
         if not self.s.get("connectPort"):
             self.s["connectPort"] = str(self.settings.get("sshPort", 22))
+        # 临时密码只用于本次连接尝试：每次打开弹窗都清空；不写设置/磁盘。
+        self.s["connectPassword"] = ""
+        self.s["connectInstallKey"] = False
         self.s["connectAck"] = False
         self.s["connectBusy"] = False
         self.s["sheet"] = "connect"
@@ -66,11 +69,16 @@ class ConnectionMixin:
         if robot and server_id:
             key = f"{robot.get('host')}|{robot.get('user')}|{robot.get('port')}|{robot.get('proxy') or ''}"
             if session.get("serverConnectKey") != key:
-                payload = self.api.post("/api/connect", {
+                body = {
                     "sessionId": server_id, "host": robot.get("host"),
                     "user": robot.get("user"), "port": robot.get("port"),
                     "proxy": robot.get("proxy"),
-                })
+                }
+                # 密码认证的会话：服务端会话过期重建时，用本客户端进程内存中的临时密码重连（不落盘）。
+                mem_pwd = session.get("sshPasswordMem") or ""
+                if mem_pwd:
+                    body["password"] = mem_pwd
+                payload = self.api.post("/api/connect", body)
                 srobot = (payload.get("session") or {}).get("robot") if isinstance(payload, dict) else None
                 if srobot:
                     session["robot"] = srobot
@@ -98,6 +106,8 @@ class ConnectionMixin:
             self.toast("SSH 端口不合法", "", "warn")
             return
         proxy = str(self.s.get("connectProxy") or "").strip()
+        password = str(self.s.get("connectPassword") or "")
+        install_key = bool(self.s.get("connectInstallKey")) and bool(password)
         session = self.active_session()
         if not session:
             return
@@ -110,6 +120,10 @@ class ConnectionMixin:
                 server_id = self._ensure_server_session_id(sid)
                 body = {"sessionId": server_id, "host": host, "user": user,
                         "port": port, "proxy": proxy or None}
+                if password:
+                    body["password"] = password
+                    if install_key:
+                        body["installKey"] = True
                 try:
                     payload = self.api.post("/api/connect", body)
                 except APIError as e:
@@ -134,14 +148,24 @@ class ConnectionMixin:
                     robot = (payload.get("session") or {}).get("robot") if isinstance(payload, dict) else None
                     if not robot:
                         robot = {"host": host, "user": user, "port": port,
-                                 "proxy": proxy or None, "connectedAt": now_ms(), "sshOk": True}
+                                 "proxy": proxy or None, "connectedAt": now_ms(), "sshOk": True,
+                                 "authMode": "password_memory" if (password and not install_key) else "key"}
                     sess["robot"] = robot
                     sess["serverConnectKey"] = f"{host}|{user}|{port}|{proxy}"
                     sess["lastPlan"] = None
+                    # 仅在本客户端进程内存中保留临时密码用于服务端会话重建；安装公钥后不再需要密码。
+                    sess["sshPasswordMem"] = password if (password and not install_key) else None
                     self.s["sessions"][idx] = sess
                     self.s["connectBusy"] = False
+                    self.s["connectPassword"] = ""
+                    self.s["connectInstallKey"] = False
                     self.s["sheet"] = None
-                    self.toast("SSH 已验证", host, "ok")
+                    if password and install_key:
+                        self.toast("SSH 已验证", host + " · 已安装公钥，下次可免密连接", "ok")
+                    elif password:
+                        self.toast("SSH 已验证", host + " · 密码仅保存在内存，断开即清除", "ok")
+                    else:
+                        self.toast("SSH 已验证", host, "ok")
                     self.notify()
                     self.refresh_status()
                     live = self._pending_live_text
@@ -187,8 +211,9 @@ class ConnectionMixin:
             self.s["sessions"][idx]["robot"] = None
             self.s["sessions"][idx]["lastPlan"] = None
             self.s["sessions"][idx]["serverConnectKey"] = None
+            self.s["sessions"][idx]["sshPasswordMem"] = None
         self.s["sheet"] = None
-        self.toast("已断开", "机器人地址已从会话内存清除", "ok")
+        self.toast("已断开", "机器人地址与临时密码已从会话内存清除", "ok")
         self.notify()
         if server_id:
             self.bg(lambda: self._safe_post("/api/disconnect", {"sessionId": server_id}))

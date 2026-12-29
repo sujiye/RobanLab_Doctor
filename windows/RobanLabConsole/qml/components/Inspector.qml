@@ -6,7 +6,7 @@ Rectangle {
     id: root
     color: pal.panel
     property int tab: 0
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var run: st.currentRun || null
     readonly property var active: st.activeSession || null
     readonly property var plan: root.active ? root.active.lastPlan : null
@@ -114,26 +114,31 @@ Rectangle {
                                 Pill { visible: !!(root.run && root.run.rules && root.run.rules.sha256); text: root.run && root.run.rules && root.run.rules.sha256 ? ("rules " + String(root.run.rules.sha256).slice(0, 6)) : ""; tone: "muted" }
                             }
                             Repeater {
-                                model: root.run ? (root.run.phases || []) : []
+                                model: root.run ? (root.run.phases || []).length : 0
                                 delegate: RowLayout {
-                                    required property var modelData
+                                    id: phaseRow
+                                    required property int index
+                                    readonly property var phase: {
+                                        var phases = (root.run && root.run.phases) || [];
+                                        return phases[phaseRow.index] || ({});
+                                    }
                                     Layout.fillWidth: true
                                     spacing: 6
                                     Icon {
-                                        name: modelData.status === "done" ? "checkmark" : modelData.status === "skipped" ? "minus" : modelData.status === "error" ? "xmark" : "circle.dotted"
-                                        color: modelData.status === "error" ? pal.red : pal.muted
+                                        name: phaseRow.phase.status === "done" ? "checkmark" : phaseRow.phase.status === "skipped" ? "minus" : phaseRow.phase.status === "error" ? "xmark" : "circle.dotted"
+                                        color: phaseRow.phase.status === "error" ? pal.red : pal.muted
                                         size: 8
                                     }
                                     Text {
                                         Layout.fillWidth: true
-                                        text: modelData.label || modelData.id || ""
+                                        text: phaseRow.phase.label || phaseRow.phase.id || ""
                                         color: pal.text
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
                                     Text {
-                                        visible: modelData.ms !== null && modelData.ms !== undefined && modelData.ms > 0
-                                        text: fmt.duration(modelData.ms || 0)
+                                        visible: phaseRow.phase.ms !== null && phaseRow.phase.ms !== undefined && phaseRow.phase.ms > 0
+                                        text: fmt.duration(phaseRow.phase.ms || 0)
                                         color: pal.faint
                                         font.pixelSize: 10
                                         font.family: "Consolas"

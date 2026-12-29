@@ -131,7 +131,10 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
 
   let verdict = 'pending';
   let verdictLabel = '待完成运动检测';
-  if (abnormalJointIds.length > 0) {
+  if (healthyCount === 0) {
+    verdict = 'abnormal';
+    verdictLabel = '全部 22 个关节均已隔离，无可用健康关节，建议报修换机';
+  } else if (abnormalJointIds.length > 0) {
     verdict = 'abnormal';
     verdictLabel = `发现 ${abnormalJointIds.length} 个异常关节，建议报修换机`;
   } else if (recheckJointIds.length > 0) {

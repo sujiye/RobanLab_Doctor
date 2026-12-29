@@ -6,7 +6,7 @@ import "../components"
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var ms: st.modelStatus || null
     readonly property bool msConfigured: !!(ms && ms.configured === true)
     clip: true

@@ -1,20 +1,20 @@
 'use strict';
 
-const { readUsageEvents } = require('./events.js');
+const { readUsageEventsMeta, MAX_TAIL_BYTES, MAX_READ_EVENTS } = require('./events.js');
 const { LAYERS, DOMAINS, DOMAIN_MAP } = require('./domains.js');
 
 /**
  * 构建知识库调用热力图统计（对齐《收尾分工与验收基准.md》§3.4.3）：
+ *   - 按 (layer, requestId) 统计真实检索请求次数与命中率（消除单次多引用导致的重复计数）；
+ *   - 单独统计真实文档引用次数（citations），并把 manuals:miss / kb:miss 等未命中占位符排除出条目排行；
  *   - axes.rows（知识层 K1–K4）× axes.cols（9 个故障域/部件）
- *   - matrix（层×域完整矩阵，含调用次数、命中率、归一化强度与代表引用）
- *   - itemRows / itemMatrix（细粒度文档/案例/档案 × 故障域，供下钻溯源）
- *   - layerSummary / topItems / recentCitations / totals
+ *   - matrix / itemRows / itemMatrix / layerSummary / topItems / recentCitations / totals / coverage
  */
 function buildHeatmap(opts = {}) {
-  const events = readUsageEvents(opts);
+  const { events, truncated, fileBytes, eventsScanned } = readUsageEventsMeta(opts);
   const recentLimit = Math.max(1, Math.min(200, Number(opts.limit) || 50));
 
-  // 1) 层 × 域 聚合
+  // 1) 层 × 域 聚合（请求级去重 + 真实引用计数）
   const cellMap = new Map();
   const layerStats = new Map();
   const itemMap = new Map();
@@ -24,8 +24,8 @@ function buildHeatmap(opts = {}) {
       layer: layer.id,
       label: layer.label,
       shortLabel: layer.shortLabel,
-      calls: 0,
-      hits: 0,
+      requests: new Map(), // reqKey -> { hit: boolean }
+      citations: 0,
       targets: new Set()
     });
     for (const dom of DOMAINS) {
@@ -35,47 +35,65 @@ function buildHeatmap(opts = {}) {
         layer: layer.id,
         colId: dom.id,
         colLabel: dom.label,
-        calls: 0,
-        hits: 0,
+        requests: new Map(), // reqKey -> { hit: boolean }
+        citations: 0,
         targets: new Map()
       });
     }
   }
 
-  let totalCalls = 0;
-  let totalHits = 0;
+  const globalRequests = new Map(); // `${layer}::${reqKey}` -> { hit: boolean }
+  let totalCitations = 0;
   const uniqueTargets = new Set();
 
-  for (const ev of events) {
-    totalCalls += 1;
-    if (ev.hit) totalHits += 1;
-    const itemKey = `${ev.layer}::${ev.targetId}`;
-    uniqueTargets.add(itemKey);
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    const reqKey = ev.requestId ? `${ev.layer}::${ev.requestId}` : `legacy::${ev.layer}::${i}`;
+    const isRealCitation = Boolean(ev.hit && !ev.isPlaceholder);
+
+    const gPrev = globalRequests.get(reqKey);
+    if (!gPrev) globalRequests.set(reqKey, { hit: isRealCitation });
+    else if (isRealCitation) gPrev.hit = true;
 
     const ls = layerStats.get(ev.layer);
     if (ls) {
-      ls.calls += 1;
-      if (ev.hit) ls.hits += 1;
-      ls.targets.add(ev.targetId);
+      const lPrev = ls.requests.get(reqKey);
+      if (!lPrev) ls.requests.set(reqKey, { hit: isRealCitation });
+      else if (isRealCitation) lPrev.hit = true;
+      if (isRealCitation) {
+        ls.citations += 1;
+        ls.targets.add(ev.targetId);
+      }
     }
 
     const cell = cellMap.get(`${ev.layer}::${ev.domain}`);
     if (cell) {
-      cell.calls += 1;
-      if (ev.hit) cell.hits += 1;
-      const tEntry = cell.targets.get(ev.targetId) || {
-        targetId: ev.targetId,
-        targetTitle: ev.targetTitle,
-        sourceKind: ev.sourceKind,
-        calls: 0,
-        hits: 0,
-        pages: new Set()
-      };
-      tEntry.calls += 1;
-      if (ev.hit) tEntry.hits += 1;
-      if (ev.page != null) tEntry.pages.add(ev.page);
-      cell.targets.set(ev.targetId, tEntry);
+      const cPrev = cell.requests.get(reqKey);
+      if (!cPrev) cell.requests.set(reqKey, { hit: isRealCitation });
+      else if (isRealCitation) cPrev.hit = true;
+
+      if (isRealCitation) {
+        cell.citations += 1;
+        const tEntry = cell.targets.get(ev.targetId) || {
+          targetId: ev.targetId,
+          targetTitle: ev.targetTitle,
+          sourceKind: ev.sourceKind,
+          calls: 0,
+          hits: 0,
+          pages: new Set()
+        };
+        tEntry.calls += 1;
+        tEntry.hits += 1;
+        if (ev.page != null) tEntry.pages.add(ev.page);
+        cell.targets.set(ev.targetId, tEntry);
+      }
     }
+
+    if (!isRealCitation) continue;
+
+    totalCitations += 1;
+    const itemKey = `${ev.layer}::${ev.targetId}`;
+    uniqueTargets.add(itemKey);
 
     let item = itemMap.get(itemKey);
     if (!item) {
@@ -93,25 +111,39 @@ function buildHeatmap(opts = {}) {
       itemMap.set(itemKey, item);
     }
     item.calls += 1;
-    if (ev.hit) item.hits += 1;
+    item.hits += 1;
     if (ev.ts && (!item.lastUsedAt || ev.ts > item.lastUsedAt)) item.lastUsedAt = ev.ts;
     if (ev.page != null) item.pages.add(ev.page);
     const dStat = item.domains.get(ev.domain) || { calls: 0, hits: 0, pages: new Set() };
     dStat.calls += 1;
-    if (ev.hit) dStat.hits += 1;
+    dStat.hits += 1;
     if (ev.page != null) dStat.pages.add(ev.page);
     item.domains.set(ev.domain, dStat);
   }
 
+  let totalCalls = 0;
+  let totalHits = 0;
+  for (const r of globalRequests.values()) {
+    totalCalls += 1;
+    if (r.hit) totalHits += 1;
+  }
+
   let maxCellCalls = 0;
   for (const cell of cellMap.values()) {
-    if (cell.calls > maxCellCalls) maxCellCalls = cell.calls;
+    const reqCount = cell.requests.size;
+    if (reqCount > maxCellCalls) maxCellCalls = reqCount;
   }
 
   const matrix = [];
   for (const layer of LAYERS) {
     for (const dom of DOMAINS) {
       const cell = cellMap.get(`${layer.id}::${dom.id}`);
+      let cellCalls = 0;
+      let cellHits = 0;
+      for (const r of cell.requests.values()) {
+        cellCalls += 1;
+        if (r.hit) cellHits += 1;
+      }
       const topCitations = [...cell.targets.values()]
         .sort((a, b) => b.calls - a.calls || a.targetId.localeCompare(b.targetId))
         .slice(0, 5)
@@ -129,10 +161,11 @@ function buildHeatmap(opts = {}) {
         layer: cell.layer,
         colId: cell.colId,
         colLabel: cell.colLabel,
-        calls: cell.calls,
-        hits: cell.hits,
-        hitRate: cell.calls ? Math.round((cell.hits / cell.calls) * 1000) / 10 : null,
-        intensity: maxCellCalls > 0 ? Number((cell.calls / maxCellCalls).toFixed(3)) : 0,
+        calls: cellCalls,
+        hits: cellHits,
+        citations: cell.citations,
+        hitRate: cellCalls ? Math.round((cellHits / cellCalls) * 1000) / 10 : null,
+        intensity: maxCellCalls > 0 ? Number((cellCalls / maxCellCalls).toFixed(3)) : 0,
         topCitations
       });
     }
@@ -198,22 +231,31 @@ function buildHeatmap(opts = {}) {
 
   const layerSummary = LAYERS.map((l) => {
     const s = layerStats.get(l.id);
+    let calls = 0;
+    let hits = 0;
+    for (const r of s.requests.values()) {
+      calls += 1;
+      if (r.hit) hits += 1;
+    }
     return {
       layer: l.id,
       label: l.label,
       shortLabel: l.shortLabel,
-      calls: s.calls,
-      hits: s.hits,
-      hitRate: s.calls ? Math.round((s.hits / s.calls) * 1000) / 10 : null,
+      calls,
+      hits,
+      citations: s.citations,
+      hitRate: calls ? Math.round((hits / calls) * 1000) / 10 : null,
       uniqueTargets: s.targets.size
     };
   });
 
   const recentCitations = events
+    .filter((ev) => ev.hit && !ev.isPlaceholder)
     .slice(-recentLimit)
     .reverse()
     .map((ev) => ({
       ts: ev.ts,
+      requestId: ev.requestId,
       layer: ev.layer,
       sourceKind: ev.sourceKind,
       targetId: ev.targetId,
@@ -243,10 +285,18 @@ function buildHeatmap(opts = {}) {
     totals: {
       totalCalls,
       totalHits,
+      totalCitations,
       hitRate: totalCalls ? Math.round((totalHits / totalCalls) * 1000) / 10 : null,
       activeLayers: layerSummary.filter((s) => s.calls > 0).length,
       uniqueTargets: uniqueTargets.size,
       maxCellCalls
+    },
+    coverage: {
+      truncated,
+      fileBytes,
+      maxBytes: MAX_TAIL_BYTES,
+      maxEvents: MAX_READ_EVENTS,
+      eventsScanned
     }
   };
 }

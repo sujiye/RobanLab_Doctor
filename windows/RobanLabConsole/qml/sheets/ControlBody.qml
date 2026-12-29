@@ -6,7 +6,7 @@ import "../components"
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var activeSession: st.activeSession || null
     readonly property var robot: activeSession ? (activeSession.robot || null) : null
     readonly property var req: st.controlRequest || ({})

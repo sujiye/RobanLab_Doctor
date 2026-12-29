@@ -5,14 +5,13 @@ import QtQuick.Controls
 Item {
     id: root
     objectName: "chatRoot"
-    readonly property var st: app.state
-    readonly property var active: st.activeSession || null
-    readonly property var messages: active ? (active.messages || []) : []
+    readonly property var st: app.stateStore.data
+    readonly property var messages: st.activeMessages || []
     readonly property int logsCount: {
-        var runs = st.runs || {};
         var n = 0;
-        for (var id in runs) {
-            if (runs[id] && runs[id].status === "running") n += (runs[id].logs || []).length;
+        var list = st.runList || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].status === "running") n += (list[i].logCount || 0);
         }
         return n;
     }
@@ -48,11 +47,14 @@ Item {
                     sourceComponent: welcomeComp
                 }
                 Repeater {
-                    model: root.messages
+                    // 用消息数量作为稳定模型：每次 state 刷新时只更新已有 delegate 的绑定，
+                    // 避免整个 Repeater 销毁重建所有消息气泡（长对话/流式输出时会冻结 UI）。
+                    model: root.messages.length
                     delegate: Loader {
                         id: msgLoader
-                        required property var modelData
-                        readonly property string mtype: modelData.type || ""
+                        required property int index
+                        readonly property var cur: root.messages[index] || ({})
+                        readonly property string mtype: cur.type || ""
                         width: col.width
                         sourceComponent: mtype === "user" ? userComp
                             : mtype === "notice" ? noticeComp
@@ -61,9 +63,9 @@ Item {
                         onLoaded: {
                             if (!item) return;
                             if (msgLoader.mtype === "model") {
-                                item.payload = Qt.binding(function() { return msgLoader.modelData; });
+                                item.payload = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
                             } else {
-                                item.msg = Qt.binding(function() { return msgLoader.modelData; });
+                                item.msg = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
                             }
                         }
                     }

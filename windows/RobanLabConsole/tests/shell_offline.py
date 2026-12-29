@@ -61,15 +61,18 @@ def main():
     for theme in ("light", "dark"):
         palette.set_theme(theme)
         state.settings["theme"] = theme
-        for route in ("chat", "kb", "reports", "calibration", "diagnosis", "safety"):
+        for route in ("chat", "kb", "reports", "calibration", "motion", "diagnosis", "safety"):
             state.navigate(route)
             QTest.qWait(250)
             image = view.grabFramebuffer()
             assert not image.isNull(), (theme, route)
             frames.add(hashlib.sha256(image.constBits()).hexdigest())
-    assert len(frames) == 12, "Expected six distinct pages in each theme"
+    assert len(frames) == 14, "Expected seven distinct pages in each theme"
     errors = [w for w in warnings if any(k in w for k in ("ReferenceError", "TypeError", "is not a type"))]
     assert not errors, errors
+    if os.environ.get("SHELL_OFFLINE_WARNINGS"):
+        for w in warnings:
+            print("WARN:", w)
     print(f"PASS: {len(frames)} distinct frames, {len(warnings)} Qt warnings")
     view.close()
     view.deleteLater()

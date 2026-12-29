@@ -69,6 +69,9 @@ class RunsMixin:
                          "text": str(event.get("text") or "")[:4000]})
             if len(logs) > 900:
                 del logs[:len(logs) - 900]
+            self.s["runs"][run_id] = run
+            self.notify_soon()
+            return
         elif etype == "patch":
             data = event.get("data")
             if isinstance(data, dict):

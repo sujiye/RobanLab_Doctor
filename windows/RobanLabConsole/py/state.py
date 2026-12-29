@@ -2,8 +2,10 @@
 import os
 import threading
 import traceback
+import warnings
 from pathlib import Path
-from PySide6.QtCore import QObject, Property, Signal, QTimer, QThread, Qt
+from PySide6.QtCore import QCoreApplication, QObject, Property, Signal, QTimer, QThread, Qt
+from PySide6.QtQml import QQmlPropertyMap
 from api import APIClient
 from formatting import now_ms
 from intents import QUICK_ACTIONS, SLASH_COMMANDS
@@ -24,6 +26,7 @@ from console_state.visual import VisualMixin
 from console_state.model import ModelMixin
 from console_state.commands import CommandsMixin
 from console_state.code_repair import CodeRepairMixin
+from console_state.motion import MotionMixin
 
 
 class AppState(
@@ -43,8 +46,10 @@ class AppState(
     ModelMixin,
     CommandsMixin,
     CodeRepairMixin,
+    MotionMixin,
 ):
     stateChanged = Signal()
+    composerTextChanged = Signal()
     focusComposer = Signal()
     _dispatch = Signal(object)
 
@@ -59,6 +64,19 @@ class AppState(
         self._run_cancels = {}
         self._chat_cancel = None
         self._chat_holder = {}
+        self._notify_timer = None
+        if QCoreApplication.instance() is not None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(70)
+            t.timeout.connect(self.notify)
+            self._notify_timer = t
+        # 一次性把整个 state 转成 QVariantMap 存入 QQmlPropertyMap；
+        # QML 侧统一读 app.stateStore.data，避免每个绑定各自触发一次完整深转换。
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            self._state_store = QQmlPropertyMap(self)
+        self._state_store.insert("data", {})
         self._connect_intent = None
         self._did_auto_start = False
         self._booted = False
@@ -82,6 +100,13 @@ class AppState(
             "modelSaving": False,
             "modelTestBusy": False,
             "kb": None,
+            "kbHeatmap": None,
+            "kbHeatmapLoading": False,
+            "kbHeatmapDays": "",
+            "kbSearchQuery": "",
+            "kbSearchResult": None,
+            "kbSearchLoading": False,
+            "motion": self._empty_motion(),
             "reports": [],
             "reportContent": None,
             "reportID": None,
@@ -106,6 +131,8 @@ class AppState(
             "connectUser": "",
             "connectPort": "",
             "connectProxy": "",
+            "connectPassword": "",
+            "connectInstallKey": False,
             "connectAck": False,
             "connectBusy": False,
             "approvalForm": {"checked": False, "motionAck": False, "stopPlan": ""},
@@ -168,6 +195,32 @@ class AppState(
             "busy": False, "done": False, "result": None, "error": None,
         }
 
+    def _empty_motion(self):
+        return {
+            "registry": None, "loading": False, "error": None,
+            "selectedCaseId": None, "casePreview": None, "preview": None, "caseLoading": False,
+            "faultText": "", "faultLlmMode": "auto", "supportMode": "ground_then_suspended",
+            "includeHead": True, "includeArms": True, "includeLegs": True, "saveToFleet": False,
+            "faultDraft": None, "faultParsing": False, "faultError": None,
+            "selectedJoints": [], "confirming": False, "confirmation": None,
+            "plan": None, "planning": False, "planError": None,
+            "prepared": None, "preparing": False, "prepareError": None,
+            "mode": "simulate", "debug": False, "params": {},
+            "approval": {
+                "confirm": False, "motionApproved": False, "previewConfirmed": False,
+                "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
+                "commissioningApproved": False, "stopPlan": "", "suspension": {},
+            },
+            "executing": False, "executeError": None, "record": None,
+            "executions": [], "persistedExecutions": [],
+            "observing": False, "observeError": None,
+            "observation": {
+                "physicalMotionMatchesPreview": None, "directionCorrect": None,
+                "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
+                "inabilityToHold": None, "notes": "",
+            },
+        }
+
     def _log(self, *args):
         try:
             line = " ".join(str(a) for a in args)
@@ -200,7 +253,77 @@ class AppState(
     def state(self):
         return self.s
 
+    @Property(QObject, constant=True)
+    def stateStore(self):
+        return self._state_store
+
+    @Property(str, notify=composerTextChanged)
+    def composerText(self):
+        return str(self.s.get("composerText") or "")
+
+    def notify_soon(self):
+        # 高频流式事件（模型 delta / 运行日志）合并刷新，避免 UI 线程被逐条重绘占满。
+        t = self._notify_timer
+        if t is None:
+            self.notify()
+            return
+        if not t.isActive():
+            t.start()
+
+    @staticmethod
+    def _run_summary(run):
+        if not isinstance(run, dict):
+            return run
+        out = {k: run.get(k) for k in (
+            "id", "label", "action", "command", "mode", "status", "demo", "confirmed",
+            "startedAt", "endedAt", "error", "exitCode",
+        )}
+        logs = run.get("logs")
+        out["logCount"] = len(logs) if isinstance(logs, list) else 0
+        return out
+
+    def _view_state(self, s, active, runs, running):
+        # 给 QML 的精简快照：不再把 messages/logs 重复挂在 activeSession/runningRun/currentRun/runList
+        # 等多个派生字段上（否则每次刷新都会被反复深拷贝/转换）。
+        view = dict(s)
+        view["sessions"] = [
+            {k: v for k, v in sess.items() if k != "messages"}
+            for sess in (s.get("sessions") or []) if isinstance(sess, dict)
+        ]
+        view["activeSession"] = (
+            {k: v for k, v in active.items() if k != "messages"} if isinstance(active, dict) else None
+        )
+        view["activeMessages"] = list(active.get("messages") or []) if isinstance(active, dict) else []
+        view_runs = {}
+        for rid, run in runs.items():
+            if isinstance(run, dict):
+                r = dict(run)
+                logs = run.get("logs")
+                if isinstance(logs, list):
+                    # QML 只展示最近 80 条日志；完整日志仍保留在 Python 侧状态里。
+                    r["logs"] = logs[-80:]
+                    r["logCount"] = len(logs)
+                view_runs[rid] = r
+            else:
+                view_runs[rid] = run
+        view["runs"] = view_runs
+        view["runningRun"] = self._run_summary(running)
+        cur = runs.get(s.get("currentRunID"))
+        if isinstance(cur, dict):
+            cur_view = self._run_summary(cur)
+            cur_view["rules"] = cur.get("rules")
+            cur_view["phases"] = cur.get("phases") or []
+            cur_view["logs"] = (cur.get("logs") or [])[-30:]
+        else:
+            cur_view = None
+        view["currentRun"] = cur_view
+        view["runList"] = [self._run_summary(r) for r in runs.values()]
+        return view
+
     def notify(self):
+        t = self._notify_timer
+        if t is not None and t.isActive():
+            t.stop()
         s = self.s
         active = self.active_session()
         runs = s.get("runs", {})
@@ -215,6 +338,12 @@ class AppState(
         s["settings"] = self.settings
         s["serverBase"] = self.api.base_url
         s["runList"] = list(runs.values())
+        store = getattr(self, "_state_store", None)
+        if store is not None:
+            try:
+                store.insert("data", self._view_state(s, active, runs, running))
+            except Exception:
+                traceback.print_exc()
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------ toast

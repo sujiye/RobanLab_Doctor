@@ -6,7 +6,7 @@ import "../components"
 
 Item {
     id: root
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var diag: st.diagnosis || ({})
     readonly property var parts: [
         ["arm", "手臂 / 肘 / 肩"],

@@ -388,8 +388,9 @@ flowchart LR
 | `POST /api/chat` | SSE 流：`start` → `thinking`/`delta`/`tool_start`/`tool_done` → `proposal` → `done` |
 
 流式解析兼容 Anthropic Messages SSE：`thinking_delta`、`text_delta`、`input_json_delta`、
-`message_delta`、`error`。Agent 工具循环最多 10 轮（`ROBAN_AGENT_MAX_ROUNDS` 可调）：前 9 轮提供工具，
-最后一轮关闭工具强制文字结论；一旦出现 `propose_action` 就结束本轮并交给 UI。`run_diagnosis_workflow`
+`message_delta`、`error`。Agent 工具循环默认不限制轮数，模型可连续多轮调用工具直到给出最终回答或
+`propose_action`（由用户点击动作卡走安全流程）；仅在用户点击“停止”/连接中断时中止。可通过环境变量
+`ROBAN_AGENT_MAX_ROUNDS` 显式设置正整数启用调试用轮数上限（达到上限的最后一轮关闭工具并强制文字结论）。`run_diagnosis_workflow`
 会在工具调用内通过 `startRun` 启动只读工作流并等待其完成，返回与“最近运行”同结构的紧凑证据。
 请求失败会清洗错误文本，避免把 Key 带进错误消息。
 

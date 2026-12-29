@@ -12,6 +12,9 @@ async function handleConnectForm(form) {
   const user = String(data.get('user') || state.settings.sshUser).trim();
   const port = Number(data.get('port') || state.settings.sshPort);
   const proxy = String(data.get('proxy') || '').trim();
+  const password = String(data.get('password') || '');
+  const installKeyBox = form.querySelector('[name="installKey"]');
+  const installKey = Boolean(installKeyBox && installKeyBox.checked && password);
   const ack = form.querySelector('[name="ack"]');
   if (!host) { toast('请填写机器人 IP。', { type: 'warn' }); return; }
   if (ack && !ack.checked) { toast('请先确认这是机器人当前地址。', { type: 'warn' }); return; }
@@ -20,12 +23,18 @@ async function handleConnectForm(form) {
   const pending = state.pendingIntent;
   setConnectBusy(form, true);
   try {
-    await connectRobot(session, { host, user, port, proxy });
+    await connectRobot(session, { host, user, port, proxy, password, installKey });
     saveSettings({ sshUser: user, sshPort: port });
     state.pendingIntent = null;
     closeOverlay({ preservePending: true });
     renderAll();
-    toast(`SSH 已验证：${host}。地址只保存在本次会话内存。`, { type: 'ok', title: 'SSH 已验证' });
+    if (password && installKey) {
+      toast(`SSH 已验证：${host}，已安装本机公钥，下次可免密连接。`, { type: 'ok', title: 'SSH 已验证' });
+    } else if (password) {
+      toast(`SSH 已验证：${host}。地址与临时密码只保存在本次会话内存。`, { type: 'ok', title: 'SSH 已验证' });
+    } else {
+      toast(`SSH 已验证：${host}。地址只保存在本次会话内存。`, { type: 'ok', title: 'SSH 已验证' });
+    }
     if (pending) {
       await dispatchIntent(pending.intent, { userText: pending.userText || '' });
     }

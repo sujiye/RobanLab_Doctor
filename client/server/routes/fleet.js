@@ -61,8 +61,8 @@ async function handleFleet(req, res, url) {
       sendError(res, 409, '编号或地址已经登记，请刷新台账');
       return true;
     }
-    if ([entry.host, previous?.host].some(host => host && activeRunsByKey.has('host:' + host))) {
-      sendError(res, 409, '任务进行中，不能修改该设备');
+    if (activity.motionBusy || [entry.host, previous?.host].some(host => host && activeRunsByKey.has('host:' + host))) {
+      sendError(res, 409, '运动测试或任务进行中，不能修改该设备', { code: 'RUN_IN_PROGRESS' });
       return true;
     }
     const robot = fleetRegistry.upsert(DATA_ROOT, body);
@@ -71,13 +71,14 @@ async function handleFleet(req, res, url) {
   }
 
   if (req.method === 'DELETE' && pathname === '/api/fleet/robot') {
-    const id = url.searchParams.get('id') || '';
+    const id = (url.searchParams.get('id') || '').trim();
     if (!id) {
       sendError(res, 400, '缺少机器人编号 id');
       return true;
     }
-    if (activeRunsByKey.has('host:' + fleetRegistry.get(DATA_ROOT, id)?.host)) {
-      sendError(res, 409, '任务进行中，不能删除该设备');
+    const existingRobot = fleetRegistry.get(DATA_ROOT, id);
+    if (activity.motionBusy || (existingRobot && activeRunsByKey.has('host:' + existingRobot.host))) {
+      sendError(res, 409, '运动测试或任务进行中，不能删除该设备', { code: 'RUN_IN_PROGRESS' });
       return true;
     }
     const removed = fleetRegistry.remove(DATA_ROOT, id);

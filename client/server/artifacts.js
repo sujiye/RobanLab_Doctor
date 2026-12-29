@@ -94,20 +94,23 @@ function listCalibration() {
   for (const [key, meta] of Object.entries(groups)) {
     let files = [];
     try {
-      files = fs.readdirSync(meta.dir, { withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => {
+      const entries = fs.readdirSync(meta.dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile()) {
           const file = path.join(meta.dir, entry.name);
           const stat = fs.statSync(file);
-          return {
-            id: dataRel(file),
-            name: entry.name,
-            mtime: stat.mtimeMs,
-            size: stat.size
-          };
-        })
-        .sort((a, b) => b.mtime - a.mtime)
-        .slice(0, 40);
+          files.push({ id: dataRel(file), name: entry.name, mtime: stat.mtimeMs, size: stat.size });
+        } else if (key === 'state' && entry.isDirectory()) {
+          const subDir = path.join(meta.dir, entry.name);
+          for (const sub of fs.readdirSync(subDir, { withFileTypes: true })) {
+            if (!sub.isFile()) continue;
+            const file = path.join(subDir, sub.name);
+            const stat = fs.statSync(file);
+            files.push({ id: dataRel(file), name: `${entry.name}/${sub.name}`, mtime: stat.mtimeMs, size: stat.size });
+          }
+        }
+      }
+      files = files.sort((a, b) => b.mtime - a.mtime).slice(0, 40);
     } catch (_) { /* missing dir is fine */ }
     out[key] = { label: meta.label, files };
   }

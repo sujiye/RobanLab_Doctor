@@ -5,7 +5,7 @@ import "../components"
 
 Item {
     id: root
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var attention: st.attention || null
     readonly property bool attOk: !!(attention && attention.ok === true)
     readonly property var rules: [

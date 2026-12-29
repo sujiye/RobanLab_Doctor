@@ -3,6 +3,8 @@ import { renderReportsPage } from './reports.js';
 import { renderCalibrationPage } from './calibration.js';
 import { renderDiagnosisPage } from './diagnosis.js';
 import { renderSafetyPage } from './safety.js';
+import { renderMotionPage } from './motion.js';
+import { renderFleetPage } from './fleet.js';
 
 function renderPage(state) {
   switch (state.route) {
@@ -16,6 +18,10 @@ function renderPage(state) {
       return renderDiagnosisPage(state);
     case 'safety':
       return renderSafetyPage(state);
+    case 'motion':
+      return renderMotionPage(state);
+    case 'fleet':
+      return renderFleetPage(state);
     default:
       return '';
   }

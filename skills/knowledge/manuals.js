@@ -4,6 +4,7 @@ const safety = require('../safety.js');
 const telemetry = require('../knowledge-telemetry.js');
 const { tokenizeQuery, countOccurrences } = require('./tokens.js');
 const { loadK3Index, PROJECT_QUERY_HINT_RE, PROJECT_DOC_PREFIXES } = require('./indexer.js');
+const { newRequestId } = require('./events.js');
 
 function buildBestSnippet(chunk, tokens, fullQuery) {
   const lines = chunk.rawLines || [];
@@ -191,10 +192,12 @@ function searchManuals(query, opts = {}) {
   }
 
   if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k3');
     const inferredDomain = telemetry.inferDomain({ domain: opts.domain, query: tokens.raw });
     if (hits.length) {
       telemetry.recordBatch(
-        hits.slice(0, 3).map((h) => ({
+        hits.map((h) => ({
+          requestId,
           layer: 'K3',
           sourceKind: h.sourceKind,
           targetId: h.doc,
@@ -212,14 +215,16 @@ function searchManuals(query, opts = {}) {
     } else {
       telemetry.recordUsage(
         {
+          requestId,
           layer: 'K3',
           sourceKind: 'official_manual',
-          targetId: docFilter || 'manuals:miss',
+          targetId: docFilter ? `manuals:${docFilter}:miss` : 'manuals:miss',
           targetTitle: docFilter ? `手册筛选未命中：${docFilter}` : '手册检索未命中',
           domain: inferredDomain,
           caller: opts.caller || 'search_manuals',
           query: tokens.raw,
           hit: false,
+          isPlaceholder: true,
           score: 0
         },
         { kbDir: opts.kbDir, usageFile: opts.usageFile }

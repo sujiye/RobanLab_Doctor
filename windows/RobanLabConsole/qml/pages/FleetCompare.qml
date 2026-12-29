@@ -15,7 +15,7 @@ Popup {
     modal: true
     focus: true
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property bool busy: !!st.fleetBusy
     readonly property var devices: st.fleetRobots || []
     readonly property var result: st.fleetResult || ({})
@@ -23,6 +23,8 @@ Popup {
     property var selected: []
     property bool changed: false
     property bool repairing: false
+    property string pendingDelete: ""
+    readonly property var batch: st.fleetBatch || null
     readonly property var labels: ({
         camera_chin: "下巴相机画面", chin_camera_node: "下巴相机节点", camera_color: "头部相机画面",
         expected_nodes: "预期节点", servo_temperature: "舵机温度", usb_cam_device: "相机 USB",
@@ -57,6 +59,8 @@ Popup {
                     approval.checked = false
                 }
             }
+            Btn { text: "导出 MD"; small: true; enabled: !box.busy && box.devices.length > 0; onClicked: app.fleet_export("md") }
+            Btn { text: "导出 CSV"; small: true; enabled: !box.busy && box.devices.length > 0; onClicked: app.fleet_export("csv") }
             Btn { text: "刷新台账"; small: true; enabled: !box.busy; onClicked: box.refresh() }
             Btn { text: "关闭"; small: true; enabled: !box.busy; onClicked: box.close() }
         }
@@ -75,6 +79,15 @@ Popup {
                 onClicked: {
                     box.selected = []
                     app.fleet_action("add", newId.text, newHost.text, "")
+                }
+            }
+            Btn {
+                text: "批量体检 (" + box.selected.length + ")"
+                small: true
+                enabled: !box.busy && box.selected.length >= 1
+                onClicked: {
+                    app.fleet_batch(JSON.stringify(box.selected), secret.text)
+                    secret.clear()
                 }
             }
             Item { Layout.fillWidth: true }
@@ -96,6 +109,34 @@ Popup {
                     secret.clear()
                 }
             }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            visible: box.selected.length === 1 && !box.busy
+            Btn {
+                text: "生成单机验收报告"
+                small: true
+                onClicked: app.fleet_report(box.selected[0])
+            }
+            Btn {
+                text: "删除设备"
+                small: true
+                kind: "ghost"
+                onClicked: box.pendingDelete = box.selected[0]
+            }
+            Item { Layout.fillWidth: true }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            visible: box.pendingDelete.length > 0
+            Text { text: "确认从台账删除 " + box.pendingDelete + "？"; color: pal.red; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Btn {
+                text: "确认删除"; small: true; kind: "danger"
+                onClicked: { app.fleet_delete(box.pendingDelete); box.pendingDelete = ""; box.selected = [] }
+            }
+            Btn { text: "取消"; small: true; kind: "ghost"; onClicked: box.pendingDelete = "" }
         }
         RowLayout {
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 14
@@ -161,6 +202,37 @@ Popup {
                                 width: parent.width; wrapMode: Text.Wrap; color: pal.muted
                                 text: modelData.values.map((v,i) => box.result.robots[i].id + " " +
                                       ({ok:"正常",warn:"警告",fail:"失败",unknown:"未知",missing:"缺失"})[v]).join("   ")
+                            }
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: box.batch !== null
+                        implicitHeight: batchCol.implicitHeight + 12
+                        radius: 6
+                        color: pal.panel
+                        border.width: 1
+                        border.color: pal.line
+                        ColumnLayout {
+                            id: batchCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 6
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                text: box.batch ? ("批量体检 · " + (box.batch.status || "") + " · " + (box.batch.completed || 0) + "/" + (box.batch.total || 0)) : ""
+                                color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                            }
+                            Repeater {
+                                model: box.batch ? (box.batch.items || []) : []
+                                delegate: Text {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    text: (modelData.id || "") + " · " + (modelData.status || "") + (modelData.error ? " · " + modelData.error : "")
+                                    color: modelData.status === "ok" ? pal.ok : (modelData.status === "warn" ? pal.amber : (modelData.status === "fail" || modelData.status === "error" || modelData.status === "unreachable" ? pal.red : pal.muted))
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
                             }
                         }
                     }

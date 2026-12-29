@@ -222,9 +222,14 @@ class ModelMixin:
         etype = event.get("type")
         if etype == "delta":
             self._update_model_message(message_id, lambda m: m.__setitem__("text", (m.get("text") or "") + (event.get("text") or "")))
-        elif etype == "thinking":
+            # 流式 token 到达很快：数据立即写入，但通知合并限频，避免 UI 线程逐 token 重排。
+            self.notify_soon()
+            return
+        if etype == "thinking":
             self._update_model_message(message_id, lambda m: m.__setitem__("thinking", (m.get("thinking") or "") + (event.get("text") or "")))
-        elif etype == "tool_start":
+            self.notify_soon()
+            return
+        if etype == "tool_start":
             def add(m):
                 m.setdefault("tools", []).append({
                     "name": event.get("name") or "tool",
@@ -248,11 +253,18 @@ class ModelMixin:
             edits = params.get("edits") if isinstance(params, dict) else None
             cmd = params.get("command") if isinstance(params, dict) else None
             def prop(m):
+                params_obj = params if isinstance(params, dict) else {}
+                resolved = params_obj.get("resolvedJointIds")
                 m["proposal"] = {
                     "action": event.get("action") or "", "label": event.get("label"),
                     "button": event.get("button"), "safe": event.get("safe"),
                     "reason": event.get("reason"), "description": desc,
                     "targetPath": target_path, "edits": edits, "command": cmd,
+                    "params": params_obj,
+                    "text": params_obj.get("text"),
+                    "resolvedJointIds": resolved if isinstance(resolved, list) else [],
+                    "supportMode": params_obj.get("supportMode"),
+                    "draftId": params_obj.get("draftId"),
                 }
             self._update_model_message(message_id, prop)
         elif etype == "notice":
@@ -291,6 +303,35 @@ class ModelMixin:
             self.navigate("diagnosis")
         elif action == "demo":
             self.start_action_run("demo", scenario="camera")
+        elif action == "motion_fault_review":
+            params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
+            m = self._motion()
+            support = params.get("supportMode") or proposal.get("supportMode")
+            if support in ("standing", "suspended", "ground_then_suspended"):
+                m["supportMode"] = support
+            text = params.get("text") or proposal.get("text")
+            if text:
+                m["faultText"] = str(text)[:500]
+            raw_ids = params.get("resolvedJointIds")
+            if raw_ids is None:
+                raw_ids = proposal.get("resolvedJointIds")
+            if isinstance(raw_ids, list):
+                ids = set()
+                for x in raw_ids:
+                    try:
+                        n = int(x)
+                    except Exception:
+                        continue
+                    if 1 <= n <= 22:
+                        ids.add(n)
+                m["selectedJoints"] = sorted(ids)
+            draft_id = params.get("draftId") or proposal.get("draftId")
+            self.navigate("motion")
+            if draft_id:
+                self.motion_load_draft(str(draft_id))
+            elif text:
+                self.motion_parse_faults()
+            self.notify()
         elif action == "connect_robot":
             self.open_connect()
         elif action == "open_kb":

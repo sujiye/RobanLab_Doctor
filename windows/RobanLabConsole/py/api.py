@@ -94,6 +94,9 @@ class APIClient:
     def post(self, path, body=None, timeout=30):
         return self._request("POST", path, body=body if body is not None else {}, timeout=timeout)
 
+    def delete(self, path, query=None, timeout=30):
+        return self._request("DELETE", path, query=query, timeout=timeout)
+
     @staticmethod
     def _iter_sse(resp):
         """按字节切行、空行分帧，只取 data: 行。"""

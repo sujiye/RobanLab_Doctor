@@ -6,8 +6,8 @@ import QtQuick.Dialogs
 Item {
     id: root
     objectName: "composerRoot"
-    readonly property var st: app.state
-    readonly property string stText: st.composerText || ""
+    readonly property var st: app.stateStore.data
+    readonly property string stText: app.composerText || ""
     readonly property var meta: app.intent_meta(stText)
     readonly property bool showSlash: stText.startsWith("/") && stText.indexOf(" ") < 0 && stText.indexOf("\n") < 0
     readonly property var slashCandidates: showSlash ? app.slash_matches(stText).slice(0, 7) : []

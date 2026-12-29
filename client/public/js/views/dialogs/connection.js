@@ -28,6 +28,15 @@ function renderConnectModal(state, session) {
           <input class="input mono" id="connect-port" name="port" type="number" value="${esc(robot ? robot.port : settings.sshPort)}">
         </div>
       </div>
+      <div class="field" style="margin-top:12px">
+        <label for="connect-password">SSH 密码（可选；留空使用免密密钥）</label>
+        <input class="input mono" id="connect-password" name="password" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="输入机器人 SSH 登录密码（仅本次会话内存）">
+        <div class="hint">机器人尚未配置免密公钥时填写。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。</div>
+      </div>
+      <label class="check-line" style="margin-top:8px">
+        <input type="checkbox" name="installKey">
+        <span class="text"><strong>同时把本机公钥安装到机器人（推荐）</strong><small>验证通过后写入机器人 ~/.ssh/authorized_keys（不覆盖已有内容），以后可免密直接连接。</small></span>
+      </label>
       <details style="margin-top:12px">
         <summary class="small muted" style="cursor:pointer">高级：SOCKS5 代理</summary>
         <div class="field" style="margin-top:8px">
@@ -40,7 +49,7 @@ function renderConnectModal(state, session) {
         <span class="text"><strong>我确认这是机器人当前地址</strong><small>确认后立即进行 SSH 验证；只读 hostname，不会执行修复或让机器人运动。</small></span>
       </label>
     </form>
-    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 使用密钥认证。客户端不会保存密码，也不会尝试猜密码。</div></div>`;
+    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 优先密钥认证；也可输入临时密码（仅保存在内存，不落盘、不写入日志/报告/知识库），验证一次后连接。客户端不会保存密码到设置，也不会尝试猜密码。</div></div>`;
 
   const foot = `${robot ? `<button class="btn btn-danger btn-sm" data-action="disconnect">${icon('x')}断开</button>` : ''}
     <span class="spacer"></span>

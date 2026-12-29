@@ -7,7 +7,7 @@ import "../labels.js" as L
 Item {
     id: host
     property string kind: ""
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property string k: kind || (st.sheet || "")
     readonly property var robot: (st.activeSession && st.activeSession.robot) ? st.activeSession.robot : null
     readonly property var ms: st.modelStatus || null
@@ -34,6 +34,7 @@ Item {
     property string baseUrlVal: "https://api.deepseek.com/anthropic"
     property string modelVal: "deepseek-flash[1m]"
     property bool showAdvVal: false
+    property bool showConnectPwd: false
 
     readonly property real sheetW: k === "connect" ? 580
         : k === "settings" ? 600
@@ -44,7 +45,7 @@ Item {
         : k === "codeRepair" ? 780
         : k === "execConfirm" ? 680
         : k === "caseDetail" ? 640 : 500
-    readonly property real sheetH: k === "connect" ? 540
+    readonly property real sheetH: k === "connect" ? 610
         : k === "settings" ? 600
         : k === "model" ? 600
         : k === "approval" ? 640
@@ -73,6 +74,7 @@ Item {
         host.baseUrlVal = (m && m.baseUrl) ? m.baseUrl : "https://api.deepseek.com/anthropic";
         host.modelVal = (m && m.model) ? m.model : "deepseek-flash[1m]";
         host.showAdvVal = false;
+        host.showConnectPwd = false;
     }
 
     function buildActions() {
@@ -171,7 +173,7 @@ Item {
     }
     function headSub() {
         switch (host.k) {
-        case "connect": return "登记地址 · 仅本次会话 · 先只读再修复";
+        case "connect": return "登记地址 · 密钥或临时密码 · 仅本次会话";
         case "settings": return "偏好与本地服务信息";
         case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
         case "approval": return "真实执行 · 不是 dry-run";

@@ -6,7 +6,7 @@ import "../components"
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var ec: st.execConfirm || ({})
     readonly property string command: ec ? String(ec.command || "") : ""
     readonly property string reason: ec ? String(ec.reason || "") : ""

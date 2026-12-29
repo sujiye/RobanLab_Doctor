@@ -6,7 +6,7 @@ import "../components"
 ScrollView {
     id: scroll
     property var host: null
-    readonly property var st: app.state
+    readonly property var st: app.stateStore.data
     readonly property var robot: st.activeSession ? (st.activeSession.robot || null) : null
     clip: true
     contentWidth: availableWidth
@@ -45,6 +45,11 @@ ScrollView {
                 Pill {
                     text: scroll.robot && scroll.robot.sshOk === true ? "SSH 已验证" : "已连接本次会话"
                     tone: scroll.robot && scroll.robot.sshOk === true ? "ok" : "accent"
+                }
+                Pill {
+                    visible: !!(scroll.robot && scroll.robot.authMode === "password_memory")
+                    text: "临时密码（内存）"
+                    tone: "warn"
                 }
             }
         }
@@ -92,6 +97,44 @@ ScrollView {
                     onEdited: function (t) { app.set_ui("connectPort", t) }
                 }
             }
+        }
+
+        LabeledField {
+            label: "SSH 密码（可选；留空使用免密密钥）"
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                InputField {
+                    Layout.fillWidth: true
+                    text: String(scroll.st.connectPassword || "")
+                    placeholder: "输入机器人 SSH 登录密码（仅本次会话内存）"
+                    mono: true
+                    password: !(scroll.host && scroll.host.showConnectPwd)
+                    onEdited: function (t) { app.set_ui("connectPassword", t) }
+                }
+                Btn {
+                    text: ""
+                    iconName: scroll.host && scroll.host.showConnectPwd ? "eye.slash" : "eye"
+                    kind: "ghost"
+                    small: true
+                    onClicked: if (scroll.host) scroll.host.showConnectPwd = !scroll.host.showConnectPwd
+                }
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            text: "机器人尚未配置免密公钥时填写。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。"
+            color: pal.faint
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
+        }
+
+        CheckLine {
+            visible: String(scroll.st.connectPassword || "").length > 0
+            checked: scroll.st.connectInstallKey === true
+            title: "同时把本机公钥安装到机器人（推荐）"
+            subtitle: "验证通过后写入机器人 ~/.ssh/authorized_keys（不覆盖已有内容），以后可免密直接连接。"
+            onToggled: function (value) { app.set_ui("connectInstallKey", value) }
         }
 
         // 高级
@@ -156,7 +199,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "warn"
             symbol: "exclamationmark.triangle"
-            text: "SSH 使用密钥认证。客户端不会保存密码，也不会尝试猜密码。"
+            text: "SSH 优先密钥认证；也可输入临时密码（仅保存在内存，不落盘、不写入日志/报告/知识库），验证一次后连接。客户端不会保存密码到设置，也不会尝试猜密码。"
         }
     }
 }

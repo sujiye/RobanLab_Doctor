@@ -31,12 +31,20 @@ import {
   runCodePreview, applyCodeRepair, requestCodeRollback, cancelCodeRollback,
   confirmCodeRollback, loadCodeBackups
 } from './code-repair.js';
-import { ensureKb, ensureReports, loadReport, ensureCalibration, reloadAttention } from './resources.js';
+import { ensureKb, ensureReports, loadReport, ensureCalibration, reloadAttention, refreshKbHeatmap, searchKnowledgeApi } from './resources.js';
+import {
+  ensureMotion, loadMotionExecutions, selectMotionCase, parseMotionFaults, toggleMotionJoint, addMotionJoint,
+  confirmMotionFaults, clearMotionConfirmation, planMotionSuite, prepareMotion, executeMotion, submitMotionObservation
+} from './motion.js';
 import {
   handleGotoCalibrationVerify, openIdentifyControl, handleIdentifyToCalibration,
   handleCalibrationSubmit, handleCalibrationVerifySubmit, handleCaptureSelection
 } from './calibration.js';
 import { handleConnectForm, handleQuickConnect, handleSettingsSubmit } from './settings.js';
+import {
+  ensureFleet, fleetAdd, fleetDelete, fleetToggle, fleetCompare, fleetRepair, fleetBatch,
+  fleetGenerateReport, fleetExportMd, fleetLoadReport
+} from './fleet.js';
 
 /* ------------------------------- events -------------------------------- */
 
@@ -347,6 +355,90 @@ async function onDocumentClick(event) {
         state.diagnosis.runId = null;
         renderPageOnly();
         break;
+      case 'refresh-kb-heatmap':
+        await refreshKbHeatmap(state.kbHeatmapDays || '');
+        break;
+      case 'motion-refresh':
+        await ensureMotion(true);
+        break;
+      case 'fleet-refresh':
+        await ensureFleet(true);
+        break;
+      case 'fleet-toggle':
+        fleetToggle(el.dataset.id);
+        break;
+      case 'fleet-delete':
+        await fleetDelete(el.dataset.id);
+        break;
+      case 'fleet-compare':
+        await fleetCompare();
+        break;
+      case 'fleet-repair':
+        await fleetRepair();
+        break;
+      case 'fleet-batch':
+        await fleetBatch();
+        break;
+      case 'fleet-report':
+        await fleetGenerateReport(el.dataset.id);
+        break;
+      case 'fleet-load-report':
+        await fleetLoadReport(el.dataset.id);
+        break;
+      case 'fleet-export-md':
+        await fleetExportMd();
+        break;
+      case 'motion-parse':
+        await parseMotionFaults();
+        break;
+      case 'motion-confirm':
+        await confirmMotionFaults();
+        break;
+      case 'motion-clear-confirm':
+        await clearMotionConfirmation();
+        break;
+      case 'motion-plan':
+        await planMotionSuite();
+        break;
+      case 'motion-select-case':
+        await selectMotionCase(el.dataset.case);
+        break;
+      case 'motion-toggle-joint':
+        toggleMotionJoint(el.dataset.joint);
+        break;
+      case 'motion-add-joint':
+        addMotionJoint(el.dataset.joint);
+        break;
+      case 'motion-fill-symptom': {
+        state.motion.faultText = el.dataset.text || '';
+        const area = dom.viewport.querySelector('[data-motion-field="faultText"]');
+        if (area) { area.value = state.motion.faultText; area.focus(); }
+        break;
+      }
+      case 'motion-prepare':
+        await prepareMotion();
+        break;
+      case 'motion-execute':
+        await executeMotion();
+        break;
+      case 'motion-observe':
+        await submitMotionObservation();
+        break;
+      case 'motion-load-execution': {
+        const id = el.dataset.id;
+        const rec = (state.motion.executions || []).find((item) => item.executionId === id)
+          || (state.motion.persistedExecutions || []).find((item) => (item.executionId || (item.entry && item.entry.executionId)) === id);
+        if (rec) {
+          const normalized = rec.entry ? { executionId: rec.entry.executionId, ...rec.entry } : rec;
+          state.motion.record = normalized;
+          state.motion.observation = {
+            physicalMotionMatchesPreview: null, directionCorrect: null, visiblePoseOffset: null,
+            unusualNoiseOrSlip: null, inabilityToHold: null, notes: ''
+          };
+          renderPageOnly();
+        }
+        break;
+      }
       default:
         break;
     }
@@ -368,6 +460,8 @@ async function onDocumentSubmit(event) {
     else if (kind === 'calibration') await handleCalibrationSubmit();
     else if (kind === 'calibration-verify') await handleCalibrationVerifySubmit();
     else if (kind === 'visual') await handleVisualSubmit();
+    else if (kind === 'knowledge-search') await searchKnowledgeApi(form.querySelector('[name="q"]')?.value || '');
+    else if (kind === 'fleet-add') await fleetAdd();
   } catch (error) {
     toast(error.message || '表单提交失败', { type: 'error' });
   }
@@ -446,6 +540,35 @@ function onDocumentInput(event) {
     return;
   }
 
+  if (target.matches('[data-fleet-field]')) {
+    const key = target.dataset.fleetField;
+    if (['newId', 'newHost', 'password'].includes(key)) state.fleet[key] = target.value;
+    return;
+  }
+
+  if (target.matches('[data-motion-field]')) {
+    const key = target.dataset.motionField;
+    const m = state.motion;
+    if (key === 'faultText') m.faultText = target.value;
+    else if (key === 'stopPlan') {
+      if (!m.approval) m.approval = {};
+      m.approval.stopPlan = target.value;
+      syncMotionExecuteButton();
+    } else if (key === 'obsNotes') {
+      m.observation.notes = target.value;
+    } else if (key === 'paramAmplitude') {
+      if (!m.params) m.params = {};
+      m.params.amplitudeDeg = target.value;
+    } else if (key === 'paramSpeed') {
+      if (!m.params) m.params = {};
+      m.params.speedDegPerSec = target.value;
+    } else if (key === 'paramScale') {
+      if (!m.params) m.params = {};
+      m.params.scale = target.value;
+    }
+    return;
+  }
+
   if (target.matches('[data-approval="stopPlan"], [data-approval="checked"], [data-approval="motionAck"]')) {
     updateApprovalValidity();
     return;
@@ -456,11 +579,71 @@ function onDocumentInput(event) {
   }
 }
 
+function syncMotionExecuteButton() {
+  const m = state.motion || {};
+  const a = m.approval || {};
+  const ready = Boolean(a.confirm && a.motionApproved && a.previewConfirmed && a.operatorPresent
+    && a.workspaceClear && a.supportConfirmed && String(a.stopPlan || '').trim());
+  const btn = document.querySelector('[data-action="motion-execute"]');
+  if (btn) btn.disabled = !ready || m.executing === true;
+  const hint = btn && btn.parentElement ? btn.parentElement.querySelector('.small.faint') : null;
+  if (hint) hint.textContent = ready ? '审批信息完整。' : '请先勾选全部审批项并填写立即停止方式。';
+}
+
 function onDocumentChange(event) {
   const target = event.target;
   if (!target || !target.closest) return;
   if (target.matches('[data-cal-capture]')) {
     handleCaptureSelection(target);
+  }
+  if (target.matches('[data-heatmap-days]')) {
+    refreshKbHeatmap(target.value || '');
+    return;
+  }
+  if (target.matches('[data-fleet-approval]')) {
+    state.fleet.approval = target.checked;
+    renderPageOnly();
+    return;
+  }
+  if (target.matches('[data-fleet-field]')) {
+    const key = target.dataset.fleetField;
+    if (['newId', 'newHost', 'password'].includes(key)) state.fleet[key] = target.value;
+    return;
+  }
+  if (target.matches('[data-motion-field]')) {
+    const key = target.dataset.motionField;
+    const m = state.motion;
+    if (key === 'supportMode') {
+      m.supportMode = target.value;
+      document.querySelectorAll('[data-motion-field="supportMode"]').forEach((el) => { el.value = target.value; });
+    } else if (key === 'faultLlmMode') {
+      m.faultLlmMode = target.value;
+    } else if (key === 'mode') {
+      m.mode = target.value;
+    }
+    return;
+  }
+  if (target.matches('[data-motion-check]')) {
+    const key = target.dataset.motionCheck;
+    state.motion[key] = target.checked;
+    return;
+  }
+  if (target.matches('[data-motion-approval]')) {
+    if (!state.motion.approval) state.motion.approval = {};
+    state.motion.approval[target.dataset.motionApproval] = target.checked;
+    syncMotionExecuteButton();
+    return;
+  }
+  if (target.matches('[data-motion-suspension]')) {
+    if (!state.motion.approval) state.motion.approval = {};
+    if (!state.motion.approval.suspension) state.motion.approval.suspension = {};
+    state.motion.approval.suspension[target.dataset.motionSuspension] = target.checked;
+    return;
+  }
+  if (target.matches('[data-motion-obs]')) {
+    const key = target.dataset.motionObs;
+    state.motion.observation[key] = target.value === '' ? null : target.value === 'true';
+    return;
   }
   if (target.matches('[data-approval="checked"], [data-approval="motionAck"], [data-control="checked"]')) {
     updateApprovalValidity();
