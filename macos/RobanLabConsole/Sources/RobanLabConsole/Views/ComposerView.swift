@@ -54,6 +54,15 @@ struct ComposerView: View {
                         }
                         HStack(spacing: 6) {
                             modePill
+                            autoFollowToggle
+                            if app.autoConnectingMessage {
+                                HStack(spacing: 4) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("正在验证消息中的机器人地址…")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(palette.muted)
+                                }
+                            }
                             if !app.pendingImages.isEmpty {
                                 Pill(text: "\(app.pendingImages.count) 张图片", tone: "blue", symbol: "photo")
                             }
@@ -82,7 +91,10 @@ struct ComposerView: View {
                             Image(systemName: "arrow.up")
                         }
                         .btn(.primary)
-                        .disabled(app.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.pendingImages.isEmpty)
+                        .disabled(
+                            app.autoConnectingMessage
+                                || (app.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.pendingImages.isEmpty)
+                        )
                     }
                 }
                 .padding(10)
@@ -160,6 +172,30 @@ struct ComposerView: View {
                 Pill(text: "模型", tone: "violet", symbol: "sparkles")
             } else {
                 Pill(text: intentLabel, tone: intentTone, symbol: "lock.open")
+            }
+        }
+    }
+
+    /// 自动跟随开关：模型提议的只读动作自动运行，运行结果自动回喂给模型继续判断。
+    /// 已开启时即使模型暂时未接入也要显示，否则用户看不到也关不掉这个偏好。
+    private var autoFollowToggle: some View {
+        Group {
+            if app.modelStatus?.isConfigured == true || app.autoFollowEnabled {
+                Button {
+                    app.toggleAutoFollow()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: app.agentFollowActive ? "arrow.triangle.2.circlepath" : "arrow.trianglehead.2.clockwise.rotate.90")
+                            .font(.system(size: 9))
+                        Text(app.autoFollowEnabled
+                             ? (app.agentFollowActive ? "自动跟随 \(app.agentFollowRound)/\(AppState.maxAgentFollowRounds)" : "自动跟随 开")
+                             : "自动跟随 关")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(app.autoFollowEnabled ? palette.violet : palette.faint)
+                }
+                .buttonStyle(.plain)
+                .help("开启后：模型提议的只读动作（自检 / 计划 / dry-run / 演示）会自动运行，结束后把结果交回模型继续判断，最多连续 \(AppState.maxAgentFollowRounds) 轮。真实修复与代码写入仍需要你确认。")
             }
         }
     }

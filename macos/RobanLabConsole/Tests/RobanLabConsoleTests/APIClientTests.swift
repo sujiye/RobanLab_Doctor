@@ -187,6 +187,31 @@ final class APIClientTests: XCTestCase {
         XCTAssertFalse((result?.plans ?? []).isEmpty)
     }
 
+    /// 事件流缺少 run-end 时，客户端用 GET /api/runs/{id} 核对终态并合成 run-end。
+    func testReconcileRunEndReadsTerminalStatus() async throws {
+        let api = makeAPI()
+        let created: ServerSessionPayload = try await api.post(
+            "/api/sessions",
+            body: CreateSessionBody(title: "swift-reconcile")
+        )
+        let sessionId = try XCTUnwrap(created.session?.id)
+        let demo: RunStartResponse = try await api.post(
+            "/api/runs",
+            body: RunBody(sessionId: sessionId, action: "demo", scenario: "camera")
+        )
+        var sawEnd = false
+        for try await event in api.runEvents(runID: demo.runId) where event.type == "run-end" {
+            sawEnd = true
+            break
+        }
+        XCTAssertTrue(sawEnd)
+        let end = await api.reconcileRunEnd(runID: demo.runId)
+        XCTAssertEqual(end?.type, "run-end")
+        XCTAssertEqual(end?.ok, true)
+        let missing = await api.reconcileRunEnd(runID: "not-a-real-run")
+        XCTAssertNil(missing)
+    }
+
     func testModelConfigValidation() async throws {
         let api = makeAPI()
         do {

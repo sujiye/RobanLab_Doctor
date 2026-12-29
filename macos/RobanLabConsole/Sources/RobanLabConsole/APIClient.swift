@@ -13,6 +13,9 @@ final class APIClient {
     private(set) var baseURL: URL
     private let jsonSession: URLSession
     private let streamSession: URLSession
+    /// 自主 Agent 的 /api/code/diagnose 与 /api/code/generate-fix 服务端最多跑 6 轮模型调用
+    /// （每轮单调用 90s）加远端 SSH 检查，中途不返回任何字节；超时必须远大于普通 JSON 请求。
+    private let agentSession: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -31,6 +34,12 @@ final class APIClient {
         streamConfig.timeoutIntervalForResource = 3600
         streamConfig.waitsForConnectivity = false
         streamSession = URLSession(configuration: streamConfig)
+
+        let agentConfig = URLSessionConfiguration.ephemeral
+        agentConfig.timeoutIntervalForRequest = 600
+        agentConfig.timeoutIntervalForResource = 900
+        agentConfig.waitsForConnectivity = false
+        agentSession = URLSession(configuration: agentConfig)
     }
 
     func updateBaseURL(_ url: URL) {
@@ -76,11 +85,11 @@ final class APIClient {
         return APIError(message: "请求失败（HTTP \(status ?? 0)）", status: status, code: nil)
     }
 
-    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+    private func send<T: Decodable>(_ request: URLRequest, using session: URLSession? = nil) async throws -> T {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await jsonSession.data(for: request)
+            (data, response) = try await (session ?? jsonSession).data(for: request)
         } catch let error as URLError where error.code == .cancelled {
             throw APIError(message: "请求已取消", status: nil, code: nil)
         } catch let error as URLError where error.code == .timedOut {
@@ -119,6 +128,13 @@ final class APIClient {
         return try await send(makeRequest(path, method: "POST", body: data))
     }
 
+    /// 服务端自主 Agent 的长耗时接口（/api/code/diagnose、/api/code/generate-fix）：
+    /// 用更长的超时单独发送，避免客户端先超时、服务端其实还在跑。
+    func postAgent<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(makeRequest(path, method: "POST", body: data), using: agentSession)
+    }
+
     func post<T: Decodable>(_ path: String) async throws -> T {
         try await send(makeRequest(path, method: "POST", body: Data("{}".utf8)))
     }
@@ -134,7 +150,9 @@ final class APIClient {
                     try await self.checkStreamStatus(bytes: bytes, response: response)
                     for try await payload in SSE.dataPayloads(from: bytes) {
                         guard let data = payload.data(using: .utf8) else { continue }
-                        let event = try self.decoder.decode(RunEvent.self, from: data)
+                        // 单个事件字段与客户端模型不一致时不应让整条运行事件流报错断开：
+                        // 跳过该帧继续消费，后续 run-end 仍可正常收尾（subscribeRun 另有 /api/runs/{id} 兜底）。
+                        guard let event = try? self.decoder.decode(RunEvent.self, from: data) else { continue }
                         continuation.yield(event)
                         if event.type == "run-end" { break }
                     }
@@ -149,6 +167,25 @@ final class APIClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// 事件流异常结束/缺少 run-end 时，用 GET /api/runs/{id} 核对服务端真实终态。
+    /// 返回合成的 run-end 事件；服务端仍在运行或不可达时返回 nil。
+    func reconcileRunEnd(runID: String) async -> RunEvent? {
+        struct RunStatusProbe: Decodable {
+            var status: String?
+            var error: String?
+        }
+        guard let probe: RunStatusProbe = try? await get("/api/runs/\(runID)"),
+              let status = probe.status, status != "running" else { return nil }
+        var fields: [String: Any] = [
+            "type": "run-end",
+            "ok": status == "completed",
+            "status": status
+        ]
+        if let error = probe.error, !error.isEmpty { fields["error"] = error }
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        return try? decoder.decode(RunEvent.self, from: data)
     }
 
     // MARK: - SSE：模型对话

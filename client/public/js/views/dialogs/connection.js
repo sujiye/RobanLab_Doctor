@@ -29,7 +29,7 @@ function renderConnectModal(state, session) {
         </div>
       </div>
       <div class="field" style="margin-top:12px">
-        <label for="connect-password">SSH 密码（可选；留空使用免密密钥）</label>
+        <label for="connect-password">SSH 密码（可选；留空自动尝试免密公钥与实验室默认密码）</label>
         <input class="input mono" id="connect-password" name="password" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="输入机器人 SSH 登录密码（仅本次会话内存）">
         <div class="hint">机器人尚未配置免密公钥时填写。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。</div>
       </div>
@@ -49,7 +49,7 @@ function renderConnectModal(state, session) {
         <span class="text"><strong>我确认这是机器人当前地址</strong><small>确认后立即进行 SSH 验证；只读 hostname，不会执行修复或让机器人运动。</small></span>
       </label>
     </form>
-    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 优先密钥认证；也可输入临时密码（仅保存在内存，不落盘、不写入日志/报告/知识库），验证一次后连接。客户端不会保存密码到设置，也不会尝试猜密码。</div></div>`;
+    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 默认账户 lemon：先尝试免密公钥；未配置公钥时自动依次尝试实验室默认密码（softdev → 123456），也可在上方输入临时密码。密码只保存在本次服务进程内存，不写磁盘、日志或报告。</div></div>`;
 
   const foot = `${robot ? `<button class="btn btn-danger btn-sm" data-action="disconnect">${icon('x')}断开</button>` : ''}
     <span class="spacer"></span>

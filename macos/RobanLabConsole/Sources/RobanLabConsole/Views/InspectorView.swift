@@ -120,10 +120,20 @@ struct InspectorView: View {
     private var robotTab: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let session = app.activeSession {
-                KVRow(key: "机器人", value: session.robot?.host ?? "未连接", mono: true)
-                KVRow(key: "SSH 用户", value: session.robot?.user ?? "—", mono: true)
-                KVRow(key: "端口", value: session.robot.map { String($0.port) } ?? "—", mono: true)
-                KVRow(key: "代理", value: session.robot?.proxy ?? "—", mono: true)
+                if session.robots.isEmpty {
+                    KVRow(key: "机器人", value: "未连接", mono: true)
+                } else {
+                    ForEach(Array(session.robots.enumerated()), id: \.element.host) { index, robot in
+                        KVRow(
+                            key: index == 0 ? (session.robots.count > 1 ? "机器人（主）" : "机器人") : "机器人",
+                            value: "\(robot.displayAlias) · \(robot.host)",
+                            mono: true
+                        )
+                    }
+                    KVRow(key: "SSH 用户", value: session.robot?.user ?? "—", mono: true)
+                    KVRow(key: "端口", value: session.robot.map { String($0.port) } ?? "—", mono: true)
+                    KVRow(key: "代理", value: session.robot?.proxy ?? "—", mono: true)
+                }
                 KVRow(key: "服务端会话", value: session.serverId.map { String($0.prefix(8)) + "…" } ?? "未创建", mono: true)
                 KVRow(key: "会话状态", value: session.status)
                 Divider()
@@ -131,12 +141,12 @@ struct InspectorView: View {
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.faint)
                 HStack(spacing: 6) {
-                    Button(app.activeSession?.robot == nil ? "连接机器人" : "更换地址") {
+                    Button(session.robots.isEmpty ? "连接机器人" : "管理机器人") {
                         app.sheet = .connect
                     }
                     .btn(.secondary, small: true)
-                    if app.activeSession?.robot != nil {
-                        Button("断开") { app.sheet = .confirmDisconnect }
+                    if !session.robots.isEmpty {
+                        Button("断开全部") { app.sheet = .confirmDisconnect }
                             .btn(.ghost, small: true)
                     }
                 }

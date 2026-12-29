@@ -120,20 +120,31 @@ extension AppState {
         }
     }
 
+    /// 与 Web/Windows 客户端一致：发给模型的对话历史与回喂文本里，IPv4 一律脱敏。
+    /// 机器人地址只由服务端会话持有，模型只看到别名（robot-1、robot-2…）。
+    static func redactModelIps(_ text: String) -> String {
+        text.replacingOccurrences(
+            // ICU 的 \b 把中文也当作单词字符：用数字/点号 lookaround，中文紧邻 IP 时同样能脱敏。
+            of: #"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"#,
+            with: "[REDACTED_IP]",
+            options: .regularExpression
+        )
+    }
+
     func buildModelHistory(fallbackText: String) -> [ChatMessageIn] {
         guard let session = activeSession else {
-            return [ChatMessageIn(role: "user", content: fallbackText)]
+            return [ChatMessageIn(role: "user", content: AppState.redactModelIps(Fmt.truncate(fallbackText, 6000)))]
         }
         var items: [ChatMessageIn] = []
         for item in session.messages {
             switch item.body {
             case .user(let text):
-                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let clean = AppState.redactModelIps(text.trimmingCharacters(in: .whitespacesAndNewlines))
                 if !clean.isEmpty {
                     items.append(ChatMessageIn(role: "user", content: Fmt.truncate(clean, 6000)))
                 }
             case .model(let message):
-                let clean = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let clean = AppState.redactModelIps(message.text.trimmingCharacters(in: .whitespacesAndNewlines))
                 if !clean.isEmpty, message.error == nil {
                     items.append(ChatMessageIn(role: "assistant", content: Fmt.truncate(clean, 6000)))
                 }
@@ -148,7 +159,7 @@ extension AppState {
             items.removeFirst()
         }
         if items.last?.role != "user" {
-            items.append(ChatMessageIn(role: "user", content: Fmt.truncate(fallbackText, 6000)))
+            items.append(ChatMessageIn(role: "user", content: AppState.redactModelIps(Fmt.truncate(fallbackText, 6000))))
         }
         return items
     }
@@ -161,7 +172,17 @@ extension AppState {
         if let sha = attention?.sha256 {
             context["attention_sha256"] = .string(sha)
         }
-        context["connected"] = .bool(activeSession?.robot != nil)
+        let robots = activeSession?.robots ?? []
+        context["connected"] = .bool(!robots.isEmpty)
+        context["robotCount"] = .number(Double(robots.count))
+        // 只提供别名与状态；不包含 host / 用户名 / 端口。服务端也会用会话内真实列表覆盖。
+        context["robots"] = .array(robots.enumerated().map { index, robot in
+            .object([
+                "alias": .string(robot.displayAlias),
+                "primary": .bool(index == 0),
+                "sshOk": .bool(robot.sshOk == true)
+            ])
+        })
         if let model = modelStatus?.model {
             context["model"] = .string(model)
         }
@@ -208,18 +229,22 @@ extension AppState {
             }
         case "proposal":
             let params = event.params?.objectValue
+            let proposal = ProposalInfo(
+                action: event.action ?? "",
+                label: event.label,
+                button: event.button,
+                safe: event.safe,
+                reason: event.reason,
+                description: params?["description"]?.stringValue,
+                targetPath: params?["targetPath"]?.stringValue,
+                edits: CodeEdit.list(from: params?["edits"]),
+                command: params?["command"]?.stringValue,
+                robot: params?["robot"]?.stringValue
+            )
             updateModelMessage(id: messageID) { message in
-                message.proposal = ProposalInfo(
-                    action: event.action ?? "",
-                    label: event.label,
-                    button: event.button,
-                    safe: event.safe,
-                    reason: event.reason,
-                    description: params?["description"]?.stringValue,
-                    targetPath: params?["targetPath"]?.stringValue,
-                    edits: CodeEdit.list(from: params?["edits"])
-                )
+                message.proposal = proposal
             }
+            autoFollowProposal(proposal, messageID: messageID)
         case "notice":
             updateModelMessage(id: messageID) { $0.notices.append(event.text ?? "") }
         case "error":
@@ -227,24 +252,92 @@ extension AppState {
         case "done":
             updateModelMessage(id: messageID) { $0.streaming = false }
             modelBusy = false
+            // 模型这一轮没有提议任何动作：自动跟随到此结束，交回用户。
+            if agentFollowActive, !agentFollowAwaitingRun {
+                stopAgentFollow("模型没有提议下一个动作")
+            }
         default:
             break
         }
     }
 
+    /// 自动跟随：模型提议的安全动作直接交给客户端安全流程运行，运行结束后把结果回喂
+    /// 给模型继续判断（回喂发生在 AppState+Runs 的 finalize）。需要确认、需要输入或
+    /// 页面跳转类动作仍留给用户，并停止本轮跟随。
+    func autoFollowProposal(_ proposal: ProposalInfo, messageID: String) {
+        guard autoFollowEnabled else { return }
+        let label = proposal.label ?? proposal.action
+        guard proposal.safe != false else {
+            stopAgentFollow("「\(label)」会接触机器人或改文件，需要你点击确认")
+            return
+        }
+        guard AppState.autoFollowActions.contains(proposal.action) else {
+            stopAgentFollow("「\(label)」需要填写内容或跳转页面，已交回给你")
+            return
+        }
+        guard agentFollowRound < AppState.maxAgentFollowRounds else {
+            stopAgentFollow("已自动运行 \(AppState.maxAgentFollowRounds) 轮，接下来由你决定")
+            return
+        }
+        agentFollowRound += 1
+        agentFollowActive = true
+        agentFollowAwaitingRun = true
+        agentFollowSessionID = activeSession?.id
+        updateModelMessage(id: messageID) {
+            $0.notices.append("自动跟随（\(agentFollowRound)/\(AppState.maxAgentFollowRounds)）：自动运行「\(label)」，结束后把结果交回模型判断下一步")
+        }
+        Task { await runProposal(proposal) }
+    }
+
+    /// 把一次运行结果作为新的一轮用户消息回喂给拥有这次运行的会话，让它自主判断下一步。
+    /// 等待期间保持 agentFollowAwaitingRun=true，避免另一轮流式回复的 done 事件误判「模型没有提议动作」。
+    func sendAgentFollowUp(_ text: String) {
+        let ownerID = agentFollowSessionID ?? activeSession?.id
+        guard agentFollowActive, let ownerID, sessions.contains(where: { $0.id == ownerID }) else {
+            agentFollowAwaitingRun = false
+            return
+        }
+        appendToSession(ownerID, .user(text))
+        guard modelStatus?.isConfigured == true else {
+            stopAgentFollow("模型未接入，结果无法交回给它判断")
+            return
+        }
+        guard !modelBusy else {
+            // 模型仍在上一轮流式回复中：等它结束后再回喂，避免这一轮结果丢失。
+            Task {
+                for _ in 0..<40 {
+                    if !modelBusy { break }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+                guard agentFollowActive, agentFollowSessionID == ownerID else {
+                    agentFollowAwaitingRun = false
+                    return
+                }
+                agentFollowAwaitingRun = false
+                sendModelChat(text)
+            }
+            return
+        }
+        agentFollowAwaitingRun = false
+        sendModelChat(text)
+    }
+
     /// 模型动作卡：只进入客户端安全流程，不会直接执行。
     func runProposal(_ proposal: ProposalInfo) async {
+        let robot = proposal.robot
         switch proposal.action {
         case "selfcheck":
-            await _startActionRun(action: "workflow", mode: "selfcheck", params: nil, approval: nil, scenario: nil)
+            await _startActionRun(action: "workflow", mode: "selfcheck", params: nil, approval: nil, scenario: nil, robot: robot)
         case "plan":
-            await _startActionRun(action: "workflow", mode: "plan", params: nil, approval: nil, scenario: nil)
+            await _startActionRun(action: "workflow", mode: "plan", params: nil, approval: nil, scenario: nil, robot: robot)
         case "auto_dry_run":
-            await _startActionRun(action: "workflow", mode: "auto", params: nil, approval: nil, scenario: nil)
+            await _startActionRun(action: "workflow", mode: "auto", params: nil, approval: nil, scenario: nil, robot: robot)
         case "repair_confirm":
-            requestApproval()
+            requestApproval(robotAlias: robot)
         case "code_repair":
             await openCodeRepair(proposal)
+        case "exec_confirm":
+            openExecConfirm(proposal)
         case "calibration":
             goCalibration(.calibrate)
         case "identify":

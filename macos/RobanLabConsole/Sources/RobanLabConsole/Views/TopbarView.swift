@@ -61,6 +61,7 @@ struct TopbarView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help(robotHelp)
 
             Button("演示") {
                 app.startActionRun(action: "demo", scenario: "camera")
@@ -93,14 +94,22 @@ struct TopbarView: View {
 
     private var robotText: String {
         if app.connectBusy { return "验证中…" }
-        if let robot = app.activeSession?.robot {
-            return robot.host
-        }
-        return "未连接"
+        let robots = app.activeSession?.robots ?? []
+        if robots.isEmpty { return "未连接" }
+        if robots.count == 1 { return robots[0].host }
+        return "\(robots.count) 台 · " + robots.map { $0.displayAlias }.joined(separator: " ")
     }
 
     private var robotTone: String {
         if app.connectBusy { return "warn" }
-        return app.activeSession?.robot != nil ? "ok" : "muted"
+        return (app.activeSession?.robots.isEmpty == false) ? "ok" : "muted"
+    }
+
+    private var robotHelp: String {
+        let robots = app.activeSession?.robots ?? []
+        if robots.isEmpty { return "未连接机器人；点击输入 IP 连接" }
+        return robots.enumerated().map { index, robot in
+            "\(robot.displayAlias)\(index == 0 ? "（主）" : "") · \(robot.host)"
+        }.joined(separator: "\n")
     }
 }

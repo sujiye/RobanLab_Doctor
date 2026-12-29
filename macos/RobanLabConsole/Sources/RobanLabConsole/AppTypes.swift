@@ -62,10 +62,27 @@ struct LocalSession: Identifiable {
     var title: String
     var createdAt: Date
     var updatedAt: Date
-    var robot: RobotInfo?
+    /// 同一会话可连接多台机器人；第一台为主机器人（兼容所有单机器人界面）。
+    var robots: [RobotInfo]
     var status: String
     var messages: [ChatItem]
+    /// 最近一份修复计划（最新生成的），供界面展示。
     var lastPlan: PlanSnapshot?
+    /// 按机器人 host 保存各自的只读计划：多机对话里每台机器人的计划互不覆盖。
+    var plansByHost: [String: PlanSnapshot] = [:]
+
+    /// 主机器人 = 第一台连接的机器人。
+    var robot: RobotInfo? { robots.first }
+
+    func robot(forAlias alias: String?) -> RobotInfo? {
+        guard let alias, !alias.isEmpty else { return robots.first }
+        return robots.first { $0.alias == alias || $0.host == alias } ?? robots.first
+    }
+
+    func plan(forAlias alias: String?) -> PlanSnapshot? {
+        guard let target = robot(forAlias: alias) else { return lastPlan }
+        return plansByHost[target.host] ?? (lastPlan?.host == target.host ? lastPlan : nil)
+    }
 }
 
 struct ChatItem: Identifiable {
@@ -111,6 +128,10 @@ struct ProposalInfo: Equatable {
     var targetPath: String?
     /// 仅 code_repair 使用：模型建议的最小替换列表（仍需预览 Diff 后再次确认）。
     var edits: [CodeEdit]?
+    /// 仅 exec_confirm 使用：需要人工批准的高危 SSH 命令（原样展示，不自动执行）。
+    var command: String? = nil
+    /// 多机器人会话：模型指定的目标机器人别名（robot-1、robot-2…）；nil 表示主机器人。
+    var robot: String? = nil
 }
 
 // MARK: - 运行
@@ -134,6 +155,9 @@ struct LogLine: Identifiable {
 struct RunRecord: Identifiable {
     let id: String
     let sessionLocalID: String
+    /// 这次运行针对的机器人（多机器人会话时用于标注与按机回填计划）。
+    var robotAlias: String? = nil
+    var robotHost: String? = nil
     var label: String
     var action: String
     var command: String?
@@ -235,6 +259,15 @@ struct ApprovalFormState {
     var stopPlan = ""
 }
 
+struct ExecCommandFormState {
+    var command = ""
+    var reason = ""
+    var robotAlias: String?
+    var checked = false
+    var running = false
+    var error: String?
+}
+
 struct ControlRequest: Identifiable {
     let id = UUID()
     var phase: String
@@ -242,7 +275,7 @@ struct ControlRequest: Identifiable {
 }
 
 enum SheetKind: String, Identifiable {
-    case connect, settings, model, approval, control
+    case connect, settings, model, approval, control, execConfirm
     case confirmStop, confirmDisconnect, confirmClearKey, confirmResetSettings
     case artifact, caseDetail, codeRepair
 
@@ -258,6 +291,11 @@ struct AppSettings: Codable, Equatable {
     var concurrency = 3
     var serverURL = "http://127.0.0.1:8790"
     var repoPath = ""
+    /// 模型自动跟随：安全动作卡自动运行，运行结果自动回喂给模型继续判断。
+    /// 旧偏好里没有这个键，因此保持可选并给默认关闭。
+    var autoFollow: Bool? = nil
+
+    var autoFollowEnabled: Bool { autoFollow ?? false }
 
     static let storageKey = "robanlab.console.settings.v1"
 

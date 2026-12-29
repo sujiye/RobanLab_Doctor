@@ -32,6 +32,7 @@ struct CodePreviewBody: Encodable {
     var mode: String?
     var edits: [CodeEdit]?
     var reason: String?
+    var robot: String? = nil
 }
 
 struct CodeApplyBody: Encodable {
@@ -48,6 +49,30 @@ struct CodeRollbackBody: Encodable {
     var backupPath: String
     var mode: String?
     var confirm: Bool
+    var robot: String? = nil
+}
+
+/// 服务端自主诊断 Agent（/api/code/diagnose、/api/code/generate-fix）的请求体。
+/// protocol 固定为 anthropic：与 /api/chat 使用同一套 Messages 接口，避免在只配置
+/// Anthropic 兼容端点（例如本地网关）时被误判成 OpenAI 协议。
+struct CodeAgentBody: Encodable {
+    var sessionId: String
+    var targetPath: String
+    var mode: String?
+    var symptom: String?
+    var errorText: String?
+    var `protocol`: String?
+    var maxRounds: Int?
+    var robot: String? = nil
+}
+
+struct CodeFixBody: Encodable {
+    var sessionId: String
+    var targetPath: String
+    var mode: String?
+    var `protocol`: String?
+    var maxRounds: Int?
+    var robot: String? = nil
 }
 
 // MARK: - 受控修复响应
@@ -193,11 +218,110 @@ struct CodeBackupsResponse: Decodable {
     var backups: [CodeBackupInfo]?
 }
 
+// MARK: - 服务端自主诊断 Agent
+
+/// Agent 单轮工具调用记录（skills/code-diagnose.js 的 trace）。
+struct CodeAgentTraceItem: Decodable, Equatable, Identifiable {
+    var round: Int?
+    var tool: String?
+    var ok: Bool?
+    var summary: String?
+    var ms: Double?
+
+    var id: String { "\(round ?? 0)|\(tool ?? "")|\(summary ?? "")" }
+}
+
+struct CodeAgentRootCause: Decodable, Equatable, Identifiable {
+    var cause: String?
+    var category: String?
+    var evidence: String?
+
+    var id: String { "\(category ?? "")|\(cause ?? "")" }
+}
+
+struct CodeAgentManualRef: Decodable, Equatable, Identifiable {
+    var doc: String?
+    var page: Int?
+    var note: String?
+
+    var id: String { "\(doc ?? "")|\(page ?? 0)" }
+}
+
+struct CodeAgentDiagnosis: Decodable, Equatable {
+    var faultCategory: String?
+    var confidence: String?
+    var summary: String?
+    var rootCauses: [CodeAgentRootCause]?
+    var evidenceRefs: [String]?
+    var manualRefs: [CodeAgentManualRef]?
+    var nextSteps: [String]?
+    var shouldRepairCode: Bool?
+}
+
+/// 静态体检摘要（Agent 的初始证据，字段与 /api/code/* 复用）。
+struct CodeAgentInspection: Decodable, Equatable {
+    var targetPath: String?
+    var mode: String?
+    var baseHash: String?
+    var lineCount: Int?
+    var syntax: CodeSyntaxCheck?
+    var summary: CodeInspectSummary?
+}
+
+struct CodeAgentModelInfo: Decodable, Equatable {
+    var model: String?
+    var `protocol`: String?
+    var roundsUsed: Int?
+}
+
+/// /api/code/diagnose 的 agent 字段。
+struct CodeAgentResult: Decodable, Equatable {
+    var ok: Bool?
+    var mode: String?
+    var targetPath: String?
+    var model: CodeAgentModelInfo?
+    var diagnosis: CodeAgentDiagnosis?
+    var inspection: CodeAgentInspection?
+    var trace: [CodeAgentTraceItem]?
+    var diagnosedAt: String?
+}
+
+struct CodeAgentResponse: Decodable {
+    var ok: Bool?
+    var agent: CodeAgentResult?
+    var logs: [String]?
+}
+
+/// code-fixer 生成的最小补丁（只在服务端内存预演）。
+struct CodeProposedPatch: Decodable, Equatable {
+    var targetPath: String?
+    var edits: [CodeEdit]?
+    var reason: String?
+    var preview: CodePreview?
+}
+
+struct CodeFixerResult: Decodable, Equatable {
+    var ok: Bool?
+    var targetPath: String?
+    var proposedPatch: CodeProposedPatch?
+}
+
+/// /api/code/generate-fix 响应：planId 一次性、20 分钟有效，可直接用于 /api/code/apply。
+struct CodeFixResponse: Decodable {
+    var ok: Bool?
+    var planId: String?
+    var expiresAt: Double?
+    var fixer: CodeFixerResult?
+    var logs: [String]?
+}
+
 // MARK: - Sheet 状态机
 
 /// 学生代码受控修复弹窗的状态：预览计划（一次性、20 分钟内有效）→ 明确确认写入 → 静态复测 → 可选回滚。
 struct CodeRepairState {
     var targetPath = ""
+    /// 多机器人会话：目标机器人别名（nil 表示主机器人）。
+    var robotAlias: String? = nil
     var resolvedMode = ""
     var edits: [CodeEdit] = []
     var reason = ""
@@ -210,4 +334,13 @@ struct CodeRepairState {
     var pendingRollback: CodeBackupInfo?
     var busy = false
     var error: String?
+    /// 提示（非错误）：例如模型没有给 edits、Agent 判定无需改代码。
+    var hint: String?
+    /// 服务端 Agent 的自主诊断结果与工具调用轨迹。
+    var diagnosis: CodeAgentDiagnosis?
+    var agentTrace: [CodeAgentTraceItem] = []
+    var agentModel = ""
+    var agentRoundsUsed: Int?
+    /// Agent 正在执行诊断（与一般 busy 区分，用于文案）。
+    var agentRunning = false
 }

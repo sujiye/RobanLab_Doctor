@@ -144,4 +144,208 @@ final class LifecycleTests: XCTestCase {
 
         ServerLauncher.stopLaunchedServer()
     }
+
+    /// 自动跟随：模型提议的安全动作（演示）会自动运行，运行结束后把结果回喂给模型继续判断。
+    @MainActor
+    func testAutoFollowRunsSafeProposalAndFeedsResultBack() async throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let port = 51000 + Int(ProcessInfo.processInfo.processIdentifier) % 4000
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        try ServerLauncher.launch(repoPath: repo.path, serverURL: baseURL.absoluteString)
+        var ready = false
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if await ServerLauncher.ping(baseURL: baseURL) { ready = true; break }
+        }
+        XCTAssertTrue(ready, "测试用本地服务未启动")
+
+        let app = AppState()
+        app.api.updateBaseURL(baseURL)
+        await app.loadAttention()
+        var settings = app.settings
+        settings.autoFollow = true
+        app.settings = settings
+        XCTAssertTrue(app.autoFollowEnabled)
+        guard let session = app.activeSession else {
+            XCTFail("没有活动会话")
+            return
+        }
+        app.appendToSession(session.id, .model(ModelMessage(id: "m1")))
+
+        // 模型返回一张安全的动作卡：自动跟随应当直接把它交给客户端安全流程运行。
+        app.applyChat(
+            ChatEvent(type: "proposal", label: "演示", action: "demo", button: "运行演示", safe: true, reason: "先看一遍完整流程"),
+            messageID: "m1"
+        )
+        XCTAssertTrue(app.agentFollowActive, "安全动作卡应被自动跟随接管")
+        XCTAssertEqual(app.agentFollowRound, 1)
+
+        var fed = false
+        for _ in 0..<80 {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            let userTexts = app.activeSession?.messages.compactMap { item -> String? in
+                if case .user(let text) = item.body { return text }
+                return nil
+            } ?? []
+            if userTexts.contains(where: { $0.hasPrefix("[自动跟随]") }) { fed = true; break }
+        }
+        XCTAssertTrue(fed, "运行结束后应把结果回喂给模型")
+        XCTAssertFalse(app.agentFollowActive, "回喂后本轮跟随应结束")
+
+        ServerLauncher.stopLaunchedServer()
+    }
+
+
+    /// 一次输入多个 IP：逐台经服务端只读 SSH 验证连接，分配稳定别名 robot-1 / robot-2；
+    /// 断开其中一台只影响那一台，其余机器人保持连接。
+    @MainActor
+    func testConnectMultipleRobotsAndDisconnectOne() async throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let fakeDir = NSTemporaryDirectory() + "roban-fake-ssh-multi-\(ProcessInfo.processInfo.processIdentifier)"
+        try FileManager.default.createDirectory(atPath: fakeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: fakeDir) }
+        let fakeSSH = fakeDir + "/ssh"
+        try "#!/bin/sh\necho fake-roban-host\nexit 0\n".write(toFile: fakeSSH, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSSH)
+
+        let port = 52000 + Int(ProcessInfo.processInfo.processIdentifier) % 3000
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        try ServerLauncher.launch(
+            repoPath: repo.path,
+            serverURL: baseURL.absoluteString,
+            extraEnvironment: ["ROBAN_SSH_BIN": fakeSSH]
+        )
+        var ready = false
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if await ServerLauncher.ping(baseURL: baseURL) { ready = true; break }
+        }
+        XCTAssertTrue(ready, "测试用本地服务未启动")
+
+        let app = AppState()
+        app.api.updateBaseURL(baseURL)
+        await app.loadAttention()
+        app.openConnect()
+        app.connectHost = "192.0.2.10 192.0.2.11"
+        app.connectAck = true
+        app.connectUser = "lemon"
+        app.connectPort = "22"
+        app.connectRobot()
+
+        var settled = false
+        for _ in 0..<120 {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            if !app.connectBusy, (app.activeSession?.robots.count ?? 0) == 2 {
+                settled = true
+                break
+            }
+        }
+        XCTAssertTrue(settled, "两台机器人都应通过 SSH 验证并登记")
+        XCTAssertEqual(app.activeSession?.robots.map { $0.host }, ["192.0.2.10", "192.0.2.11"])
+        XCTAssertEqual(app.activeSession?.robots.map { $0.displayAlias }, ["robot-1", "robot-2"])
+        XCTAssertEqual(app.activeSession?.robot?.host, "192.0.2.10", "第一台是主机器人")
+        XCTAssertNil(app.sheet, "全部连接成功后应关闭弹窗")
+
+        app.disconnectRobot(host: "192.0.2.10")
+        XCTAssertEqual(app.activeSession?.robots.map { $0.host }, ["192.0.2.11"])
+        XCTAssertEqual(app.activeSession?.robot?.displayAlias, "robot-2", "断开主机器人后剩余机器人接任主机器人")
+        // 等后台断开请求完成，避免影响后续测试的端口关闭
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        ServerLauncher.stopLaunchedServer()
+    }
+
+    /// exec_confirm：打开确认弹窗、必须勾选后才调用 /api/robot/exec（confirm=true）；
+    /// 服务端执行后把退出码与输出片段显示在对话里。
+    @MainActor
+    func testExecConfirmFlowThroughServer() async throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let fakeDir = NSTemporaryDirectory() + "roban-fake-ssh-exec-\(ProcessInfo.processInfo.processIdentifier)"
+        try FileManager.default.createDirectory(atPath: fakeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: fakeDir) }
+        let fakeSSH = fakeDir + "/ssh"
+        try "#!/bin/sh\necho fake-roban-host\nexit 0\n".write(toFile: fakeSSH, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSSH)
+
+        let port = 55000 + Int(ProcessInfo.processInfo.processIdentifier) % 3000
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        try ServerLauncher.launch(
+            repoPath: repo.path,
+            serverURL: baseURL.absoluteString,
+            extraEnvironment: ["ROBAN_SSH_BIN": fakeSSH]
+        )
+        var ready = false
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if await ServerLauncher.ping(baseURL: baseURL) { ready = true; break }
+        }
+        XCTAssertTrue(ready, "测试用本地服务未启动")
+
+        let app = AppState()
+        app.api.updateBaseURL(baseURL)
+        await app.loadAttention()
+        app.openConnect()
+        app.connectHost = "192.0.2.10"
+        app.connectAck = true
+        app.connectUser = "lemon"
+        app.connectPort = "22"
+        app.connectRobot()
+        for _ in 0..<80 {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            if !app.connectBusy, app.activeSession?.robot != nil { break }
+        }
+        XCTAssertNotNil(app.activeSession?.robot)
+
+        let proposal = ProposalInfo(
+            action: "exec_confirm",
+            label: "高危命令 · 人工确认",
+            button: "审核并批准执行",
+            safe: false,
+            reason: "测试命令",
+            description: nil,
+            targetPath: nil,
+            edits: nil,
+            command: "echo hello",
+            robot: nil
+        )
+        await app.runProposal(proposal)
+        XCTAssertEqual(app.sheet, .execConfirm)
+        XCTAssertEqual(app.execForm.command, "echo hello")
+
+        // 未勾选确认不得执行
+        await app.confirmExec()
+        XCTAssertEqual(app.sheet, .execConfirm, "未勾选时仍停留在确认弹窗")
+
+        app.execForm.checked = true
+        await app.confirmExec()
+        XCTAssertNil(app.execForm.error, "命令应执行成功：\(app.execForm.error ?? "")")
+        XCTAssertNil(app.sheet, "执行完成后关闭确认弹窗")
+        let hasNotice: Bool = {
+            guard let messages = app.activeSession?.messages else { return false }
+            return messages.contains { item in
+                if case .notice(let text) = item.body {
+                    return text.contains("高危命令已由你批准执行") && text.contains("exit=0") && text.contains("fake-roban-host")
+                }
+                return false
+            }
+        }()
+        XCTAssertTrue(hasNotice, "对话里应出现批准执行的命令结果摘要")
+
+        ServerLauncher.stopLaunchedServer()
+    }
 }

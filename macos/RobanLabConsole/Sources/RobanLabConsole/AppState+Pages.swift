@@ -55,6 +55,10 @@ extension AppState {
             toast("模型正在回复", "请先等回复结束或停止", tone: "warn")
             return
         }
+        guard !autoConnectingMessage else {
+            toast("正在验证机器人连接", "请稍候", tone: "warn")
+            return
+        }
         composerText = ""
         if !pendingImages.isEmpty {
             let images = pendingImages
@@ -80,7 +84,23 @@ extension AppState {
             return
         }
         if modelStatus?.isConfigured == true {
-            sendModelChat(text)
+            // 与 Web/Windows 一致：描述故障且消息带机器人 IP 时，先只读 SSH 验证并自动连接（可多个 IP），
+            // 之后的对话历史会把 IP 脱敏，模型只拿到机器人别名。
+            let current = sessions.first { $0.id == sessionID }?.robots ?? []
+            let hosts = AppState.extractIPv4s(text).filter { host in
+                !current.contains { $0.host == host }
+            }
+            if !hosts.isEmpty, AppState.looksLikeProblem(text) {
+                autoConnectingMessage = true
+                toast("正在验证消息中的机器人地址", "\(hosts.joined(separator: "、")) · 只读 SSH 校验", tone: "info")
+                Task {
+                    await autoConnectHostsFromMessage(hosts)
+                    self.autoConnectingMessage = false
+                    self.sendModelChat(text)
+                }
+            } else {
+                sendModelChat(text)
+            }
             return
         }
         let intent = Intents.infer(text)

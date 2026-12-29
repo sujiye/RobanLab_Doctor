@@ -100,7 +100,7 @@ ScrollView {
         }
 
         LabeledField {
-            label: "SSH 密码（可选；留空使用免密密钥）"
+            label: "SSH 密码（可选；留空自动尝试免密公钥与实验室默认密码）"
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
@@ -199,7 +199,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "warn"
             symbol: "exclamationmark.triangle"
-            text: "SSH 优先密钥认证；也可输入临时密码（仅保存在内存，不落盘、不写入日志/报告/知识库），验证一次后连接。客户端不会保存密码到设置，也不会尝试猜密码。"
+            text: "SSH 默认账户 lemon：先尝试免密公钥；未配置公钥时自动依次尝试实验室默认密码（softdev → 123456），也可在上方输入临时密码。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。"
         }
     }
 }
