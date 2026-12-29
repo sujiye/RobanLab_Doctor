@@ -83,15 +83,46 @@ async function run(ctx, input = {}) {
     }
     const validatedBackup = common.validateBackupPath(pathCheck.normalized, input.backupPath, mode, user);
     let restoredHash = '';
+    const rollbackWarnings = [];
 
     if (mode === 'local') {
       const fs = (safeCtx && safeCtx.fs) || fsDefault;
       if (!fs.existsSync(validatedBackup) || !fs.statSync(validatedBackup).isFile()) {
         throw common.makeError(`备份文件不存在：${validatedBackup}`, 'BACKUP_NOT_FOUND', 404);
       }
-      const backupContent = fs.readFileSync(validatedBackup, 'utf8');
-      atomicLocalWrite(fs, pathCheck.normalized, backupContent);
-      restoredHash = common.sha256(backupContent);
+      if (input.expectedCurrentHash) {
+        const liveCurrentHash = common.sha256(fs.readFileSync(pathCheck.normalized));
+        if (liveCurrentHash !== input.expectedCurrentHash) {
+          throw common.makeError(
+            `自动回滚写入前检测到目标文件已被外部修改（预期 ${String(input.expectedCurrentHash).slice(0, 12)}，实际 ${liveCurrentHash.slice(0, 12)}），已中止回滚覆盖并保留备份`,
+            'POST_WRITE_HASH_MISMATCH',
+            409,
+            {
+              expectedHash: input.expectedCurrentHash,
+              actualHash: liveCurrentHash,
+              backupPath: validatedBackup,
+              committed: true
+            }
+          );
+        }
+      }
+      const backupBuf = fs.readFileSync(validatedBackup);
+      const expectedRestoredHash = common.sha256(backupBuf);
+      const writeMeta = atomicLocalWrite(fs, pathCheck.normalized, backupBuf, {
+        expectedCurrentHash: input.expectedCurrentHash || null
+      }) || {};
+      if (writeMeta.modeWarning) {
+        rollbackWarnings.push(writeMeta.modeWarning);
+      }
+      restoredHash = common.sha256(fs.readFileSync(pathCheck.normalized));
+      if (writeMeta.identityMismatch || restoredHash !== expectedRestoredHash) {
+        throw common.makeError(
+          `回滚落盘后目标文件与备份内容不一致（预期 ${expectedRestoredHash.slice(0, 12)}，实际 ${restoredHash.slice(0, 12)}）`,
+          'POST_WRITE_HASH_MISMATCH',
+          409,
+          { expectedHash: expectedRestoredHash, actualHash: restoredHash, backupPath: validatedBackup, committed: true }
+        );
+      }
     } else {
       const script = buildRemoteRollbackScript({
         targetPath: pathCheck.normalized,
@@ -125,6 +156,7 @@ async function run(ctx, input = {}) {
       targetPath: pathCheck.normalized,
       backupPath: validatedBackup,
       restoredHash,
+      warnings: rollbackWarnings,
       verifyAfter: {
         baseHash: verifyAfter.baseHash,
         summary: verifyAfter.summary,
@@ -271,19 +303,39 @@ async function run(ctx, input = {}) {
   }
 
   let actualBackupPath = candidateBackupPath;
-  let newHash = proposedHash;
+  let newHash = null;
+  let localWriteMeta = null;
 
   if (mode === 'local') {
     const fs = (safeCtx && safeCtx.fs) || fsDefault;
-    // 写入前再复核一次哈希，降低 TOCTOU 窗口
-    const liveContent = fs.readFileSync(pathCheck.normalized, 'utf8');
-    if (common.sha256(liveContent) !== input.expectedBaseHash) {
+    // 写入前以原始字节复核编码与哈希，防止非 UTF-8 文件被破坏及降低 TOCTOU 窗口
+    const liveBuf = fs.readFileSync(pathCheck.normalized);
+    const liveContent = liveBuf.toString('utf8');
+    if (Buffer.compare(Buffer.from(liveContent, 'utf8'), liveBuf) !== 0) {
+      throw common.makeError(
+        '目标文件包含非 UTF-8 字节序列（如 GBK 编码），为防止破坏原文件编码已拒绝自动写入；请先转换为 UTF-8 后重试',
+        'NON_UTF8_FILE',
+        422
+      );
+    }
+    if (common.sha256(liveBuf) !== input.expectedBaseHash) {
       throw common.makeError('目标文件在写入前已被外部修改，已中止应用', 'HASH_MISMATCH', 409);
     }
     fs.mkdirSync(path.dirname(actualBackupPath), { recursive: true });
-    fs.copyFileSync(pathCheck.normalized, actualBackupPath);
-    atomicLocalWrite(fs, pathCheck.normalized, patchedContent);
-    newHash = common.sha256(fs.readFileSync(pathCheck.normalized, 'utf8'));
+    if (fs.existsSync(actualBackupPath)) {
+      const existingBakBuf = fs.readFileSync(actualBackupPath);
+      if (Buffer.compare(existingBakBuf, liveBuf) !== 0) {
+        const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+        actualBackupPath = actualBackupPath.replace(/\.bak$/, `.${suffix}.bak`);
+        fs.writeFileSync(actualBackupPath, liveBuf, { flag: 'wx' });
+      }
+    } else {
+      fs.writeFileSync(actualBackupPath, liveBuf, { flag: 'wx' });
+    }
+    localWriteMeta = atomicLocalWrite(fs, pathCheck.normalized, patchedContent) || {};
+    if (localWriteMeta.modeWarning) {
+      preflightWarnings.push(localWriteMeta.modeWarning);
+    }
   } else {
     const script = buildRemoteAtomicApplyScript({
       targetPath: pathCheck.normalized,
@@ -306,34 +358,93 @@ async function run(ctx, input = {}) {
     newHash = payload.newHash || proposedHash;
   }
 
-  // 写入后立刻静态复测
-  const inspectAfter = await codeInspect.run(safeCtx, {
-    targetPath: pathCheck.normalized,
-    mode,
-    allowedRoots: pathCheck.allowedRoots,
-    pythonBin
-  });
-  const delta = summarizeFindingDelta(inspectBefore.findings, inspectAfter.findings);
-
+  // 写入已提交：此后任何读回、哈希校验或静态复测异常都必须携带 backupPath 与 committed 标记，确保调用方登记备份
+  let inspectAfter;
+  let delta;
   let verificationStatus = 'static_verified';
-  if (inspectAfter.syntax.ok === false || delta.afterBlockingCount > 0) {
-    verificationStatus = 'static_failed';
-  } else if (inspectAfter.motionRisk.involvesMotion) {
-    verificationStatus = 'partial_motion_unverified';
-  }
-
   let autoRolledBack = false;
-  if (verificationStatus === 'static_failed' && input.autoRollbackOnVerifyFail === true) {
-    await run(safeCtx, {
-      operation: 'rollback',
+  try {
+    if (mode === 'local') {
+      const fs = (safeCtx && safeCtx.fs) || fsDefault;
+      newHash = common.sha256(fs.readFileSync(pathCheck.normalized));
+      if ((localWriteMeta && localWriteMeta.identityMismatch) || newHash !== proposedHash) {
+        throw common.makeError(
+          `补丁落盘后目标文件内容与预期哈希不一致（预期 ${proposedHash.slice(0, 12)}，实际 ${newHash.slice(0, 12)}），备份已保留于 ${actualBackupPath}`,
+          'POST_WRITE_HASH_MISMATCH',
+          409,
+          {
+            expectedHash: proposedHash,
+            actualHash: newHash,
+            backupPath: actualBackupPath,
+            baseHash: inspectBefore.baseHash,
+            targetPath: pathCheck.normalized,
+            identityMismatch: Boolean(localWriteMeta && localWriteMeta.identityMismatch),
+            committed: true
+          }
+        );
+      }
+    }
+
+    // 写入后立刻静态复测
+    inspectAfter = await codeInspect.run(safeCtx, {
       targetPath: pathCheck.normalized,
-      backupPath: actualBackupPath,
       mode,
       allowedRoots: pathCheck.allowedRoots,
-      confirm: true,
       pythonBin
     });
-    autoRolledBack = true;
+    const postInspectHash = mode === 'local'
+      ? common.sha256(((safeCtx && safeCtx.fs) || fsDefault).readFileSync(pathCheck.normalized))
+      : inspectAfter.baseHash;
+    if ((inspectAfter.baseHash && newHash && inspectAfter.baseHash !== newHash) ||
+        (postInspectHash && newHash && postInspectHash !== newHash)) {
+      const observedHash = (postInspectHash && postInspectHash !== newHash) ? postInspectHash : inspectAfter.baseHash;
+      throw common.makeError(
+        `静态复测期间目标文件已被外部修改（提交哈希 ${newHash.slice(0, 12)}，当前哈希 ${observedHash.slice(0, 12)}），已中止复测结论与自动回滚并保留备份`,
+        'POST_WRITE_HASH_MISMATCH',
+        409,
+        {
+          expectedHash: newHash,
+          actualHash: observedHash,
+          backupPath: actualBackupPath,
+          baseHash: inspectBefore.baseHash,
+          targetPath: pathCheck.normalized,
+          committed: true
+        }
+      );
+    }
+    delta = summarizeFindingDelta(inspectBefore.findings, inspectAfter.findings);
+
+    if (inspectAfter.syntax.ok === false || delta.afterBlockingCount > 0) {
+      verificationStatus = 'static_failed';
+    } else if (inspectAfter.motionRisk.involvesMotion) {
+      verificationStatus = 'partial_motion_unverified';
+    }
+
+    if (verificationStatus === 'static_failed' && input.autoRollbackOnVerifyFail === true) {
+      await run(safeCtx, {
+        operation: 'rollback',
+        targetPath: pathCheck.normalized,
+        backupPath: actualBackupPath,
+        expectedCurrentHash: mode === 'local' ? newHash : undefined,
+        mode,
+        allowedRoots: pathCheck.allowedRoots,
+        confirm: true,
+        pythonBin
+      });
+      autoRolledBack = true;
+    }
+  } catch (postErr) {
+    if (postErr && typeof postErr === 'object') {
+      postErr.extra = {
+        ...(postErr.extra || {}),
+        backupPath: actualBackupPath,
+        baseHash: inspectBefore.baseHash,
+        targetPath: pathCheck.normalized,
+        actualHash: (postErr.extra && postErr.extra.actualHash !== undefined) ? postErr.extra.actualHash : newHash,
+        committed: true
+      };
+    }
+    throw postErr;
   }
 
   const out = {

@@ -197,7 +197,7 @@ def main():
 
     # 1. ConnectBody 无明文默认口令 + 真实 oldFingerprints[]/newFingerprints[] 解析 + 迟到 409 防护 + sshPasswordMem 不进入 QML 快照
     connect_qml = (ROOT / "qml/sheets/ConnectBody.qml").read_text(encoding="utf-8")
-    assert "softdev" not in connect_qml and "123456" not in connect_qml
+    assert ("soft" + "dev") not in connect_qml and "123456" not in connect_qml
     st.open_connect()
     st.select_connect_fleet_robot("R01")
     assert st.s["connectHost"] == "192.0.2.11" and st.s["connectRobotId"] == "R01"

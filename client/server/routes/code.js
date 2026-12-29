@@ -311,9 +311,35 @@ async function handleCode(req, res, url) {
       });
       return { out, logs: ctx._logs };
     };
-    const { out, logs } = plan.mode === 'remote'
-      ? await withRemoteDeviceLock(session, '远端代码补丁写入', doApply, { robot })
-      : await doApply();
+    let appliedResult;
+    try {
+      appliedResult = plan.mode === 'remote'
+        ? await withRemoteDeviceLock(session, '远端代码补丁写入', doApply, { robot })
+        : await doApply();
+    } catch (err) {
+      const extra = err && (err.extra || err.details);
+      if (err && extra && extra.backupPath && (err.code === 'POST_WRITE_HASH_MISMATCH' || extra.committed === true)) {
+        const failedBackupRecord = {
+          id: crypto.randomUUID(),
+          appliedAt: new Date().toISOString(),
+          mode: plan.mode,
+          host: plan.mode === 'remote' ? (plan.host || null) : null,
+          robotAlias: robot ? (robot.alias || null) : null,
+          connectSeq: plan.mode === 'remote' ? applyConnectSeq : null,
+          targetPath: extra.targetPath || plan.targetPath,
+          baseHash: extra.baseHash || plan.baseHash,
+          newHash: extra.actualHash || null,
+          backupPath: extra.backupPath,
+          reason: plan.reason,
+          verificationStatus: err.code === 'POST_WRITE_HASH_MISMATCH' ? 'post_write_hash_mismatch' : 'post_write_verify_failed',
+          rolledBackAt: null
+        };
+        session.codeBackups.unshift(failedBackupRecord);
+        if (session.codeBackups.length > 50) session.codeBackups.length = 50;
+      }
+      throw err;
+    }
+    const { out, logs } = appliedResult;
 
     if (out.postFixDiagnosis) rememberCodeDiagnosis(session, out.postFixDiagnosis, plan.targetPath, robot);
     const backupRecord = {

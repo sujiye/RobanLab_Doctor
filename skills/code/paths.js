@@ -48,6 +48,9 @@ const REMOTE_UNSAFE_CHARS_RE = /[\u0000\r\n;|&$`<>]/;
 const SAFE_PYTHON_BIN_RE = /^[A-Za-z0-9._/\\:-]{1,120}$/;
 
 function sha256(text) {
+  if (Buffer.isBuffer(text)) {
+    return crypto.createHash('sha256').update(text).digest('hex');
+  }
   return crypto.createHash('sha256').update(String(text == null ? '' : text), 'utf8').digest('hex');
 }
 

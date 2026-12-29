@@ -174,11 +174,16 @@ async function runApply(ctx, input = {}) {
   const apply = stripSkillState(await codePatch.run(ctx, { ...input, operation: 'apply' }));
   let report = null;
   if (input.writeReport !== false && input.reportDir !== null) {
-    report = writeAuditReport(ctx, input.reportDir || DEFAULT_REPORT_DIR, {
-      mode: apply.mode,
-      operation: 'apply',
-      result: apply
-    });
+    try {
+      report = writeAuditReport(ctx, input.reportDir || DEFAULT_REPORT_DIR, {
+        mode: apply.mode,
+        operation: 'apply',
+        result: apply
+      });
+    } catch (reportErr) {
+      const msg = `补丁已写入并保留备份，但审计报告落盘失败：${safety.redactIps(reportErr && reportErr.message ? reportErr.message : String(reportErr))}`;
+      apply.warnings = Array.isArray(apply.warnings) ? [...apply.warnings, msg] : [msg];
+    }
   }
   // 写入已经完成，复诊失败也必须向调用方返回备份与真实写入状态。
   let postFixDiagnosis = null;
