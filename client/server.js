@@ -39,6 +39,7 @@ const { createFleetCompare } = require('../workflow/fleet-compare.js');
 const { groupLock, operations, fleetMarkdown } = require('../workflow/fleet-operations.js');
 const motionDegrade = require('../skills/motion-degrade.js');
 const motionJointParser = require('../skills/motion-joint-parser.js');
+const motionFaultHybrid = require('../skills/motion-fault-hybrid.js');
 const motionGate = require('../skills/motion-gate.js');
 const motionEvaluate = require('../skills/motion-evaluate.js');
 const acceptanceReport = require('../skills/acceptance-report.js');
@@ -1847,6 +1848,51 @@ function createFaultDraft(session, fleetRobot, parsed, fallbackRobotId = null) {
   return draftId;
 }
 
+async function parseMotionFaultsForSession(session, {
+  text = '',
+  robotId = null,
+  disabledJointIds = undefined,
+  disabledPoseOverrides = null,
+  supportMode = 'ground_then_suspended',
+  includeHead = true,
+  includeArms = true,
+  includeLegs = true,
+  llmMode = 'auto',
+  useLlm = undefined
+} = {}) {
+  const fleetRobot = resolveMotionRobot(session, { robotId });
+  const targetRobotId = fleetRobot ? fleetRobot.id : (robotId ? String(robotId).trim() : null);
+  const creds = modelService.hasKey() ? modelService.getRuntimeCredentials() : null;
+  const parsed = await motionFaultHybrid.parseJointFaultsHybrid(text, {
+    llmMode,
+    useLlm,
+    llmConfig: creds ? { ...creds, sessionId: session ? session.id : '' } : null
+  });
+  const fleetDisabled = fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? [...fleetRobot.disabledJointIds] : [];
+  const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, disabledJointIds, parsed.resolvedJointIds);
+  const disagreementCandidateIds = (parsed.disagreements || []).flatMap((d) => (d.candidates || []).map((c) => c.id));
+  const previewDisabled = motionGate.collectDisabled(mergedDisabled, disagreementCandidateIds);
+  const draftId = createFaultDraft(session, fleetRobot, parsed, targetRobotId);
+  const suggestedPlan = motionDegrade.planInspectionSuite({
+    disabledJointIds: previewDisabled,
+    disabledPoseOverrides,
+    supportMode,
+    includeHead,
+    includeArms,
+    includeLegs
+  });
+  return {
+    draftId,
+    robotId: targetRobotId,
+    fleetRobot,
+    parsed,
+    fleetDisabledJointIds: fleetDisabled,
+    mergedDisabledJointIds: mergedDisabled,
+    previewDisabledJointIds: previewDisabled,
+    suggestedPlan
+  };
+}
+
 const modelService = createModelService({
   motionResult: (sessionId,id) => {
     const records = sessions.get(sessionId)?.motionExecutions;
@@ -1854,24 +1900,16 @@ const modelService = createModelService({
     return record ? {executionId:record.executionId, testId:record.testId, mode:record.mode,
       evaluation:record.evaluation, observation:record.observation} : {status:'no_data'};
   },
-  parseMotionFaults: ({ text, supportMode }, sessionId) => {
+  parseMotionFaults: async ({ text, supportMode, llmMode, useLlm }, sessionId) => {
     const session = sessionId && sessions.has(sessionId) ? sessions.get(sessionId) : null;
-    const fleetRobot = resolveMotionRobot(session, {});
-    const parsed = motionJointParser.parseJointFaults(text);
-    const fleetDisabled = fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? [...fleetRobot.disabledJointIds] : [];
-    const mergedDisabled = mergeMotionDisabled(fleetRobot, session, fleetRobot ? fleetRobot.id : null, parsed.resolvedJointIds);
-    const draftId = createFaultDraft(session, fleetRobot, parsed);
-    const suggestedPlan = motionDegrade.planInspectionSuite({
-      disabledJointIds: mergedDisabled,
-      supportMode: supportMode || 'ground_then_suspended'
-    });
+    const out = await parseMotionFaultsForSession(session, { text, supportMode, llmMode, useLlm });
     return {
-      draftId,
-      robotId: fleetRobot ? fleetRobot.id : null,
-      ...parsed,
-      fleetDisabledJointIds: fleetDisabled,
-      mergedDisabledJointIds: mergedDisabled,
-      suggestedPlan
+      draftId: out.draftId,
+      robotId: out.robotId,
+      ...out.parsed,
+      fleetDisabledJointIds: out.fleetDisabledJointIds,
+      mergedDisabledJointIds: out.mergedDisabledJointIds,
+      suggestedPlan: out.suggestedPlan
     };
   },
   planMotionSuite: ({ disabledJointIds, supportMode }, sessionId) => {
@@ -2037,28 +2075,25 @@ async function handleApi(req, res, url) {
         return true;
       }
       const session = body.sessionId ? getSession(body.sessionId) : null;
-      const fleetRobot = resolveMotionRobot(session, body);
-      const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
-      const parsed = motionJointParser.parseJointFaults(text);
-      const fleetDisabled = fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? [...fleetRobot.disabledJointIds] : [];
-      const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds, parsed.resolvedJointIds);
-      const supportMode = body.supportMode || 'ground_then_suspended';
-      const draftId = createFaultDraft(session, fleetRobot, parsed, targetRobotId);
-      const suggestedPlan = motionDegrade.planInspectionSuite({
-        disabledJointIds: mergedDisabled,
+      const out = await parseMotionFaultsForSession(session, {
+        text,
+        robotId: body.robotId,
+        disabledJointIds: body.disabledJointIds,
         disabledPoseOverrides: body.disabledPoseOverrides || null,
-        supportMode,
+        supportMode: body.supportMode || 'ground_then_suspended',
         includeHead: body.includeHead !== false,
         includeArms: body.includeArms !== false,
-        includeLegs: body.includeLegs !== false
+        includeLegs: body.includeLegs !== false,
+        llmMode: body.llmMode,
+        useLlm: body.useLlm
       });
       return reply({
-        draftId,
-        robotId: targetRobotId,
-        ...parsed,
-        fleetDisabledJointIds: fleetDisabled,
-        mergedDisabledJointIds: mergedDisabled,
-        suggestedPlan
+        draftId: out.draftId,
+        robotId: out.robotId,
+        ...out.parsed,
+        fleetDisabledJointIds: out.fleetDisabledJointIds,
+        mergedDisabledJointIds: out.mergedDisabledJointIds,
+        suggestedPlan: out.suggestedPlan
       });
     }
     if (req.method === 'POST' && action === 'confirm-faults') {
@@ -2087,16 +2122,38 @@ async function handleApi(req, res, url) {
         }
       }
 
-      let confirmedJointIds;
-      if (body.confirmedJointIds !== undefined) {
-        confirmedJointIds = motionDegrade.normalizeDisabledJoints(body.confirmedJointIds);
-      } else if (draft) {
-        if (draft.parsed.needsClarification) {
-          throw Object.assign(new Error('草稿仍存在未澄清的歧义或未识别描述，请先澄清或显式传入 confirmedJointIds'), {
+      // 校验未澄清草稿：无论显式携带 draftId 还是省略 draftId，只要当前设备存在未澄清草稿，均须显式人工确认合法数组
+      const pendingUnclarified = draft && draft.parsed.needsClarification
+        ? draft
+        : (!draft && session
+            ? [...session.faultDrafts.values()].find((d) =>
+                d.expiresAt > Date.now() &&
+                d.host === sessionHost &&
+                (d.robotId || null) === (targetRobotId || null) &&
+                d.parsed && d.parsed.needsClarification
+              )
+            : null);
+
+      if (pendingUnclarified) {
+        if (body.clarificationResolved !== true || !Array.isArray(body.confirmedJointIds)) {
+          throw Object.assign(new Error('草稿仍存在未澄清的歧义、分歧或未识别描述，必须由用户逐项选择并显式提交 clarificationResolved=true 与合法 confirmedJointIds 数组'), {
             statusCode: 400,
             code: 'CLARIFICATION_REQUIRED'
           });
         }
+      }
+
+      if (body.confirmedJointIds !== undefined && !Array.isArray(body.confirmedJointIds)) {
+        throw Object.assign(new Error('confirmedJointIds 必须为 1–22 整数数组'), {
+          statusCode: 400,
+          code: 'INVALID_DISABLED_JOINTS'
+        });
+      }
+
+      let confirmedJointIds;
+      if (body.confirmedJointIds !== undefined) {
+        confirmedJointIds = motionDegrade.normalizeDisabledJoints(body.confirmedJointIds);
+      } else if (draft) {
         confirmedJointIds = [...draft.parsed.resolvedJointIds];
       } else {
         confirmedJointIds = [];
@@ -2143,6 +2200,7 @@ async function handleApi(req, res, url) {
       const faultConfirmationId = `fc-${crypto.randomBytes(6).toString('hex')}`;
       if (session) {
         if (draft) session.faultDrafts.delete(draft.draftId);
+        if (pendingUnclarified) session.faultDrafts.delete(pendingUnclarified.draftId);
         session.activeFaultConfirmation = {
           faultConfirmationId,
           host: sessionHost,
@@ -2180,13 +2238,34 @@ async function handleApi(req, res, url) {
         sendError(res, 400, 'faultDescription 长度不能超过 1000 字符');
         return true;
       }
-      const faultParse = faultText ? motionJointParser.parseJointFaults(faultText) : null;
+      // 带未确认的自然语言首次申报时走共享混合解析并保持完全只读，不修改台账也不刷新活跃批次
+      if (faultText) {
+        const out = await parseMotionFaultsForSession(session, {
+          text: faultText,
+          robotId: body.robotId,
+          disabledJointIds: body.disabledJointIds,
+          disabledPoseOverrides: body.disabledPoseOverrides || null,
+          supportMode: body.supportMode || 'ground_then_suspended',
+          includeHead: body.includeHead !== false,
+          includeArms: body.includeArms !== false,
+          includeLegs: body.includeLegs !== false,
+          llmMode: body.llmMode,
+          useLlm: body.useLlm
+        });
+        return reply({
+          status: out.parsed.status,
+          draftId: out.draftId,
+          robotId: out.robotId,
+          faultParse: out.parsed,
+          ...out.suggestedPlan
+        });
+      }
+
       const mergedDisabled = mergeMotionDisabled(
         fleetRobot,
         session,
         targetRobotId,
-        body.disabledJointIds,
-        faultParse ? faultParse.resolvedJointIds : undefined
+        body.disabledJointIds
       );
       const supportMode = body.supportMode || 'ground_then_suspended';
       const plan = motionDegrade.planInspectionSuite({
@@ -2197,18 +2276,6 @@ async function handleApi(req, res, url) {
         includeArms: body.includeArms !== false,
         includeLegs: body.includeLegs !== false
       });
-
-      // 带未确认的自然语言首次申报时保持完全只读，不修改台账也不刷新活跃批次
-      if (faultParse) {
-        const draftId = createFaultDraft(session, fleetRobot, faultParse, targetRobotId);
-        return reply({
-          status: faultParse.status,
-          draftId,
-          robotId: targetRobotId,
-          faultParse,
-          ...plan
-        });
-      }
 
       const inspectionId = body.inspectionId
         ? String(body.inspectionId).trim().slice(0, 64)

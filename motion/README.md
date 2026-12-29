@@ -19,8 +19,8 @@ CLI 从标准输入读取 JSON。`prepare` 将一次性计划保存至 `<DATA_RO
 ## HTTP 约定
 
 1. `GET /api/motion/registry` 获取 `joints`、`cases`、`coverage`、`suspensionKeys`、`symptomCatalog`（通俗动作速选字典）。`GET /api/motion/case?id=SJ-21` 返回预演轨迹与 `schematicFrames` 3D 骨架坐标。
-2. `POST /api/motion/parse-faults` 接收自然语言描述 `text`（如“右胳膊平举抬不起来”），返回 `status`（`needs_clarification` / `pending_confirmation`）、`draftId`、`resolvedJointIds`、`excluded`、歧义反问 `ambiguous`、`unmatched` 及 `suggestedPlan`。
-3. `POST /api/motion/confirm-faults` 由用户核对后在服务端确认本次隔离清单（可选 `saveToFleet: true` 写入台账，或通过 `clearJointIds` 解除已修复关节隔离），返回 `faultConfirmationId` 并在当前会话内自动贯穿后续 `plan-suite`、`prepare` 与 `execute`。
+2. `POST /api/motion/parse-faults` 接收自然语言描述 `text`（如“右胳膊平举抬不起来”或“蹲下去右脚外侧翘起来”），支持 `llmMode`（`auto` / `always` / `off`，默认 `auto`：本地规则优先，遇到歧义、未识别片段、长句或复杂现象词且已配置 DeepSeek 时自动调用一次复核并按分句合并，规则与模型存在分歧时标记 `kind: 'disagreement'` 交由用户确认，超时或无 Key 自动回退本地规则）。返回 `status`、`source`（`rules` / `hybrid`）、`draftId`、`resolvedJointIds`、`excluded`、`ambiguous`、`unmatched` 及 `suggestedPlan`。
+3. `POST /api/motion/confirm-faults` 由用户核对后在服务端确认本次隔离清单（草稿含歧义或分歧时必须附带 `clarificationResolved: true` 与用户选定的 `confirmedJointIds`；可选 `saveToFleet: true` 写入台账，或通过 `clearJointIds` 解除已修复关节隔离），返回 `faultConfirmationId` 并在当前会话内自动贯穿后续 `plan-suite`、`prepare` 与 `execute`。
 4. `POST /api/motion/plan-suite` 提交 `sessionId` / `robotId`、`disabledJointIds`、可选 `faultConfirmationId` 或 `faultDescription`、`supportMode`（`standing` / `suspended` / `ground_then_suspended`），自动合并台账与已确认故障关节并返回标准/降级验机队列与决策树。
 5. `POST /api/motion/prepare` 与 `POST /api/motion/execute` 自动合并台账、已确认隔离清单与请求中的 `disabledJointIds`；命中隔离轴或平地承重轴时返回 `409 JOINT_DISABLED` 并附带 `blockedJointIds`、`conflictingJointIds`、`recommendedAlternatives`、`decisionReason`、`needsSuspension`。
 6. `POST /api/motion/execute` 完成后，实机记录自动按 `robotId` 持久化至 `<DATA_ROOT>/fleet/motion-history/` 并更新台账；`POST /api/motion/observe` 同步更新持久化记录并支持服务重启后补录观察。

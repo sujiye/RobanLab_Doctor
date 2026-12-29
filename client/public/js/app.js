@@ -1788,45 +1788,93 @@ async function handleRunProposal(el) {
       try {
         const serverId = await ensureModelServerSession(session);
         let parsed = null;
-        if (params.text) {
+        if (params.draftId) {
+          parsed = await api.motionFaultDraft(serverId, params.draftId);
+        } else if (params.text) {
           parsed = await api.motionParseFaults({
             sessionId: serverId,
             text: params.text,
-            disabledJointIds: Array.isArray(params.resolvedJointIds) ? params.resolvedJointIds : undefined,
             supportMode
           });
-        } else if (params.draftId) {
-          parsed = await api.motionFaultDraft(serverId, params.draftId);
         }
-        const hasExplicitIds = Array.isArray(params.resolvedJointIds);
-        const candidateIds = hasExplicitIds
-          ? params.resolvedJointIds
-          : (parsed ? (parsed.mergedDisabledJointIds || parsed.resolvedJointIds || []) : null);
         const draftId = (parsed && parsed.draftId) || params.draftId || undefined;
-        if (candidateIds === null && !draftId) {
+        const suggestedIds = Array.isArray(params.resolvedJointIds) ? params.resolvedJointIds : [];
+        const parsedIds = parsed ? (parsed.mergedDisabledJointIds || parsed.resolvedJointIds || []) : null;
+        if (!parsed && !suggestedIds.length) {
           toast('动作卡缺少待核对的故障描述或草稿编号', { type: 'warn' });
           return;
         }
+        const needsClarify = Boolean(parsed && parsed.needsClarification);
         const lines = [];
-        if (params.text || (parsed && parsed.text)) lines.push(`故障描述：${params.text || parsed.text}`);
-        lines.push(`拟隔离关节：${candidateIds && candidateIds.length ? candidateIds.map((id) => `J${id}`).join('、') : '无（全健康）'}`);
-        if (parsed && parsed.excluded && parsed.excluded.length) {
-          lines.push(`正常/排除片段：${parsed.excluded.join('；')}`);
-        }
-        if (parsed && parsed.needsClarification) {
+        if ((parsed && parsed.text) || params.text) lines.push(`故障描述：${(parsed && parsed.text) || params.text}`);
+        if (parsed && parsed.llmSummary) lines.push(`语义复核：${parsed.llmSummary}`);
+        if (needsClarify) {
           const hints = [
             ...(parsed.ambiguous || []).map((a) => a.question),
             ...(parsed.unmatched || []).map((u) => `未识别描述「${u}」`)
           ];
-          lines.push(`待补充确认：\n- ${hints.join('\n- ')}`);
+          lines.push(`存在待澄清/分歧项，需人工核对具体关节：\n- ${hints.join('\n- ')}`);
+          if (parsedIds && parsedIds.length) {
+            lines.push(`已明确候选：${parsedIds.map((id) => `J${id}`).join('、')}`);
+          }
+          const defaultInput = [...new Set([...(parsedIds || []), ...suggestedIds])].sort((a, b) => a - b).join(',');
+          const rawChoice = window.prompt(
+            lines.join('\n') + '\n\n请输入最终确认隔离的关节编号（1–22，逗号分隔；留空表示本次不隔离任何新关节）：',
+            defaultInput
+          );
+          if (rawChoice === null) return;
+          const tokens = rawChoice.trim() ? rawChoice.trim().split(/[\s,，、]+/).filter(Boolean) : [];
+          const chosenSet = new Set();
+          const invalidTokens = [];
+          for (const tok of tokens) {
+            const m = tok.match(/^(?:[Jj]\s*)?(\d{1,2})$/);
+            const num = m ? Number(m[1]) : NaN;
+            if (Number.isInteger(num) && num >= 1 && num <= 22) chosenSet.add(num);
+            else invalidTokens.push(tok);
+          }
+          if (invalidTokens.length > 0) {
+            toast(`存在无效关节编号「${invalidTokens.join('、')}」，请只输入 1–22 或 J1–J22`, {
+              type: 'error', title: '未提交确认', timeout: 6000
+            });
+            return;
+          }
+          const chosen = [...chosenSet].sort((a, b) => a - b);
+          const confirmed = await api.motionConfirmFaults({
+            sessionId: serverId,
+            ...(draftId ? { draftId } : {}),
+            confirmedJointIds: chosen,
+            clarificationResolved: true,
+            saveToFleet: false
+          });
+          const planned = await api.motionPlanSuite({
+            sessionId: serverId,
+            faultConfirmationId: confirmed.faultConfirmationId,
+            supportMode
+          });
+          const stepList = (planned.steps || []).map((s) => `${s.stepNo}. ${s.testId}`).join(' → ');
+          toast(
+            `已确认隔离 ${confirmed.effectiveDisabledJointIds.length ? confirmed.effectiveDisabledJointIds.map((id) => `J${id}`).join('、') : '无'}；规划 ${planned.steps.length} 步`,
+            { type: 'ok', title: '故障关节隔离已生效', timeout: 7000 }
+          );
+          addMessage(session, {
+            role: 'assistant',
+            text: `已确认本次运动隔离关节：${confirmed.effectiveDisabledJointIds.length ? confirmed.effectiveDisabledJointIds.map((id) => `J${id}`).join('、') : '无'}。\n降级验机队列（${supportMode}）：${stepList || '无可执行步骤（建议报修换机）'}`
+          });
+          render();
+          return;
+        }
+
+        const displayIds = parsed ? parsedIds : suggestedIds;
+        lines.push(`拟隔离关节：${displayIds.length ? displayIds.map((id) => `J${id}`).join('、') : '无（全健康）'}`);
+        if (parsed && parsed.excluded && parsed.excluded.length) {
+          lines.push(`正常/排除片段：${parsed.excluded.join('；')}`);
         }
         lines.push('\n点击“确定”将在当前会话临时生效该隔离清单并生成降级运动方案（不直接改写台账）。');
         if (!window.confirm(lines.join('\n'))) return;
 
         const confirmPayload = { sessionId: serverId, saveToFleet: false };
         if (draftId) confirmPayload.draftId = draftId;
-        if (hasExplicitIds) confirmPayload.confirmedJointIds = params.resolvedJointIds;
-        else if (!draftId && candidateIds) confirmPayload.confirmedJointIds = candidateIds;
+        else confirmPayload.confirmedJointIds = displayIds;
         const confirmed = await api.motionConfirmFaults(confirmPayload);
         const planned = await api.motionPlanSuite({
           sessionId: serverId,

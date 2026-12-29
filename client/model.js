@@ -1107,7 +1107,7 @@ function createModelService(deps = {}) {
       const supportMode = ['standing', 'suspended', 'ground_then_suspended'].includes(args.supportMode)
         ? args.supportMode : 'ground_then_suspended';
       if (typeof deps.parseMotionFaults === 'function') {
-        return redactJson(deps.parseMotionFaults({ text, supportMode }, sessionId));
+        return redactJson(await deps.parseMotionFaults({ text, supportMode }, sessionId));
       }
       const parser = require('../skills/motion-joint-parser');
       const degrade = require('../skills/motion-degrade');

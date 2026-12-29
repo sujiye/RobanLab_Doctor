@@ -170,6 +170,7 @@ async function callDeepSeekTurn({ config, system, conversation, tools, forceTool
       'user-agent': 'RobanLabConsole/1.0',
       ...opencodeSessionHeaders(config.baseUrl, config.sessionId)
     };
+    const hasTools = Array.isArray(tools) && tools.length > 0;
     if (config.protocol === 'anthropic') {
       url = anthropicEndpoint(config.baseUrl);
       const isAnthropicHost = /(^|\.)anthropic\.com$/i.test(new URL(url).hostname);
@@ -184,8 +185,8 @@ async function callDeepSeekTurn({ config, system, conversation, tools, forceTool
         max_tokens: 2048,
         temperature: 0.1,
         system,
-        tools,
-        ...(forceTool ? { tool_choice: { type: 'tool', name: forceTool } } : {}),
+        ...(hasTools ? { tools } : {}),
+        ...(hasTools && forceTool ? { tool_choice: { type: 'tool', name: forceTool } } : {}),
         messages: conversation
       };
     } else {
@@ -199,8 +200,10 @@ async function callDeepSeekTurn({ config, system, conversation, tools, forceTool
         model: config.model,
         max_tokens: 2048,
         temperature: 0.1,
-        tools: toOpenAiTools(tools),
-        tool_choice: forceTool ? { type: 'function', function: { name: forceTool } } : 'auto',
+        ...(hasTools ? {
+          tools: toOpenAiTools(tools),
+          tool_choice: forceTool ? { type: 'function', function: { name: forceTool } } : 'auto'
+        } : {}),
         messages: toOpenAiMessages(system, conversation)
       };
     }
