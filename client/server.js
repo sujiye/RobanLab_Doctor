@@ -164,7 +164,14 @@ function runtimeStatus() {
       ? { id: run.id, label: run.label, status: run.status, startedAt: run.startedAt }
       : null,
     activeRuns: activeList,
-    activeMotion: activity.activeMotion ? { ...activity.activeMotion } : null,
+    activeMotion: activity.activeMotion
+      ? {
+        testId: activity.activeMotion.testId || null,
+        mode: activity.activeMotion.mode || null,
+        startedAt: activity.activeMotion.startedAt || null,
+        cancelRequested: Boolean(activity.activeMotion.cancelRequestedAt)
+      }
+      : null,
     busy: Boolean(activeList.length || activity.activeMotion)
   };
 }

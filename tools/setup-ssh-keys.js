@@ -28,6 +28,7 @@ function parseArgs(argv) {
     user: process.env.ROBAN_USER || 'lemon',
     port: Number(process.env.ROBAN_PORT || 22),
     resetHostKey: false,
+    expectedFingerprint: '',
     concurrency: 4
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -48,6 +49,8 @@ function parseArgs(argv) {
       out.port = Number(argv[++i]);
     } else if (a === '--reset-host-key') {
       out.resetHostKey = true;
+    } else if (a === '--expected-fingerprint' && argv[i + 1]) {
+      out.expectedFingerprint = argv[++i].trim();
     } else if (a === '--concurrency' && argv[i + 1]) {
       out.concurrency = Math.max(1, Math.min(8, Number(argv[++i]) || 4));
     } else if (a === '--help' || a === '-h') {
@@ -152,6 +155,28 @@ async function main() {
     return;
   }
 
+  let interactiveResetConfirmed = false;
+  if (opts.resetHostKey && !opts.expectedFingerprint) {
+    if (!process.stdin.isTTY) {
+      console.error('非交互模式使用 --reset-host-key 时必须提供 --expected-fingerprint <SHA256:...>');
+      process.exitCode = 2;
+      return;
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise((resolve) => {
+      rl.question('确认人工核对目标主机后刷新 known_hosts 记录？请输入 yes 继续：', (ans) => {
+        rl.close();
+        resolve(String(ans || '').trim().toLowerCase());
+      });
+    });
+    if (answer !== 'yes') {
+      console.error('已取消主机密钥刷新。');
+      process.exitCode = 1;
+      return;
+    }
+    interactiveResetConfirmed = true;
+  }
+
   let password = process.env.ROBAN_SSH_PASSWORD || '';
   if (!password && process.stdin.isTTY) {
     password = await promptPassword('请输入实验室机器人统一 SSH 密码（不回显，仅用于本次安装公钥）：');
@@ -173,7 +198,12 @@ async function main() {
       }
     };
     try {
-      const res = await sshRun.bootstrapKey(ctx, { password, resetHostKey: opts.resetHostKey });
+      const res = await sshRun.bootstrapKey(ctx, {
+        password,
+        resetHostKey: opts.resetHostKey,
+        expectedFingerprint: opts.expectedFingerprint || null,
+        requireFingerprint: !interactiveResetConfirmed
+      });
       const tag = res.alreadyInstalled ? 'ALREADY_OK' : 'INSTALLED';
       console.log(`  [OK] ${target.id || target.host} -> ${res.hostname} (${tag}, ${Date.now() - started}ms)`);
       return { ok: true, id: target.id, tag, hostname: res.hostname, ms: Date.now() - started };

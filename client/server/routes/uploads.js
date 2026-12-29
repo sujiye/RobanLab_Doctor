@@ -8,10 +8,13 @@ const { MAX_UPLOAD } = require('../config.js');
 const { detectCompleteImageFormat } = require('../http/images.js');
 const { dataPath, dataRel } = require('../paths.js');
 
+// Base64 编码会使二进制数据膨胀约 4/3，JSON 请求体上限按此留足字段与编码余量。
+const MAX_UPLOAD_JSON = Math.ceil((MAX_UPLOAD * 4) / 3) + 64 * 1024;
+
 async function handleUploads(req, res, url) {
   const { pathname } = url;
   if (req.method === 'POST' && pathname === '/api/uploads') {
-    const body = await readJson(req, MAX_UPLOAD + 1024);
+    const body = await readJson(req, MAX_UPLOAD_JSON);
     const mime = String(body.mime || '');
     const match = mime.match(/^image\/(png|jpeg|jpg|webp)$/i);
     if (!match) {

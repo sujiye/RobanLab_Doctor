@@ -119,6 +119,7 @@ function summarizeFleet(robots) {
     warn: 0,
     fail: 0,
     unreachable: 0,
+    staleSelfcheck: 0,
     withDisabledJoints: 0
   };
   for (const r of robots) {
@@ -127,6 +128,10 @@ function summarizeFleet(robots) {
     }
     const sc = r.lastSelfcheck;
     if (!sc) continue;
+    if (sc.staleForCurrentHost === true) {
+      summary.staleSelfcheck += 1;
+      continue;
+    }
     summary.checked += 1;
     if (sc.status === 'unreachable') summary.unreachable += 1;
     else if (sc.status === 'fail') summary.fail += 1;
@@ -152,7 +157,7 @@ function findByHost(dataRoot, host) {
   return data.robots.find((r) => r.host === host) || null;
 }
 
-function upsert(dataRoot, input) {
+function upsert(dataRoot, input, options = {}) {
   const data = readRaw(dataRoot);
   const targetId = String((input && input.id) || '').trim();
   const idx = data.robots.findIndex((r) => r.id === targetId);
@@ -165,10 +170,33 @@ function upsert(dataRoot, input) {
       { statusCode: 409, code: 'DUPLICATE_HOST' }
     );
   }
+  const hostChanged = Boolean(existing && existing.host && existing.host !== entry.host);
+  let lastSelfcheck = (existing && existing.lastSelfcheck) || null;
+  if (hostChanged && lastSelfcheck) {
+    lastSelfcheck = {
+      ...lastSelfcheck,
+      checkedHost: lastSelfcheck.checkedHost || existing.host,
+      staleForCurrentHost: true
+    };
+  }
+  const prevHistory = Array.isArray(existing && existing.hostHistory) ? existing.hostHistory.slice(-9) : [];
+  const hostHistory = hostChanged
+    ? [...prevHistory, { previousHost: existing.host, host: entry.host, changedAt: new Date().toISOString() }]
+    : prevHistory;
+  const allowIdentityWrite = options && options.allowIdentityWrite === true;
+  const hostKeyFingerprint = allowIdentityWrite && input.hostKeyFingerprint !== undefined
+    ? (input.hostKeyFingerprint ? String(input.hostKeyFingerprint).trim().slice(0, 128) : null)
+    : (existing && existing.hostKeyFingerprint ? existing.hostKeyFingerprint : null);
+  const lastVerifiedAt = allowIdentityWrite && input.lastVerifiedAt !== undefined
+    ? (input.lastVerifiedAt || null)
+    : (existing && existing.lastVerifiedAt ? existing.lastVerifiedAt : null);
   const merged = {
     ...(existing || {}),
     ...entry,
-    lastSelfcheck: (existing && existing.lastSelfcheck) || null,
+    hostKeyFingerprint,
+    lastVerifiedAt,
+    hostHistory,
+    lastSelfcheck,
     lastMotion: (existing && existing.lastMotion) || null,
     updatedAt: new Date().toISOString()
   };
@@ -176,6 +204,56 @@ function upsert(dataRoot, input) {
   else data.robots.push(merged);
   writeRaw(dataRoot, data);
   return merged;
+}
+
+function recordVerification(dataRoot, id, info = {}) {
+  const key = String(id || '').trim();
+  if (!key) return null;
+  const data = readRaw(dataRoot);
+  const idx = data.robots.findIndex((r) => r.id === key);
+  if (idx < 0) return null;
+  const existing = data.robots[idx];
+  const nextHost = info.host ? String(info.host).trim() : existing.host;
+  const conflict = data.robots.find((r) => r.id !== key && r.host === nextHost);
+  if (conflict) {
+    throw Object.assign(
+      new Error(`地址 ${nextHost} 已被机器人编号 ${conflict.id} 占用，不能自动变更台账地址`),
+      { statusCode: 409, code: 'DUPLICATE_HOST', extra: { conflictRobotId: conflict.id, host: nextHost } }
+    );
+  }
+  const hostChanged = Boolean(existing.host && existing.host !== nextHost);
+  const now = info.verifiedAt || new Date().toISOString();
+  let lastSelfcheck = existing.lastSelfcheck || null;
+  if (hostChanged && lastSelfcheck) {
+    lastSelfcheck = {
+      ...lastSelfcheck,
+      checkedHost: lastSelfcheck.checkedHost || existing.host,
+      staleForCurrentHost: true
+    };
+  }
+  const prevHistory = Array.isArray(existing.hostHistory) ? existing.hostHistory.slice(-9) : [];
+  const hostHistory = hostChanged
+    ? [...prevHistory, { previousHost: existing.host, host: nextHost, changedAt: now }]
+    : prevHistory;
+  const nextFp = info.hostKeyFingerprint
+    ? String(info.hostKeyFingerprint).trim().slice(0, 128)
+    : (existing.hostKeyFingerprint || null);
+  const merged = {
+    ...existing,
+    host: nextHost,
+    user: info.user ? String(info.user).trim() : existing.user,
+    port: Number.isInteger(info.port) ? info.port : existing.port,
+    proxy: info.proxy !== undefined ? (info.proxy || null) : existing.proxy,
+    hostname: info.hostname || existing.hostname || null,
+    hostKeyFingerprint: nextFp,
+    lastVerifiedAt: now,
+    hostHistory,
+    lastSelfcheck,
+    updatedAt: now
+  };
+  data.robots[idx] = merged;
+  writeRaw(dataRoot, data);
+  return { robot: merged, hostChanged, previousHost: hostChanged ? existing.host : null };
 }
 
 function remove(dataRoot, id) {
@@ -194,6 +272,8 @@ function updateSelfcheck(dataRoot, id, result) {
   if (!robot) return null;
   robot.lastSelfcheck = {
     at: new Date().toISOString(),
+    checkedHost: robot.host,
+    staleForCurrentHost: false,
     status: result.status || 'unknown',
     hostname: result.hostname || null,
     robotModel: result.robotModel || null,
@@ -256,9 +336,14 @@ function exportLedgerMarkdown(dataRoot) {
       : '—';
     const motionStr = lm ? (lm.verdictLabel || lm.verdict || '已测') : '待测';
     const reportRef = (lm && lm.reportPath) || (sc && sc.reportPath) || '—';
+    const scStatusLabel = !sc
+      ? '未检'
+      : (sc.staleForCurrentHost === true
+        ? `待复检（原 ${sc.status || 'unknown'} @ ${sc.checkedHost || '旧地址'}）`
+        : sc.status);
     lines.push(
       `| ${escMd(r.id)} | ${escMd(r.name)} | ${escMd(r.host)} | ${escMd(sc && sc.hostname || '—')} | ` +
-      `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(sc ? sc.status : '未检')} | ${sumStr} | ` +
+      `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(scStatusLabel)} | ${sumStr} | ` +
       `${escMd(disabledStr)} | ${escMd(coverageStr)} | ${escMd(motionStr)} | ${escMd(reportRef)} | ${escMd(r.notes || '')} |`
     );
   }
@@ -285,7 +370,7 @@ function exportLedgerCsv(dataRoot) {
       r.host,
       sc.hostname || '',
       r.model || sc.robotModel || '',
-      sc.status || 'unchecked',
+      sc.staleForCurrentHost === true ? 'stale_recheck_required' : (sc.status || 'unchecked'),
       s.ok ?? '',
       s.warn ?? '',
       s.fail ?? '',
@@ -310,6 +395,7 @@ module.exports = {
   get,
   findByHost,
   upsert,
+  recordVerification,
   remove,
   updateSelfcheck,
   updateMotion,

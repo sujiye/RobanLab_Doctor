@@ -20,7 +20,17 @@ function prepare(ctx, input) {
   const preview = registry.run(ctx,input);
   const disabledJointIds = gate.checkDisabled(preview.testCase,ctx.disabledJointIds,input.disabledJointIds);
   const recommendedAlternatives = registry.recommendAlternatives(preview.testCase, disabledJointIds);
-  return { ...preview, disabledJointIds, recommendedAlternatives, mode, robotBinding:gate.binding(ctx), motionPlanId:randomUUID(),
+  const requiredApprovals = {
+    suspensionRequired: Boolean(preview.testCase && preview.testCase.requiresSuspension),
+    commissioningRequired: Boolean(
+      mode === 'remote' &&
+      preview.testCase &&
+      preview.testCase.lifecycle !== 'approved' &&
+      preview.testCase.allowCommissioning === true
+    ),
+    suspensionKeys: gate.suspensionKeys
+  };
+  return { ...preview, disabledJointIds, recommendedAlternatives, requiredApprovals, mode, robotBinding:gate.binding(ctx), motionPlanId:randomUUID(),
     expiresAt:Date.now()+ttlMs, suspensionKeys:gate.suspensionKeys };
 }
 function report(record) {
@@ -69,9 +79,12 @@ async function execute(ctx, prepared, input, consume = () => {}) {
   consume();
   const executionId = randomUUID(), startedAt = new Date().toISOString();
   const debug = input.debug === true || ctx.debug === true || process.env.ROBAN_MOTION_DEBUG === '1';
-  const result = await runner.run(ctx,{prepared,approval,executionId,debug});
+  const result = await runner.run(ctx,{prepared,approval,executionId,debug,signal:input.signal || ctx.signal || null});
   const record = observe(ctx,{executionId,startedAt,mode,prepared,approval:redactIps(approval),
-    testId:prepared.testCase.testId,trajectoryHash:prepared.trajectoryHash,result},{});
+    testId:prepared.testCase.testId,trajectoryHash:prepared.trajectoryHash,result,
+    cancelled: result.cancelled === true,
+    cancelState: result.cancelState || null,
+    controlReleased: result.controlReleased !== undefined ? result.controlReleased : null},{});
   record.debugArtifacts = null;
   if (debug) {
     try { record.debugArtifacts = saveDebug(record,ctx.debugDir); }

@@ -29,6 +29,10 @@ fleet/
 kb/knowledge-usage.jsonl
 *.log
 
+# 本地环境变量与实验室默认配置（不入库）
+.env
+.env.local
+
 # 本地 SSH 主机密钥（推送用，不入库）
 .git-known-hosts
 

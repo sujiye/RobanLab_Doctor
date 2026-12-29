@@ -49,7 +49,7 @@ function renderConnectModal(state, session) {
         <span class="text"><strong>我确认这是机器人当前地址</strong><small>确认后立即进行 SSH 验证；只读 hostname，不会执行修复或让机器人运动。</small></span>
       </label>
     </form>
-    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 默认账户 lemon：先尝试免密公钥；未配置公钥时自动依次尝试实验室默认密码（softdev → 123456），也可在上方输入临时密码。密码只保存在本次服务进程内存，不写磁盘、日志或报告。</div></div>`;
+    <div class="callout callout-warn" style="margin-top:8px">${icon('alert-triangle')}<div>SSH 默认账户 lemon：先尝试纯免密公钥；未配置公钥时可在上方输入临时密码，或通过本机 .env / 环境变量 ROBAN_DEFAULT_SSH_PASSWORDS 提供回退口令。密码只保存在本次服务进程内存，不写磁盘、日志或报告。</div></div>`;
 
   const foot = `${robot ? `<button class="btn btn-danger btn-sm" data-action="disconnect">${icon('x')}断开</button>` : ''}
     <span class="spacer"></span>

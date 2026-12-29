@@ -41,7 +41,14 @@ async function handleStatus(req, res, url) {
         ? { id: active.id, label: active.label, status: active.status, startedAt: active.startedAt }
         : null,
       activeRuns: activeList,
-      activeMotion: activity.activeMotion ? { ...activity.activeMotion } : null,
+      activeMotion: activity.activeMotion
+        ? {
+          testId: activity.activeMotion.testId || null,
+          mode: activity.activeMotion.mode || null,
+          startedAt: activity.activeMotion.startedAt || null,
+          cancelRequested: Boolean(activity.activeMotion.cancelRequestedAt)
+        }
+        : null,
       busy: Boolean(activeList.length || activity.activeMotion)
     });
     return true;

@@ -51,16 +51,17 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
   let overallStatus = '验机进行中';
   let recommendation = '';
   const scStatus = sc ? sc.status : null;
-  const scFailed = scStatus === 'fail' || scStatus === 'unreachable';
+  const scStale = Boolean(sc && sc.staleForCurrentHost === true);
+  const scFailed = !scStale && (scStatus === 'fail' || scStatus === 'unreachable');
   const scHasCriticalUnknown = Boolean(
-    sc && (
+    sc && !scStale && (
       scStatus === 'unknown' ||
       scStatus === 'incomplete' ||
       sc.criticalUnknown === true ||
       (Array.isArray(sc.criticalUnknownIds) && sc.criticalUnknownIds.length > 0)
     )
   );
-  const scKnownGood = (scStatus === 'ok' || scStatus === 'warn') && !scHasCriticalUnknown;
+  const scKnownGood = !scStale && (scStatus === 'ok' || scStatus === 'warn') && !scHasCriticalUnknown;
   if (scFailed || motionSum.healthyCount === 0 || motionSum.abnormalJointIds.length > 0) {
     overallStatus = '建议报修换机';
     const reasons = [];
@@ -75,7 +76,9 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     overallStatus = '验机进行中';
     const gaps = [];
     if (!sc) gaps.push('尚未完成静态自检');
-    else if (scHasCriticalUnknown) {
+    else if (scStale) {
+      gaps.push(`设备地址已变更（上次自检于 ${sc.checkedHost || '旧地址'}），需按当前地址重新复检`);
+    } else if (scHasCriticalUnknown) {
       const ids = Array.isArray(sc.criticalUnknownIds) && sc.criticalUnknownIds.length ? `（${sc.criticalUnknownIds.join('、')}）` : '';
       gaps.push(`静态自检存在关键未知项${ids}，需重新核查`);
     } else if (!scKnownGood) gaps.push(`静态自检状态为 ${scStatus}，需重新执行静态自检`);

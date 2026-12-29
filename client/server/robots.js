@@ -20,6 +20,8 @@ function publicRobot(robot) {
     proxy: robot.proxy || null,
     connectedAt: robot.connectedAt,
     authMode: robot._password ? 'password_memory' : 'key',
+    hostname: robot.hostname || null,
+    hostKeyFingerprint: robot.hostKeyFingerprint || null,
     sshOk: robot.sshOk === true ? true : robot.sshOk === false ? false : null,
     sshCheckedAt: robot.sshCheckedAt || null,
     sshLatencyMs: robot.sshLatencyMs ?? null

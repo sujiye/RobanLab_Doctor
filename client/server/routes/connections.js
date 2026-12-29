@@ -4,7 +4,9 @@ const fs = require('fs');
 const sshRun = require('../../../skills/ssh-run.js');
 const fleetRegistry = require('../../../skills/fleet-registry.js');
 const {
-  getSession, publicSession, createSession, validateRobot, verifyRobotConnectionWithDefaults
+  getSession, publicSession, createSession, validateRobot,
+  verifyRobotConnection, verifyRobotConnectionWithDefaults, assertFleetHostIdentity,
+  invalidateStaleRobotAcrossSessions, isSshAuthFailure
 } = require('../sessions.js');
 const { sendJson, readJson } = require('../http/json.js');
 const { activity, activeRunForSession, activeRunsByKey } = require('../runtime.js');
@@ -13,7 +15,7 @@ const { clearRemoteCodePlans } = require('../code/plans.js');
 const {
   syncSessionRobots, assignRobotAlias, clearSessionSecrets, listSessionRobots
 } = require('../robots.js');
-const { reservedRunForHosts } = require('../locks.js');
+const { reservedRunForHosts, withRemoteDevicesLock } = require('../locks.js');
 
 async function handleConnections(req, res, url) {
   const { pathname } = url;
@@ -65,67 +67,222 @@ async function handleConnections(req, res, url) {
       });
     }
     const robot = validateRobot(body);
-    if (append && !session.robots.some((r) => r && r.host === robot.host) &&
-        session.robots.length >= MAX_SESSION_ROBOTS) {
+    const requestedFleet = robot.id ? fleetRegistry.get(DATA_ROOT, robot.id) : null;
+    const hostFleet = fleetRegistry.findByHost(DATA_ROOT, robot.host);
+    const effectiveRobotId = robot.id || (hostFleet ? hostFleet.id : null);
+    const existingSessionMatch = append
+      ? session.robots.some((r) => r && (
+        r.host === robot.host ||
+        (effectiveRobotId && r.id === effectiveRobotId) ||
+        (requestedFleet && requestedFleet.host && r.host === requestedFleet.host)
+      ))
+      : false;
+    if (append && !existingSessionMatch && session.robots.length >= MAX_SESSION_ROBOTS) {
       robot._password = null;
       throw Object.assign(new Error('当前会话最多连接 8 台机器人'), {
         statusCode: 400,
         code: 'TOO_MANY_ROBOTS'
       });
     }
-    if (activeRunsByKey.has(`host:${robot.host}`)) {
+    const lockHosts = [robot.host];
+    if (requestedFleet && requestedFleet.host && requestedFleet.host !== robot.host) {
+      lockHosts.push(requestedFleet.host);
+    }
+    if (lockHosts.some((h) => activeRunsByKey.has(`host:${h}`)) || reservedRunForHosts(lockHosts)) {
       robot._password = null;
-      throw Object.assign(new Error('目标机器人正在执行任务，请等待结束后再连接'), {
+      throw Object.assign(new Error('目标机器人（含原地址）正在执行任务，请等待结束后再连接'), {
         statusCode: 409,
         code: 'RUN_IN_PROGRESS'
       });
     }
     session.connecting = true;
     let committed = false;
+    let keyInstallResult = null;
+    let fleetSync = null;
     try {
-      if (CONNECT_CHECK) {
-        if (body.installKey === true && robot._password) {
-          const bootCtx = {
-            fs,
-            log: () => {},
-            remote: { host: robot.host, user: robot.user, port: robot.port, proxy: robot.proxy }
-          };
-          await sshRun.bootstrapKey(bootCtx, { password: robot._password, resetHostKey: body.resetHostKey === true });
-          // 公钥安装并验证成功后，立刻丢弃内存中的临时密码
-          robot._password = null;
+      if (requestedFleet && hostFleet && hostFleet.id !== requestedFleet.id) {
+        throw Object.assign(
+          new Error(`地址 ${robot.host} 已被台账中的 ${hostFleet.id} 占用，不能直接绑定到 ${requestedFleet.id}`),
+          { statusCode: 409, code: 'DUPLICATE_HOST', extra: { conflictRobotId: hostFleet.id, host: robot.host } }
+        );
+      }
+      const targetFleet = requestedFleet || hostFleet;
+      const syncId = requestedFleet ? requestedFleet.id : (hostFleet ? hostFleet.id : null);
+      const executeConnectAndSync = async (ownLockIds = null) => {
+        const tempPinnedFiles = [];
+        try {
+          if (CONNECT_CHECK) {
+            const resetHostKey = body.resetHostKey === true;
+            const expectedFingerprint = body.expectedFingerprint ? String(body.expectedFingerprint).trim() : null;
+            // 前置核实台账主机指纹：未确认刷新时，无法获取指纹或指纹不符均在任何密码尝试与公钥写入前拦截。
+            const identityCheck = assertFleetHostIdentity(robot, targetFleet, { resetHostKey });
+            if (identityCheck && identityCheck.pinnedFile) tempPinnedFiles.push(identityCheck.pinnedFile);
+            let pinnedFingerprint = (identityCheck && identityCheck.verifiedFingerprint) || null;
+            if (resetHostKey) {
+              const cleared = sshRun.verifyAndClearKnownHost(robot.host, robot.port, {
+                expectedFingerprint,
+                requireFingerprint: true,
+                proxy: robot.proxy || null
+              });
+              pinnedFingerprint = cleared.pinnedFingerprint || expectedFingerprint;
+              robot._strictHostKey = true;
+              robot._pinnedFingerprint = pinnedFingerprint;
+              if (cleared.pinnedFile) {
+                tempPinnedFiles.push(cleared.pinnedFile);
+                robot._knownHostsFile = cleared.pinnedFile.file;
+              }
+            }
+            let checked = null;
+            if (body.installKey === true) {
+              try {
+                checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false });
+                robot._password = null;
+                keyInstallResult = { ok: true, alreadyInstalled: true, hostname: checked.hostname };
+              } catch (keyErr) {
+                if (!isSshAuthFailure(keyErr)) throw keyErr;
+                const probeTarget = { ...robot };
+                await verifyRobotConnectionWithDefaults(probeTarget);
+                const bootstrapPwd = probeTarget._password;
+                probeTarget._password = null;
+                const bootCtx = {
+                  fs,
+                  log: () => {},
+                  remote: {
+                    host: robot.host,
+                    user: robot.user,
+                    port: robot.port,
+                    proxy: robot.proxy,
+                    strictHostKey: robot._strictHostKey === true,
+                    ...(robot._knownHostsFile ? { knownHostsFile: robot._knownHostsFile } : {})
+                  }
+                };
+                keyInstallResult = await sshRun.bootstrapKey(bootCtx, {
+                  password: bootstrapPwd,
+                  resetHostKey: false
+                });
+                robot._password = null;
+                checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false });
+              }
+            } else {
+              checked = await verifyRobotConnectionWithDefaults(robot);
+            }
+            const verifiedFp = checked.hostKeyFingerprint || pinnedFingerprint || null;
+            if (targetFleet && targetFleet.hostKeyFingerprint && !resetHostKey) {
+              if (!verifiedFp) {
+                throw Object.assign(
+                  new Error(`连接后无法确认主机指纹，台账 ${targetFleet.id} 已记录指纹，已拒绝登记`),
+                  {
+                    statusCode: 409,
+                    code: 'SSH_HOST_KEY_UNVERIFIED',
+                    extra: {
+                      robotId: targetFleet.id,
+                      host: robot.host,
+                      port: robot.port,
+                      oldFingerprints: [{ fingerprint: targetFleet.hostKeyFingerprint, keyType: 'recorded' }],
+                      newFingerprints: []
+                    }
+                  }
+                );
+              }
+              if (targetFleet.hostKeyFingerprint !== verifiedFp) {
+                throw Object.assign(
+                  new Error(`目标主机密钥指纹与台账 ${targetFleet.id} 记录不一致，请核对指纹后确认刷新`),
+                  {
+                    statusCode: 409,
+                    code: 'SSH_HOST_KEY_CHANGED',
+                    extra: {
+                      robotId: targetFleet.id,
+                      host: robot.host,
+                      port: robot.port,
+                      oldFingerprints: [{ fingerprint: targetFleet.hostKeyFingerprint, keyType: 'recorded' }],
+                      newFingerprints: [{ fingerprint: verifiedFp, keyType: 'verified' }]
+                    }
+                  }
+                );
+              }
+            }
+            robot.sshOk = true;
+            robot.sshCheckedAt = checked.checkedAt;
+            robot.sshLatencyMs = checked.sshLatencyMs;
+            robot.hostname = checked.hostname || null;
+            robot.hostKeyFingerprint = verifiedFp;
+          } else {
+            // 仅供集成测试/离线演示：地址登记但未验证，界面会显示“SSH 待验证”。
+            robot.sshOk = null;
+            robot.sshCheckedAt = null;
+            robot.sshLatencyMs = null;
+            robot.hostname = null;
+            robot.hostKeyFingerprint = null;
+          }
+          const activeSessionRun = activeRunForSession(session);
+          const otherSessionRun = activeSessionRun && !(ownLockIds && ownLockIds.has(activeSessionRun.id));
+          if (activity.motionBusy || reservedRunForHosts((session.robots || []).map((r) => r && r.host)) ||
+              otherSessionRun) {
+            throw Object.assign(new Error('连接验证期间有机器人任务启动，请稍后重试'), {
+              statusCode: 409,
+              code: 'RUN_IN_PROGRESS'
+            });
+          }
+          if (!robot.id && hostFleet) {
+            robot.id = hostFleet.id;
+          }
+          if (CONNECT_CHECK && syncId) {
+            fleetSync = fleetRegistry.recordVerification(DATA_ROOT, syncId, {
+              host: robot.host,
+              user: robot.user,
+              port: robot.port,
+              proxy: robot.proxy,
+              hostname: robot.hostname,
+              hostKeyFingerprint: robot.hostKeyFingerprint,
+              verifiedAt: robot.sshCheckedAt
+            });
+          }
+        } finally {
+          delete robot._knownHostsFile;
+          delete robot._strictHostKey;
+          delete robot._pinnedFingerprint;
+          for (const pf of tempPinnedFiles) pf.cleanup();
         }
-        const checked = await verifyRobotConnectionWithDefaults(robot);
-        robot.sshOk = true;
-        robot.sshCheckedAt = checked.checkedAt;
-        robot.sshLatencyMs = checked.sshLatencyMs;
+      };
+      if (CONNECT_CHECK) {
+        await withRemoteDevicesLock(lockHosts, '验证连接与同步设备身份', executeConnectAndSync);
       } else {
-        // 仅供集成测试/离线演示：地址登记但未验证，界面会显示“SSH 待验证”。
-        robot.sshOk = null;
-        robot.sshCheckedAt = null;
-        robot.sshLatencyMs = null;
+        await executeConnectAndSync();
       }
-      if (activity.motionBusy || reservedRunForHosts((session.robots || []).map((r) => r && r.host)) ||
-          activeRunForSession(session) || activeRunsByKey.has(`host:${robot.host}`)) {
-        throw Object.assign(new Error('连接验证期间有机器人任务启动，请稍后重试'), {
-          statusCode: 409,
-          code: 'RUN_IN_PROGRESS'
-        });
-      }
-      if (!robot.id) {
-        const known = fleetRegistry.findByHost(DATA_ROOT, robot.host);
-        if (known) robot.id = known.id;
-      }
+      const previousHost = (fleetSync && fleetSync.hostChanged && fleetSync.previousHost)
+        ? fleetSync.previousHost
+        : (requestedFleet && requestedFleet.host && requestedFleet.host !== robot.host ? requestedFleet.host : null);
+      const clearedHosts = new Set([robot.host]);
+      if (previousHost) clearedHosts.add(previousHost);
       if (append) {
-        const existingIdx = session.robots.findIndex((r) => r && r.host === robot.host);
-        if (existingIdx >= 0) {
-          const old = session.robots[existingIdx];
-          robot.alias = old.alias || 'robot-1';
-          robot.id = robot.id || old.id || null;
-          old._password = null;
-          session.robots[existingIdx] = robot;
-          // 只清理该 host 的修复计划与代码计划，不影响其它机器人。
-          session.lastPlans.delete(robot.host);
-          clearRemoteCodePlans(session, robot.host);
+        const matchedIndices = [];
+        for (let i = 0; i < session.robots.length; i += 1) {
+          const r = session.robots[i];
+          if (r && (r.host === robot.host || (robot.id && r.id === robot.id) || (previousHost && r.host === previousHost))) {
+            matchedIndices.push(i);
+          }
+        }
+        if (matchedIndices.length > 0) {
+          const primaryIdx = matchedIndices[0];
+          const primaryOld = session.robots[primaryIdx];
+          robot.alias = primaryOld.alias || 'robot-1';
+          robot.id = robot.id || primaryOld.id || null;
+          for (const idx of matchedIndices) {
+            const old = session.robots[idx];
+            if (old && old.host) clearedHosts.add(old.host);
+            if (old) old._password = null;
+          }
+          const matchedSet = new Set(matchedIndices);
+          const nextRobots = [];
+          for (let i = 0; i < session.robots.length; i += 1) {
+            if (i === primaryIdx) nextRobots.push(robot);
+            else if (!matchedSet.has(i)) nextRobots.push(session.robots[i]);
+          }
+          session.robots = nextRobots;
+          for (const h of clearedHosts) {
+            session.lastPlans.delete(h);
+            clearRemoteCodePlans(session, h);
+          }
         } else {
           robot.alias = assignRobotAlias(session, robot);
           session.robots.push(robot);
@@ -144,6 +301,9 @@ async function handleConnections(req, res, url) {
       robot.connectSeq = session.connectSeq;
       committed = true;
       syncSessionRobots(session);
+      if (fleetSync && fleetSync.hostChanged && fleetSync.previousHost) {
+        invalidateStaleRobotAcrossSessions(session.id, fleetSync.robot.id, fleetSync.previousHost, clearRemoteCodePlans);
+      }
       // 任何连接变更都保守作废进行中的运动计划（旧行为）。
       for (const id of session.motionPlans.keys()) {
         session.invalidMotionPlans.add(id);
@@ -156,14 +316,27 @@ async function handleConnections(req, res, url) {
         session.faultDrafts.clear();
         session.activeFaultConfirmation = null;
       } else {
-        // 追加/替换某台机器人时，只清理该机器人对应的故障草稿与活动确认。
+        // 追加/替换/换址某台机器人时，清理新旧地址与该编号对应的故障草稿与活动确认。
         for (const [draftId, draft] of session.faultDrafts) {
-          if (draft && draft.host === robot.host) session.faultDrafts.delete(draftId);
+          if (draft && (clearedHosts.has(draft.host) || (robot.id && draft.robotId === robot.id))) {
+            session.faultDrafts.delete(draftId);
+          }
         }
         const conf = session.activeFaultConfirmation;
-        if (conf && conf.host === robot.host) session.activeFaultConfirmation = null;
+        if (conf && (clearedHosts.has(conf.host) || (robot.id && conf.robotId === robot.id))) {
+          session.activeFaultConfirmation = null;
+        }
       }
-      sendJson(res, 200, { ok: true, session: publicSession(session) });
+      sendJson(res, 200, {
+        ok: true,
+        session: publicSession(session),
+        keyInstallResult,
+        fleetSync: fleetSync ? {
+          robotId: fleetSync.robot.id,
+          hostChanged: fleetSync.hostChanged,
+          previousHost: fleetSync.previousHost
+        } : null
+      });
     } finally {
       if (!committed) robot._password = null;
       session.connecting = false;

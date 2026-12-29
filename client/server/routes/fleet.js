@@ -10,6 +10,8 @@ const { DATA_ROOT, MAX_CONCURRENT_RUNS, KB_ROOT } = require('../config.js');
 const { runs, activeRunsByKey, activity, notifyRunSlot } = require('../runtime.js');
 const { sendError, readJson, sendJson } = require('../http/json.js');
 const { dataPath, redactIps, dataRel } = require('../paths.js');
+const { invalidateStaleRobotAcrossSessions } = require('../sessions.js');
+const { clearRemoteCodePlans } = require('../code/plans.js');
 
 const fleetCompare = createFleetCompare({
   list: () => fleetRegistry.list(DATA_ROOT).robots.map(fleetRegistry.validateRobotEntry),
@@ -65,7 +67,14 @@ async function handleFleet(req, res, url) {
       sendError(res, 409, '运动测试或任务进行中，不能修改该设备', { code: 'RUN_IN_PROGRESS' });
       return true;
     }
-    const robot = fleetRegistry.upsert(DATA_ROOT, body);
+    // 普通台账编辑不允许直接改写或清空已验证的主机密钥指纹与核验时间。
+    const sanitizedBody = { ...body };
+    delete sanitizedBody.hostKeyFingerprint;
+    delete sanitizedBody.lastVerifiedAt;
+    const robot = fleetRegistry.upsert(DATA_ROOT, sanitizedBody);
+    if (previous && previous.host && previous.host !== robot.host) {
+      invalidateStaleRobotAcrossSessions(null, robot.id, previous.host, clearRemoteCodePlans);
+    }
     sendJson(res, 200, { ok: true, robot, fleet: fleetRegistry.list(DATA_ROOT) });
     return true;
   }

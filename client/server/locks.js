@@ -33,45 +33,70 @@ function classifySelfcheckStatus(sshOk, sum = {}, checks = []) {
   return { status: 'ok', criticalUnknown: false, criticalUnknownIds: [] };
 }
 
-async function withRemoteDeviceLock(session, label, fn, options = {}) {
-  const target = options && options.robot !== undefined ? options.robot : (session && session.robot);
-  const host = target && target.host ? target.host : null;
-  if (!host) return fn();
-  const lockKey = `host:${host}`;
-  const activeLock = runs.get(activeRunsByKey.get(lockKey));
-  if (activeLock && (activeLock.fleetCompare || activeLock.reserved)) {
-    throw Object.assign(new Error('该设备正在多机对比，请等待任务结束。'), { statusCode: 409 });
-  }
-  if (activity.motionBusy || activeRunsByKey.has(lockKey)) {
+async function withRemoteDevicesLock(hosts, label, fn) {
+  const uniqueHosts = [...new Set((hosts || []).map((h) => (h ? String(h).trim() : '')).filter(Boolean))];
+  if (!uniqueHosts.length) return fn();
+  if (activity.motionBusy) {
     throw Object.assign(new Error('该机器人正在执行运动测试或其他任务，请等待结束后再操作'), {
       statusCode: 409,
       code: 'RUN_IN_PROGRESS'
     });
   }
-  const lockId = `op-${crypto.randomBytes(6).toString('hex')}`;
-  const pseudoRun = {
-    id: lockId,
-    lockKey,
-    label: label || '远端操作',
-    status: 'running',
-    isFleetLock: true,
-    robot: { host },
-    startedAt: Date.now(),
-    events: [],
-    clients: new Set()
-  };
-  runs.set(lockId, pseudoRun);
-  activeRunsByKey.set(lockKey, lockId);
-  try {
-    return await fn();
-  } finally {
-    pseudoRun.status = 'completed';
-    if (activeRunsByKey.get(lockKey) === lockId) {
-      activeRunsByKey.delete(lockKey);
-      notifyRunSlot();
+  for (const host of uniqueHosts) {
+    const lockKey = `host:${host}`;
+    const activeLock = runs.get(activeRunsByKey.get(lockKey));
+    if (activeLock && (activeLock.fleetCompare || activeLock.reserved)) {
+      throw Object.assign(new Error('该设备正在多机对比，请等待任务结束。'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
     }
-    runs.delete(lockId);
+    if (activeRunsByKey.has(lockKey)) {
+      throw Object.assign(new Error('该机器人正在执行运动测试或其他任务，请等待结束后再操作'), {
+        statusCode: 409,
+        code: 'RUN_IN_PROGRESS'
+      });
+    }
   }
+  const acquired = [];
+  for (const host of uniqueHosts) {
+    const lockKey = `host:${host}`;
+    const lockId = `op-${crypto.randomBytes(6).toString('hex')}`;
+    const pseudoRun = {
+      id: lockId,
+      lockKey,
+      label: label || '远端操作',
+      status: 'running',
+      isFleetLock: true,
+      robot: { host },
+      startedAt: Date.now(),
+      events: [],
+      clients: new Set()
+    };
+    runs.set(lockId, pseudoRun);
+    activeRunsByKey.set(lockKey, lockId);
+    acquired.push({ lockKey, lockId, pseudoRun });
+  }
+  const ownLockIds = new Set(acquired.map((item) => item.lockId));
+  try {
+    return await fn(ownLockIds);
+  } finally {
+    for (const item of acquired) {
+      item.pseudoRun.status = 'completed';
+      if (activeRunsByKey.get(item.lockKey) === item.lockId) {
+        activeRunsByKey.delete(item.lockKey);
+      }
+      runs.delete(item.lockId);
+    }
+    notifyRunSlot();
+  }
+}
+
+async function withRemoteDeviceLock(session, label, fn, options = {}) {
+  const target = options && options.robot !== undefined ? options.robot : (session && session.robot);
+  const host = target && target.host ? target.host : null;
+  if (!host) return fn();
+  return withRemoteDevicesLock([host], label, fn);
 }
 
 /** 只看 reserved 占位（compare_robots 只读对比进行中），用于连接/断开互斥。 */
@@ -129,6 +154,7 @@ module.exports = {
   CRITICAL_SELFCHECK_IDS,
   classifySelfcheckStatus,
   withRemoteDeviceLock,
+  withRemoteDevicesLock,
   reservedRunForHosts,
   withRobotReservations
 };

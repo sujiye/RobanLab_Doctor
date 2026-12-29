@@ -486,7 +486,10 @@ test('server.js：未澄清草稿拦截 prepare/execute、台账变更作废计�
     assert.equal(staleExec.json.code, 'PLAN_STALE');
 
     // 3) 空闲时调用 /api/motion/cancel 返回 409 NO_ACTIVE_MOTION
-    const cancelIdle = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {});
+    const cancelIdle = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {
+      sessionId,
+      motionPlanId: 'idle-plan'
+    });
     assert.equal(cancelIdle.status, 409);
     assert.equal(cancelIdle.json.code, 'NO_ACTIVE_MOTION');
 
@@ -543,7 +546,10 @@ test('server.js：未澄清草稿拦截 prepare/execute、台账变更作废计�
       const fleetDelTrimBusy = await httpJson(baseUrl, 'DELETE', '/api/fleet/robot?id=%20R-10%20');
       assert.equal(fleetDelTrimBusy.status, 409);
 
-      const cancelActive = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {});
+      const cancelActive = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {
+        sessionId,
+        motionPlanId: prep2.json.motionPlanId
+      });
       assert.equal(cancelActive.status, 200);
       assert.equal(cancelActive.json.cancelled, true);
 

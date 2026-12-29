@@ -39,6 +39,135 @@ function shQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+function knownHostsPath() {
+  return process.env.ROBAN_KNOWN_HOSTS
+    ? path.resolve(process.env.ROBAN_KNOWN_HOSTS)
+    : path.join(os.homedir(), '.ssh', 'known_hosts');
+}
+
+function knownHostTarget(host, port = 22) {
+  return Number(port) && Number(port) !== 22 ? `[${host}]:${port}` : String(host);
+}
+
+function sshKeygenBinary() {
+  return process.env.ROBAN_SSH_KEYGEN_BIN || 'ssh-keygen';
+}
+
+function sshKeyscanBinary() {
+  return process.env.ROBAN_SSH_KEYSCAN_BIN || 'ssh-keyscan';
+}
+
+function resolveToolCommand(bin, args) {
+  if (typeof bin === 'string' && /\.m?cjs$|\.js$/i.test(bin)) {
+    return { cmd: process.execPath, args: [bin, ...args] };
+  }
+  return { cmd: bin, args };
+}
+
+function spawnToolSync(bin, args, opts) {
+  const resolved = resolveToolCommand(bin, args);
+  return spawnSync(resolved.cmd, resolved.args, opts);
+}
+
+function spawnTool(bin, args, opts) {
+  const resolved = resolveToolCommand(bin, args);
+  return spawn(resolved.cmd, resolved.args, opts);
+}
+
+function isHostKeyChangedError(stderr) {
+  const text = String(stderr || '').toLowerCase();
+  return /host key verification failed|remote host identification has changed/.test(text);
+}
+
+function parseFingerprintLines(text) {
+  const out = [];
+  const seen = new Set();
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    let bits = null;
+    let fingerprint = null;
+    let keyType = null;
+    // 格式 1（经典 ssh-keygen -l -f - / 旧版 -l -F）：256 SHA256:xxx host (ED25519)
+    let m = /^(\d+)\s+((?:SHA256|MD5):[^\s]+)\s+.*?\(([^)]+)\)\s*$/.exec(line);
+    if (m) {
+      bits = Number(m[1]);
+      fingerprint = m[2];
+      keyType = m[3];
+    } else {
+      // 格式 2（Windows OpenSSH 9.5+ ssh-keygen -l -F）：host ED25519 SHA256:xxx [comment]
+      m = /^\S+\s+([A-Za-z0-9@._-]+)\s+((?:SHA256|MD5):[^\s]+)(?:\s+.*)?$/.exec(line);
+      if (m) {
+        keyType = m[1];
+        fingerprint = m[2];
+      } else {
+        // 兜底：任意包含 SHA256:/MD5: 的行
+        m = /((?:SHA256|MD5):[^\s]+)/.exec(line);
+        if (m) {
+          fingerprint = m[1];
+          const km = /\b(ED25519|RSA|ECDSA|DSA|SK-SSH-ED25519|SK-ECDSA)\b/i.exec(line);
+          keyType = km ? km[1].toUpperCase() : 'UNKNOWN';
+        }
+      }
+    }
+    if (!fingerprint) continue;
+    const key = `${fingerprint}|${keyType || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ bits, fingerprint, keyType });
+  }
+  return out;
+}
+
+function getKnownHostFingerprints(host, port = 22) {
+  const file = knownHostsPath();
+  if (!host || !fs.existsSync(file)) return [];
+  const target = knownHostTarget(host, port);
+  const res = spawnToolSync(sshKeygenBinary(), ['-l', '-F', target, '-f', file], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000
+  });
+  if (res.error || res.status !== 0) return [];
+  return parseFingerprintLines(res.stdout);
+}
+
+function scanRemoteHostFingerprints(host, port = 22, { timeoutMs = 6000 } = {}) {
+  if (!host) return [];
+  const scanArgs = ['-T', String(Math.max(2, Math.min(10, Math.round(timeoutMs / 1000))))];
+  if (Number(port) && Number(port) !== 22) scanArgs.push('-p', String(port));
+  scanArgs.push(String(host));
+  const scan = spawnToolSync(sshKeyscanBinary(), scanArgs, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: timeoutMs + 2000
+  });
+  if (scan.error || scan.status !== 0 || !String(scan.stdout || '').trim()) return [];
+  const keyLines = String(scan.stdout)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  if (!keyLines.length) return [];
+  const out = [];
+  const seen = new Set();
+  for (const line of keyLines) {
+    const fp = spawnToolSync(sshKeygenBinary(), ['-l', '-f', '-'], {
+      input: line + '\n',
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000
+    });
+    if (fp.error || fp.status !== 0) continue;
+    for (const parsed of parseFingerprintLines(fp.stdout)) {
+      const k = `${parsed.fingerprint}|${parsed.keyType}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ ...parsed, publicKeyLine: line });
+    }
+  }
+  return out;
+}
+
 function sshArgs(remote, command) {
   if (!remote || !remote.host) {
     throw new Error('ctx.remote.host 未配置：请让用户提供当前机器人 IP（不得从知识库/历史记录读取）');
@@ -61,9 +190,17 @@ function sshArgs(remote, command) {
   }
   args.push(
     '-o', 'ConnectTimeout=8',
-    '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', `StrictHostKeyChecking=${remote.strictHostKey === true ? 'yes' : 'accept-new'}`,
     '-o', 'LogLevel=ERROR'
   );
+  if (remote.knownHostsFile) {
+    args.push(
+      '-o', `UserKnownHostsFile=${path.resolve(remote.knownHostsFile)}`,
+      '-o', 'GlobalKnownHostsFile=none'
+    );
+  } else if (process.env.ROBAN_KNOWN_HOSTS) {
+    args.push('-o', `UserKnownHostsFile=${knownHostsPath()}`);
+  }
   if (remote.port) args.push('-p', String(remote.port));
   if (remote.proxy) {
     args.push('-o', `ProxyCommand=nc -X 5 -x ${remote.proxy} %h %p`);
@@ -111,7 +248,9 @@ function buildSshEnv(remote) {
 }
 
 function ensureLocalPublicKey() {
-  const sshDir = path.join(os.homedir(), '.ssh');
+  const sshDir = process.env.ROBAN_SSH_DIR
+    ? path.resolve(process.env.ROBAN_SSH_DIR)
+    : path.join(os.homedir(), '.ssh');
   const candidates = [
     path.join(sshDir, 'id_ed25519.pub'),
     path.join(sshDir, 'id_rsa.pub')
@@ -124,7 +263,7 @@ function ensureLocalPublicKey() {
   }
   fs.mkdirSync(sshDir, { recursive: true });
   const keyPath = path.join(sshDir, 'id_ed25519');
-  const gen = spawnSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-f', keyPath, '-C', 'robanlab-doctor'], {
+  const gen = spawnToolSync(sshKeygenBinary(), ['-t', 'ed25519', '-N', '', '-f', keyPath, '-C', 'robanlab-doctor'], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 15000
@@ -138,72 +277,285 @@ function ensureLocalPublicKey() {
 }
 
 function clearKnownHost(host, port = 22) {
-  const target = Number(port) && Number(port) !== 22 ? `[${host}]:${port}` : String(host);
-  spawnSync('ssh-keygen', ['-R', target], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  const target = knownHostTarget(host, port);
+  const file = knownHostsPath();
+  if (!fs.existsSync(file)) {
+    return { ok: true, removed: false, target, file };
+  }
+  const res = spawnToolSync(sshKeygenBinary(), ['-R', target, '-f', file], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000
+  });
+  if (res.error || res.status !== 0) {
+    const detail = (res.stderr || (res.error && res.error.message) || `exit=${res.status}`).trim();
+    throw Object.assign(new Error(`更新 known_hosts 失败（${target}）：${detail}`), {
+      statusCode: 500,
+      code: 'HOST_KEY_CLEAR_FAILED'
+    });
+  }
+  return { ok: true, removed: true, target, file };
 }
 
-async function bootstrapKey(ctx, { password, resetHostKey = false } = {}) {
+function formatKnownHostEntry(publicKeyLine, host, port = 22) {
+  const parts = String(publicKeyLine || '').trim().split(/\s+/);
+  if (parts.length < 3) return String(publicKeyLine || '').trim();
+  const target = knownHostTarget(host, port);
+  return `${target} ${parts.slice(1).join(' ')}`;
+}
+
+function pinKnownHostLine(host, port, publicKeyLine) {
+  if (!publicKeyLine) return null;
+  const file = knownHostsPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const entry = formatKnownHostEntry(publicKeyLine, host, port);
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (!existing.split(/\r?\n/).some((l) => l.trim() === entry)) {
+    fs.appendFileSync(file, entry + '\n', { encoding: 'utf8', mode: 0o600 });
+  }
+  return file;
+}
+
+function createPinnedKnownHostsFile(host, port, publicKeyLine) {
+  if (!publicKeyLine) return null;
+  const entry = formatKnownHostEntry(publicKeyLine, host, port);
+  const tmpFile = path.join(os.tmpdir(), `roban-pinned-kh-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  fs.writeFileSync(tmpFile, entry + '\n', { encoding: 'utf8', mode: 0o600 });
+  return {
+    file: tmpFile,
+    cleanup() {
+      try { fs.unlinkSync(tmpFile); } catch (_) { /* ignore */ }
+    }
+  };
+}
+
+function findKnownHostLineByFingerprint(host, port, expectedFingerprint) {
+  const file = knownHostsPath();
+  if (!host || !expectedFingerprint || !fs.existsSync(file)) return null;
+  const target = knownHostTarget(host, port);
+  const candidates = [];
+  // 先用 ssh-keygen -F 提取匹配目标的原始公钥行（支持明文主机名与 |1| 哈希 known_hosts 记录）
+  const found = spawnToolSync(sshKeygenBinary(), ['-F', target, '-f', file], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000
+  });
+  if (!found.error && found.status === 0 && found.stdout) {
+    for (const rawLine of String(found.stdout).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (line.split(/\s+/).length >= 3) candidates.push(line);
+    }
+  }
+  // 回退扫描明文行（兼容简单测试垫片）
+  if (!candidates.length) {
+    const raw = fs.readFileSync(file, 'utf8');
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const firstToken = line.split(/\s+/)[0] || '';
+      const hosts = firstToken.split(',');
+      if (!hosts.includes(target) && !hosts.includes(String(host))) continue;
+      if (line.split(/\s+/).length >= 3) candidates.push(line);
+    }
+  }
+  for (const line of candidates) {
+    const fp = spawnToolSync(sshKeygenBinary(), ['-l', '-f', '-'], {
+      input: line + '\n',
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000
+    });
+    if (fp.error || fp.status !== 0) continue;
+    if (parseFingerprintLines(fp.stdout).some((item) => item.fingerprint === expectedFingerprint)) {
+      return line;
+    }
+  }
+  return null;
+}
+
+function verifyAndClearKnownHost(host, port = 22, { expectedFingerprint = null, requireFingerprint = true, proxy = null } = {}) {
+  const expected = expectedFingerprint ? String(expectedFingerprint).trim() : '';
+  if (requireFingerprint && !expected) {
+    throw Object.assign(
+      new Error('刷新主机密钥必须提供经人工核对后的新指纹（expectedFingerprint）'),
+      {
+        statusCode: 400,
+        code: 'EXPECTED_FINGERPRINT_REQUIRED',
+        extra: { host, port: Number(port) || 22 }
+      }
+    );
+  }
+  let matchedEntry = null;
+  if (expected) {
+    if (proxy) {
+      throw Object.assign(
+        new Error('SOCKS5 代理模式下无法直连扫描新主机指纹，请在可直连网络或手动更新 known_hosts 后再连接'),
+        {
+          statusCode: 409,
+          code: 'SSH_HOST_KEY_UNVERIFIED',
+          extra: { host, port: Number(port) || 22, expectedFingerprint: expected, newFingerprints: [] }
+        }
+      );
+    }
+    const scanned = scanRemoteHostFingerprints(host, port);
+    matchedEntry = scanned.find((item) => item.fingerprint === expected) || null;
+    if (!matchedEntry) {
+      throw Object.assign(
+        new Error(`远端主机当前指纹与确认值不一致（目标 ${knownHostTarget(host, port)}），已保留原有主机密钥记录`),
+        {
+          statusCode: 409,
+          code: 'SSH_HOST_KEY_MISMATCH',
+          extra: {
+            host,
+            port: Number(port) || 22,
+            expectedFingerprint: expected,
+            newFingerprints: scanned.map(({ publicKeyLine: _p, ...rest }) => rest)
+          }
+        }
+      );
+    }
+  }
+  const cleared = clearKnownHost(host, port);
+  let pinnedFile = null;
+  if (matchedEntry && matchedEntry.publicKeyLine) {
+    pinKnownHostLine(host, port, matchedEntry.publicKeyLine);
+    pinnedFile = createPinnedKnownHostsFile(host, port, matchedEntry.publicKeyLine);
+  }
+  return {
+    ...cleared,
+    pinnedFingerprint: matchedEntry ? matchedEntry.fingerprint : null,
+    pinnedFile
+  };
+}
+
+async function bootstrapKey(ctx, { password, resetHostKey = false, expectedFingerprint = null, requireFingerprint = true } = {}) {
   if (!ctx || !ctx.remote || !ctx.remote.host) {
     throw new Error('缺少目标机器人地址 ctx.remote.host');
   }
-  if (resetHostKey) clearKnownHost(ctx.remote.host, ctx.remote.port || 22);
+  const port = ctx.remote.port || 22;
+  let strictHostKey = ctx.remote.strictHostKey === true;
+  let knownHostsFile = ctx.remote.knownHostsFile || null;
+  let ownPinnedFile = null;
+  let pinnedFp = null;
+  if (resetHostKey) {
+    const cleared = verifyAndClearKnownHost(ctx.remote.host, port, {
+      expectedFingerprint,
+      requireFingerprint,
+      proxy: ctx.remote.proxy || null
+    });
+    if (cleared.pinnedFingerprint) {
+      strictHostKey = true;
+      pinnedFp = cleared.pinnedFingerprint;
+    }
+    if (cleared.pinnedFile) {
+      ownPinnedFile = cleared.pinnedFile;
+      knownHostsFile = cleared.pinnedFile.file;
+    }
+  }
   const keyInfo = ensureLocalPublicKey();
+  const baseRemote = {
+    ...ctx.remote,
+    strictHostKey,
+    ...(knownHostsFile ? { knownHostsFile } : {})
+  };
+  try {
+    // 先尝试免密验证，已免密则无需再用密码安装。
+    const preCheck = await run(
+      { ...ctx, remote: { ...baseRemote, password: null } },
+      { command: 'hostname', timeoutMs: 12000 }
+    );
+    if (preCheck.code === 0) {
+      const fps = getKnownHostFingerprints(ctx.remote.host, port);
+      return {
+        ok: true,
+        alreadyInstalled: true,
+        hostname: preCheck.stdout.trim(),
+        hostKeyFingerprint: pinnedFp || (fps[0] ? fps[0].fingerprint : null),
+        pubPath: keyInfo.pubPath,
+        generated: keyInfo.generated
+      };
+    }
+    if (isHostKeyChangedError(preCheck.stderr)) {
+      throw Object.assign(
+        new Error('主机密钥已变化（可能是动态 IP 更换或系统重装），请核对指纹确认后再刷新主机密钥'),
+        {
+          statusCode: 409,
+          code: 'SSH_HOST_KEY_CHANGED',
+          extra: {
+            host: ctx.remote.host,
+            port,
+            oldFingerprints: getKnownHostFingerprints(ctx.remote.host, port),
+            newFingerprints: ctx.remote.proxy
+              ? []
+              : scanRemoteHostFingerprints(ctx.remote.host, port).map(({ publicKeyLine: _p, ...rest }) => rest)
+          }
+        }
+      );
+    }
+    if (!password) {
+      throw new Error('目标机器人尚未配置免密公钥，需要提供一次性 SSH 密码以安装公钥');
+    }
+    const pubB64 = Buffer.from(keyInfo.publicKey + '\n', 'utf8').toString('base64');
+    const installScript = [
+      'set -e',
+      'mkdir -p "$HOME/.ssh"',
+      'chmod 700 "$HOME/.ssh"',
+      'touch "$HOME/.ssh/authorized_keys"',
+      'chmod 600 "$HOME/.ssh/authorized_keys"',
+      `PUB_LINE="$(printf '%s' ${shQuote(pubB64)} | base64 -d)"`,
+      'if ! grep -qxF "$PUB_LINE" "$HOME/.ssh/authorized_keys"; then',
+      '  printf \'%s\\n\' "$PUB_LINE" >> "$HOME/.ssh/authorized_keys"',
+      'fi',
+      'hostname'
+    ].join('\n');
 
-  // 先尝试免密验证，已免密则无需再用密码安装。
-  const preCheck = await run(
-    { ...ctx, remote: { ...ctx.remote, password: null } },
-    { command: 'hostname', timeoutMs: 12000 }
-  );
-  if (preCheck.code === 0) {
+    const installRes = await run(
+      { ...ctx, remote: { ...baseRemote, password, forcePassword: true } },
+      { command: 'bash -s', input: installScript, timeoutMs: 20000 }
+    );
+    if (installRes.code !== 0) {
+      if (isHostKeyChangedError(installRes.stderr)) {
+        throw Object.assign(
+          new Error('主机密钥已变化（可能是动态 IP 更换或系统重装），请核对指纹确认后再刷新主机密钥'),
+          {
+            statusCode: 409,
+            code: 'SSH_HOST_KEY_CHANGED',
+            extra: {
+              host: ctx.remote.host,
+              port,
+              oldFingerprints: getKnownHostFingerprints(ctx.remote.host, port),
+              newFingerprints: ctx.remote.proxy
+                ? []
+                : scanRemoteHostFingerprints(ctx.remote.host, port).map(({ publicKeyLine: _p, ...rest }) => rest)
+            }
+          }
+        );
+      }
+      const hint = failureHint(installRes.stderr);
+      throw new Error(`安装 SSH 公钥失败${hint ? `（${hint}）` : ''}：${installRes.stderr.trim().slice(-300)}`);
+    }
+
+    // 立即用纯免密模式复核，确保后续不再依赖密码。
+    const verifyRes = await run(
+      { ...ctx, remote: { ...baseRemote, password: null } },
+      { command: 'hostname', timeoutMs: 12000 }
+    );
+    if (verifyRes.code !== 0) {
+      throw new Error(`公钥已写入但免密复核失败：${verifyRes.stderr.trim().slice(-300)}`);
+    }
+    const fps = getKnownHostFingerprints(ctx.remote.host, port);
     return {
       ok: true,
-      alreadyInstalled: true,
-      hostname: preCheck.stdout.trim(),
+      alreadyInstalled: false,
+      hostname: verifyRes.stdout.trim(),
+      hostKeyFingerprint: pinnedFp || (fps[0] ? fps[0].fingerprint : null),
       pubPath: keyInfo.pubPath,
       generated: keyInfo.generated
     };
+  } finally {
+    if (ownPinnedFile) ownPinnedFile.cleanup();
   }
-  if (!password) {
-    throw new Error('目标机器人尚未配置免密公钥，需要提供一次性 SSH 密码以安装公钥');
-  }
-  const pubB64 = Buffer.from(keyInfo.publicKey + '\n', 'utf8').toString('base64');
-  const installScript = [
-    'set -e',
-    'mkdir -p "$HOME/.ssh"',
-    'chmod 700 "$HOME/.ssh"',
-    'touch "$HOME/.ssh/authorized_keys"',
-    'chmod 600 "$HOME/.ssh/authorized_keys"',
-    `PUB_LINE="$(printf '%s' ${shQuote(pubB64)} | base64 -d)"`,
-    'if ! grep -qxF "$PUB_LINE" "$HOME/.ssh/authorized_keys"; then',
-    '  printf \'%s\\n\' "$PUB_LINE" >> "$HOME/.ssh/authorized_keys"',
-    'fi',
-    'hostname'
-  ].join('\n');
-
-  const installRes = await run(
-    { ...ctx, remote: { ...ctx.remote, password } },
-    { command: 'bash -s', input: installScript, timeoutMs: 20000 }
-  );
-  if (installRes.code !== 0) {
-    const hint = failureHint(installRes.stderr);
-    throw new Error(`安装 SSH 公钥失败${hint ? `（${hint}）` : ''}：${installRes.stderr.trim().slice(-300)}`);
-  }
-
-  // 立即用纯免密模式复核，确保后续不再依赖密码。
-  const verifyRes = await run(
-    { ...ctx, remote: { ...ctx.remote, password: null } },
-    { command: 'hostname', timeoutMs: 12000 }
-  );
-  if (verifyRes.code !== 0) {
-    throw new Error(`公钥已写入但免密复核失败：${verifyRes.stderr.trim().slice(-300)}`);
-  }
-  return {
-    ok: true,
-    alreadyInstalled: false,
-    hostname: verifyRes.stdout.trim(),
-    pubPath: keyInfo.pubPath,
-    generated: keyInfo.generated
-  };
 }
 
 function normalizeInput(input) {
@@ -260,7 +612,7 @@ async function run(ctx, { command, input = null, timeoutMs = 60000, signal = nul
   const stdin = normalizeInput(input);
   const env = buildSshEnv(ctx.remote);
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, sshArgs(ctx.remote, command), {
+    const child = spawnTool(bin, sshArgs(ctx.remote, command), {
       stdio: ['pipe', 'pipe', 'pipe'],
       env,
       windowsHide: true
@@ -339,5 +691,8 @@ async function must(ctx, command, opts = {}) {
 module.exports = {
   id, title, description, inputs, run, must,
   shQuote, normalizeInput, sshBinary, failureHint,
-  sshArgs, ensureLocalPublicKey, clearKnownHost, bootstrapKey
+  sshArgs, ensureLocalPublicKey, clearKnownHost, pinKnownHostLine, createPinnedKnownHostsFile,
+  findKnownHostLineByFingerprint, verifyAndClearKnownHost, bootstrapKey,
+  knownHostsPath, knownHostTarget, isHostKeyChangedError, parseFingerprintLines,
+  getKnownHostFingerprints, scanRemoteHostFingerprints
 };

@@ -332,15 +332,48 @@ async function handleMotion(req, res, url) {
   }
 
   if (req.method === 'POST' && action === 'cancel') {
-    if (!activity.motionBusy || !activity.activeMotionAbort) {
+    const body = await readJson(req);
+    const sessionId = String(body.sessionId || '').trim();
+    const motionPlanId = String(body.motionPlanId || '').trim();
+    if (!sessionId || !motionPlanId) {
+      throw Object.assign(new Error('取消运动测试需要提供 sessionId 和 motionPlanId'), {
+        statusCode: 400,
+        code: 'CANCEL_PARAMS_REQUIRED'
+      });
+    }
+    const session = getSession(sessionId);
+    if (!activity.motionBusy || !activity.activeMotionAbort || !activity.activeMotion) {
       throw Object.assign(new Error('当前没有正在执行的标准运动测试'), {
         statusCode: 409,
         code: 'NO_ACTIVE_MOTION'
       });
     }
-    const testId = activity.activeMotion ? activity.activeMotion.testId : null;
-    try { activity.activeMotionAbort.abort(); } catch (_) { /* ignore */ }
-    return reply({ cancelled: true, testId });
+    if (activity.activeMotion.sessionId !== session.id) {
+      throw Object.assign(new Error('只能由发起该运动测试的会话取消当前运动'), {
+        statusCode: 403,
+        code: 'FORBIDDEN_CANCEL'
+      });
+    }
+    if (activity.activeMotion.motionPlanId !== motionPlanId) {
+      throw Object.assign(new Error('运动计划编号与当前运行中的运动不匹配，已拒绝取消'), {
+        statusCode: 409,
+        code: 'MOTION_PLAN_MISMATCH'
+      });
+    }
+    const alreadyRequested = Boolean(activity.activeMotion.cancelRequestedAt);
+    if (!alreadyRequested) {
+      activity.activeMotion.cancelRequestedAt = Date.now();
+      try { activity.activeMotionAbort.abort(); } catch (_) { /* ignore */ }
+    }
+    return reply({
+      cancelled: true,
+      alreadyRequested,
+      cancelState: 'cancel_requested',
+      sessionId: session.id,
+      motionPlanId: activity.activeMotion.motionPlanId,
+      testId: activity.activeMotion.testId,
+      mode: activity.activeMotion.mode
+    });
   }
 
   if (req.method === 'POST' && ['prepare', 'execute', 'observe'].includes(action)) {
