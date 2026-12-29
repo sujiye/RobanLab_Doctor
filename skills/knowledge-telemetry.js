@@ -102,18 +102,21 @@ const CHECK_TO_DOMAIN = {
 };
 
 function scrubSecrets(text) {
-  let out = safety.redactIps(String(text == null ? '' : text));
+  let out = String(text == null ? '' : text);
+  // 优先脱敏完整 Bearer 凭据（支持中英文引号并在中文标点处停止），防止被后续 IPv4 替换拆出尾段或吞掉后续字段
+  out = out.replace(/\b(Bearer\s+)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，。;；:：、'"`{}“”‘’()（）【】]+)/gi, '$1[REDACTED_TOKEN]');
+  out = safety.redactIps(out);
   // 捕获紧邻字母等非数字边界的 IPv4（如 x192.0.2.1x）
   out = out.replace(/(?<![0-9])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])/g, '[REDACTED_IP]');
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_KEY]');
   // 英文凭据键（支持普通引号、转义引号、JSON 键值、无引号键值）
   out = out.replace(
-    /((?:["'])?(?:password|passwd|api[_-]?key|token|secret)(?:["'])?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,;'"`{}]+)/gi,
+    /((?:["'])?(?:password|passwd|api[_-]?key|token|secret)(?:["'])?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，;；'"`{}]+)/gi,
     '$1[REDACTED]'
   );
-  // 中文凭据字段（支持 JSON 引号键、中文全角引号与转义引号）
+  // 中文凭据字段（支持“密码：alpha:demo123”“密码是： demo123”“密码为 demo123”等写法，不截断值内冒号）
   out = out.replace(
-    /((?:["'“‘])?(?:密码|口令|密钥|令牌)(?:["'”’])?\s*[:：=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，;；'"`{}“”‘’]+)/g,
+    /((?:["'“‘])?(?:密码|口令|密钥|令牌)(?:["'”’])?\s*(?:(?:是|为)\s*[:：=]?|[:：=])\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|“[^”\r\n]*”|‘[^’\r\n]*’|[^\s,，。;；'"`{}“”‘’]+)/g,
     '$1[REDACTED]'
   );
   return out;
@@ -196,18 +199,24 @@ function normalizeEvent(raw = {}) {
   const pageNum = raw.page != null && Number.isFinite(Number(raw.page)) ? Number(raw.page) : null;
   const scoreNum = raw.score != null && Number.isFinite(Number(raw.score)) ? Number(Number(raw.score).toFixed(3)) : null;
 
+  const targetId = scrubSecrets(String(raw.targetId || 'unknown')).slice(0, 120);
+  const requestId = raw.requestId ? scrubSecrets(String(raw.requestId)).slice(0, 80) : null;
+  const isPlaceholder = Boolean(raw.isPlaceholder || /:miss$/i.test(targetId));
+
   return {
     ts: raw.ts || new Date().toISOString(),
+    requestId,
     layer,
     sourceKind: String(raw.sourceKind || (layer === 'K4' ? 'kb_case' : layer === 'K2' ? 'experiment_profile' : layer === 'K1' ? 'robot_profile' : 'official_manual')).slice(0, 40),
-    targetId: scrubSecrets(String(raw.targetId || 'unknown')).slice(0, 120),
+    targetId,
     targetTitle: scrubSecrets(String(raw.targetTitle || raw.targetId || '未知条目')).slice(0, MAX_TITLE_CHARS),
     page: pageNum,
     section: raw.section ? scrubSecrets(String(raw.section)).slice(0, MAX_SECTION_CHARS) : null,
     domain,
     caller: scrubSecrets(String(raw.caller || 'unknown')).slice(0, 60),
     query: raw.query ? scrubSecrets(String(raw.query)).slice(0, MAX_QUERY_CHARS) : null,
-    hit: raw.hit !== false,
+    hit: raw.hit !== false && !isPlaceholder,
+    isPlaceholder,
     score: scoreNum
   };
 }
@@ -260,10 +269,10 @@ function recordBatch(events = [], opts = {}) {
   }
 }
 
-function readTailUtf8(file, maxBytes = MAX_TAIL_BYTES) {
+function readTailUtf8WithMeta(file, maxBytes = MAX_TAIL_BYTES) {
   const stat = fs.statSync(file);
   if (stat.size <= maxBytes) {
-    return fs.readFileSync(file, 'utf8');
+    return { text: fs.readFileSync(file, 'utf8'), fileBytes: stat.size, byteTruncated: false };
   }
   const fd = fs.openSync(file, 'r');
   try {
@@ -273,22 +282,25 @@ function readTailUtf8(file, maxBytes = MAX_TAIL_BYTES) {
     const bytesRead = fs.readSync(fd, buf, 0, len, start);
     const text = buf.subarray(0, bytesRead).toString('utf8');
     const nl = text.indexOf('\n');
-    return nl === -1 ? '' : text.slice(nl + 1);
+    return { text: nl === -1 ? '' : text.slice(nl + 1), fileBytes: stat.size, byteTruncated: true };
   } finally {
     fs.closeSync(fd);
   }
 }
 
-function readUsageEvents(opts = {}) {
+function readUsageEventsMeta(opts = {}) {
   const file = resolveUsageFile(opts);
-  if (!fs.existsSync(file)) return [];
-  let raw = '';
-  try {
-    raw = readTailUtf8(file, MAX_TAIL_BYTES);
-  } catch (_) {
-    return [];
+  if (!fs.existsSync(file)) {
+    return { events: [], truncated: false, fileBytes: 0, eventsScanned: 0 };
   }
-  const lines = raw.split(/\r?\n/).filter(Boolean);
+  let readRes;
+  try {
+    readRes = readTailUtf8WithMeta(file, MAX_TAIL_BYTES);
+  } catch (_) {
+    return { events: [], truncated: false, fileBytes: 0, eventsScanned: 0 };
+  }
+  const lines = readRes.text.split(/\r?\n/).filter(Boolean);
+  const lineTruncated = lines.length > MAX_READ_EVENTS;
   const tail = lines.slice(-MAX_READ_EVENTS);
   const nowMs = Date.now();
   const cutoffMs = opts.days && Number(opts.days) > 0
@@ -313,21 +325,30 @@ function readUsageEvents(opts = {}) {
       // 跳过损坏行，不阻断聚合
     }
   }
-  return events;
+  return {
+    events,
+    truncated: Boolean(readRes.byteTruncated || lineTruncated),
+    fileBytes: readRes.fileBytes,
+    eventsScanned: tail.length
+  };
+}
+
+function readUsageEvents(opts = {}) {
+  return readUsageEventsMeta(opts).events;
 }
 
 /**
  * 构建知识库调用热力图统计（对齐《收尾分工与验收基准.md》§3.4.3）：
+ *   - 按 (layer, requestId) 统计真实检索请求次数与命中率（消除单次多引用导致的重复计数）；
+ *   - 单独统计真实文档引用次数（citations），并把 manuals:miss / kb:miss 等未命中占位符排除出条目排行；
  *   - axes.rows（知识层 K1–K4）× axes.cols（9 个故障域/部件）
- *   - matrix（层×域完整矩阵，含调用次数、命中率、归一化强度与代表引用）
- *   - itemRows / itemMatrix（细粒度文档/案例/档案 × 故障域，供下钻溯源）
- *   - layerSummary / topItems / recentCitations / totals
+ *   - matrix / itemRows / itemMatrix / layerSummary / topItems / recentCitations / totals / coverage
  */
 function buildHeatmap(opts = {}) {
-  const events = readUsageEvents(opts);
+  const { events, truncated, fileBytes, eventsScanned } = readUsageEventsMeta(opts);
   const recentLimit = Math.max(1, Math.min(200, Number(opts.limit) || 50));
 
-  // 1) 层 × 域 聚合
+  // 1) 层 × 域 聚合（请求级去重 + 真实引用计数）
   const cellMap = new Map();
   const layerStats = new Map();
   const itemMap = new Map();
@@ -337,8 +358,8 @@ function buildHeatmap(opts = {}) {
       layer: layer.id,
       label: layer.label,
       shortLabel: layer.shortLabel,
-      calls: 0,
-      hits: 0,
+      requests: new Map(), // reqKey -> { hit: boolean }
+      citations: 0,
       targets: new Set()
     });
     for (const dom of DOMAINS) {
@@ -348,47 +369,65 @@ function buildHeatmap(opts = {}) {
         layer: layer.id,
         colId: dom.id,
         colLabel: dom.label,
-        calls: 0,
-        hits: 0,
+        requests: new Map(), // reqKey -> { hit: boolean }
+        citations: 0,
         targets: new Map()
       });
     }
   }
 
-  let totalCalls = 0;
-  let totalHits = 0;
+  const globalRequests = new Map(); // `${layer}::${reqKey}` -> { hit: boolean }
+  let totalCitations = 0;
   const uniqueTargets = new Set();
 
-  for (const ev of events) {
-    totalCalls += 1;
-    if (ev.hit) totalHits += 1;
-    const itemKey = `${ev.layer}::${ev.targetId}`;
-    uniqueTargets.add(itemKey);
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    const reqKey = ev.requestId ? `${ev.layer}::${ev.requestId}` : `legacy::${ev.layer}::${i}`;
+    const isRealCitation = Boolean(ev.hit && !ev.isPlaceholder);
+
+    const gPrev = globalRequests.get(reqKey);
+    if (!gPrev) globalRequests.set(reqKey, { hit: isRealCitation });
+    else if (isRealCitation) gPrev.hit = true;
 
     const ls = layerStats.get(ev.layer);
     if (ls) {
-      ls.calls += 1;
-      if (ev.hit) ls.hits += 1;
-      ls.targets.add(ev.targetId);
+      const lPrev = ls.requests.get(reqKey);
+      if (!lPrev) ls.requests.set(reqKey, { hit: isRealCitation });
+      else if (isRealCitation) lPrev.hit = true;
+      if (isRealCitation) {
+        ls.citations += 1;
+        ls.targets.add(ev.targetId);
+      }
     }
 
     const cell = cellMap.get(`${ev.layer}::${ev.domain}`);
     if (cell) {
-      cell.calls += 1;
-      if (ev.hit) cell.hits += 1;
-      const tEntry = cell.targets.get(ev.targetId) || {
-        targetId: ev.targetId,
-        targetTitle: ev.targetTitle,
-        sourceKind: ev.sourceKind,
-        calls: 0,
-        hits: 0,
-        pages: new Set()
-      };
-      tEntry.calls += 1;
-      if (ev.hit) tEntry.hits += 1;
-      if (ev.page != null) tEntry.pages.add(ev.page);
-      cell.targets.set(ev.targetId, tEntry);
+      const cPrev = cell.requests.get(reqKey);
+      if (!cPrev) cell.requests.set(reqKey, { hit: isRealCitation });
+      else if (isRealCitation) cPrev.hit = true;
+
+      if (isRealCitation) {
+        cell.citations += 1;
+        const tEntry = cell.targets.get(ev.targetId) || {
+          targetId: ev.targetId,
+          targetTitle: ev.targetTitle,
+          sourceKind: ev.sourceKind,
+          calls: 0,
+          hits: 0,
+          pages: new Set()
+        };
+        tEntry.calls += 1;
+        tEntry.hits += 1;
+        if (ev.page != null) tEntry.pages.add(ev.page);
+        cell.targets.set(ev.targetId, tEntry);
+      }
     }
+
+    if (!isRealCitation) continue;
+
+    totalCitations += 1;
+    const itemKey = `${ev.layer}::${ev.targetId}`;
+    uniqueTargets.add(itemKey);
 
     let item = itemMap.get(itemKey);
     if (!item) {
@@ -406,25 +445,39 @@ function buildHeatmap(opts = {}) {
       itemMap.set(itemKey, item);
     }
     item.calls += 1;
-    if (ev.hit) item.hits += 1;
+    item.hits += 1;
     if (ev.ts && (!item.lastUsedAt || ev.ts > item.lastUsedAt)) item.lastUsedAt = ev.ts;
     if (ev.page != null) item.pages.add(ev.page);
     const dStat = item.domains.get(ev.domain) || { calls: 0, hits: 0, pages: new Set() };
     dStat.calls += 1;
-    if (ev.hit) dStat.hits += 1;
+    dStat.hits += 1;
     if (ev.page != null) dStat.pages.add(ev.page);
     item.domains.set(ev.domain, dStat);
   }
 
+  let totalCalls = 0;
+  let totalHits = 0;
+  for (const r of globalRequests.values()) {
+    totalCalls += 1;
+    if (r.hit) totalHits += 1;
+  }
+
   let maxCellCalls = 0;
   for (const cell of cellMap.values()) {
-    if (cell.calls > maxCellCalls) maxCellCalls = cell.calls;
+    const reqCount = cell.requests.size;
+    if (reqCount > maxCellCalls) maxCellCalls = reqCount;
   }
 
   const matrix = [];
   for (const layer of LAYERS) {
     for (const dom of DOMAINS) {
       const cell = cellMap.get(`${layer.id}::${dom.id}`);
+      let cellCalls = 0;
+      let cellHits = 0;
+      for (const r of cell.requests.values()) {
+        cellCalls += 1;
+        if (r.hit) cellHits += 1;
+      }
       const topCitations = [...cell.targets.values()]
         .sort((a, b) => b.calls - a.calls || a.targetId.localeCompare(b.targetId))
         .slice(0, 5)
@@ -442,10 +495,11 @@ function buildHeatmap(opts = {}) {
         layer: cell.layer,
         colId: cell.colId,
         colLabel: cell.colLabel,
-        calls: cell.calls,
-        hits: cell.hits,
-        hitRate: cell.calls ? Math.round((cell.hits / cell.calls) * 1000) / 10 : null,
-        intensity: maxCellCalls > 0 ? Number((cell.calls / maxCellCalls).toFixed(3)) : 0,
+        calls: cellCalls,
+        hits: cellHits,
+        citations: cell.citations,
+        hitRate: cellCalls ? Math.round((cellHits / cellCalls) * 1000) / 10 : null,
+        intensity: maxCellCalls > 0 ? Number((cellCalls / maxCellCalls).toFixed(3)) : 0,
         topCitations
       });
     }
@@ -511,22 +565,31 @@ function buildHeatmap(opts = {}) {
 
   const layerSummary = LAYERS.map((l) => {
     const s = layerStats.get(l.id);
+    let calls = 0;
+    let hits = 0;
+    for (const r of s.requests.values()) {
+      calls += 1;
+      if (r.hit) hits += 1;
+    }
     return {
       layer: l.id,
       label: l.label,
       shortLabel: l.shortLabel,
-      calls: s.calls,
-      hits: s.hits,
-      hitRate: s.calls ? Math.round((s.hits / s.calls) * 1000) / 10 : null,
+      calls,
+      hits,
+      citations: s.citations,
+      hitRate: calls ? Math.round((hits / calls) * 1000) / 10 : null,
       uniqueTargets: s.targets.size
     };
   });
 
   const recentCitations = events
+    .filter((ev) => ev.hit && !ev.isPlaceholder)
     .slice(-recentLimit)
     .reverse()
     .map((ev) => ({
       ts: ev.ts,
+      requestId: ev.requestId,
       layer: ev.layer,
       sourceKind: ev.sourceKind,
       targetId: ev.targetId,
@@ -556,10 +619,18 @@ function buildHeatmap(opts = {}) {
     totals: {
       totalCalls,
       totalHits,
+      totalCitations,
       hitRate: totalCalls ? Math.round((totalHits / totalCalls) * 1000) / 10 : null,
       activeLayers: layerSummary.filter((s) => s.calls > 0).length,
       uniqueTargets: uniqueTargets.size,
       maxCellCalls
+    },
+    coverage: {
+      truncated,
+      fileBytes,
+      maxBytes: MAX_TAIL_BYTES,
+      maxEvents: MAX_READ_EVENTS,
+      eventsScanned
     }
   };
 }

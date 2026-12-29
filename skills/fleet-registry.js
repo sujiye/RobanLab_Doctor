@@ -16,11 +16,29 @@ function fleetFile(dataRoot) {
 function readRaw(dataRoot) {
   const file = fleetFile(dataRoot);
   if (!fs.existsSync(file)) return { version: 1, robots: [] };
+  const raw = fs.readFileSync(file, 'utf8');
+  if (!raw.trim()) {
+    throw Object.assign(new Error('台账文件 robots.json 为空或被截断，已拒绝覆盖'), {
+      statusCode: 500,
+      code: 'FLEET_REGISTRY_CORRUPTED'
+    });
+  }
+  let parsed;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (parsed && Array.isArray(parsed.robots)) return parsed;
-  } catch (_) { /* fall through */ }
-  return { version: 1, robots: [] };
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw Object.assign(new Error(`台账文件 robots.json 已损坏，无法解析：${err.message}`), {
+      statusCode: 500,
+      code: 'FLEET_REGISTRY_CORRUPTED'
+    });
+  }
+  if (!parsed || !Array.isArray(parsed.robots)) {
+    throw Object.assign(new Error('台账文件 robots.json 结构不合法（缺少 robots 数组）'), {
+      statusCode: 500,
+      code: 'FLEET_REGISTRY_CORRUPTED'
+    });
+  }
+  return parsed;
 }
 
 function writeRaw(dataRoot, data) {
@@ -48,7 +66,7 @@ function normalizeDisabledJoints(list) {
   return [...set].sort((a, b) => a - b);
 }
 
-function validateRobotEntry(input = {}) {
+function validateRobotEntry(input = {}, { existing = null } = {}) {
   const id = String(input.id || '').trim();
   if (!id || id.length > 40 || !/^[A-Za-z0-9._\u4e00-\u9fa5-]+$/.test(id)) {
     throw Object.assign(new Error('机器人编号（id）不合法，支持字母/数字/中文/-/_/.，长度 1–40'), { statusCode: 400, code: 'INVALID_ROBOT_ID' });
@@ -57,32 +75,39 @@ function validateRobotEntry(input = {}) {
   if (!host || host.length > 253 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(host)) {
     throw Object.assign(new Error('机器人 IP/主机名格式不合法'), { statusCode: 400, code: 'INVALID_HOST' });
   }
-  const user = String(input.user || 'lemon').trim();
+  const user = String(input.user !== undefined ? input.user : (existing?.user || 'lemon')).trim();
   if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(user)) {
     throw Object.assign(new Error('SSH 用户名不合法'), { statusCode: 400, code: 'INVALID_USER' });
   }
   const portProvided = input.port !== undefined && input.port !== null && input.port !== '';
-  const port = portProvided ? Number(input.port) : 22;
+  const port = portProvided ? Number(input.port) : (existing?.port || 22);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw Object.assign(new Error('SSH 端口不合法'), { statusCode: 400, code: 'INVALID_PORT' });
   }
-  const proxy = input.proxy ? String(input.proxy).trim() : null;
+  const proxyRaw = input.proxy !== undefined ? input.proxy : existing?.proxy;
+  const proxy = proxyRaw ? String(proxyRaw).trim() : null;
   if (proxy) {
     const m = /^([A-Za-z0-9][A-Za-z0-9.-]{0,252}):(\d{1,5})$/.exec(proxy);
     if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) {
       throw Object.assign(new Error('代理格式必须是 host:port'), { statusCode: 400, code: 'INVALID_PROXY' });
     }
   }
+  const disabledJointIds = input.disabledJointIds === undefined
+    ? (existing && Array.isArray(existing.disabledJointIds) ? normalizeDisabledJoints(existing.disabledJointIds) : [])
+    : normalizeDisabledJoints(input.disabledJointIds);
+  const name = input.name !== undefined ? String(input.name || id).trim().slice(0, 80) : (existing?.name || id);
+  const model = input.model !== undefined ? String(input.model || '').trim().slice(0, 40) : (existing?.model || '');
+  const notes = input.notes !== undefined ? String(input.notes || '').trim().slice(0, 500) : (existing?.notes || '');
   return {
     id,
-    name: String(input.name || id).trim().slice(0, 80),
+    name,
     host,
     user,
     port,
     proxy,
-    model: String(input.model || '').trim().slice(0, 40),
-    disabledJointIds: normalizeDisabledJoints(input.disabledJointIds),
-    notes: String(input.notes || '').trim().slice(0, 500)
+    model,
+    disabledJointIds,
+    notes
   };
 }
 
@@ -128,15 +153,23 @@ function findByHost(dataRoot, host) {
 }
 
 function upsert(dataRoot, input) {
-  const entry = validateRobotEntry(input);
   const data = readRaw(dataRoot);
-  const idx = data.robots.findIndex((r) => r.id === entry.id);
-  const existing = idx >= 0 ? data.robots[idx] : {};
+  const targetId = String((input && input.id) || '').trim();
+  const idx = data.robots.findIndex((r) => r.id === targetId);
+  const existing = idx >= 0 ? data.robots[idx] : null;
+  const entry = validateRobotEntry(input, { existing });
+  const conflict = data.robots.find((r) => r.id !== entry.id && r.host === entry.host);
+  if (conflict) {
+    throw Object.assign(
+      new Error(`地址 ${entry.host} 已被机器人编号 ${conflict.id} 占用，不能重复登记同一地址`),
+      { statusCode: 409, code: 'DUPLICATE_HOST' }
+    );
+  }
   const merged = {
-    ...existing,
+    ...(existing || {}),
     ...entry,
-    lastSelfcheck: existing.lastSelfcheck || null,
-    lastMotion: existing.lastMotion || null,
+    lastSelfcheck: (existing && existing.lastSelfcheck) || null,
+    lastMotion: (existing && existing.lastMotion) || null,
     updatedAt: new Date().toISOString()
   };
   if (idx >= 0) data.robots[idx] = merged;
@@ -165,6 +198,8 @@ function updateSelfcheck(dataRoot, id, result) {
     hostname: result.hostname || null,
     robotModel: result.robotModel || null,
     summary: result.summary || null,
+    criticalUnknown: result.criticalUnknown === true,
+    criticalUnknownIds: Array.isArray(result.criticalUnknownIds) ? [...result.criticalUnknownIds] : [],
     reportPath: result.reportPath || null,
     error: result.error || null
   };

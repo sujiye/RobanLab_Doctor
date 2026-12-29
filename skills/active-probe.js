@@ -505,17 +505,26 @@ function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
   }
 
   if (tests.includes('roslog')) {
-    const count = num(raw.LIVE_ROSLOG_ERROR_COUNT) || 0;
-    const dead = num(raw.LIVE_ROSLOG_DEAD_COUNT) || 0;
+    const parseNonNegInt = (v) => {
+      const s = String(v == null ? '' : v).trim();
+      if (!/^\d+$/.test(s)) return null;
+      const n = Number(s);
+      return Number.isSafeInteger(n) ? n : null;
+    };
+    const count = parseNonNegInt(raw.LIVE_ROSLOG_ERROR_COUNT);
+    const dead = parseNonNegInt(raw.LIVE_ROSLOG_DEAD_COUNT);
     const errors = redactIp(String(raw.LIVE_ROSLOG_ERRORS || '').replace(/\|/g, ' | ')).slice(0, 600);
     const deadText = redactIp(String(raw.LIVE_ROSLOG_DEAD || '').replace(/\|/g, ' | ')).slice(0, 400);
     let status;
     let detail;
-    if (count > 0 || dead > 0) {
+    if ((count !== null && count > 0) || (dead !== null && dead > 0)) {
       status = 'warn';
-      detail = `日志实测：rosout ERROR ${count} 条，roslaunch 进程退出 ${dead} 条` +
-        (errors && errors !== 'NONE' ? `；最近错误：${errors.slice(0, 260)}` : '') +
-        (deadText && deadText !== 'NONE' ? `；退出：${deadText.slice(0, 160)}` : '');
+      detail = `日志实测：rosout ERROR ${count === null ? '不可读' : `${count} 条`}，roslaunch 进程退出 ${dead === null ? '不可读' : `${dead} 条`}` +
+        (errors && errors !== 'NONE' && errors !== 'UNAVAILABLE' ? `；最近错误：${errors.slice(0, 260)}` : '') +
+        (deadText && deadText !== 'NONE' && deadText !== 'UNAVAILABLE' ? `；退出：${deadText.slice(0, 160)}` : '');
+    } else if (count === null || dead === null) {
+      status = 'unknown';
+      detail = `日志实测：日志文件缺失或计数无效（rosout=${count === null ? '无效/不可读' : count}，roslaunch=${dead === null ? '无效/不可读' : dead}）`;
     } else {
       status = 'ok';
       detail = '日志实测：rosout 未发现 ERROR 记录，roslaunch 未记录进程退出';
@@ -529,10 +538,13 @@ function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
     const load = raw.LIVE_LOADAVG || '';
     const mem = num(raw.LIVE_MEM_AVAIL_MB);
     const disk = num(raw.LIVE_DISK_PCT);
-    let status = 'ok';
+    const hasAnyHostEvidence = Boolean(uptime || load || mem !== null || disk !== null);
+    let status = hasAnyHostEvidence ? 'ok' : 'unknown';
     if (disk !== null && disk >= 95) status = 'fail';
     else if (disk !== null && disk >= 85) status = 'warn';
-    const detail = `主机实测：运行 ${uptime || '—'}；负载 ${load || '—'}；可用内存 ${fmt(mem, 0)} MB；根分区 ${disk === null ? '—' : `${fmt(disk, 0)}%`}`;
+    const detail = hasAnyHostEvidence
+      ? `主机实测：运行 ${uptime || '—'}；负载 ${load || '—'}；可用内存 ${fmt(mem, 0)} MB；根分区 ${disk === null ? '—' : `${fmt(disk, 0)}%`}`
+      : '主机实测：未采集到 uptime / load / 内存 / 磁盘数据（可能采集提前中断）';
     readings.host = { uptime, loadavg: load, memAvailMb: mem, diskPct: disk };
     push('host', '主机运行状态', 'uptime / /proc/loadavg / free -m / df -P', status, detail, readings.host);
   }
@@ -640,6 +652,7 @@ async function run(ctx, input = {}) {
   let steps;
   let activeChecks;
   let readings;
+  const incomplete = res.code !== 0 || raw.LIVE_DONE !== 'OK';
   if (!raw.LIVE_HOST && res.code !== 0) {
     const tail = redactIp(stderr.trim().slice(-800));
     steps = [{
@@ -653,6 +666,25 @@ async function run(ctx, input = {}) {
     steps = evaluated.steps;
     activeChecks = evaluated.checks;
     readings = evaluated.readings;
+    if (incomplete) {
+      const tail = redactIp(stderr.trim().slice(-400));
+      const reason = res.code !== 0
+        ? `现场实测脚本中途异常退出（exit=${res.code}）${tail ? `：${tail}` : ''}`
+        : '现场实测脚本缺少结束标记（LIVE_DONE=OK），采集结果可能不完整';
+      steps.unshift({
+        id: 'ssh_incomplete',
+        title: 'SSH 实测完整性',
+        command: 'ssh <robot> bash -s（只读实测脚本）',
+        status: 'fail',
+        detail: reason
+      });
+      activeChecks.unshift({
+        id: 'live_ssh_incomplete',
+        status: 'fail',
+        detail: reason,
+        evidence: { exitCode: res.code, doneMarker: raw.LIVE_DONE || null }
+      });
+    }
   }
 
   const checks = [...priorChecks, ...activeChecks];
@@ -661,6 +693,8 @@ async function run(ctx, input = {}) {
     ranAt: new Date().toISOString(),
     host: raw.LIVE_HOST || '',
     time: raw.LIVE_TIME || '',
+    incomplete,
+    exitCode: res.code,
     tests,
     steps,
     readings

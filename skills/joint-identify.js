@@ -14,6 +14,7 @@
 
 const fsDefault = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const jointPositions = require('./joint-positions.js');
 
 const id = 'joint-identify';
@@ -30,10 +31,31 @@ const inputs = {
 const MIN_MOVE_DEG = 1.5;
 const AMBIGUITY_RATIO = 0.6;
 
-function stateDirOf(ctx, provided) {
-  return provided || (ctx && ctx.calibrationDir
+function robotScopeKey(ctx, robotId) {
+  const rid = String(robotId || (ctx && ctx.robotId) || '').trim();
+  if (rid) {
+    if (/(?:\d{1,3}\.){3}\d{1,3}/.test(rid)) {
+      const digest = crypto.createHash('sha256').update(`rid:${rid}`).digest('hex').slice(0, 12);
+      return `robot-h-${digest}`;
+    }
+    const safe = rid.replace(/[^A-Za-z0-9._\u4e00-\u9fa5-]/g, '_').slice(0, 48);
+    if (safe) return `robot-${safe}`;
+  }
+  const host = ctx && ctx.remote && ctx.remote.host ? String(ctx.remote.host).trim() : '';
+  if (host) {
+    const port = ctx.remote.port ? String(ctx.remote.port) : '22';
+    const digest = crypto.createHash('sha256').update(`${host}:${port}`).digest('hex').slice(0, 12);
+    return `host-${digest}`;
+  }
+  return null;
+}
+
+function stateDirOf(ctx, provided, robotId) {
+  const base = provided || (ctx && ctx.calibrationDir
     ? path.join(ctx.calibrationDir, 'state')
     : path.join(process.cwd(), 'calibration', 'state'));
+  const scope = robotScopeKey(ctx, robotId);
+  return scope ? path.join(base, scope) : base;
 }
 
 function readJson(fs, file) {
@@ -65,10 +87,12 @@ async function run(ctx, {
   controlApproved = false,
   jointId = null,
   expectedZero = 0,
-  stateDir
+  stateDir,
+  robotId = null
 } = {}) {
   const fs = ctx.fs || fsDefault;
-  const dir = stateDirOf(ctx, stateDir);
+  const scopeKey = robotScopeKey(ctx, robotId);
+  const dir = stateDirOf(ctx, stateDir, robotId);
   const baselineFile = path.join(dir, 'joint-baseline.json');
   const identifiedFile = path.join(dir, 'joint-identified.json');
   const zeroFile = path.join(dir, 'joint-zero.json');
@@ -78,26 +102,27 @@ async function run(ctx, {
     if (read.status !== 'ok') {
       return { state: { jointIdentify: read }, ...read };
     }
-    const saved = { at: new Date().toISOString(), values: read.values };
+    const saved = { at: new Date().toISOString(), robotKey: scopeKey, values: read.values };
     writeJson(fs, baselineFile, saved);
     ctx.log(`[joint-identify] baseline saved ${baselineFile}`);
     return {
-      state: { jointIdentify: { phase, status: 'baseline_saved', file: baselineFile, values: read.values } },
+      state: { jointIdentify: { phase, status: 'baseline_saved', file: baselineFile, robotKey: scopeKey, values: read.values } },
       phase,
       status: 'baseline_saved',
       file: baselineFile,
+      robotKey: scopeKey,
       values: read.values
     };
   }
 
   if (phase === 'diff') {
     const baseline = readJson(fs, baselineFile);
-    if (!baseline || !Array.isArray(baseline.values)) {
+    if (!baseline || !Array.isArray(baseline.values) || (scopeKey && baseline.robotKey && baseline.robotKey !== scopeKey)) {
       return {
         state: { jointIdentify: { phase, status: 'need_baseline' } },
         phase,
         status: 'need_baseline',
-        message: '先运行 baseline，再让用户手动转动一个关节。'
+        message: '先为当前机器人运行 baseline，再手动转动一个关节。'
       };
     }
     const read = await jointPositions.refreshAndRead(ctx, { controlApproved });
@@ -120,6 +145,7 @@ async function run(ctx, {
     }
     const saved = {
       at: new Date().toISOString(),
+      robotKey: scopeKey,
       status,
       jointId: status === 'identified' ? top.jointId : null,
       delta: status === 'identified' ? top.delta : null,
@@ -138,13 +164,14 @@ async function run(ctx, {
 
   if (phase === 'zero') {
     const identified = readJson(fs, identifiedFile);
-    const targetId = Number(jointId || (identified && identified.jointId));
+    const validIdentified = identified && (!scopeKey || !identified.robotKey || identified.robotKey === scopeKey) ? identified : null;
+    const targetId = Number(jointId || (validIdentified && validIdentified.jointId));
     if (!Number.isInteger(targetId) || targetId < 1 || targetId > 22) {
       return {
         state: { jointIdentify: { phase, status: 'need_identification' } },
         phase,
         status: 'need_identification',
-        message: '先运行 diff 识别关节 ID，或用 jointId 显式指定。'
+        message: '先为当前机器人运行 diff 识别关节 ID，或用 jointId 显式指定。'
       };
     }
     const read = await jointPositions.refreshAndRead(ctx, { controlApproved });
@@ -166,6 +193,7 @@ async function run(ctx, {
     const result = {
       phase,
       status: 'zero_captured',
+      robotKey: scopeKey,
       jointId: targetId,
       zeroAngle,
       expectedZero: expected,
@@ -184,5 +212,5 @@ async function run(ctx, {
 
 module.exports = {
   id, title, description, inputs, run,
-  computeCandidates, MIN_MOVE_DEG, AMBIGUITY_RATIO
+  computeCandidates, robotScopeKey, stateDirOf, MIN_MOVE_DEG, AMBIGUITY_RATIO
 };

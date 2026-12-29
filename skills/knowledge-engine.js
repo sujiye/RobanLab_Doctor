@@ -18,8 +18,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const safety = require('./safety.js');
 const telemetry = require('./knowledge-telemetry.js');
+
+function newRequestId(prefix = 'req') {
+  return `${prefix}-${crypto.randomBytes(6).toString('hex')}`;
+}
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const KNOWLEDGE_DIR = path.join(REPO_ROOT, 'knowledge');
@@ -604,10 +609,12 @@ function searchManuals(query, opts = {}) {
   }
 
   if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k3');
     const inferredDomain = telemetry.inferDomain({ domain: opts.domain, query: tokens.raw });
     if (hits.length) {
       telemetry.recordBatch(
-        hits.slice(0, 3).map((h) => ({
+        hits.map((h) => ({
+          requestId,
           layer: 'K3',
           sourceKind: h.sourceKind,
           targetId: h.doc,
@@ -625,14 +632,16 @@ function searchManuals(query, opts = {}) {
     } else {
       telemetry.recordUsage(
         {
+          requestId,
           layer: 'K3',
           sourceKind: 'official_manual',
-          targetId: docFilter || 'manuals:miss',
+          targetId: docFilter ? `manuals:${docFilter}:miss` : 'manuals:miss',
           targetTitle: docFilter ? `手册筛选未命中：${docFilter}` : '手册检索未命中',
           domain: inferredDomain,
           caller: opts.caller || 'search_manuals',
           query: tokens.raw,
           hit: false,
+          isPlaceholder: true,
           score: 0
         },
         { kbDir: opts.kbDir, usageFile: opts.usageFile }
@@ -654,7 +663,28 @@ function searchKbCases(query, opts = {}) {
   if (!tokens.normalized) return { query: '', matches: [] };
   const kbDir = resolveKbDir(opts.kbDir);
   const casesDir = path.join(kbDir, 'cases');
-  if (!fs.existsSync(casesDir)) return { query: tokens.raw, matches: [] };
+  if (!fs.existsSync(casesDir)) {
+    if (opts.recordTelemetry !== false) {
+      const requestId = opts.requestId || newRequestId('k4');
+      telemetry.recordUsage(
+        {
+          requestId,
+          layer: 'K4',
+          sourceKind: 'kb_case',
+          targetId: 'kb:miss',
+          targetTitle: '历史案例库检索未命中',
+          domain: telemetry.inferDomain({ domain: opts.domain, query: tokens.raw }),
+          caller: opts.caller || 'search_kb',
+          query: tokens.raw,
+          hit: false,
+          isPlaceholder: true,
+          score: 0
+        },
+        { kbDir, usageFile: opts.usageFile }
+      );
+    }
+    return { query: tokens.raw, matches: [] };
+  }
 
   const maxHits = Math.max(1, Math.min(15, Number(opts.limit) || 5));
   const files = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).sort();
@@ -727,9 +757,11 @@ function searchKbCases(query, opts = {}) {
   const matches = scored.slice(0, maxHits).map((s) => s.item);
 
   if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k4');
     if (matches.length) {
       telemetry.recordBatch(
-        matches.slice(0, 3).map((m) => ({
+        matches.map((m) => ({
+          requestId,
           layer: 'K4',
           sourceKind: 'kb_case',
           targetId: m.id,
@@ -745,6 +777,7 @@ function searchKbCases(query, opts = {}) {
     } else {
       telemetry.recordUsage(
         {
+          requestId,
           layer: 'K4',
           sourceKind: 'kb_case',
           targetId: 'kb:miss',
@@ -753,6 +786,7 @@ function searchKbCases(query, opts = {}) {
           caller: opts.caller || 'search_kb',
           query: tokens.raw,
           hit: false,
+          isPlaceholder: true,
           score: 0
         },
         { kbDir, usageFile: opts.usageFile }
@@ -984,21 +1018,42 @@ function searchK1(query, opts = {}) {
   results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const top = results.slice(0, Math.max(1, Math.min(10, Number(opts.limit) || 4)));
 
-  if (opts.recordTelemetry !== false && top.length) {
-    telemetry.recordBatch(
-      top.slice(0, 2).map((r) => ({
-        layer: 'K1',
-        sourceKind: r.sourceKind,
-        targetId: r.id,
-        targetTitle: r.title,
-        domain: r.domain,
-        caller: opts.caller || 'search_k1',
-        query: tokens.raw,
-        hit: true,
-        score: r.score
-      })),
-      { kbDir: opts.kbDir, usageFile: opts.usageFile }
-    );
+  if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k1');
+    if (top.length) {
+      telemetry.recordBatch(
+        top.map((r) => ({
+          requestId,
+          layer: 'K1',
+          sourceKind: r.sourceKind,
+          targetId: r.id,
+          targetTitle: r.title,
+          domain: r.domain,
+          caller: opts.caller || 'search_k1',
+          query: tokens.raw,
+          hit: true,
+          score: r.score
+        })),
+        { kbDir: opts.kbDir, usageFile: opts.usageFile }
+      );
+    } else {
+      telemetry.recordUsage(
+        {
+          requestId,
+          layer: 'K1',
+          sourceKind: 'robot_profile',
+          targetId: 'k1:miss',
+          targetTitle: '设备档案检索未命中',
+          domain: telemetry.inferDomain({ domain: opts.domain, query: tokens.raw }),
+          caller: opts.caller || 'search_k1',
+          query: tokens.raw,
+          hit: false,
+          isPlaceholder: true,
+          score: 0
+        },
+        { kbDir: opts.kbDir, usageFile: opts.usageFile }
+      );
+    }
   }
   return top;
 }
@@ -1059,21 +1114,42 @@ function searchK2(query, opts = {}) {
   scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const top = scored.slice(0, Math.max(1, Math.min(8, Number(opts.limit) || 3)));
 
-  if (opts.recordTelemetry !== false && top.length) {
-    telemetry.recordBatch(
-      top.slice(0, 2).map((r) => ({
-        layer: 'K2',
-        sourceKind: 'experiment_profile',
-        targetId: r.id,
-        targetTitle: r.title,
-        domain: r.domain,
-        caller: opts.caller || 'search_k2',
-        query: tokens.raw,
-        hit: true,
-        score: r.score
-      })),
-      { kbDir: opts.kbDir, usageFile: opts.usageFile }
-    );
+  if (opts.recordTelemetry !== false) {
+    const requestId = opts.requestId || newRequestId('k2');
+    if (top.length) {
+      telemetry.recordBatch(
+        top.map((r) => ({
+          requestId,
+          layer: 'K2',
+          sourceKind: 'experiment_profile',
+          targetId: r.id,
+          targetTitle: r.title,
+          domain: r.domain,
+          caller: opts.caller || 'search_k2',
+          query: tokens.raw,
+          hit: true,
+          score: r.score
+        })),
+        { kbDir: opts.kbDir, usageFile: opts.usageFile }
+      );
+    } else {
+      telemetry.recordUsage(
+        {
+          requestId,
+          layer: 'K2',
+          sourceKind: 'experiment_profile',
+          targetId: 'k2:miss',
+          targetTitle: '课程实验档案检索未命中',
+          domain: telemetry.inferDomain({ domain: opts.domain, query: tokens.raw }),
+          caller: opts.caller || 'search_k2',
+          query: tokens.raw,
+          hit: false,
+          isPlaceholder: true,
+          score: 0
+        },
+        { kbDir: opts.kbDir, usageFile: opts.usageFile }
+      );
+    }
   }
   return top;
 }

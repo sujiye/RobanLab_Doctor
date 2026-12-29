@@ -377,7 +377,10 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
 
   let verdict = 'pending';
   let verdictLabel = '待完成运动检测';
-  if (abnormalJointIds.length > 0) {
+  if (healthyCount === 0) {
+    verdict = 'abnormal';
+    verdictLabel = '全部 22 个关节均已隔离，无可用健康关节，建议报修换机';
+  } else if (abnormalJointIds.length > 0) {
     verdict = 'abnormal';
     verdictLabel = `发现 ${abnormalJointIds.length} 个异常关节，建议报修换机`;
   } else if (recheckJointIds.length > 0) {
@@ -456,11 +459,20 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
   let recommendation = '';
   const scStatus = sc ? sc.status : null;
   const scFailed = scStatus === 'fail' || scStatus === 'unreachable';
-  const scKnownGood = scStatus === 'ok' || scStatus === 'warn';
-  if (scFailed || motionSum.abnormalJointIds.length > 0) {
+  const scHasCriticalUnknown = Boolean(
+    sc && (
+      scStatus === 'unknown' ||
+      scStatus === 'incomplete' ||
+      sc.criticalUnknown === true ||
+      (Array.isArray(sc.criticalUnknownIds) && sc.criticalUnknownIds.length > 0)
+    )
+  );
+  const scKnownGood = (scStatus === 'ok' || scStatus === 'warn') && !scHasCriticalUnknown;
+  if (scFailed || motionSum.healthyCount === 0 || motionSum.abnormalJointIds.length > 0) {
     overallStatus = '建议报修换机';
     const reasons = [];
     if (scFailed) reasons.push(`静态体检状态为 ${scStatus}`);
+    if (motionSum.healthyCount === 0) reasons.push('全部 22 个关节均已隔离，无可用健康关节');
     if (motionSum.abnormalJointIds.length > 0) reasons.push(`运动检测发现异常关节 ${motionSum.abnormalJointIds.map(j => 'J' + j).join('、')}`);
     recommendation = `${reasons.join('；')}。建议登记报修并更换健康机器人开展实验。`;
   } else if (motionSum.recheckJointIds.length > 0) {
@@ -470,7 +482,10 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     overallStatus = '验机进行中';
     const gaps = [];
     if (!sc) gaps.push('尚未完成静态自检');
-    else if (!scKnownGood) gaps.push(`静态自检状态为 ${scStatus}，需重新执行静态自检`);
+    else if (scHasCriticalUnknown) {
+      const ids = Array.isArray(sc.criticalUnknownIds) && sc.criticalUnknownIds.length ? `（${sc.criticalUnknownIds.join('、')}）` : '';
+      gaps.push(`静态自检存在关键未知项${ids}，需重新核查`);
+    } else if (!scKnownGood) gaps.push(`静态自检状态为 ${scStatus}，需重新执行静态自检`);
     if (motionSum.pendingJointIds.length > 0) gaps.push(`待测关节 ${motionSum.pendingJointIds.length} 个`);
     if (motionSum.pendingObservationJointIds.length > 0) gaps.push(`待录入现场观察 ${motionSum.pendingObservationJointIds.length} 个`);
     recommendation = `当前健康关节已通过 ${motionSum.passedCount}/${motionSum.healthyCount}（${gaps.join('，')}），补齐后即可定型。`;

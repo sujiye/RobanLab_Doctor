@@ -237,6 +237,7 @@ def ros_run(p, out):
     deadline = clock() + p['timeoutSec']
     cancelled = threading.Event()
     acquired = threading.Event()
+    ownership = dict(state='idle')
     lock = threading.RLock()
     streaming = threading.Event()
     ids = p['jointIds']
@@ -287,24 +288,59 @@ def ros_run(p, out):
         cancelled.set()
         streaming.clear()
         with lock:
-            if not acquired.is_set():
+            if not acquired.is_set() and ownership['state'] not in ('acquiring', 'partial_acquire', 'held'):
                 return
+            prev_state = ownership['state']
             acquired.clear()
-            for attempt in range(3):
-                try:
-                    jump('stop')
-                    break
-                except Exception as exc:
-                    if attempt == 2:
-                        out['errors'].append('STOP: '+str(exc))
+            try:
+                cur_master = master()
+            except Exception as exc:
+                out['errors'].append('CLEANUP_MASTER_CHECK: ' + str(exc))
+                ownership['state'] = 'unknown'
+                return
+            if cur_master != 98:
+                if cur_master == 0:
+                    try:
+                        cur_status = status().data
+                    except Exception:
+                        cur_status = 'unknown'
+                    out['postState'] = dict(status=cur_status, masterId=0)
+                    if prev_state == 'held' and cur_status == 'preReady':
+                        out['stoppedSafely'] = True
+                        ownership['state'] = 'released'
                     else:
-                        time.sleep(.3)
+                        ownership['state'] = 'idle'
+                else:
+                    ownership['state'] = 'lost'
+                    out['postState'] = dict(status='unknown', masterId=cur_master)
+                    out['errors'].append('CONTROL_LOST_SKIP_RESET: masterId=' + str(cur_master))
+                return
+            if prev_state == 'held':
+                for attempt in range(3):
+                    try:
+                        if master() != 98:
+                            ownership['state'] = 'lost'
+                            out['errors'].append('CONTROL_LOST_BEFORE_STOP')
+                            return
+                        jump('stop')
+                        break
+                    except Exception as exc:
+                        if attempt == 2:
+                            out['errors'].append('STOP: '+str(exc))
+                        else:
+                            time.sleep(.3)
             for attempt in range(3):
                 try:
+                    if master() != 98:
+                        ownership['state'] = 'lost'
+                        out['errors'].append('CONTROL_LOST_BEFORE_RESET')
+                        return
                     reset = jump('reset')
                     out['postState'] = dict(status=status().data, masterId=master())
                     check(reset == 21 and out['postState'] == dict(status='preReady', masterId=0), 'RELEASE_FAILED')
-                    out['stoppedSafely'] = True
+                    ownership['state'] = 'released'
+                    if prev_state == 'held':
+                        out['stoppedSafely'] = True
                     out['postState']['angles'] = cache()
                     break
                 except Exception as exc:
@@ -391,6 +427,15 @@ def ros_run(p, out):
             if offset_disabled:
                 pre['offsetDisabledJointIds'] = offset_disabled
                 check(False, 'DISABLED_JOINT_OFFSET')
+        support_ids = p.get('supportJointIds') or []
+        if support_ids:
+            bad_support = [
+                sid for sid in support_ids
+                if isinstance(sid, int) and 1 <= sid <= 22 and abs(pre['angles'][sid - 1] - INIT[sid - 1]) > p['startPoseToleranceDeg']
+            ]
+            if bad_support:
+                pre['offsetSupportJointIds'] = bad_support
+                check(False, 'SUPPORT_POSE')
         first = p['samples'][0]['targets']
         delta = dict((str(i), pre['angles'][i-1]-first[str(i)]) for i in ids)
         check(max(map(abs, delta.values())) <= p['startPoseToleranceDeg'], 'START_POSE')
@@ -424,15 +469,23 @@ def ros_run(p, out):
               head_queue_zero, 'BUSY')
         with lock:
             guard()
-            acquired.set()
-            check(jump('setStatus') == 22 and master() == 98, 'ACQUIRE_FAILED')
+            ownership['state'] = 'acquiring'
+            jump_res = jump('setStatus')
+            cur_master = master()
+            if jump_res == 22 and cur_master == 98:
+                ownership['state'] = 'held'
+                acquired.set()
+            elif cur_master == 98:
+                ownership['state'] = 'partial_acquire'
+            else:
+                ownership['state'] = 'lost'
+            check(jump_res == 22 and cur_master == 98, 'ACQUIRE_FAILED')
         epoch = start_epoch(out)
         streaming.set()
         for n, s in enumerate(p['samples']):
             if n % 25 == 0:
                 state = status()
-                check(master() == 98 and state.data in ('ready', 'running', 'pause')
-                      and state.jointQueueSize < 12, 'CONTROL_LOST')
+                check(state.data in ('ready', 'running', 'pause') and state.jointQueueSize < 12, 'CONTROL_LOST')
             due = epoch+s['t']
             if n:
                 previous = out['targetSeries'][-1]
@@ -448,8 +501,18 @@ def ros_run(p, out):
             values = [s['targets'][str(i)] for i in ids]
             msg = (JointControlPoint(positions=values, mainControlID=98) if head else
                    JointState(name=list(map(str, ids+[98])), position=values))
+            cur_master = master()
             with lock:
                 guard()
+                if cur_master != 98:
+                    ownership['state'] = 'lost'
+                    acquired.clear()
+                    check(False, 'CONTROL_LOST')
+                elapsed = clock()-epoch
+                check(elapsed-s['t'] < .25 and pub.get_num_connections(), 'STREAM_LATE_OR_DISCONNECTED')
+                feedback = out['feedbackSeries']
+                if elapsed > .25:
+                    check(elapsed-(feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
                 pub.publish(msg)
             out['targetSeries'].append(dict(t=elapsed, targets=s['targets']))
         while True:

@@ -47,9 +47,10 @@ async function run(ctx, input) {
   if (disabled.length > 0) plan.disabledJointIds = disabled;
   if (input.approval?.allowOffsetDisabledJoints === true) plan.allowOffsetDisabledJoints = true;
   const remote = input.approval.mode === 'remote';
+  const abortSignal = input.signal || ctx.signal || null;
   try {
     const res = remote ? await (ctx.sshRun || ssh).run(ctx, {
-      command:'bash -s', input:remoteScript(plan), timeoutMs:(plan.timeoutSec+15)*1000
+      command:'bash -s', input:remoteScript(plan), timeoutMs:(plan.timeoutSec+15)*1000, signal: abortSignal
     }) : await simulate(plan,input.approval.fault);
     if (res.code !== 0) throw Error('EXECUTOR_FAILED');
     const output = JSON.parse(res.stdout);
@@ -57,6 +58,10 @@ async function run(ctx, input) {
         !Array.isArray(output.targetSeries)) throw Error('INVALID_EXECUTOR_RESPONSE');
     return output;
   } catch (err) {
+    if (err && err.code === 'ABORTED') {
+      return { errors:['CANCELLED'],
+        stoppedSafely:false, preflight:{}, postState:{}, feedbackSeries:[], targetSeries:[], feedbackSource:null };
+    }
     return { errors:[remote ? 'REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE' : err.message],
       stoppedSafely:false, preflight:{}, postState:{}, feedbackSeries:[], targetSeries:[], feedbackSource:null };
   }

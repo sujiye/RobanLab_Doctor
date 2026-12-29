@@ -164,7 +164,7 @@ test('code-patch：完整闭环（preview → 门禁校验 → apply 备份写�
       mode: 'local',
       allowedRoots: [dir],
       edits,
-      reason: '修复下巴相机话题拼写错误（10.29.101.186）'
+      reason: '修复下巴相机话题拼写错误（192.0.2.10）'
     });
     assert.equal(previewOut.preview.status, 'ready');
     assert.equal(previewOut.preview.canApply, true);
@@ -207,7 +207,7 @@ test('code-patch：完整闭环（preview → 门禁校验 → apply 备份写�
       allowedRoots: [dir],
       expectedBaseHash: baseHash,
       edits,
-      reason: '修复下巴相机话题拼写错误（来源 10.29.101.186）',
+      reason: '修复下巴相机话题拼写错误（来源 192.0.2.10）',
       confirm: true,
       reportDir
     });

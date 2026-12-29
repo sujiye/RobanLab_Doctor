@@ -54,6 +54,7 @@ const ACTIONS = {
   identify: { label: '关节 ID 识别', button: '打开关节识别', safe: true },
   visual_diagnosis: { label: '视觉诊断', button: '打开视觉诊断', safe: true },
   motion_fault_review: { label: '核对故障关节与降级方案', button: '核对故障关节', safe: true },
+  motion_test: { label: '标准关节运动测试', button: '打开运动测试预演', safe: false },
   demo: { label: '演示模式', button: '运行演示', safe: true },
   connect_robot: { label: '连接机器人', button: '连接机器人', safe: true },
   open_kb: { label: '知识库', button: '打开知识库', safe: true },
@@ -147,11 +148,11 @@ const TOOLS = [
   },
   {
     name: 'list_reports',
-    description: '列出本地自检/修复/视觉诊断/标定报告，可按类型筛选。需要引用报告或查找历史时使用。',
+    description: '列出本地自检/实验室验机/修复/视觉诊断/标定报告，可按类型筛选。需要引用报告或查找历史时使用。',
     input_schema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['all', 'selfcheck', 'diagnosis', 'calibration'] }
+        kind: { type: 'string', enum: ['all', 'selfcheck', 'fleet', 'diagnosis', 'calibration'] }
       },
       additionalProperties: false
     }

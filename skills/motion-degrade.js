@@ -45,6 +45,7 @@ function makeStep(testId, group, reason, { degraded = false, params = null, note
   return {
     group,
     testId: c.testId,
+    title: registry.caseTitle(c) || c.testId,
     jointIds: [...c.jointIds],
     testedJointIds: [...(c.testedJointIds || c.jointIds)],
     clearanceJointIds: [...(c.clearanceJointIds || [])],
@@ -658,6 +659,7 @@ function recommendAlternatives({ testId, disabledJointIds = [], supportMode = 's
 
   const recommendedAlternatives = alts.map(s => ({
     testId: s.testId,
+    title: s.title || registry.caseTitle(caseById(s.testId)) || s.testId,
     jointIds: s.jointIds,
     testedJointIds: s.testedJointIds,
     clearanceJointIds: s.clearanceJointIds,
