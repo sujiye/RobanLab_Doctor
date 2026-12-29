@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
 import "../labels.js" as L
+import "../pages/motionOverviewData.js" as OverviewData
 
 ScrollView {
     id: scroll
@@ -22,6 +23,13 @@ ScrollView {
     readonly property bool busy: cr ? cr.busy === true : false
     readonly property string targetPath: cr ? String(cr.targetPath || "") : ""
     readonly property string resolvedMode: cr ? String(cr.resolvedMode || "") : ""
+    readonly property string requestedMode: cr ? String(cr.requestedMode || "auto") : "auto"
+    readonly property string taskMode: cr ? String(cr.taskMode || "repair") : "repair"
+    readonly property string instruction: cr ? String(cr.instruction || "") : ""
+    readonly property string robotAlias: cr ? String(cr.robot || "") : ""
+    readonly property var inspectResult: (cr && cr.inspectResult) ? cr.inspectResult : null
+    readonly property var actionAnalysis: (cr && cr.actionAnalysis) ? cr.actionAnalysis : ((preview && preview.actionAnalysis) ? preview.actionAnalysis : ((inspectResult && inspectResult.actionAnalysis) ? inspectResult.actionAnalysis : null))
+    readonly property var actionFindings: (actionAnalysis && Array.isArray(actionAnalysis.findings)) ? actionAnalysis.findings : []
     readonly property string errorText: cr ? String(cr.error || "") : ""
     readonly property string reason: cr ? String(cr.reason || "") : ""
     readonly property bool canApply: !!(preview && preview.canApply === true)
@@ -40,21 +48,22 @@ ScrollView {
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
     function previewStatusLabel(s) {
-        if (s === "ready") return "READY";
-        if (s === "blocked_syntax") return "SYNTAX BLOCKED";
-        if (s === "blocked_forbidden") return "FORBIDDEN";
-        return String(s || "preview").toUpperCase();
+        if (s === "ready") return "预检通过";
+        if (s === "blocked_syntax") return "语法未通过";
+        if (s === "blocked_forbidden") return "包含禁止调用";
+        if (s === "blocked_motion_limit") return "动作安全拦截";
+        return String(s || "预览");
     }
     function previewStatusTone(s) {
         if (s === "ready") return "ok";
-        if (s === "blocked_syntax" || s === "blocked_forbidden") return "fail";
+        if (s === "blocked_syntax" || s === "blocked_forbidden" || s === "blocked_motion_limit") return "fail";
         return "muted";
     }
     function verificationLabel(s) {
-        if (s === "static_verified") return "STATIC VERIFIED";
-        if (s === "partial_motion_unverified") return "MOTION UNVERIFIED";
-        if (s === "static_failed") return "STATIC FAILED";
-        return String(s || "applied").toUpperCase();
+        if (s === "static_verified") return "静态复测通过";
+        if (s === "partial_motion_unverified") return "涉及运动待现场验证";
+        if (s === "static_failed") return "复测未通过";
+        return String(s || "已写入");
     }
     function verificationTone(s) {
         if (s === "static_verified") return "ok";
@@ -96,7 +105,7 @@ ScrollView {
         width: scroll.availableWidth - 32
         spacing: 12
 
-        // ---------------------------------------------- 目标脚本
+        // ---------------------------------------------- 目标脚本与模式选择
         PanelBox {
             Layout.fillWidth: true
             padding: 12
@@ -114,30 +123,80 @@ ScrollView {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { Layout.fillWidth: true; text: "目标脚本"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
+                    Text { Layout.fillWidth: true; text: "目标脚本与任务模式"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
                     Text {
                         Layout.fillWidth: true
-                        text: scroll.targetPath.length > 0 ? scroll.targetPath : "—"
-                        color: pal.text
-                        font.pixelSize: 14
-                        font.family: "Consolas"
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 3
-                        elide: Text.ElideRight
+                        text: scroll.robotAlias.length > 0 ? ("目标设备：" + scroll.robotAlias) : "支持本地白名单脚本与已连接机器人远端脚本"
+                        color: pal.faint
+                        font.pixelSize: 11
                     }
                 }
                 Pill {
                     Layout.alignment: Qt.AlignTop
                     visible: scroll.resolvedMode.length > 0
-                    text: scroll.resolvedMode === "remote" ? "REMOTE" : "LOCAL"
+                    text: scroll.resolvedMode === "remote" ? "远端脚本" : "本地脚本"
                     tone: scroll.resolvedMode === "remote" ? "blue" : "muted"
                 }
-                Pill { Layout.alignment: Qt.AlignTop; text: "替换 " + scroll.edits.length + " 处"; tone: "violet" }
+                Pill {
+                    Layout.alignment: Qt.AlignTop
+                    visible: scroll.edits.length > 0
+                    text: "替换 " + scroll.edits.length + " 处"
+                    tone: "violet"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                InputField {
+                    Layout.fillWidth: true
+                    text: scroll.targetPath
+                    placeholder: "输入 Python 脚本路径（如 /home/lemon/.../head.py 或本地路径）"
+                    mono: true
+                    onEdited: function (t) { app.set_code_repair_field("targetPath", t) }
+                }
+                SegmentChips {
+                    options: [["auto", "自动"], ["local", "本地"], ["remote", "远端"]]
+                    selection: scroll.requestedMode
+                    onSelected: function (key) { app.set_code_repair_field("requestedMode", key) }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                SegmentChips {
+                    options: [["repair", "故障修复"], ["modify", "按需求修改"]]
+                    selection: scroll.taskMode
+                    onSelected: function (key) { app.set_code_repair_field("taskMode", key) }
+                }
+                Item { Layout.fillWidth: true }
+                Btn {
+                    text: "只读检查"
+                    kind: "secondary"
+                    small: true
+                    enabled: !scroll.busy && scroll.targetPath.trim().length > 0
+                    onClicked: app.inspect_code_target()
+                }
+                Btn {
+                    text: (scroll.cr && scroll.cr.generating === true) ? "生成中…" : (scroll.taskMode === "modify" ? "AI 按需求生成补丁" : "AI 生成修复补丁")
+                    kind: "primary"
+                    small: true
+                    enabled: !scroll.busy && scroll.targetPath.trim().length > 0
+                    onClicked: app.generate_code_fix()
+                }
+            }
+            TextAreaField {
+                Layout.fillWidth: true
+                minHeight: 52
+                text: scroll.instruction
+                placeholder: scroll.taskMode === "modify"
+                    ? "描述具体修改需求，例如：把摇头幅度降到 ±20°、动作重复两次并在结束时打印完成日志"
+                    : "可选：补充现场现象或报错信息，辅助定位软件参数或动作帧超限"
+                onEdited: function (t) { app.set_code_repair_field("instruction", t) }
             }
             Text {
                 visible: scroll.reason.length > 0
                 Layout.fillWidth: true
-                text: "模型建议：" + scroll.reason
+                text: "补丁说明：" + scroll.reason
                 color: pal.muted
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
@@ -146,11 +205,11 @@ ScrollView {
                 Layout.fillWidth: true
                 spacing: 8
                 Btn {
-                    visible: !scroll.hasApply
+                    visible: !scroll.hasApply && scroll.edits.length > 0
                     text: "重新预览"
                     kind: "secondary"
                     small: true
-                    enabled: !scroll.busy && scroll.edits.length > 0
+                    enabled: !scroll.busy
                     onClicked: app.run_code_preview()
                 }
                 Item { Layout.fillWidth: true }
@@ -161,6 +220,60 @@ ScrollView {
                     color: pal.faint
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
+                }
+            }
+        }
+
+        // ---------------------------------------------- 课程动作帧静态安全检查结果
+        PanelBox {
+            visible: scroll.actionAnalysis !== null && (scroll.actionFindings.length > 0 || Number((scroll.actionAnalysis && scroll.actionAnalysis.totalCalls) || 0) > 0)
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                SectionTitle { symbol: "shield"; text: "动作帧静态安全分析" }
+                Item { Layout.fillWidth: true }
+                Pill {
+                    text: "调用 " + Number((scroll.actionAnalysis && scroll.actionAnalysis.totalCalls) || 0) + " 处 · " + Number((scroll.actionAnalysis && scroll.actionAnalysis.totalFrames) || 0) + " 帧"
+                    tone: "muted"
+                }
+                Pill {
+                    visible: Number((scroll.actionAnalysis && scroll.actionAnalysis.blockingCount) || 0) > 0
+                    text: "阻断 " + Number((scroll.actionAnalysis && scroll.actionAnalysis.blockingCount) || 0) + " 项"
+                    tone: "fail"
+                }
+                Pill {
+                    visible: Number((scroll.actionAnalysis && scroll.actionAnalysis.blockingCount) || 0) === 0
+                    text: "限位合规"
+                    tone: "ok"
+                }
+            }
+            Repeater {
+                model: scroll.actionFindings.slice(0, 10)
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Pill {
+                        text: (modelData.severity === "blocking" || modelData.severity === "error" || modelData.blocking === true) ? "阻断" : "提示"
+                        tone: (modelData.severity === "blocking" || modelData.severity === "error" || modelData.blocking === true) ? "fail" : "warn"
+                    }
+                    Text {
+                        Layout.preferredWidth: 44
+                        text: (modelData.line !== undefined && modelData.line !== null) ? ("L" + modelData.line) : "—"
+                        color: pal.muted
+                        font.pixelSize: 11
+                        font.family: "Consolas"
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: (modelData.jointId ? "J" + modelData.jointId + " " + OverviewData.jointShort(modelData.jointId) + " · " : "") + String(modelData.message || modelData.ruleId || "")
+                        color: pal.text
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
                 }
             }
         }
@@ -220,7 +333,7 @@ ScrollView {
                         if (!scroll.preview) return "";
                         var d = scroll.preview.diff || {};
                         return "+" + Number(d.added || 0) + " / -" + Number(d.removed || 0)
-                            + " 行（" + Number(d.hunks || 0) + " 个 hunk）";
+                            + " 行（" + Number(d.hunks || 0) + " 处变更块）";
                     }
                 }
                 KVRow {
@@ -266,11 +379,10 @@ ScrollView {
                     spacing: 6
                     Icon { name: "doc.text"; color: pal.muted; size: 10 }
                     Text {
-                        text: "UNIFIED DIFF"
+                        text: "代码差异预览"
                         color: pal.muted
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
-                        font.letterSpacing: 0.6
                     }
                     Item { Layout.fillWidth: true }
                     Text { text: "+ 新增 / - 删除"; color: pal.muted; font.pixelSize: 11 }
@@ -492,7 +604,7 @@ ScrollView {
                 spacing: 6
                 SectionTitle { symbol: "arrow.counterclockwise"; text: "回滚结果" }
                 Item { Layout.fillWidth: true }
-                Pill { text: "ROLLED BACK"; tone: "ok" }
+                Pill { text: "已回滚"; tone: "ok" }
             }
             KVRow {
                 Layout.fillWidth: true; key: "文件"; mono: true
@@ -514,7 +626,7 @@ ScrollView {
             KVRow {
                 Layout.fillWidth: true; key: "复检状态"
                 visible: !!(scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.summary)
-                value: (scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.summary) ? String(scroll.rollback.verifyAfter.summary.status || "—") : ""
+                value: (scroll.rollback && scroll.rollback.verifyAfter && scroll.rollback.verifyAfter.summary) ? L.severityText(scroll.rollback.verifyAfter.summary.status || "—") : ""
             }
         }
 
@@ -557,8 +669,8 @@ ScrollView {
                         Text {
                             Layout.fillWidth: true
                             text: fmt.dateTimeIso(backupRow.modelData.appliedAt || "") + " · "
-                                  + String(backupRow.modelData.mode || "local") + " · "
-                                  + String(backupRow.modelData.verificationStatus || "—")
+                                  + (backupRow.modelData.mode === "remote" ? "远端脚本" : "本地脚本") + " · "
+                                  + scroll.verificationLabel(backupRow.modelData.verificationStatus || "")
                             color: pal.faint
                             font.pixelSize: 11
                             elide: Text.ElideRight

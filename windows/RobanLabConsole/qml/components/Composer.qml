@@ -181,7 +181,7 @@ Item {
                                 symbol: "photo"
                             }
                             Item { Layout.fillWidth: true }
-                            Text { text: "⌘↩ 发送"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "Ctrl+Enter 发送"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
                         }
                     }
 

@@ -58,7 +58,7 @@ class ApprovalMixin:
                 self.toast("需要逐次运动批准", "该计划包含运动动作", "warn")
                 return
             if len(str(form.get("stopPlan") or "").strip()) < 6:
-                self.toast("请填写立即停止方式", "至少 6 个字符；关闭网页/断开 SSH 不算停止", "warn")
+                self.toast("请填写立即停止方式", "至少 6 个字符；关闭客户端或断开 SSH 不算停止", "warn")
                 return
         approval = {
             "checked": True, "confirmRepair": True,

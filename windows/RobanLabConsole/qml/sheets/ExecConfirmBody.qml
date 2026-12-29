@@ -52,7 +52,7 @@ ScrollView {
                         wrapMode: Text.Wrap
                     }
                 }
-                Pill { text: "EXEC CONFIRM"; tone: "orange" }
+                Pill { text: "高危确认"; tone: "orange" }
             }
             Rectangle {
                 Layout.fillWidth: true
@@ -126,7 +126,7 @@ ScrollView {
                 Text { text: "执行结果"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
                 Item { Layout.fillWidth: true }
                 Pill {
-                    text: scroll.result && scroll.result.exitCode !== undefined && scroll.result.exitCode !== null ? ("exit=" + scroll.result.exitCode) : "done"
+                    text: scroll.result && scroll.result.exitCode !== undefined && scroll.result.exitCode !== null ? ("退出码 " + scroll.result.exitCode) : "已完成"
                     tone: (scroll.result && scroll.result.ok === true) ? "ok" : "warn"
                 }
             }

@@ -140,7 +140,7 @@ Rectangle {
                                         visible: phaseRow.phase.ms !== null && phaseRow.phase.ms !== undefined && phaseRow.phase.ms > 0
                                         text: fmt.duration(phaseRow.phase.ms || 0)
                                         color: pal.faint
-                                        font.pixelSize: 10
+                                        font.pixelSize: 11
                                         font.family: "Consolas"
                                     }
                                 }
@@ -162,22 +162,31 @@ Rectangle {
                         symbol: "terminal"
                         text: "日志尾部"
                     }
-                    Text {
+                    Rectangle {
                         visible: root.run !== null && (root.run.logs || []).length > 0
                         Layout.fillWidth: true
-                        text: {
-                            if (!root.run) return "";
-                            var logs = root.run.logs || [];
-                            var out = [];
-                            for (var i = Math.max(0, logs.length - 30); i < logs.length; i++) out.push(logs[i].text || "");
-                            return out.join("\n");
-                        }
-                        color: pal.terminalText
-                        font.pixelSize: 10
-                        font.family: "Consolas"
-                        wrapMode: Text.Wrap
-                        Rectangle {
-                            visible: false
+                        implicitHeight: logTailText.implicitHeight + 16
+                        radius: 6
+                        color: pal.terminalBg
+                        border.width: 1
+                        border.color: pal.line
+                        Text {
+                            id: logTailText
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 8
+                            text: {
+                                if (!root.run) return "";
+                                var logs = root.run.logs || [];
+                                var out = [];
+                                for (var i = Math.max(0, logs.length - 30); i < logs.length; i++) out.push(logs[i].text || "");
+                                return out.join("\n");
+                            }
+                            color: pal.terminalText
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                            wrapMode: Text.Wrap
                         }
                     }
                     Callout {
@@ -243,7 +252,18 @@ Rectangle {
                     KVRow { Layout.fillWidth: true; key: "端口"; value: root.active && root.active.robot ? String(root.active.robot.port) : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "代理"; value: root.active && root.active.robot && root.active.robot.proxy ? root.active.robot.proxy : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "服务端会话"; value: root.active && root.active.serverId ? (String(root.active.serverId).slice(0, 8) + "…") : "未创建"; mono: true }
-                    KVRow { Layout.fillWidth: true; key: "会话状态"; value: root.active ? (root.active.status || "idle") : "—" }
+                    KVRow {
+                        Layout.fillWidth: true
+                        key: "会话状态"
+                        value: {
+                            var s = root.active ? (root.active.status || "idle") : "";
+                            if (s === "idle") return "空闲";
+                            if (s === "running") return "运行中";
+                            if (s === "completed") return "已完成";
+                            if (s === "failed") return "异常";
+                            return s || "—";
+                        }
+                    }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
                     Text {
                         Layout.fillWidth: true
@@ -278,7 +298,7 @@ Rectangle {
                     RowLayout {
                         Layout.fillWidth: true
                         Pill {
-                            text: root.attention && root.attention.ok === true ? "ENFORCED" : "BLOCKED"
+                            text: root.attention && root.attention.ok === true ? "已生效" : "已阻断"
                             tone: root.attention && root.attention.ok === true ? "accent" : "fail"
                             symbol: "shield"
                         }

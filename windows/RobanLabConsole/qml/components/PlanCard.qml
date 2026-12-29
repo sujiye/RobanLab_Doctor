@@ -33,7 +33,7 @@ ResultCard {
             + (summary.blocked !== undefined && summary.blocked !== null ? summary.blocked : blocked.length) + " 阻止 · "
             + kbHits + " 条知识库命中")
          : (plans.length + " 个单元")
-    pills: kbSummaryHits > 0 ? [{ text: "KB " + kbSummaryHits, tone: "blue", symbol: "book" }] : []
+    pills: kbSummaryHits > 0 ? [{ text: "知识库命中 " + kbSummaryHits, tone: "blue", symbol: "book" }] : []
     bodySpacing: 9
 
     function disabledReason() {
@@ -153,7 +153,7 @@ ResultCard {
                             Text {
                                 visible: planRow.caseId !== null && planRow.caseId !== undefined
                                 Layout.fillWidth: true
-                                text: "score " + fmt.number(planRow.score, 2) + (planRow.modelData.recurrence === true ? " · 复发" : "")
+                                text: "相关度 " + fmt.number(planRow.score, 2) + (planRow.modelData.recurrence === true ? " · 复发" : "")
                                 color: pal.faint
                                 font.pixelSize: 11
                                 font.family: "Consolas"
@@ -209,13 +209,13 @@ ResultCard {
             Pill { text: "真实执行需二次确认"; tone: "orange"; symbol: "bolt" }
             Text {
                 Layout.fillWidth: true
-                text: root.ready.length + " 个单元可自动执行；先 dry-run，确认后再动机器人。"
+                text: root.ready.length + " 个单元可自动执行；先运行安全演练，确认后再操作机器人。"
                 color: pal.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
             Btn {
-                text: "运行完整 dry-run"
+                text: "运行安全演练"
                 kind: "secondary"
                 small: true
                 enabled: !root.hasRunning

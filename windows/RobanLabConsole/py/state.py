@@ -85,6 +85,11 @@ class AppState(
         self._live_connecting = False
         self._code_repair_gen = 0
         self._exec_confirm_gen = 0
+        self._connect_gen = 0
+        self._kb_source_gen = 0
+        self._motion_exec_gen = 0
+        self._motion_case_gen = 0
+        self._motion_prep_gen = 0
 
         now = now_ms()
         self.s = {
@@ -100,13 +105,22 @@ class AppState(
             "modelSaving": False,
             "modelTestBusy": False,
             "kb": None,
+            "kbCatalog": None,
             "kbHeatmap": None,
             "kbHeatmapLoading": False,
             "kbHeatmapDays": "",
             "kbSearchQuery": "",
             "kbSearchResult": None,
             "kbSearchLoading": False,
+            "kbSourceDetail": None,
+            "kbSourceLoading": False,
             "motion": self._empty_motion(),
+            "fleetRobots": [],
+            "fleetBusy": False,
+            "fleetMessage": "",
+            "fleetResult": {},
+            "fleetBatch": None,
+            "fleetBootstrapResult": None,
             "reports": [],
             "reportContent": None,
             "reportID": None,
@@ -128,6 +142,7 @@ class AppState(
             "inspectorVisible": True,
             "composerFocusToken": 0,
             "connectHost": "",
+            "connectRobotId": "",
             "connectUser": "",
             "connectPort": "",
             "connectProxy": "",
@@ -135,6 +150,7 @@ class AppState(
             "connectInstallKey": False,
             "connectAck": False,
             "connectBusy": False,
+            "connectHostKeyChallenge": None,
             "approvalForm": {"checked": False, "motionAck": False, "stopPlan": ""},
             "pendingApproval": False,
             "controlRequest": None,
@@ -184,9 +200,11 @@ class AppState(
 
     def _empty_code_repair(self):
         return {
-            "targetPath": "", "resolvedMode": "", "edits": [], "reason": "",
+            "targetPath": "", "resolvedMode": "", "requestedMode": "auto", "robot": None,
+            "taskMode": "repair", "instruction": "", "edits": [], "reason": "",
             "planId": None, "preview": None, "apply": None, "rollback": None,
-            "backups": [], "pendingRollback": None, "busy": False, "error": None,
+            "inspectResult": None, "actionAnalysis": None,
+            "backups": [], "pendingRollback": None, "busy": False, "generating": False, "error": None,
         }
 
     def _empty_exec_confirm(self):
@@ -204,14 +222,16 @@ class AppState(
             "faultDraft": None, "faultParsing": False, "faultError": None,
             "selectedJoints": [], "confirming": False, "confirmation": None,
             "plan": None, "planning": False, "planError": None,
-            "prepared": None, "preparing": False, "prepareError": None,
+            "prepared": None, "preparing": False, "prepareError": None, "prepareAlternatives": [],
             "mode": "simulate", "debug": False, "params": {},
             "approval": {
                 "confirm": False, "motionApproved": False, "previewConfirmed": False,
                 "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
                 "commissioningApproved": False, "stopPlan": "", "suspension": {},
             },
-            "executing": False, "executeError": None, "record": None,
+            "executing": False, "canceling": False, "cancelState": None,
+            "executingPlanId": None, "executingSessionId": None, "executingTestId": None,
+            "executeError": None, "record": None,
             "executions": [], "persistedExecutions": [],
             "observing": False, "observeError": None,
             "observation": {
@@ -283,15 +303,15 @@ class AppState(
         return out
 
     def _view_state(self, s, active, runs, running):
-        # 给 QML 的精简快照：不再把 messages/logs 重复挂在 activeSession/runningRun/currentRun/runList
-        # 等多个派生字段上（否则每次刷新都会被反复深拷贝/转换）。
+        # 给 QML 的精简快照：不再把 messages/logs 重复挂在多个派生字段上，且绝不向 QML 暴露 sshPasswordMem。
         view = dict(s)
         view["sessions"] = [
-            {k: v for k, v in sess.items() if k != "messages"}
+            {k: v for k, v in sess.items() if k not in ("messages", "sshPasswordMem")}
             for sess in (s.get("sessions") or []) if isinstance(sess, dict)
         ]
         view["activeSession"] = (
-            {k: v for k, v in active.items() if k != "messages"} if isinstance(active, dict) else None
+            {k: v for k, v in active.items() if k not in ("messages", "sshPasswordMem")}
+            if isinstance(active, dict) else None
         )
         view["activeMessages"] = list(active.get("messages") or []) if isinstance(active, dict) else []
         view_runs = {}

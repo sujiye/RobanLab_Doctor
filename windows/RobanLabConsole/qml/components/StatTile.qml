@@ -21,11 +21,10 @@ Rectangle {
         anchors.margins: 10
         spacing: 2
         Text {
-            text: root.label.toUpperCase()
-            color: pal.faint
-            font.pixelSize: 11
+            text: root.label
+            color: pal.muted
+            font.pixelSize: 12
             font.weight: Font.DemiBold
-            font.letterSpacing: 0.6
         }
         Text {
             text: root.value
@@ -38,7 +37,7 @@ Rectangle {
             width: parent.width
             text: root.sub
             color: pal.faint
-            font.pixelSize: 11
+            font.pixelSize: 12
             elide: Text.ElideRight
             wrapMode: Text.NoWrap
         }

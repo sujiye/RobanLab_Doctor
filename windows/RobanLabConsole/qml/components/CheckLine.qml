@@ -8,6 +8,7 @@ Item {
     property string subtitle: ""
     signal toggled(bool value)
     Layout.fillWidth: true
+    implicitWidth: Math.max(120, box.width + 7 + textCol.implicitWidth)
     implicitHeight: Math.max(box.height, textCol.implicitHeight)
     opacity: enabled ? 1 : 0.5
 

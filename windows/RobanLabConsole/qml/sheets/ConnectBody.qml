@@ -8,9 +8,22 @@ ScrollView {
     property var host: null
     readonly property var st: app.stateStore.data
     readonly property var robot: st.activeSession ? (st.activeSession.robot || null) : null
+    readonly property var fleetRobots: st.fleetRobots || []
+    readonly property var hkChallenge: st.connectHostKeyChallenge || null
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    function fleetOptions() {
+        var opts = [{ key: "", label: "手动输入地址（不绑定台账）" }];
+        for (var i = 0; i < scroll.fleetRobots.length; i++) {
+            var r = scroll.fleetRobots[i] || {};
+            if (!r.id) continue;
+            var tag = r.id + " · " + (r.host || "未登记 IP") + ((r.name && r.name !== r.id) ? " · " + r.name : "");
+            opts.push({ key: String(r.id), label: tag });
+        }
+        return opts;
+    }
 
     ColumnLayout {
         x: 16
@@ -33,10 +46,10 @@ ScrollView {
                 anchors.rightMargin: 9
                 anchors.topMargin: 9
                 spacing: 7
-                Icon { name: "wifi"; color: pal.accent; size: 12 }
+                Icon { name: "wifi"; color: pal.accentFg; size: 12 }
                 Text {
                     Layout.fillWidth: true
-                    text: scroll.robot ? (scroll.robot.host || "") : ""
+                    text: scroll.robot ? ((scroll.robot.robotId ? scroll.robot.robotId + " · " : "") + (scroll.robot.host || "")) : ""
                     color: pal.text
                     font.pixelSize: 14
                     font.family: "Consolas"
@@ -51,6 +64,11 @@ ScrollView {
                     text: "临时密码（内存）"
                     tone: "warn"
                 }
+                Pill {
+                    visible: !!(scroll.robot && scroll.robot.authMode === "key")
+                    text: "免密公钥"
+                    tone: "ok"
+                }
             }
         }
 
@@ -58,7 +76,35 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "地址只用于本次会话。不会写入知识库、报告、日志或本地偏好；关闭客户端后即失效。IP 必须来自你当前知道且确认的机器人。"
+            text: "地址与凭据仅驻留在当前会话内存，不写入知识库、报告或本地偏好；断开连接或退出客户端即清除。"
+        }
+
+        // 台账快捷选择与机器人编号（支持动态 IP 换址同步）
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            LabeledField {
+                visible: scroll.fleetRobots.length > 0
+                Layout.fillWidth: true
+                label: "从实验室台账选择"
+                SelectField {
+                    Layout.fillWidth: true
+                    options: scroll.fleetOptions()
+                    currentKey: String(scroll.st.connectRobotId || "")
+                    onPicked: function (key) { app.select_connect_fleet_robot(key) }
+                }
+            }
+            LabeledField {
+                Layout.preferredWidth: scroll.fleetRobots.length > 0 ? 150 : 200
+                label: "机器人编号"
+                InputField {
+                    Layout.fillWidth: true
+                    text: String(scroll.st.connectRobotId || "")
+                    placeholder: "可选，例如 R01"
+                    mono: true
+                    onEdited: function (t) { app.set_ui("connectRobotId", t) }
+                }
+            }
         }
 
         LabeledField {
@@ -100,14 +146,14 @@ ScrollView {
         }
 
         LabeledField {
-            label: "SSH 密码（可选；留空自动尝试免密公钥与实验室默认密码）"
+            label: "SSH 密码"
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 InputField {
                     Layout.fillWidth: true
                     text: String(scroll.st.connectPassword || "")
-                    placeholder: "输入机器人 SSH 登录密码（仅本次会话内存）"
+                    placeholder: "可选，留空优先免密公钥，仅驻留内存"
                     mono: true
                     password: !(scroll.host && scroll.host.showConnectPwd)
                     onEdited: function (t) { app.set_ui("connectPassword", t) }
@@ -121,20 +167,91 @@ ScrollView {
                 }
             }
         }
-        Text {
-            Layout.fillWidth: true
-            text: "机器人尚未配置免密公钥时填写。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。"
-            color: pal.faint
-            font.pixelSize: 11
-            wrapMode: Text.Wrap
-        }
 
         CheckLine {
-            visible: String(scroll.st.connectPassword || "").length > 0
             checked: scroll.st.connectInstallKey === true
-            title: "同时把本机公钥安装到机器人（推荐）"
-            subtitle: "验证通过后写入机器人 ~/.ssh/authorized_keys（不覆盖已有内容），以后可免密直接连接。"
+            title: "连接成功时自动安装本机公钥到机器人"
+            subtitle: "追加写入机器人 ~/.ssh/authorized_keys，后续即使动态换 IP 也可直接免密认证。"
             onToggled: function (value) { app.set_ui("connectInstallKey", value) }
+        }
+
+        // 主机密钥变更确认卡片（动态 IP 换机时展示指纹变化，一键确认刷新重连）
+        Rectangle {
+            visible: scroll.hkChallenge !== null
+            Layout.fillWidth: true
+            implicitHeight: hkCol.implicitHeight + 20
+            radius: 8
+            color: Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.10)
+            border.width: 1
+            border.color: pal.amber
+            ColumnLayout {
+                id: hkCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 10
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Icon { name: "exclamationmark.triangle"; color: pal.amber; size: 13 }
+                    Text {
+                        Layout.fillWidth: true
+                        text: scroll.hkChallenge && scroll.hkChallenge.code === "SSH_HOST_KEY_CHANGED"
+                              ? "该 IP 的主机 SSH 指纹已变化（可能是动态 IP 分配给了另一台机器人）"
+                              : "尚未核实目标主机的 SSH 指纹"
+                        color: pal.text
+                        font.pixelSize: 13
+                        font.weight: Font.Bold
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: scroll.hkChallenge ? String(scroll.hkChallenge.message || "") : ""
+                    color: pal.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    visible: !!(scroll.hkChallenge && scroll.hkChallenge.oldFingerprint)
+                    Layout.fillWidth: true
+                    text: "原记录指纹：" + (scroll.hkChallenge ? String(scroll.hkChallenge.oldFingerprint || "") : "")
+                    color: pal.muted
+                    font.pixelSize: 11
+                    font.family: "Consolas"
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    visible: !!(scroll.hkChallenge && (scroll.hkChallenge.newFingerprintsDisplay || scroll.hkChallenge.newFingerprint))
+                    Layout.fillWidth: true
+                    text: "当前扫描指纹：" + (scroll.hkChallenge ? String(scroll.hkChallenge.newFingerprintsDisplay || scroll.hkChallenge.newFingerprint || "") : "")
+                    color: pal.text
+                    font.pixelSize: 11
+                    font.family: "Consolas"
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Btn {
+                        visible: !!(scroll.hkChallenge && scroll.hkChallenge.canReset)
+                        text: "确认指纹并更新重连"
+                        kind: "amber"
+                        small: true
+                        enabled: !scroll.st.connectBusy
+                        onClicked: app.confirm_reset_host_key()
+                    }
+                    Btn {
+                        text: "暂不更新"
+                        kind: "ghost"
+                        small: true
+                        enabled: !scroll.st.connectBusy
+                        onClicked: app.dismiss_host_key_challenge()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
         }
 
         // 高级
@@ -181,7 +298,7 @@ ScrollView {
             Text {
                 visible: scroll.host && scroll.host.showAdvVal
                 Layout.fillWidth: true
-                text: "仅支持 SOCKS5 host:port（如 127.0.0.1:7890）；不接受任意 ProxyCommand。"
+                text: "仅支持 SOCKS5 host:port（如 127.0.0.1:7890），不接受自定义 ProxyCommand。"
                 color: pal.faint
                 font.pixelSize: 11
                 wrapMode: Text.Wrap
@@ -190,16 +307,16 @@ ScrollView {
 
         CheckLine {
             checked: scroll.st.connectAck === true
-            title: "我确认这是机器人当前地址"
-            subtitle: "确认后先做只读 SSH 验证（hostname），成功才登记地址；不会自动执行修复。"
+            title: "我确认这是目标机器人当前地址"
+            subtitle: "确认后先做只读 SSH 连通验证（hostname），成功才登记到当前会话。"
             onToggled: function (value) { app.set_ui("connectAck", value) }
         }
 
         Callout {
             Layout.fillWidth: true
-            tone: "warn"
-            symbol: "exclamationmark.triangle"
-            text: "SSH 默认账户 lemon：先尝试免密公钥；未配置公钥时自动依次尝试实验室默认密码（softdev → 123456），也可在上方输入临时密码。密码只保存在本地服务进程 / 客户端内存中，不写入磁盘、偏好、日志、报告或知识库；断开连接或关闭客户端即清除。"
+            tone: "info"
+            symbol: "lock"
+            text: "认证顺序：优先尝试本机 SSH 免密公钥；若尚未安装公钥，则按需使用上方临时密码或本地 .env / 环境变量中配置的实验室口令，建议勾选安装公钥以彻底免密。"
         }
     }
 }

@@ -14,7 +14,7 @@ QUICK_ACTIONS = [
         "intent": {"kind": "workflow", "mode": "plan", "requiresRobot": True},
     },
     {
-        "id": "auto", "label": "自动修复", "detail": "完整 dry-run，不接触机器人",
+        "id": "auto", "label": "自动修复", "detail": "完整安全演练，不接触机器人",
         "symbol": "checkmark.shield", "slash": "/auto",
         "intent": {"kind": "workflow", "mode": "auto", "requiresRobot": True},
     },
@@ -28,16 +28,23 @@ QUICK_ACTIONS = [
         "symbol": "camera", "slash": "/diagnose",
         "intent": {"kind": "navigate", "page": "diagnosis"},
     },
+    {
+        "id": "code", "label": "代码修复与修改", "detail": "静态检查 · 故障修复 · 按需求改代码",
+        "symbol": "terminal", "slash": "/code",
+        "intent": {"kind": "code_repair"},
+    },
 ]
 
 SLASH_COMMANDS = [
     {"name": "selfcheck", "detail": "只读自检与归因", "symbol": "stethoscope", "run": "selfcheck"},
     {"name": "plan", "detail": "故障分组 + 知识库修复计划", "symbol": "book", "run": "plan"},
-    {"name": "auto", "detail": "完整流程 dry-run，不动机器人", "symbol": "checkmark.shield", "run": "auto"},
+    {"name": "auto", "detail": "完整流程安全演练，不动机器人", "symbol": "checkmark.shield", "run": "auto"},
     {"name": "repair", "detail": "请求执行修复（需要二次确认）", "symbol": "bolt", "run": "approval"},
     {"name": "calibrate", "detail": "零位标定（人工在环）", "symbol": "slider.horizontal.3", "run": "calibrate"},
     {"name": "identify", "detail": "手动转动识别关节 ID", "symbol": "cpu", "run": "identify"},
     {"name": "diagnose", "detail": "视觉 + 自然语言泛用诊断", "symbol": "camera", "run": "diagnosis"},
+    {"name": "code", "detail": "学生代码静态检查、修复与按需求修改", "symbol": "terminal", "run": "code"},
+    {"name": "motion", "detail": "22 关节标准运动测试与降级验机", "symbol": "activity", "run": "motion"},
     {"name": "report", "detail": "打开历史报告", "symbol": "doc.text", "run": "reports"},
     {"name": "kb", "detail": "浏览知识库经验", "symbol": "book", "run": "kb"},
     {"name": "safety", "detail": "查看 ATTENTION 安全规则", "symbol": "shield", "run": "safety"},
@@ -90,6 +97,10 @@ def infer(raw):
             return intent("navigate", page="calibration", tab="identify", origin="slash")
         if first in ("diagnose", "visual"):
             return intent("navigate", page="diagnosis", origin="slash")
+        if first in ("code", "code-repair", "modify"):
+            return intent("code_repair", origin="slash")
+        if first == "motion":
+            return intent("navigate", page="motion", origin="slash")
         if first in ("report", "reports"):
             return intent("navigate", page="reports", origin="slash")
         if first == "kb":
@@ -115,6 +126,10 @@ def infer(raw):
         return intent("demo")
     if rx(r"视觉|看图|图片|照片|摄像头|画面|拍一张"):
         return intent("navigate", page="diagnosis")
+    if rx(r"改代码|修改代码|修代码|修脚本|改脚本|检查代码|代码修复|代码修改|python\s*脚本", re.I):
+        return intent("code_repair")
+    if rx(r"运动测试|动作测试|关节运动|测关节|3d\s*预演|降级验机", re.I):
+        return intent("navigate", page="motion")
     if rx(r"关节.*识别|识别.*关节|不知道.*(id|编号)|哪个关节", re.I):
         return intent("navigate", page="calibration", tab="identify")
     if rx(r"标定|零点|零位|offset", re.I):
@@ -157,14 +172,16 @@ def label(intent_obj):
         if mode == "plan":
             return "只读 · 计划"
         if mode == "auto":
-            return "修复 · dry-run"
+            return "修复 · 安全演练"
         return "只读"
     if kind == "approval":
         return "修复 · 需确认"
+    if kind == "code_repair":
+        return "代码修改"
     if kind == "navigate":
         page = intent_obj.get("page")
-        return {"calibration": "人工在环", "diagnosis": "多证据诊断", "kb": "知识库",
-                "reports": "报告", "safety": "安全规则"}.get(page, "页面")
+        return {"calibration": "人工在环", "diagnosis": "多证据诊断", "motion": "运动测试",
+                "kb": "知识库", "reports": "报告", "safety": "安全规则"}.get(page, "页面")
     if kind == "demo":
         return "演示"
     if kind == "connect":
@@ -182,7 +199,9 @@ def intent_tone(intent_obj):
         return "orange"
     if kind == "workflow" and intent_obj.get("mode") == "auto":
         return "violet"
-    if kind == "navigate" and intent_obj.get("page") in ("calibration", "diagnosis"):
+    if kind == "navigate" and intent_obj.get("page") in ("calibration", "diagnosis", "motion"):
+        return "violet"
+    if kind == "code_repair":
         return "violet"
     if kind == "empty":
         return "muted"

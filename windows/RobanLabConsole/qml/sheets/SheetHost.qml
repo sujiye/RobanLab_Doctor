@@ -21,6 +21,12 @@ Item {
     readonly property bool planFresh: !!(plan && plan.at && fmt.planFresh(plan.at))
     readonly property var planActions: host.buildActions()
     readonly property bool canConfirm: host.computeCanConfirm()
+    readonly property bool sheetBusy: !!(
+        (k === "connect" && st.connectBusy === true)
+        || (k === "model" && st.modelSaving === true)
+        || (k === "codeRepair" && st.codeRepair && st.codeRepair.busy === true)
+        || (k === "execConfirm" && st.execConfirm && st.execConfirm.busy === true)
+    )
 
     // 表单本地状态
     property string themeVal: "light"
@@ -114,7 +120,7 @@ Item {
         case "unknown": case "blue": return pal.blue;
         case "violet": return pal.violet;
         case "orange": return pal.orange;
-        case "accent": return pal.accent;
+        case "accent": return pal.accentFg;
         default: return pal.muted;
         }
     }
@@ -166,7 +172,7 @@ Item {
         case "confirmResetSettings": return "恢复默认设置？";
         case "artifact": return fmt.fileName(host.st.artifactPath || "");
         case "caseDetail": return "知识库案例";
-        case "codeRepair": return "学生代码受控修复";
+        case "codeRepair": return "学生代码修复与修改";
         case "execConfirm": return "高危命令 · 人工确认";
         default: return "";
         }
@@ -176,7 +182,7 @@ Item {
         case "connect": return "登记地址 · 密钥或临时密码 · 仅本次会话";
         case "settings": return "偏好与本地服务信息";
         case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
-        case "approval": return "真实执行 · 不是 dry-run";
+        case "approval": return "真实执行 · 非安全演练";
         case "control": return "逐次批准 · 仅本次有效";
         case "confirmStop": return "只停止本地进程";
         case "confirmDisconnect": return "清除本次会话的机器人地址";
@@ -184,7 +190,7 @@ Item {
         case "confirmResetSettings": return "主题、SSH 默认与并发";
         case "artifact": return String(host.st.artifactPath || "");
         case "caseDetail": return host.st.selectedCase ? String(host.st.selectedCase.id || "") : "";
-        case "codeRepair": return "只读预览 Diff · 明确确认后备份写入 · 仅静态复测";
+        case "codeRepair": return "静态检查与动作帧分析 · 故障修复 / 按需求修改 · 备份写入";
         case "execConfirm": return "ATTENTION 规则 2/4 · 逐次批准 · 仅执行这一次";
         default: return "";
         }
@@ -295,6 +301,14 @@ Item {
                             font.pixelSize: 12
                             elide: Text.ElideMiddle
                         }
+                    }
+                    Btn {
+                        text: ""
+                        iconName: "xmark"
+                        kind: "ghost"
+                        small: true
+                        enabled: !host.sheetBusy
+                        onClicked: app.close_sheet()
                     }
                 }
                 Rectangle {

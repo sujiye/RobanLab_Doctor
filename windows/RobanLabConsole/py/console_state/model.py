@@ -260,6 +260,12 @@ class ModelMixin:
                     "button": event.get("button"), "safe": event.get("safe"),
                     "reason": event.get("reason"), "description": desc,
                     "targetPath": target_path, "edits": edits, "command": cmd,
+                    "planId": params_obj.get("planId"),
+                    "mode": params_obj.get("mode"),
+                    "robot": params_obj.get("robot"),
+                    "taskMode": params_obj.get("taskMode"),
+                    "instruction": params_obj.get("instruction"),
+                    "testId": params_obj.get("testId"),
                     "params": params_obj,
                     "text": params_obj.get("text"),
                     "resolvedJointIds": resolved if isinstance(resolved, list) else [],
@@ -303,6 +309,17 @@ class ModelMixin:
             self.navigate("diagnosis")
         elif action == "demo":
             self.start_action_run("demo", scenario="camera")
+        elif action == "motion_test":
+            params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
+            m = self._motion()
+            mode = params.get("mode") or proposal.get("mode")
+            if mode in ("simulate", "remote"):
+                m["mode"] = mode
+            test_id = params.get("testId") or proposal.get("testId")
+            self.navigate("motion")
+            if test_id:
+                self.motion_select_case(str(test_id))
+            self.notify()
         elif action == "motion_fault_review":
             params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
             m = self._motion()

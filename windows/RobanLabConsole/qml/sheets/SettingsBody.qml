@@ -32,8 +32,8 @@ ScrollView {
             spacing: 10
             LabeledField {
                 label: "修复并发上限"
-                Layout.preferredWidth: 80
-                Layout.maximumWidth: 80
+                Layout.preferredWidth: 104
+                Layout.maximumWidth: 104
                 SelectField {
                     Layout.fillWidth: true
                     options: [
@@ -45,7 +45,7 @@ ScrollView {
                 }
             }
             LabeledField {
-                label: "SSH 用户（默认）"
+                label: "默认 SSH 用户"
                 InputField {
                     Layout.fillWidth: true
                     text: scroll.host ? scroll.host.sshUserVal : ""
@@ -55,7 +55,7 @@ ScrollView {
                 }
             }
             LabeledField {
-                label: "SSH 端口（默认）"
+                label: "默认 SSH 端口"
                 Layout.preferredWidth: 110
                 Layout.maximumWidth: 110
                 InputField {
@@ -80,7 +80,7 @@ ScrollView {
             }
         }
         LabeledField {
-            label: "仓库路径（用于启动本地服务）"
+            label: "仓库根目录"
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6

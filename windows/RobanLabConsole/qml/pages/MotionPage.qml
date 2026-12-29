@@ -19,8 +19,21 @@ Item {
     readonly property var record: m.record || null
     readonly property var casePreview: m.casePreview || null
     readonly property var confirmation: m.confirmation || null
+    readonly property var prepareAlternatives: m.prepareAlternatives || []
     property bool showSuspension: false
     property string caseCategory: "primary"
+    readonly property var suspensionLabels: ({
+        "dynamicLoadApproved": "动态载荷已评估批准",
+        "anchorInspected": "吊点与吊带已检查可靠",
+        "legClearance": "腿部全行程净空确认",
+        "cablesClear": "线缆无缠绕拉扯",
+        "stableSuspension": "悬吊稳定无晃动",
+        "supervisorAndEmergencyStop": "现场监护人与急停就绪",
+        "suspendedOnly": "确认全程悬空不触地"
+    })
+    onPreparedChanged: {
+        if (root.prepared && root.needsSuspension()) root.showSuspension = true;
+    }
 
     readonly property var supportOptions: [
         { key: "ground_then_suspended", label: "先平地后悬空" },
@@ -61,12 +74,24 @@ Item {
         if (lc === "simulation_checked") return "accent";
         return "warn";
     }
+    function sourceLabel(src) {
+        if (src === "llm") return "DeepSeek 语义复核";
+        if (src === "hybrid") return "规则与语义联合";
+        if (src === "rules") return "本地规则";
+        return src || "本地规则";
+    }
+    function supportModeLabel(sm) {
+        if (sm === "standing") return "仅平地";
+        if (sm === "suspended") return "全程悬空";
+        if (sm === "ground_then_suspended") return "先平地后悬空";
+        return sm || "先平地后悬空";
+    }
     function faultStatusText() {
         var d = root.faultDraft;
         if (!d) return "";
         var txt = d.needsClarification ? "需人工确认" : "待确认";
-        txt += " · 来源 " + (d.source || "rules");
-        if (d.llmUsed) txt += "（DeepSeek 语义复核）";
+        txt += " · 来源：" + root.sourceLabel(d.source);
+        if (d.llmUsed) txt += "（已语义复核）";
         return txt;
     }
     function obsValue(key) {
@@ -76,11 +101,88 @@ Item {
         if (v === false) return "false";
         return "unknown";
     }
+    function requiredApprovalsObj() {
+        var req = root.prepared ? root.prepared.requiredApprovals : null;
+        return (req && typeof req === "object" && !Array.isArray(req)) ? req : ({});
+    }
+    function requiresCommissioning() {
+        if (!root.prepared) return false;
+        var req = root.requiredApprovalsObj();
+        if (req.commissioningRequired === true) return true;
+        if (req.commissioningRequired === false) return false;
+        var tc = root.prepared.testCase || ({});
+        return root.prepared.mode === "remote" && tc.lifecycle !== "approved"
+            && tc.lifecycle !== "hardware_approved" && tc.lifecycle !== "enabled"
+            && tc.allowCommissioning === true;
+    }
+    function needsSuspension() {
+        if (!root.prepared) return false;
+        var req = root.requiredApprovalsObj();
+        if (req.suspensionRequired === true) return true;
+        if (req.suspensionRequired === false) return false;
+        var tc = root.prepared.testCase || ({});
+        return tc.requiresSuspension === true;
+    }
+    function requiredSuspensionKeys() {
+        var req = root.requiredApprovalsObj();
+        if (Array.isArray(req.suspensionKeys) && req.suspensionKeys.length > 0) return req.suspensionKeys;
+        return (root.prepared && Array.isArray(root.prepared.suspensionKeys)) ? root.prepared.suspensionKeys : [];
+    }
     function readyToExecute() {
+        if (!root.prepared) return false;
         var a = root.approval || {};
-        return a.confirm === true && a.motionApproved === true && a.previewConfirmed === true
-            && a.operatorPresent === true && a.workspaceClear === true && a.supportConfirmed === true
-            && String(a.stopPlan || "").trim().length > 0;
+        var baseFlags = ["confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed"];
+        for (var i = 0; i < baseFlags.length; i++) {
+            if (a[baseFlags[i]] !== true) return false;
+        }
+        if (root.requiresCommissioning() && a.commissioningApproved !== true) return false;
+        if (root.needsSuspension()) {
+            var suspKeys = root.requiredSuspensionKeys();
+            var suspMap = a.suspension || {};
+            if (!suspKeys.length) return false;
+            for (var s = 0; s < suspKeys.length; s++) {
+                if (suspMap[suspKeys[s]] !== true) return false;
+            }
+        }
+        return String(a.stopPlan || "").trim().length > 0;
+    }
+    function verdictLabel(v) {
+        if (v === "pass") return "通过";
+        if (v === "fail") return "异常";
+        if (v === "warn") return "注意";
+        if (v === "inconclusive") return "待现场观察确认";
+        return String(v || "待确认");
+    }
+    function triageLabel(t) {
+        if (t === "normal") return "软硬件正常";
+        if (t === "software_fault") return "软件或参数问题";
+        if (t === "hardware_fault") return "疑似硬件故障";
+        if (t === "mixed_or_calibration") return "零位偏移或软硬混合";
+        if (t === "insufficient_evidence") return "等待现场观察补全";
+        return String(t || "待归因");
+    }
+    function hasControlWarning(rec) {
+        if (!rec || !rec.result) return false;
+        var res = rec.result;
+        if (res.cancelled || res.cancelState) return true;
+        if (rec.mode === "remote" && res.controlReleased !== true) return true;
+        return false;
+    }
+    function cancelStateLabel(res) {
+        if (!res) return "";
+        var cs = res.cancelState || "";
+        var rel = res.controlReleased;
+        if (cs === "control_released" && rel === true) return "已安全中止，机器人控制权已释放";
+        if (cs === "executor_stopped" && rel === true) return "仿真执行器已安全中止";
+        if (rel === false) return "执行器已停止，但机器人控制权尚未释放，请立即现场检查并按停止预案处置";
+        if (cs === "cancel_requested") return "已发出取消请求，等待执行器停止并回传控制权状态";
+        if (cs === "stop_unconfirmed_check_on_site" || rel === null || rel === undefined) return "运动停止状态未知，请立即现场核对并按停止预案处置";
+        return "本次运动已中止，请核对现场状态";
+    }
+    function cancelTone(res) {
+        if (!res) return "warn";
+        if (res.controlReleased === true && (res.cancelState === "control_released" || res.cancelState === "executor_stopped")) return "warn";
+        return "fail";
     }
     function candidateIds() {
         var d = root.faultDraft;
@@ -95,11 +197,6 @@ Item {
             }
         }
         return out;
-    }
-    function needsSuspension() {
-        if (!root.prepared) return false;
-        var tc = root.prepared.testCase || ({});
-        return tc.requiresSuspension === true || (tc.jointIds || []).some(function(x) { return x <= 12; });
     }
     function metaFor(testId) {
         return OverviewData.caseMeta(testId) || ({});
@@ -168,7 +265,7 @@ Item {
                 Layout.fillWidth: true
                 kicker: "MOTION TEST"
                 title: "运动测试"
-                desc: "22 关节标准运动用例、自然语言故障关节申报、降级验机队列、预演与逐次审批执行。仿真和软件缓存不能独立证明机械状态。"
+                desc: "22 关节标准运动用例、自然语言故障关节申报、降级验机队列、3D 预演与逐次审批执行；实机结论结合软件反馈与现场肉眼观察共同判定。"
                 Row {
                     spacing: 6
                     Btn { text: "刷新目录"; kind: "secondary"; small: true; onClicked: app.load_motion() }
@@ -196,18 +293,23 @@ Item {
                 }
             }
 
-            // stats
+            // 实时状态概览（单行 4 格突出当前隔离与支撑工况，静态规格收敛至下方一行）
             RowLayout {
                 visible: root.reg !== null
                 Layout.fillWidth: true
                 spacing: 8
                 StatTile {
-                    label: "关节"
-                    value: String(root.joints.length || 22)
-                    sub: "J1–J22 映射"
+                    label: "当前隔离关节"
+                    value: String(root.selectedJoints.length)
+                    sub: root.jointList(root.selectedJoints, 8)
                 }
                 StatTile {
-                    label: "标准/降级用例"
+                    label: "当前支撑工况"
+                    value: root.m.supportMode === "standing" ? "仅平地" : (root.m.supportMode === "suspended" ? "全程悬空" : "先平地后悬空")
+                    sub: "验机队列按工况自动降级"
+                }
+                StatTile {
+                    label: "已载入用例"
                     value: String(root.cases.length)
                     sub: {
                         var run = 0, draft = 0;
@@ -216,37 +318,22 @@ Item {
                             if (meta.hwStatus === "draft" || (!meta.hwStatus && root.cases[i].lifecycle === "draft")) draft++;
                             else run++;
                         }
-                        return run + " 项可实机试运行 · " + draft + " 项草案";
+                        return run + " 项可实机试运行 · " + draft + " 项仿真草案";
                     }
                 }
                 StatTile {
-                    label: "隔离关节"
-                    value: String(root.selectedJoints.length)
-                    sub: root.jointList(root.selectedJoints, 8)
-                }
-                StatTile {
-                    label: "支撑模式"
-                    value: root.m.supportMode === "standing" ? "站立" : (root.m.supportMode === "suspended" ? "吊挂" : "先平地后吊挂")
-                    sub: "方案按支撑模式降级"
+                    label: "全健康悬空时长"
+                    value: "35.6 s"
+                    sub: "2 组覆盖 12 腿轴 · 单侧让路 19.8 s"
                 }
             }
-
-            // 总览 KPI（原 HTML 总览页顶部指标）
-            GridLayout {
+            Text {
                 visible: root.reg !== null
                 Layout.fillWidth: true
-                columns: 4
-                columnSpacing: 8
-                rowSpacing: 8
-                Repeater {
-                    model: OverviewData.KPI
-                    delegate: StatTile {
-                        required property var modelData
-                        label: modelData.label
-                        value: modelData.value
-                        sub: modelData.sub
-                    }
-                }
+                text: "22 关节映射（J1–J22） · 支持口语故障申报、歧义追问与 22 单轴故障自动降级避碰"
+                color: pal.faint
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
             }
 
             // 内置 3D 运动预演
@@ -281,7 +368,7 @@ Item {
                         delegate: Btn {
                             required property var modelData
                             readonly property var quickMeta: root.metaFor(modelData)
-                            text: modelData + (OverviewData.hwShort(quickMeta.hwStatus) === "实测✓" ? " ✓" : "")
+                            text: OverviewData.caseShortTitle(modelData) + (OverviewData.hwShort(quickMeta.hwStatus) === "实测✓" ? " ✓" : "")
                             kind: root.m.selectedCaseId === modelData ? "primary" : "ghost"
                             small: true
                             onClicked: app.motion_select_case(modelData)
@@ -303,7 +390,7 @@ Item {
                 visible: root.reg !== null
                 Layout.fillWidth: true
                 spacing: 8
-                SectionTitle { symbol: "sliders.horizontal.3"; text: "中间关节损坏降级决策树（物理避碰与闭链约束）" }
+                SectionTitle { symbol: "slider.horizontal.3"; text: "中间关节损坏降级决策树（物理避碰与闭链约束）" }
                 Text {
                     Layout.fillWidth: true
                     text: "先左右解耦 → 开道轴坏换相邻轴开道 → 平地闭链任一坏转悬空 → 同组多轴坏报修换机"
@@ -629,7 +716,7 @@ Item {
                     spacing: 5
                     Text {
                         Layout.fillWidth: true
-                        text: root.plan ? ("已隔离：" + root.jointList(root.plan.disabledJointIds || []) + " · 共 " + (root.plan.steps || []).length + " 步 · 总轨迹约 " + root.planTotalSec().toFixed(1) + " s · 模式 " + (root.plan.supportMode || root.m.supportMode)) : ""
+                        text: root.plan ? ("已隔离：" + root.jointList(root.plan.disabledJointIds || []) + " · 共 " + (root.plan.steps || []).length + " 步 · 总轨迹约 " + root.planTotalSec().toFixed(1) + " s · 工况 " + root.supportModeLabel(root.plan.supportMode || root.m.supportMode)) : ""
                         color: pal.muted
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
@@ -736,7 +823,7 @@ Item {
                 }
             }
 
-            // 核心与降级用例时长对比（原 HTML 总览第四节）
+            // 核心与降级用例时长对比
             PanelBox {
                 visible: root.reg !== null
                 Layout.fillWidth: true
@@ -744,7 +831,7 @@ Item {
                 SectionTitle { symbol: "activity"; text: "核心与降级用例时长对比" }
                 Text {
                     Layout.fillWidth: true
-                    text: "悬空方案 B 合并去冗余：单次手提全部控制在 21 秒内，幅度明显超出平地站立 · 点击任一行可在上方 3D 预览"
+                    text: "悬空组合动作单次手提均控制在 21 秒内，覆及大屈膝、分腿偏航与踝滚转 · 点击任一行即可在上方 3D 预演"
                     color: pal.muted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
@@ -752,7 +839,7 @@ Item {
                 Callout {
                     Layout.fillWidth: true
                     tone: "ok"
-                    text: "本轮悬空减负与扩幅成果：① 全健康悬空由 3 组 61.8 s 压至 2 组 35.6 s（CP-LEGS-PITCH-SUSPENDED 14.9 s 覆及接近伸直与 90° 大屈膝 + CP-LEGS-ROLL-YAW-SUSPENDED 20.7 s 一次分腿连测偏航 ±26° 与踝滚转 ±16°）；② 单侧髋让路由 2 组 52.7 s 合并为 1 组 19.8 s（偏航 ±16° + 踝滚转 ±14°，14°/s），肉眼动作清晰且保持 ≥12 cm 50Hz 联合净空。"
+                    text: "全健康悬空腿部由 2 组 35.6 s 完整覆盖 12 轴（俯仰屈伸 14.9 s + 分腿偏航与踝滚转 20.7 s）；单侧髋滚转故障时通过单次让路 19.8 s 连测偏航 ±16° 与踝滚转 ±14°，全程保持 ≥12 cm 联合净空。"
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -773,11 +860,10 @@ Item {
                                 anchors.rightMargin: 6
                                 spacing: 8
                                 Text {
-                                    Layout.preferredWidth: 250
-                                    text: modelData
+                                    Layout.preferredWidth: 260
+                                    text: OverviewData.caseShortTitle(modelData) + " · " + modelData
                                     color: pal.text
                                     font.pixelSize: 12
-                                    font.family: "Consolas"
                                     elide: Text.ElideRight
                                 }
                                 Rectangle {
@@ -1069,7 +1155,7 @@ Item {
                                 var tc = p.testCase || ({});
                                 var parts = [];
                                 parts.push("目标关节：" + root.jointList(tc.jointIds || p.testedJointIds || []) + (p.supportJointIds && p.supportJointIds.length ? " · 支撑/关联 " + root.jointList(p.supportJointIds) : ""));
-                                parts.push("支撑条件：" + (tc.supportProfile || "—") + " · 轨迹帧 " + (p.schematicFrameCount || 0) + " · 采样 " + (p.sampleCount || 0) + " · 超时 " + (p.timeoutSec || "—") + "s");
+                                parts.push("支撑条件：" + root.supportModeLabel(tc.supportProfile) + " · 轨迹帧 " + (p.schematicFrameCount || 0) + " · 采样 " + (p.sampleCount || 0) + " · 超时 " + (p.timeoutSec || "—") + "s");
                                 if (tc.trajectorySpec) parts.push("默认幅度 " + (tc.trajectorySpec.amplitudeDeg !== undefined ? tc.trajectorySpec.amplitudeDeg + "°" : "—") + " · 最高速度 " + (tc.trajectorySpec.maxSpeedDegPerSec !== undefined ? tc.trajectorySpec.maxSpeedDegPerSec + "°/s" : "—"));
                                 if ((p.stopInstructions || []).length) parts.push("立即停止方式：" + p.stopInstructions.join("；"));
                                 return parts.join("\n");
@@ -1113,7 +1199,7 @@ Item {
                     InputField {
                         Layout.preferredWidth: 110
                         width: 110
-                        placeholder: "amplitudeDeg"
+                        placeholder: "幅度 °"
                         mono: true
                         text: (root.m.params && root.m.params.amplitudeDeg) || ""
                         onEdited: function(t) { app.set_motion_ui("paramAmplitude", t); }
@@ -1121,15 +1207,15 @@ Item {
                     InputField {
                         Layout.preferredWidth: 110
                         width: 110
-                        placeholder: "speedDegPerSec"
+                        placeholder: "速度 °/s"
                         mono: true
                         text: (root.m.params && root.m.params.speedDegPerSec) || ""
                         onEdited: function(t) { app.set_motion_ui("paramSpeed", t); }
                     }
                     InputField {
-                        Layout.preferredWidth: 82
-                        width: 82
-                        placeholder: "scale"
+                        Layout.preferredWidth: 92
+                        width: 92
+                        placeholder: "缩放倍率"
                         mono: true
                         text: (root.m.params && root.m.params.scale) || ""
                         onEdited: function(t) { app.set_motion_ui("paramScale", t); }
@@ -1137,17 +1223,55 @@ Item {
                     CheckLine {
                         Layout.preferredWidth: 150
                         width: 150
-                        title: "记录 Debug 产物"
+                        title: "保存调试轨迹产物"
                         checked: root.m.debug === true
                         onToggled: function(v) { app.set_motion_ui("debug", v); }
                     }
                     Btn {
-                        text: root.m.preparing === true ? "生成中…" : "生成预演计划 (prepare)"
+                        text: root.m.preparing === true ? "生成中…" : "生成预演计划"
                         kind: "primary"
                         small: true
                         iconName: "play"
-                        enabled: root.m.preparing !== true && !!root.m.selectedCaseId
+                        enabled: root.m.preparing !== true && root.m.executing !== true && !!root.m.selectedCaseId
                         onClicked: app.motion_prepare()
+                    }
+                }
+
+                // 独立运行中取消条：始终在运动执行期间可见（即使切换浏览其他用例也不会隐藏）
+                Rectangle {
+                    visible: root.m.executing === true
+                    Layout.fillWidth: true
+                    implicitHeight: execBanner.implicitHeight + 18
+                    radius: 8
+                    color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.10)
+                    border.width: 1
+                    border.color: pal.red
+                    RowLayout {
+                        id: execBanner
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 9
+                        spacing: 10
+                        Spinner { size: 12; color: pal.red }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "正在执行运动测试：" + (root.m.executingTestId ? OverviewData.caseShortTitle(root.m.executingTestId) + "（" + root.m.executingTestId + "）" : "当前计划")
+                                + (root.m.cancelState === "cancel_requested" ? " · 已发出取消请求，等待停止…" : "")
+                            color: pal.text
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+                        Btn {
+                            objectName: "motionCancelBtn"
+                            text: root.m.canceling === true ? "正在中止…" : "立即取消运动"
+                            kind: "danger"
+                            small: true
+                            iconName: "xmark.circle"
+                            enabled: root.m.executing === true && root.m.canceling !== true
+                            onClicked: app.motion_cancel()
+                        }
                     }
                 }
 
@@ -1158,6 +1282,78 @@ Item {
                     color: pal.red
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
+                }
+
+                // 409 故障冲突推荐替代用例卡片（一键切换并清空旧审批）
+                ColumnLayout {
+                    visible: root.prepareAlternatives.length > 0
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text {
+                        text: "推荐的降级替代用例（点击一键切换并重新预演）"
+                        color: pal.text
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Repeater {
+                        model: root.prepareAlternatives
+                        delegate: Rectangle {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: altRow.implicitHeight + 14
+                            radius: 6
+                            color: pal.panelAlt
+                            border.width: 1
+                            border.color: pal.line
+                            RowLayout {
+                                id: altRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 7
+                                spacing: 8
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Text {
+                                            text: modelData.title || modelData.testId || ""
+                                            color: pal.text
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: modelData.testId || ""
+                                            color: pal.faint
+                                            font.pixelSize: 11
+                                            font.family: "Consolas"
+                                        }
+                                        Pill {
+                                            text: modelData.requiresSuspension === true ? "悬空" : "平地"
+                                            tone: modelData.requiresSuspension === true ? "warn" : "ok"
+                                        }
+                                    }
+                                    Text {
+                                        visible: (modelData.reason || "").length > 0
+                                        Layout.fillWidth: true
+                                        text: modelData.reason || ""
+                                        color: pal.muted
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                                Btn {
+                                    text: "切换此用例"
+                                    kind: "primary"
+                                    small: true
+                                    onClicked: app.motion_switch_alternative(modelData.testId)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // prepared plan + approval
@@ -1178,7 +1374,7 @@ Item {
                         spacing: 7
                         Text {
                             Layout.fillWidth: true
-                            text: root.prepared ? ("预演计划已就绪 · " + root.prepared.testCase.testId + " · 模式 " + root.prepared.mode + "（20 分钟内有效）") : ""
+                            text: root.prepared ? ("预演计划已就绪 · " + OverviewData.caseShortTitle(root.prepared.testCase.testId) + "（" + root.prepared.testCase.testId + "） · " + (root.prepared.mode === "remote" ? "远端真机" : "仿真预演") + "（20 分钟内有效）") : ""
                             color: pal.text
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
@@ -1244,12 +1440,11 @@ Item {
                                 onToggled: function(v) { app.set_motion_ui("approval.supportConfirmed", v); }
                             }
                             CheckLine {
-                                visible: root.prepared !== null && root.prepared.mode === "remote"
-                                    && root.prepared.testCase.lifecycle !== "hardware_approved"
-                                    && root.prepared.testCase.lifecycle !== "enabled"
+                                visible: root.requiresCommissioning()
                                 Layout.preferredWidth: 320
-                                title: "调试/验证批准（commissioningApproved）"
-                                subtitle: "仅 simulation_checked 且允许调试的用例需要"
+                                width: 320
+                                title: "调试试运行批准"
+                                subtitle: "该用例为首次实机试运行阶段，需明确勾选批准"
                                 checked: root.approval.commissioningApproved === true
                                 onToggled: function(v) { app.set_motion_ui("approval.commissioningApproved", v); }
                             }
@@ -1283,11 +1478,12 @@ Item {
                             Layout.fillWidth: true
                             spacing: 8
                             Repeater {
-                                model: root.prepared ? (root.prepared.suspensionKeys || []) : []
+                                model: root.requiredSuspensionKeys()
                                 delegate: CheckLine {
                                     required property var modelData
                                     Layout.preferredWidth: 320
-                                    title: modelData
+                                    width: 320
+                                    title: root.suspensionLabels[modelData] || modelData
                                     checked: !!(root.approval.suspension && root.approval.suspension[modelData] === true)
                                     onToggled: function(v) { app.set_motion_ui("suspension." + modelData, v); }
                                 }
@@ -1301,12 +1497,23 @@ Item {
                                 kind: "primary"
                                 small: true
                                 iconName: "play"
-                                enabled: root.readyToExecute() && root.m.executing !== true
+                                enabled: root.readyToExecute() && root.m.executing !== true && root.m.preparing !== true
                                 onClicked: app.motion_execute()
+                            }
+                            Btn {
+                                visible: root.m.executing === true
+                                text: root.m.canceling === true ? "正在中止…" : "立即取消运动"
+                                kind: "danger"
+                                small: true
+                                iconName: "xmark.circle"
+                                enabled: root.m.executing === true && root.m.canceling !== true
+                                onClicked: app.motion_cancel()
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: root.readyToExecute() ? "审批信息完整。" : "请先勾选全部审批项并填写立即停止方式。"
+                                text: root.m.executing === true
+                                    ? "运动执行中，可随时点击「立即取消运动」中止并释放控制权。"
+                                    : (root.readyToExecute() ? "审批项已齐全，可以执行。" : "请完成上方全部必需审批勾选（含吊挂清单/试运行项）并填写立即停止方式。")
                                 color: pal.faint
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
@@ -1330,15 +1537,24 @@ Item {
                 Layout.fillWidth: true
                 spacing: 8
                 SectionTitle { symbol: "activity"; text: "运动测试结果与人工观察" }
+                Callout {
+                    visible: root.hasControlWarning(root.record)
+                    Layout.fillWidth: true
+                    tone: root.record ? root.cancelTone(root.record.result) : "warn"
+                    symbol: "exclamationmark.triangle"
+                    text: root.record && root.record.result
+                        ? root.cancelStateLabel(root.record.result)
+                        : ""
+                }
                 Text {
                     Layout.fillWidth: true
                     text: {
                         var r = root.record;
                         if (!r) return "";
                         var ev = r.evaluation || ({});
-                        var parts = ["用例 " + (r.testId || "") + " · 模式 " + (r.mode || "") + " · " + (r.executionId || "")];
-                        parts.push("verdict=" + (ev.verdict || r.verdict || "inconclusive") + " / triage=" + (ev.triage || r.triage || "insufficient_evidence")
-                            + (ev.softwareStatus ? " · software=" + ev.softwareStatus : ""));
+                        var modeLabel = r.mode === "remote" ? "远端真机" : "仿真预演";
+                        var parts = ["用例 " + (r.testId || "") + " · " + modeLabel];
+                        parts.push("判定：" + root.verdictLabel(ev.verdict || r.verdict) + " · 归因：" + root.triageLabel(ev.triage || r.triage));
                         if ((ev.reasons || []).length) parts.push(ev.reasons.join("；"));
                         return parts.join("\n");
                     }
@@ -1369,7 +1585,7 @@ Item {
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
                 Text {
                     Layout.fillWidth: true
-                    text: "现场肉眼观察回填（仿真/软件缓存不能独立证明机械状态；提交后重新评估）"
+                    text: "现场肉眼观察回填（结合软件反馈与现场所见共同完成软硬件归因）"
                     color: pal.muted
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -1472,13 +1688,13 @@ Item {
                                 Layout.preferredWidth: 170
                             }
                             Text {
-                                text: modelData.mode || ""
+                                text: modelData.mode === "remote" ? "远端真机" : "仿真预演"
                                 color: pal.faint
                                 font.pixelSize: 12
                             }
                             Item { Layout.fillWidth: true }
                             Pill {
-                                text: ((modelData.evaluation && modelData.evaluation.verdict) || "—") + " / " + ((modelData.evaluation && modelData.evaluation.triage) || "—")
+                                text: root.verdictLabel(modelData.evaluation && modelData.evaluation.verdict) + " · " + root.triageLabel(modelData.evaluation && modelData.evaluation.triage)
                                 tone: modelData.evaluation && modelData.evaluation.verdict === "pass" ? "ok" : "warn"
                             }
                             Btn {

@@ -7,7 +7,7 @@ LIGHT = {
     "bg": "#F3F3EA", "panel": "#FBFBF4", "panelAlt": "#EEEEE2",
     "text": "#15180F", "muted": "#5D6350", "faint": "#8A8F7B",
     "line": "#D5D6C6", "lineStrong": "#B9BBA7",
-    "accent": "#C5E801", "accentInk": "#101400",
+    "accent": "#C5E801", "accentFg": "#4C7A1E", "accentInk": "#101400",
     "orange": "#FF5C00", "red": "#C93A2B", "amber": "#B97E00",
     "blue": "#2F5C9E", "violet": "#6A4FA3",
     "ok": "#4C7A1E", "warn": "#B97E00", "unknown": "#2F5C9E",
@@ -18,7 +18,7 @@ DARK = {
     "bg": "#0D0F0B", "panel": "#15180F", "panelAlt": "#1B1F15",
     "text": "#ECEEDF", "muted": "#9DA38D", "faint": "#6E7462",
     "line": "#2B3020", "lineStrong": "#3D432F",
-    "accent": "#C5E801", "accentInk": "#101400",
+    "accent": "#C5E801", "accentFg": "#C5E801", "accentInk": "#101400",
     "orange": "#FF5C00", "red": "#E05A4C", "amber": "#D9A62E",
     "blue": "#7EA3D8", "violet": "#A88BD4",
     "ok": "#9DBE5A", "warn": "#D9A62E", "unknown": "#7EA3D8",
@@ -65,6 +65,8 @@ class Palette(QObject):
     def lineStrong(self): return self._colors["lineStrong"]
     @Property(QColor, notify=changed)
     def accent(self): return self._colors["accent"]
+    @Property(QColor, notify=changed)
+    def accentFg(self): return self._colors["accentFg"]
     @Property(QColor, notify=changed)
     def accentInk(self): return self._colors["accentInk"]
     @Property(QColor, notify=changed)

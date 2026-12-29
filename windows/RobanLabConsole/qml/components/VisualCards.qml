@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import "../labels.js" as L
 
 ColumnLayout {
     id: root
     property var result: ({})
+    property string zoomUrl: ""
+    property string zoomTitle: ""
     readonly property var general: (result.general && typeof result.general === "object") ? result.general : null
     readonly property var symptom: (general && general.symptom && typeof general.symptom === "object") ? general.symptom : null
     readonly property var evidence: (general && general.visualEvidence && typeof general.visualEvidence === "object") ? general.visualEvidence : null
@@ -15,10 +18,49 @@ ColumnLayout {
     spacing: 10
 
     function confidenceLabel(v) {
-        if (v === "high") return "高";
-        if (v === "medium") return "中";
-        if (v === "low") return "低";
-        return v || "—";
+        return L.confidenceText(v);
+    }
+
+    Popup {
+        id: evidenceZoomPopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(820, parent ? parent.width - 48 : 760)
+        height: Math.min(620, parent ? parent.height - 48 : 560)
+        modal: true
+        focus: true
+        padding: 14
+        background: Rectangle { color: pal.panel; radius: 12; border.width: 1; border.color: pal.lineStrong }
+        contentItem: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: root.zoomTitle || "视觉证据原图"
+                    color: pal.text
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideMiddle
+                }
+                Btn { text: ""; iconName: "xmark"; kind: "ghost"; small: true; onClicked: evidenceZoomPopup.close() }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 8
+                color: pal.panelAlt
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    source: root.zoomUrl
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: false
+                }
+            }
+        }
     }
 
     Callout {
@@ -36,9 +78,9 @@ ColumnLayout {
         symbol: "message"
         tone: "blue"
         title: "症状理解"
-        sub: "自然语言只是证据，不是物理真值"
+        sub: "结合现场主诉、画面观察与只读探测数据综合归因"
         pills: [{
-            text: (root.symptom && root.symptom.severity) || "low",
+            text: L.severityText((root.symptom && root.symptom.severity) || "low"),
             tone: root.symptom && root.symptom.severity === "critical" ? "fail" : (root.symptom && root.symptom.severity === "medium" ? "warn" : "muted")
         }]
         bodySpacing: 6
@@ -49,8 +91,9 @@ ColumnLayout {
             font.pixelSize: 14
             wrapMode: Text.Wrap
         }
-        Row {
+        Flow {
             visible: root.symptom && L.list(root.symptom.tags).length > 0
+            Layout.fillWidth: true
             spacing: 4
             Repeater {
                 model: root.symptom ? L.list(root.symptom.tags) : []
@@ -99,7 +142,7 @@ ColumnLayout {
         title: "视觉证据"
         sub: images.length + " 张图片 · " + (root.evidence && root.evidence.hasObservations === true ? "已填写结构化观察" : "尚未填写观察")
         pills: [{
-            text: root.evidence && root.evidence.ready === true ? "READY" : "INCOMPLETE",
+            text: root.evidence && root.evidence.ready === true ? "证据齐全" : "待补充",
             tone: root.evidence && root.evidence.ready === true ? "ok" : "warn"
         }]
         bodySpacing: 8
@@ -110,32 +153,44 @@ ColumnLayout {
             spacing: 6
             height: childrenRect.height
             Repeater {
-                model: evidenceCard.images.slice(0, 4)
+                model: evidenceCard.images.slice(0, 6)
                 delegate: Rectangle {
                     id: imgBox
                     required property var modelData
-                    width: 96
-                    height: 84
+                    readonly property string resolvedUrl: imgBox.modelData && imgBox.modelData.path ? app.image_url(imgBox.modelData.path) : ""
+                    width: 112
+                    height: 92
                     radius: 6
                     color: pal.panelAlt
                     border.width: 1
                     border.color: pal.line
                     clip: true
                     Image {
+                        id: thumbImg
                         anchors.fill: parent
                         anchors.margins: 1
                         visible: status === Image.Ready
-                        source: imgBox.modelData && imgBox.modelData.path ? app.image_url(imgBox.modelData.path) : ""
+                        source: imgBox.resolvedUrl
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         cache: false
                     }
                     Icon {
-                        visible: parent.status !== Image.Ready
+                        visible: thumbImg.status !== Image.Ready
                         anchors.centerIn: parent
                         name: "photo"
                         color: pal.faint
                         size: 18
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        enabled: imgBox.resolvedUrl.length > 0
+                        onClicked: {
+                            root.zoomUrl = imgBox.resolvedUrl;
+                            root.zoomTitle = (imgBox.modelData && imgBox.modelData.name) || fmt.fileName(imgBox.modelData && imgBox.modelData.path) || "视觉证据原图";
+                            evidenceZoomPopup.open();
+                        }
                     }
                 }
             }
@@ -236,7 +291,7 @@ ColumnLayout {
                     RowLayout {
                         spacing: 6
                         Text {
-                            text: ghCard.modelData.id || ghCard.modelData.category || "candidate"
+                            text: ghCard.modelData.id || ghCard.modelData.category || "候选原因"
                             color: pal.muted
                             font.pixelSize: 13
                             font.family: "Consolas"
@@ -250,8 +305,9 @@ ColumnLayout {
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
-                    Row {
+                    Flow {
                         visible: ghCard.evidenceList.length > 0
+                        Layout.fillWidth: true
                         spacing: 4
                         Repeater {
                             model: ghCard.evidenceList.slice(0, 6)

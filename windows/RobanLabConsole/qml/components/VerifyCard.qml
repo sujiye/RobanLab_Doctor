@@ -14,7 +14,7 @@ ResultCard {
     tone: ok ? "accent" : "fail"
     title: "修复后复检"
     sub: (ok ? "目标检查项全部通过" : "目标检查项仍未全部通过") + " · 前后对比"
-    pills: [{ text: ok ? "PASS" : "FAIL", tone: ok ? "ok" : "fail" }]
+    pills: [{ text: ok ? "通过" : "未通过", tone: ok ? "ok" : "fail" }]
     bodySpacing: 6
 
     Rectangle {

@@ -59,7 +59,7 @@ ResultCard {
                         wrapMode: Text.Wrap
                     }
                     Pill {
-                        text: stepRow.modelData.status || "unknown"
+                        text: L.severityText(stepRow.modelData.status || "unknown")
                         tone: stepRow.modelData.status || "muted"
                     }
                 }

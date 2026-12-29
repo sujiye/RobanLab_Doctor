@@ -29,12 +29,12 @@ ScrollView {
             Layout.fillWidth: true
             spacing: 6
             Pill { text: scroll.item ? (scroll.item.component || "unknown") : "unknown"; tone: "muted" }
-            Pill { visible: scroll.item && scroll.item.degraded === true; text: "DEGRADED"; tone: "fail" }
+            Pill { visible: scroll.item && scroll.item.degraded === true; text: "已降级"; tone: "fail" }
             Pill {
                 text: scroll.item && scroll.item.autoRepairable === true ? "可自动" : "人工"
                 tone: scroll.item && scroll.item.autoRepairable === true ? "accent" : "blue"
             }
-            Pill { text: scroll.item && scroll.item.source === "seed" ? "SEED" : "LEARNED"; tone: "muted" }
+            Pill { text: scroll.item && scroll.item.source === "seed" ? "预置种子" : "现场习得"; tone: "muted" }
             Item { Layout.fillWidth: true }
         }
 
@@ -141,7 +141,7 @@ ScrollView {
             text: scroll.item && scroll.item.preconditions !== undefined && scroll.item.preconditions !== null ? L.compact(scroll.item.preconditions) : ""
             color: pal.muted
             font.pixelSize: 12
-            font.family: "Consolas"
+            lineHeight: 1.3
             wrapMode: Text.Wrap
         }
 
@@ -152,7 +152,7 @@ ScrollView {
             text: scroll.item && scroll.item.verification !== undefined && scroll.item.verification !== null ? L.compact(scroll.item.verification) : ""
             color: pal.muted
             font.pixelSize: 12
-            font.family: "Consolas"
+            lineHeight: 1.3
             wrapMode: Text.Wrap
         }
 

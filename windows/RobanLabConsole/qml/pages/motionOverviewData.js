@@ -1,4 +1,4 @@
-// 运动测试总览数据（原总览页内容已移植到原生客户端内部，不再依赖外部网页/浏览器）
+// 运动测试总览数据（22 关节标准用例与降级用例元数据）
 .pragma library
 
 var QUICK_IDS = [
@@ -127,25 +127,52 @@ var PRESETS = [
     "csv": ""
   },
   {
-    "label": "J14 坏",
+    "label": "右肩外展 J14 故障",
     "csv": "14",
     "caseId": "CP-ARM-RIGHT-NO-ABD"
   },
   {
-    "label": "J2 坏",
+    "label": "左髋滚转 J2 故障",
     "csv": "2",
     "caseId": "CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE"
   },
   {
-    "label": "J4 坏",
+    "label": "左膝 J4 故障",
     "csv": "4",
     "caseId": "CP-LEG-LEFT-NO-KNEE"
   },
   {
-    "label": "J2+J8 坏",
+    "label": "双髋滚转 J2+J8 故障",
     "csv": "2,8"
   }
 ];
+
+var SHORT_TITLES = {
+  "CP-LEGS-PITCH-SUSPENDED": "悬空双腿大屈伸",
+  "CP-LEGS-ROLL-YAW-SUSPENDED": "悬空分腿偏航与踝滚转",
+  "CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE": "右腿让路偏航与踝滚转",
+  "CP-LEGS-ROLL-YAW-LEFT-CLEARANCE": "左腿让路偏航与踝滚转",
+  "CP-LEGS-YAW-STAGED": "悬空分腿双髋偏航",
+  "CP-ARMS-FULL": "双臂全行程联动",
+  "CP-ARM-RIGHT-FULL": "右臂全行程",
+  "CP-ARM-LEFT-FULL": "左臂全行程",
+  "CP-ARM-RIGHT-ALT": "右臂前举备用路径",
+  "CP-ARM-RIGHT-NO-ABD": "右臂免外展降级",
+  "CP-ARM-LEFT-NO-ABD": "左臂免外展降级",
+  "CP-ARM-RIGHT-NO-FLEX": "右臂免前举降级",
+  "CP-ARM-LEFT-NO-FLEX": "左臂免前举降级",
+  "CP-ARM-RIGHT-NO-ELBOW": "右臂免屈肘降级",
+  "CP-ARM-LEFT-NO-ELBOW": "左臂免屈肘降级",
+  "CP-GRIPPERS-SYNC": "双爪同步开合",
+  "CP-GRIPPER-RIGHT-ONLY": "单右爪开合",
+  "CP-GRIPPER-LEFT-ONLY": "单左爪开合",
+  "CP-HEAD-SWEEP": "头部水平与俯仰扫动",
+  "CP-LEGS-SQUAT-STAND": "平地闭链深蹲",
+  "CP-LEGS-SWAY-STAND": "平地闭链侧摆",
+  "CP-LEG-LEFT-NO-HIP-PITCH": "左腿免髋俯仰降级",
+  "CP-LEG-LEFT-NO-KNEE": "左腿定膝降级",
+  "CP-LEG-LEFT-NO-ANKLE-PITCH": "左腿免踝俯仰降级"
+};
 
 var KPI = [
   {
@@ -156,12 +183,12 @@ var KPI = [
   {
     "value": "35.6 s",
     "label": "全健康悬空总时长（2 组）",
-    "sub": "原 3 组 61.8s 压减 42% · 减负手提"
+    "sub": "俯仰大屈伸 14.9s + 分腿偏航/踝滚转 20.7s"
   },
   {
     "value": "19.8 s",
-    "label": "单侧髋让路合并时长",
-    "sub": "原 2 组 52.7s 合并为 1 组 · ±16°/±14°"
+    "label": "单侧髋让路组合时长",
+    "sub": "单次让路连测偏航 ±16° 与踝滚转 ±14°"
   },
   {
     "value": "口语报障",
@@ -495,7 +522,7 @@ var CASES = {
     "hwStatus": "both",
     "speed": 16,
     "durationSec": 14.04,
-    "note": "【平地后补测 v2】16°/s · 悬空分腿 ±16° → 双髋偏航 ±26°，仅 14.0s"
+    "note": "平地后补测：16°/s · 悬空分腿 ±16° → 双髋偏航 ±26°，14.0s"
   },
   "CP-ARM-RIGHT-ALT": {
     "category": "degraded_arm",
@@ -579,7 +606,7 @@ var CASES = {
     "hwStatus": "r2",
     "speed": 22,
     "durationSec": 14.9,
-    "note": "【提速扩幅 v2】22°/s · 接近伸直(3,−6,−3) → 大屈(55,−90,−37) → 屈曲位踝反转(−6)，仅 14.9s"
+    "note": "悬空大行程：22°/s · 接近伸直(3,−6,−3) → 大屈(55,−90,−37) → 屈曲位踝反转(−6)，14.9s"
   },
   "CP-LEG-LEFT-PITCH-SUSPENDED": {
     "category": "degraded_leg",
@@ -677,14 +704,14 @@ var CASES = {
     "hwStatus": "sim",
     "speed": 14,
     "durationSec": 19.82,
-    "note": "【合并让路】坏 J2：借右腿 J8=+22° 单次让路连测偏航 ±16° + 踝滚转 ±14°，19.8s（原 52.7s）"
+    "note": "坏 J2 单侧让路：借右腿 J8=+22° 单次让路连测偏航 ±16° + 踝滚转 ±14°，19.8s"
   },
   "CP-LEGS-ROLL-YAW-LEFT-CLEARANCE": {
     "category": "degraded_leg",
     "hwStatus": "sim",
     "speed": 14,
     "durationSec": 19.82,
-    "note": "【合并让路】坏 J8：借左腿 J2=−22° 单次让路连测偏航 ±16° + 踝滚转 ±14°，19.8s（原 52.7s）"
+    "note": "坏 J8 单侧让路：借左腿 J2=−22° 单次让路连测偏航 ±16° + 踝滚转 ±14°，19.8s"
   },
   "CP-LEG-LEFT-YAW-STAGED": {
     "category": "degraded_leg",
@@ -746,6 +773,15 @@ var CASES = {
 
 function caseMeta(testId) {
   return CASES[testId] || null;
+}
+
+function caseShortTitle(testId) {
+  if (SHORT_TITLES[testId]) return SHORT_TITLES[testId];
+  if (testId && testId.indexOf("SJ-") === 0) {
+    var num = Number(testId.slice(3));
+    if (num >= 1 && num <= 22) return "单轴 J" + num + " " + jointShort(num);
+  }
+  return testId || "";
 }
 
 function plainName(id) {

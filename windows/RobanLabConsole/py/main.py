@@ -110,10 +110,10 @@ class MainWindow(QMainWindow):
     def _about(self):
         QMessageBox.about(
             self, "RobanLab Console",
-            "RobanLab Console · Windows 原生客户端\n\n"
-            "界面按 macOS SwiftUI 源码 1:1 移植；后端复用 client/server.js。\n"
-            "所有机器人安全门禁仍在服务端强制执行。\n\n"
-            "关闭窗口只会终止本地进程，不保证机器人停止。",
+            "RobanLab Console · Roban 机器人桌面诊断控制台\n\n"
+            "提供只读体检、22 关节运动测试、分层领域知识检索、学生代码静态检查与受控修改、多机台账对比等功能。\n"
+            "所有高风险与运动操作均由服务端安全门禁与逐次人工确认保护。\n\n"
+            "关闭客户端仅结束本地界面，如需停止机器人运动请直接使用现场急停或断电。",
         )
 
     def closeEvent(self, event):

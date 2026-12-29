@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
 import "../labels.js" as L
+import "motionOverviewData.js" as OverviewData
 
 Item {
     id: root
@@ -126,7 +127,7 @@ Item {
                     }
 
                     LabeledField {
-                        label: "关节 ID"
+                        label: "关节 ID · J" + Number(root.form.jointId || 7) + " " + OverviewData.jointShort(Number(root.form.jointId || 7))
                         GridLayout {
                             Layout.fillWidth: true
                             columns: 11
@@ -216,13 +217,30 @@ Item {
                     }
 
                     LabeledField {
-                        label: "或选择手机测量 capture JSON"
-                        SelectField {
+                        label: "或选择手机测量文件"
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 200
-                            options: root.captureOptions()
-                            currentKey: String(root.form.capture || "")
-                            onPicked: function (key) { app.set_form_field("calibration", "capture", key) }
+                            spacing: 6
+                            SelectField {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 180
+                                options: root.captureOptions()
+                                currentKey: String(root.form.capture || "")
+                                onPicked: function (key) { app.set_form_field("calibration", "capture", key) }
+                            }
+                            Btn {
+                                text: "刷新"
+                                kind: "ghost"
+                                small: true
+                                onClicked: app.load_calibration(true)
+                            }
+                            Btn {
+                                visible: String(root.form.capture || "").length > 0
+                                text: "查看依据"
+                                kind: "secondary"
+                                small: true
+                                onClicked: app.open_artifact(String(root.form.capture || ""))
+                            }
                         }
                     }
 
@@ -549,7 +567,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text { Layout.fillWidth: true; text: "手机测量辅助"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "单张手持照片不能作为绝对零位"; color: pal.faint; font.pixelSize: 12  }
+                                Text { Layout.fillWidth: true; text: "固定手机并包含基座参考线，便于读取参考角度"; color: pal.faint; font.pixelSize: 12  }
                             }
                         }
                         Text {

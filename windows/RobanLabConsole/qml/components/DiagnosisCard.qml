@@ -50,7 +50,7 @@ ResultCard {
                             font.family: "Consolas"
                         }
                         Text {
-                            text: (fCard.modelData.category || "other") + " · " + (fCard.modelData.confidence || "low")
+                            text: (fCard.modelData.category || "常规") + " · 置信度 " + L.confidenceText(fCard.modelData.confidence || "low")
                             color: pal.faint
                             font.pixelSize: 12
                         }
@@ -92,12 +92,12 @@ ResultCard {
                     RowLayout {
                         spacing: 6
                         Text {
-                            text: hCard.modelData.id || "hypothesis"
+                            text: hCard.modelData.id || "候选假设"
                             color: pal.muted
                             font.pixelSize: 13
                             font.family: "Consolas"
                         }
-                        Pill { text: "置信度 " + (hCard.modelData.confidence || "low"); tone: "muted" }
+                        Pill { text: "置信度 " + L.confidenceText(hCard.modelData.confidence || "low"); tone: "muted" }
                     }
                     Text {
                         Layout.fillWidth: true
@@ -106,8 +106,9 @@ ResultCard {
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
-                    Row {
+                    Flow {
                         visible: L.list(hCard.modelData.evidence).length > 0
+                        Layout.fillWidth: true
                         spacing: 4
                         Repeater {
                             model: L.list(hCard.modelData.evidence).slice(0, 6)

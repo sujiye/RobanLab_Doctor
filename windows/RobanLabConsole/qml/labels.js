@@ -2,8 +2,8 @@
 
 var planStatus = { ready: "可执行", manual: "人工", blocked: "阻止", done: "完成" };
 var source = { kb: "知识库", "kb-manual": "知识库 · 人工", generated: "自行尝试", manual: "人工建议", none: "无方案", blocked: "安全阻止" };
-var severity = { fail: "故障", warn: "警告", unknown: "未知", ok: "正常" };
-var mode = { probe: "只读探测", selfcheck: "只读自检", diagnose: "只读诊断", all: "完整自检报告", plan: "修复计划", repair: "修复阶段（dry-run）", verify: "修复与复检", auto: "自动修复" };
+var severity = { fail: "故障", warn: "警告", unknown: "未知", ok: "正常", critical: "严重", high: "高", medium: "中等", low: "较低" };
+var mode = { probe: "只读探测", selfcheck: "只读自检", diagnose: "只读诊断", all: "完整自检报告", plan: "修复计划", repair: "修复阶段（安全演练）", verify: "修复与复检", auto: "自动修复" };
 var modelSource = { env: "服务端环境变量", memory: "本次进程内存", none: "未配置" };
 var confidence = { high: "高", medium: "中", low: "低" };
 
@@ -25,7 +25,7 @@ function outcomeMeta(status) {
     case "failed": return { label: "失败", symbol: "xmark", tone: "fail" };
     case "blocked": return { label: "阻止", symbol: "lock", tone: "warn" };
     case "manual_required": return { label: "人工", symbol: "questionmark.circle", tone: "info" };
-    case "dry_run": return { label: "DRY-RUN", symbol: "eye", tone: "violet" };
+    case "dry_run": return { label: "安全演练", symbol: "eye", tone: "violet" };
     case "skipped": return { label: "跳过", symbol: "minus", tone: "muted" };
     default: return { label: status || "未知", symbol: "questionmark.circle", tone: "muted" };
     }
@@ -63,7 +63,29 @@ function toneColor(name) {
 function compact(v) {
     if (v === null || v === undefined) return "";
     if (typeof v === "string") return v;
-    try { return JSON.stringify(v); } catch (e) { return String(v); }
+    if (Array.isArray(v)) {
+        return v.map(function (item) { return compact(item); }).filter(function (s) { return s.length > 0; }).join("；");
+    }
+    if (typeof v === "object") {
+        var keyMap = {
+            rosMaster: "ROS 主节点", bodyhubState: "BodyHub 状态", masterId: "控制权编号",
+            requiredChecks: "必需检查项", checks: "关联检查项", expectStatus: "期望状态",
+            targetChecks: "复检目标项", timeoutSec: "超时时间（秒）", retries: "重试次数",
+            requiresRobotConnected: "需要已连接机器人", safeMode: "安全模式", notes: "说明"
+        };
+        var lines = [];
+        var keys = Object.keys(v);
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var val = v[k];
+            if (val === null || val === undefined || val === "") continue;
+            var label = keyMap[k] || k;
+            var valStr = (val === true) ? "是" : (val === false ? "否" : compact(val));
+            lines.push("• " + label + "：" + valStr);
+        }
+        return lines.join("\n");
+    }
+    return String(v);
 }
 function list(v) {
     if (v === null || v === undefined) return [];

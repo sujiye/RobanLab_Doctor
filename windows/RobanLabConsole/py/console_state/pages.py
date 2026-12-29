@@ -56,7 +56,8 @@ class PagesMixin:
     def _load_kb_sync(self, force=False):
         need_kb = self.s.get("kb") is None or force
         need_heat = self.s.get("kbHeatmap") is None or force
-        if not need_kb and not need_heat:
+        need_cat = self.s.get("kbCatalog") is None or force
+        if not need_kb and not need_heat and not need_cat:
             return
         try:
             payload = self.api.get("/api/kb") if need_kb else self.s.get("kb")
@@ -73,12 +74,20 @@ class PagesMixin:
                 heat = _slim_heatmap(self.api.get("/api/knowledge/heatmap", query, timeout=30))
             except Exception:
                 heat = None
+        cat = None
+        if need_cat:
+            try:
+                cat = self.api.get("/api/knowledge/catalog", timeout=20)
+            except Exception:
+                cat = None
 
         def apply():
             if payload is not None:
                 self.s["kb"] = payload
             if heat is not None:
                 self.s["kbHeatmap"] = heat
+            if cat is not None:
+                self.s["kbCatalog"] = cat
             self.s["kbHeatmapLoading"] = False
             self.notify()
 
@@ -124,7 +133,11 @@ class PagesMixin:
                 res = self.api.get("/api/knowledge/search", {"q": q, "limit": 8}, timeout=30)
                 heat = None
                 try:
-                    heat = _slim_heatmap(self.api.get("/api/knowledge/heatmap", {"limit": 80}, timeout=30))
+                    h_query = {"limit": 80}
+                    days = self.s.get("kbHeatmapDays")
+                    if days:
+                        h_query["days"] = days
+                    heat = _slim_heatmap(self.api.get("/api/knowledge/heatmap", h_query, timeout=30))
                 except Exception:
                     heat = None
 
@@ -149,6 +162,67 @@ class PagesMixin:
                 self.ui(fail)
 
         self.bg(work)
+
+    @Slot(str, str)
+    def kb_inspect_source(self, layer, query_text):
+        q = str(query_text or "").strip()
+        lay = str(layer or "").strip().upper()
+        if not q:
+            return
+        self._kb_source_gen = getattr(self, "_kb_source_gen", 0) + 1
+        gen = self._kb_source_gen
+        self.s["kbSourceLoading"] = True
+        self.s["kbSourceDetail"] = {"layer": lay, "query": q, "items": []}
+        self.notify()
+
+        def work():
+            try:
+                params = {"q": q[:120], "limit": 6, "recordTelemetry": "0"}
+                if lay in ("K1", "K2", "K3", "K4"):
+                    params["layers"] = lay
+                res = self.api.get("/api/knowledge/search", params, timeout=20)
+                items = []
+                layers_obj = (res.get("layers") if isinstance(res, dict) else None) or {}
+                for k, arr in layers_obj.items():
+                    if not isinstance(arr, list):
+                        continue
+                    for it in arr[:4]:
+                        if isinstance(it, dict):
+                            items.append({
+                                "layer": k,
+                                "id": it.get("id") or "",
+                                "title": it.get("title") or it.get("id") or "",
+                                "snippet": str(it.get("snippet") or "")[:320],
+                                "page": it.get("page"),
+                                "sourceKind": it.get("sourceKind") or "",
+                            })
+
+                def apply():
+                    if gen != getattr(self, "_kb_source_gen", 0):
+                        return
+                    self.s["kbSourceLoading"] = False
+                    self.s["kbSourceDetail"] = {"layer": lay, "query": q, "items": items}
+                    self.notify()
+
+                self.ui(apply)
+            except Exception as e:
+                err = e.message if hasattr(e, "message") else str(e)
+                def fail(msg=err):
+                    if gen != getattr(self, "_kb_source_gen", 0):
+                        return
+                    self.s["kbSourceLoading"] = False
+                    self.toast("溯源详情读取失败", msg, "warn")
+                    self.notify()
+                self.ui(fail)
+
+        self.bg(work)
+
+    @Slot()
+    def kb_clear_source_detail(self):
+        self._kb_source_gen = getattr(self, "_kb_source_gen", 0) + 1
+        self.s["kbSourceDetail"] = None
+        self.s["kbSourceLoading"] = False
+        self.notify()
 
     @Slot()
     @Slot(bool)

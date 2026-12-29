@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "../pages/motionOverviewData.js" as OverviewData
 import QtQuick.Controls
 
 // 内置 3D 运动预演：使用 /api/motion/case 或 prepare 返回的 schematicFrames 做原生 Canvas 绘制
@@ -290,7 +291,7 @@ Rectangle {
             if (!tip || !base) continue;
             line(base, tip, root.jointColor(eid), 3.6);
         }
-        // 足板、手爪、头部目镜示意（与原总览图一致）
+        // 足板、手爪与头部目镜轮廓示意
         var feet = [6, 12];
         for (var fi2 = 0; fi2 < feet.length; fi2++) {
             var fid = feet[fi2];
@@ -358,12 +359,6 @@ Rectangle {
         ctx.fillStyle = "rgba(226,232,240,0.78)";
         ctx.fillText("阶段：" + (phase || "—") + "    " + root.simTime.toFixed(1) + "s / " + root.durationSec.toFixed(1) + "s", 16, 44);
         ctx.fillText("双脚距：" + footDist.toFixed(1) + " cm · " + (suspension ? "悬空吊挂" : "平地站立") + " · 拖动旋转视角", 16, 62);
-        ctx.fillStyle = "rgba(226,232,240,0.6)";
-        ctx.font = "11px sans-serif";
-        ctx.fillText("● 测试关节   ● 关联/净空关节   ● 已隔离/故障", 16, h - 14);
-        ctx.fillStyle = "#34d399"; ctx.fillText("●", 16, h - 14);
-        ctx.fillStyle = "#38bdf8"; ctx.fillText("●", 104 + 18, h - 14);
-        ctx.fillStyle = "#f87171"; ctx.fillText("●", 204 + 16, h - 14);
     }
 
     Timer {
@@ -604,7 +599,7 @@ Rectangle {
                     readonly property int jid: Number(modelData)
                     readonly property bool isolated: root.hasJoint(root.disabledJoints, jid)
                     readonly property bool tested: root.hasJoint(root.testedIds, jid)
-                    width: 134
+                    width: 172
                     height: 30
                     radius: 5
                     color: pal.panelAlt
@@ -618,15 +613,15 @@ Rectangle {
                         Text {
                             text: "●"
                             color: angleCell.isolated ? "#f87171" : (angleCell.tested ? "#34d399" : "#38bdf8")
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                         }
                         Text {
-                            text: "J" + angleCell.jid
+                            Layout.fillWidth: true
+                            text: "J" + angleCell.jid + " " + OverviewData.jointShort(angleCell.jid)
                             color: pal.muted
                             font.pixelSize: 12
-                            font.family: "Consolas"
+                            elide: Text.ElideRight
                         }
-                        Item { Layout.fillWidth: true }
                         Text {
                             color: pal.text
                             font.pixelSize: 12

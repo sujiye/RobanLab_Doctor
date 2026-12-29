@@ -202,7 +202,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "checkmark.shield"
-            text: "服务端会再次校验：计划必须在 20 分钟内、机器人地址一致、没有 blocked/violation、且已勾选确认。任何一项不满足都会拒绝执行；本计划只会被消费一次。"
+            text: "服务端会再次校验：计划必须在 20 分钟内、机器人地址一致、没有阻断或违规项且已勾选确认。任何一项不满足都会拒绝执行，本计划只会被消费一次。"
         }
     }
 }

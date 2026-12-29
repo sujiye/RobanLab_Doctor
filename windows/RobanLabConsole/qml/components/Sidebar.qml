@@ -68,7 +68,7 @@ Rectangle {
                         font.letterSpacing: 0.5
                     }
                     Text {
-                        text: "CONSOLE · 本机诊断"
+                        text: "桌面诊断控制台"
                         color: pal.muted
                         font.pixelSize: 12
                     }
@@ -90,7 +90,7 @@ Rectangle {
                     Icon { name: "plus"; color: pal.accentInk; size: 11 }
                     Text { text: "新建诊断会话"; color: pal.accentInk; font.pixelSize: 14; font.weight: Font.DemiBold }
                     Item { Layout.fillWidth: true }
-                    Text { text: "⌘N"; color: Qt.rgba(pal.accentInk.r, pal.accentInk.g, pal.accentInk.b, 0.6); font.pixelSize: 11; font.family: "Consolas" }
+                    Text { text: "Ctrl+N"; color: Qt.rgba(pal.accentInk.r, pal.accentInk.g, pal.accentInk.b, 0.68); font.pixelSize: 11; font.family: "Consolas" }
                 }
                 MouseArea {
                     id: newBtnMouse
@@ -295,7 +295,7 @@ Rectangle {
                 Btn { iconName: root.st.settings.theme === "light" ? "moon" : "sun.max"; kind: "ghost"; small: true; onClicked: app.toggle_theme() }
                 Btn { iconName: "gearshape"; kind: "ghost"; small: true; onClicked: app.open_sheet("settings") }
                 Item { Layout.fillWidth: true }
-                Text { text: "v2.0 · Qt"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
+                Text { text: "v2.0"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
             }
         }
     }

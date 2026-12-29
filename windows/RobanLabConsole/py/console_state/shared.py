@@ -10,13 +10,13 @@ DEFAULT_SETTINGS = {
     "repoPath": "",
 }
 
-SUGGESTION_TEXT = """我可以做这些事：
-· 只读自检：检查 22 个关节、BodyHub、相机、电池与日志
-· 修复计划：分组故障并查知识库，不动机器人
-· 自动修复 dry-run：完整演练，真正执行前需要二次确认
-· 零位标定 / 关节 ID 识别 / 视觉诊断
+SUGGESTION_TEXT = """我可以协助完成以下工作：
+· 只读自检：检查 22 个关节、BodyHub、相机、电池与系统日志
+· 修复计划：分组故障并检索领域知识库，不动机器人
+· 自动修复安全演练：完整预演修复流程，真实执行前逐次确认
+· 运动测试 / 代码修复与修改 / 零位标定 / 视觉诊断
 
-也可以直接用 /selfcheck、/plan、/auto、/calibrate、/diagnose。"""
+也可以直接输入 /selfcheck、/plan、/auto、/motion、/code、/calibrate 或 /diagnose。"""
 
 RUN_DATA_KEYS = [
     "probe", "checks", "summary", "findings", "hypotheses", "repairCandidates",

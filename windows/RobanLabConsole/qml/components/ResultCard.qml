@@ -21,7 +21,7 @@ PanelBox {
         case "unknown": case "blue": return pal.blue;
         case "violet": return pal.violet;
         case "orange": return pal.orange;
-        case "accent": return pal.accent;
+        case "accent": return pal.accentFg;
         default: return pal.muted;
         }
     }

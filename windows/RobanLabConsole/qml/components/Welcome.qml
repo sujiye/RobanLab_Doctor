@@ -41,7 +41,7 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: "对着机器人做一次只读自检；需要修复时先生成计划，再由你逐次确认。机器人 IP 只保存在本次进程内存。"
+            text: "先对机器人做只读自检与证据采集，需要修复或修改脚本时先生成预览计划，再由你逐次确认执行。"
             color: pal.muted
             font.pixelSize: 14
             lineHeight: 1.18
@@ -56,7 +56,7 @@ ColumnLayout {
         RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                Icon { name: "wifi"; color: pal.accent; size: 11 }
+                Icon { name: "wifi"; color: pal.accentFg; size: 11 }
                 Text {
                     text: root.robot ? ("已连接 " + root.robot.host) : "连接 Roban"
                     color: pal.text
@@ -64,7 +64,7 @@ ColumnLayout {
                     font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
-                Pill { text: "IP 只在内存"; tone: "accent"; symbol: "lock" }
+                Pill { text: "IP 仅驻留内存"; tone: "accent"; symbol: "lock" }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -127,7 +127,7 @@ ColumnLayout {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            Icon { name: modelData.symbol; color: pal.accent; size: 13 }
+                            Icon { name: modelData.symbol; color: pal.accentFg; size: 13 }
                             Item { Layout.fillWidth: true }
                             Text { text: modelData.slash; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
                         }
@@ -194,7 +194,7 @@ ColumnLayout {
     Row {
         Layout.topMargin: 2
         spacing: 6
-        Pill { text: "ATTENTION 每次重读"; tone: "muted"; symbol: "shield" }
+        Pill { text: "安全红线每次校验"; tone: "muted"; symbol: "shield" }
         Pill { text: "白名单修复"; tone: "muted"; symbol: "checkmark.shield" }
         Pill { text: "计划一次性消费"; tone: "muted"; symbol: "clock" }
         Pill { text: "运动逐次批准"; tone: "muted"; symbol: "hand.raised" }

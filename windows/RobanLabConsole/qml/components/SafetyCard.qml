@@ -16,8 +16,8 @@ ResultCard {
     symbol: "shield"
     tone: approved ? "accent" : "fail"
     title: "安全审查"
-    sub: "每次运行前由代码重新读取 ATTENTION"
-    pills: [{ text: approved ? "APPROVED" : "BLOCKED", tone: approved ? "ok" : "fail" }]
+    sub: "每次运行前由代码重新校验安全红线规则"
+    pills: [{ text: approved ? "已通过" : "已阻断", tone: approved ? "ok" : "fail" }]
     bodySpacing: 8
 
     ColumnLayout {
@@ -34,7 +34,7 @@ ResultCard {
             }
         }
         KVRow { Layout.fillWidth: true; key: "读取时间"; value: root.rules.loadedAt ? fmt.dateTimeIso(root.rules.loadedAt) : "—" }
-        KVRow { Layout.fillWidth: true; key: "执行模式"; value: root.safety.execute === true ? "真实执行" : "计划 / dry-run" }
+        KVRow { Layout.fillWidth: true; key: "执行模式"; value: root.safety.execute === true ? "真实执行" : "计划 / 安全演练" }
     }
 
     Callout {

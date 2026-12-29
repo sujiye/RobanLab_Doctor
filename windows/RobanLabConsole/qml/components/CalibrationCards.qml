@@ -32,7 +32,7 @@ ColumnLayout {
         title: "零位标定 · ID" + (root.joint !== undefined && root.joint !== null ? String(root.joint) : "—")
         sub: (root.pick(root.plan ? root.plan.layer : null, root.measurement ? root.measurement.layer : null) || "pose")
              + " 层 · 人工在环 · " + (root.measurement && root.measurement.source === "phone" ? "手机测量" : "人工测量")
-        pills: [{ text: root.planBlocked ? "BLOCKED" : "OFFSET ONLY", tone: root.planBlocked ? "fail" : "orange" }]
+        pills: [{ text: root.planBlocked ? "已阻断" : "仅计算偏移", tone: root.planBlocked ? "fail" : "orange" }]
         bodySpacing: 6
 
         KVRow {
@@ -78,7 +78,7 @@ ColumnLayout {
         sub: (root.offset ? (root.offset.layer || "pose") : "pose") + " 层 · ID"
              + (root.offset && root.offset.jointId !== undefined && root.offset.jointId !== null ? String(root.offset.jointId) : "—")
              + " · 只生成补丁，不写机器人"
-        pills: [{ text: "HUMAN APPLY", tone: "orange" }]
+        pills: [{ text: "需人工应用", tone: "orange" }]
         bodySpacing: 10
 
         Rectangle {
@@ -197,7 +197,7 @@ ColumnLayout {
         title: "offset 复检"
         sub: "只读比对 " + (root.verify ? (root.verify.layer || "pose") : "pose") + " 层 · ID"
              + (root.verify && root.verify.jointId !== undefined && root.verify.jointId !== null ? String(root.verify.jointId) : "—")
-        pills: [{ text: ok ? "MATCH" : "CHECK", tone: ok ? "ok" : "fail" }]
+        pills: [{ text: ok ? "匹配" : "待核查", tone: ok ? "ok" : "fail" }]
         bodySpacing: 6
 
         KVRow { Layout.fillWidth: true; key: "当前 offset"; value: root.verify ? root.degree(root.verify.currentOffset) : "—"; mono: true }

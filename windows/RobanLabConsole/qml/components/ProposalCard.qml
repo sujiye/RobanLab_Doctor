@@ -5,6 +5,7 @@ Rectangle {
     id: root
     property var proposal: ({})
     readonly property bool isCodeRepair: proposal && proposal.action === "code_repair"
+    readonly property bool isMotionTest: proposal && proposal.action === "motion_test"
     readonly property bool isExecConfirm: proposal && proposal.action === "exec_confirm"
     readonly property string commandText: proposal ? String(proposal.command || "") : ""
     readonly property int editCount: {
@@ -80,9 +81,17 @@ Rectangle {
             }
         }
         Text {
+            visible: root.isMotionTest && !!(root.proposal && (root.proposal.testId || (root.proposal.params && root.proposal.params.testId)))
+            Layout.fillWidth: true
+            text: "推荐运动用例：" + String((root.proposal && (root.proposal.testId || (root.proposal.params && root.proposal.params.testId))) || "")
+            color: pal.muted
+            font.pixelSize: 12
+            font.family: "Consolas"
+        }
+        Text {
             visible: (root.proposal.targetPath || "").length > 0
             Layout.fillWidth: true
-            text: "目标脚本：" + (root.proposal.targetPath || "")
+            text: "目标脚本：" + (root.proposal.targetPath || "") + (root.proposal.robot ? " · 设备 " + root.proposal.robot : "")
             color: pal.muted
             font.pixelSize: 12
             font.family: "Consolas"

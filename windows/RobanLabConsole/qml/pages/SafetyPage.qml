@@ -63,11 +63,11 @@ Item {
                     Rectangle {
                         width: 52; height: 52; radius: 10
                         Layout.alignment: Qt.AlignVCenter
-                        color: Qt.rgba((root.attOk ? pal.accent : pal.red).r, (root.attOk ? pal.accent : pal.red).g, (root.attOk ? pal.accent : pal.red).b, 0.14)
+                        color: Qt.rgba((root.attOk ? pal.accentFg : pal.red).r, (root.attOk ? pal.accentFg : pal.red).g, (root.attOk ? pal.accentFg : pal.red).b, 0.14)
                         Icon {
                             anchors.centerIn: parent
                             name: "checkmark.shield"
-                            color: root.attOk ? pal.accent : pal.red
+                            color: root.attOk ? pal.accentFg : pal.red
                             size: 24
                         }
                     }
@@ -75,7 +75,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 3
                         Text {
-                            text: root.attOk ? "ATTENTION 已加载" : "ATTENTION 不可读取"
+                            text: root.attOk ? "安全红线规则已加载" : "安全红线规则不可读取"
                             color: pal.text
                             font.pixelSize: 19
                             font.weight: Font.Black
@@ -115,7 +115,7 @@ Item {
                     }
                     Pill {
                         Layout.alignment: Qt.AlignTop
-                        text: root.attOk ? "ENFORCED" : "BLOCKED"
+                        text: root.attOk ? "已生效" : "已阻断"
                         tone: root.attOk ? "accent" : "fail"
                     }
                 }
@@ -186,7 +186,7 @@ Item {
                                     Layout.alignment: Qt.AlignTop
                                     Layout.preferredWidth: 12
                                     text: String(ruleRow.index + 1)
-                                    color: pal.accent
+                                    color: pal.accentFg
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
                                     font.family: "Consolas"

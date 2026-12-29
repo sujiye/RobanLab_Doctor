@@ -38,7 +38,7 @@ ScrollView {
                 font.pixelSize: 14
                 font.family: "Consolas"
             }
-            Pill { text: scroll.phase; tone: "orange" }
+            Pill { text: scroll.phase === "diff" ? "识别对比" : (scroll.phase === "zero" ? "零点读取" : "读取基线"); tone: "orange" }
         }
 
         Callout {
@@ -55,7 +55,7 @@ ScrollView {
             KVRow { Layout.fillWidth: true; key: "目标关节"; value: scroll.joint; mono: true }
             KVRow { Layout.fillWidth: true; key: "前置条件"; value: "机器人已支撑 · BodyHub preReady · masterID=0" }
             KVRow { Layout.fillWidth: true; key: "退出保护"; value: "脚本 trap 确保 reset；结束后检查状态回到 preReady、masterID=0" }
-            KVRow { Layout.fillWidth: true; key: "立即停止"; value: "硬件急停/断电优先；前台终端 Ctrl-C。关闭网页或断开 SSH 不算停止。" }
+            KVRow { Layout.fillWidth: true; key: "立即停止"; value: "硬件急停/断电优先；前台终端 Ctrl-C。关闭客户端或断开 SSH 不算停止。" }
         }
 
         Callout {

@@ -27,6 +27,8 @@ Item {
         return null;
     }
     property bool showObs: false
+    property string previewImageUrl: ""
+    property string previewImageName: ""
 
     function findRunningVisual() {
         var map = root.runs || {};
@@ -50,6 +52,47 @@ Item {
         }
     }
 
+    Popup {
+        id: imgPreviewPopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(820, parent ? parent.width - 48 : 760)
+        height: Math.min(620, parent ? parent.height - 48 : 560)
+        modal: true
+        focus: true
+        padding: 14
+        background: Rectangle { color: pal.panel; radius: 12; border.width: 1; border.color: pal.lineStrong }
+        contentItem: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: root.previewImageName || "现场图片预览"
+                    color: pal.text
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideMiddle
+                }
+                Btn { text: ""; iconName: "xmark"; kind: "ghost"; small: true; onClicked: imgPreviewPopup.close() }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 8
+                color: pal.panelAlt
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    source: root.previewImageUrl
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                }
+            }
+        }
+    }
+
     ScrollView {
         id: scroll
         anchors.fill: parent
@@ -67,7 +110,7 @@ Item {
                 Layout.fillWidth: true
                 kicker: "VISUAL DIAGNOSIS"
                 title: "视觉诊断"
-                desc: "症状说不清、可能是硬件/软件混合问题时，用描述、现场图片与只读软件证据交叉验证。图片只是证据，不是物理真值。"
+                desc: "结合现场文字主诉、实拍照片与只读软件数据交叉定位软硬件故障。"
                 Btn { text: "红旗与边界"; kind: "secondary"; small: true; onClicked: app.navigate("safety") }
             }
 
@@ -183,7 +226,7 @@ Item {
                                     Icon { name: "square.and.arrow.up"; color: pal.muted; size: 12 }
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "选择图片（PNG / JPEG / WebP，最多 6 张）"
+                                        text: "选择 PNG / JPEG / WebP 图片，最多 6 张"
                                         color: pal.muted
                                         font.pixelSize: 13
                                         elide: Text.ElideRight
@@ -198,7 +241,7 @@ Item {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: "上传到 diagnosis/images/，不会上传到外部服务"
+                                text: "图片仅保存于本机，用于本次图文交叉诊断"
                                 color: pal.faint
                                 font.pixelSize: 11
                                 wrapMode: Text.Wrap
@@ -207,15 +250,15 @@ Item {
                             Flow {
                                 visible: (root.diag.images || []).length > 0
                                 Layout.fillWidth: true
-                                spacing: 5
+                                spacing: 6
                                 height: childrenRect.height
                                 Repeater {
                                     model: root.diag.images || []
                                     delegate: Rectangle {
                                         id: imgTile
                                         required property var modelData
-                                        width: 78
-                                        height: 68
+                                        width: 116
+                                        height: 94
                                         radius: 6
                                         color: pal.panelAlt
                                         border.width: 1
@@ -227,14 +270,42 @@ Item {
                                             source: imgTile.modelData.dataUrl || ""
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.previewImageUrl = imgTile.modelData.dataUrl || "";
+                                                    root.previewImageName = imgTile.modelData.name || "现场图片";
+                                                    imgPreviewPopup.open();
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.bottom: parent.bottom
+                                            height: 20
+                                            color: Qt.rgba(0, 0, 0, 0.58)
+                                            Text {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                anchors.rightMargin: 4
+                                                text: imgTile.modelData.name || ""
+                                                color: "#ffffff"
+                                                font.pixelSize: 11
+                                                elide: Text.ElideMiddle
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
                                         }
                                         Rectangle {
                                             anchors.right: parent.right
                                             anchors.top: parent.top
-                                            anchors.margins: 2
-                                            width: 16; height: 16; radius: 4
+                                            anchors.margins: 3
+                                            width: 22; height: 22; radius: 5
                                             color: pal.panel
-                                            Icon { anchors.centerIn: parent; name: "xmark"; color: pal.text; size: 8 }
+                                            border.width: 1
+                                            border.color: pal.line
+                                            Icon { anchors.centerIn: parent; name: "xmark"; color: pal.text; size: 10 }
                                             MouseArea {
                                                 anchors.fill: parent
                                                 cursorShape: Qt.PointingHandCursor
@@ -256,7 +327,7 @@ Item {
                             spacing: 5
                             Icon { name: "eye"; color: pal.muted; size: 10 }
                             Text {
-                                text: "结构化视觉观察（由你看图填写）"
+                                text: "结构化画面可见观察"
                                 color: pal.muted
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -342,7 +413,7 @@ Item {
                     Callout {
                         Layout.fillWidth: true
                         tone: "info"
-                        text: "如果机器人已连接，诊断会追加只读 probe/selfcheck；没有连接也能只基于描述与图片给出候选原因。出现冒烟/焦味/过热/跌落时请先断电。"
+                        text: "机器人已连接时会自动追加只读探测与自检；未连接时也能结合描述与图片给出候选原因。若遇冒烟、焦味、过热或跌落请立即断电。"
                         symbol: "info.circle"
                     }
 
@@ -413,7 +484,7 @@ Item {
                             Layout.fillWidth: true
                             symbol: "camera"
                             title: "还没有诊断结果"
-                            detail: "填写描述并上传现场图片。视觉观察由你看图填写，workflow 不假装自己能看图。"
+                            detail: "填写现场现象并上传图片（点击缩略图可放大核对），可按需展开结构化画面可见观察项与软件证据交叉分析。"
                         }
                     }
                 }

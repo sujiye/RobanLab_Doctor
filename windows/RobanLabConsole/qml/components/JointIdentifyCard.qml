@@ -40,7 +40,7 @@ ResultCard {
     tone: meta.tone
     title: "关节 ID 识别 · " + meta.title
     sub: "控制读：StateJump setStatus → reset · 不运动、不改扭矩"
-    pills: [{ text: status, tone: meta.tone }]
+    pills: [{ text: meta.title || "待确认", tone: meta.tone }]
     bodySpacing: 9
 
     Callout {
@@ -84,7 +84,7 @@ ResultCard {
                     width: Math.max(2, barBox.width * Math.abs(candRow.modelData.delta || 0) / root.maxDelta)
                     height: parent.height
                     radius: height / 2
-                    color: candRow.index === 0 ? pal.accent : Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.6)
+                    color: candRow.index === 0 ? pal.accentFg : Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.6)
                 }
             }
             Text {
@@ -95,7 +95,7 @@ ResultCard {
                 font.pixelSize: 12
                 font.family: "Consolas"
             }
-            Pill { visible: candRow.index === 0; text: "TOP"; tone: "accent" }
+            Pill { visible: candRow.index === 0; text: "首选"; tone: "accent" }
         }
     }
 
@@ -177,7 +177,7 @@ ResultCard {
                             horizontalAlignment: Text.AlignHCenter
                             text: String(valCell.index + 1)
                             color: pal.faint
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                         }
                         Text {
                             width: parent.parent.width

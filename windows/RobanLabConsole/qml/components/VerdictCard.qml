@@ -104,10 +104,10 @@ ShadowCard {
                 spacing: 0
                 Repeater {
                     model: [
-                        { label: "OK", value: root.okN, color: pal.ok },
-                        { label: "WARN", value: root.warnN, color: pal.warn },
-                        { label: "FAIL", value: root.failN, color: pal.red },
-                        { label: "UNKNOWN", value: root.unknownN, color: pal.blue }
+                        { label: "正常", value: root.okN, color: pal.ok },
+                        { label: "警告", value: root.warnN, color: pal.warn },
+                        { label: "故障", value: root.failN, color: pal.red },
+                        { label: "未知", value: root.unknownN, color: pal.blue }
                     ]
                     delegate: Rectangle {
                         id: statCell

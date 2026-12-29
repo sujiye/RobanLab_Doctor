@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// 中间关节损坏降级决策树（原总览页 SVG 决策树已完整移植为原生 QML）
+// 中间关节损坏降级决策树（原生 QML 绘制）
 ColumnLayout {
     id: root
     spacing: 8
@@ -34,11 +34,11 @@ ColumnLayout {
             hint: "",
             boxes: [
                 { title: "平地站立（12 腿轴全完好）", detail: "CP-LEGS-SWAY-STAND [2,6,8,12] ✓\nCP-LEGS-SQUAT-STAND [3,4,5,9,10,11] ✓\nJ1、J7 偏航：提离/悬空 14s 补测 ✓", tone: "ok" },
-                { title: "任一腿轴损坏（1–12 任一坏）", detail: "平地闭链约束与承重稳定被破坏；自动阻断平地深蹲 & 侧摆（409）；引导切换【悬空开链】测其余健康轴", tone: "fail" },
+                { title: "任一腿轴损坏（1–12 任一坏）", detail: "平地闭链约束与承重稳定被破坏；自动拦截平地深蹲与侧摆，引导切换悬空开链测其余健康轴", tone: "fail" },
                 { title: "悬空开链（强制 7 项吊挂确认）", detail: "矢状面（3–5 / 9–11）：左右腿独立解耦\n滚转/偏航（1,2,6 / 7,8,12）：按 J2/J8 分叉\n平移后 50Hz 联合净空复核（髋容差 ≤ 3°）", tone: "info" },
                 { title: "悬空·大行程矢状面（20–22°/s）", detail: "全好：PITCH-SUSPENDED（14.9s）\n坏髋 3/9 → NO-HIP-PITCH（膝−6↔−90°）\n坏膝 4/10 → NO-KNEE（髋5↔38°+踝）\n坏踝 5/11 → NO-ANKLE-PITCH（13.6s）", tone: "warn" },
                 { title: "悬空·滚转/偏航一次分腿合并", detail: "全好：ROLL-YAW-SUSPENDED（20.7s）\n坏 1/7/6/12 → 对应 NO-* 合并（20.7s）\n坏 2 → 借右腿 J8=+22° 合并让路（19.8s）\n坏 8 → 借左腿 J2=−22° 合并让路（19.8s）", tone: "warn" },
-                { title: "多轴硬件故障（不硬写双故障复杂轨迹）", detail: "J2 + J8 同时损坏：无法自动分腿避碰\n同腿矢状面损坏 ≥2 轴 → 判定多轴硬件故障，直接建议报修换机\n409 响应不返回无关部位用例", tone: "fail" }
+                { title: "多轴硬件故障", detail: "J2 与 J8 同时损坏时无法自动分腿避碰；同腿矢状面损坏 ≥2 轴判定为多轴硬件故障并建议换机；冲突拦截仅返回同部位可用替代方案", tone: "fail" }
             ]
         }
     ]

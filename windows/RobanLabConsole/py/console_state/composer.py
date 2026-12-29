@@ -18,10 +18,19 @@ class ComposerMixin:
     @Slot(str, 'QVariant')
     def set_ui(self, key, value):
         if key in ("kbQuery", "kbSegment", "reportFilter", "reportQuery", "calVerifyJoint",
-                   "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost", "connectUser",
-                   "connectPort", "connectProxy", "connectPassword", "connectInstallKey",
-                   "connectAck", "inspectorVisible", "calTab", "kbSearchQuery"):
+                   "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost",
+                   "connectRobotId", "connectUser", "connectPort", "connectProxy",
+                   "connectPassword", "connectInstallKey", "connectAck", "inspectorVisible",
+                   "calTab", "kbSearchQuery"):
             self.s[key] = value
+            if key in ("connectHost", "connectRobotId", "connectPort"):
+                self._connect_gen = getattr(self, "_connect_gen", 0) + 1
+                self.s["connectBusy"] = False
+                self.s["connectHostKeyChallenge"] = None
+                if key in ("connectHost", "connectRobotId"):
+                    self.s["connectPassword"] = ""
+                    self.s["connectAck"] = False
+                    self.s["connectInstallKey"] = False
             self.notify()
 
     @Slot(str, 'QVariant')
@@ -151,6 +160,10 @@ class ComposerMixin:
             self.go_calibration("identify")
         elif run == "diagnosis":
             self.navigate("diagnosis")
+        elif run == "code":
+            self.open_code_repair_proactive()
+        elif run == "motion":
+            self.navigate("motion")
         elif run == "reports":
             self.navigate("reports")
         elif run == "kb":
@@ -189,6 +202,8 @@ class ComposerMixin:
                 self.navigate(page)
         elif kind == "connect":
             self.open_connect()
+        elif kind == "code_repair":
+            self.open_code_repair_proactive()
         elif kind == "demo":
             self.start_action_run("demo", scenario="camera")
         elif kind == "model":

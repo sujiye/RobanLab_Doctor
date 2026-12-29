@@ -38,9 +38,18 @@ Rectangle {
                 elide: Text.ElideRight
             }
             Text {
-                text: "证据优先 · 安全先于效率 · 人工在环"
+                text: ({
+                    "chat": "对话诊断 · 工具取证与受控操作",
+                    "kb": "K1–K4 分层领域知识与检索统计",
+                    "reports": "单机体检、多机对比与标定报告",
+                    "calibration": "人工在环零位测量与偏移复检",
+                    "motion": "22 关节标准动作与降级验机",
+                    "diagnosis": "现场主诉、实拍照片与只读探测交叉分析",
+                    "safety": "最高优先级安全红线与分级确认门禁"
+                }[root.st.route] || "Roban 机器人桌面诊断控制台")
                 color: pal.muted
                 font.pixelSize: 12
+                elide: Text.ElideRight
             }
         }
 
@@ -76,7 +85,7 @@ Rectangle {
             implicitHeight: attPill.implicitHeight
             Pill {
                 id: attPill
-                text: (root.st.attention && root.st.attention.ok === true) ? "ATTENTION ✓" : "ATTENTION ×"
+                text: (root.st.attention && root.st.attention.ok === true) ? "安全规则 ✓" : "安全规则 ×"
                 tone: (root.st.attention && root.st.attention.ok === true) ? "accent" : "fail"
                 symbol: "shield"
             }
@@ -123,6 +132,14 @@ Rectangle {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: app.open_connect()
             }
+        }
+
+        Btn {
+            text: "代码检查"
+            iconName: "terminal"
+            kind: "ghost"
+            small: true
+            onClicked: app.open_code_repair_proactive()
         }
 
         Btn {

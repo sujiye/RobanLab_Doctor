@@ -43,11 +43,11 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "API Key 只保存在本机客户端服务进程内存。不写入磁盘、偏好、报告或知识库；浏览器/界面之后不会再次携带它。关闭客户端服务后需要重新输入（环境变量密钥除外）。"
+            text: "API Key 仅驻留在本机客户端服务进程内存中，不写入磁盘、偏好、报告或知识库；关闭本地服务后需重新输入，环境变量密钥会自动读取。"
         }
 
         LabeledField {
-            label: "API Key " + (scroll.configured ? "" : "（必填）")
+            label: scroll.configured ? "API Key" : "API Key *"
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
@@ -79,7 +79,7 @@ ScrollView {
         }
 
         LabeledField {
-            label: "Base URL（Anthropic Messages 兼容端点）"
+            label: "接口地址 Base URL"
             InputField {
                 Layout.fillWidth: true
                 text: scroll.host ? scroll.host.baseUrlVal : ""
@@ -90,7 +90,7 @@ ScrollView {
         }
         Text {
             Layout.fillWidth: true
-            text: "必须 HTTPS；仅 localhost 允许 HTTP。DeepSeek 请填 https://api.deepseek.com/anthropic（只填域名会 404）。"
+            text: "需使用 Anthropic Messages 兼容 HTTPS 端点；DeepSeek 请填写 https://api.deepseek.com/anthropic。"
             color: pal.faint
             font.pixelSize: 12
             wrapMode: Text.Wrap
@@ -128,12 +128,12 @@ ScrollView {
             Layout.fillWidth: true
             tone: "warn"
             symbol: "exclamationmark.triangle"
-            text: "模型会看到对话上下文、工具结果和最近一次运行摘要（不含机器人 IP/主机名）。知识库与报告内容在送入模型前会做 IPv4 脱敏；请仍不要在聊天里粘贴不必要的敏感信息。"
+            text: "发送给模型的上下文不包含机器人 IP 与主机名，知识库与报告内容会自动做 IPv4 脱敏。"
         }
 
         Text {
             Layout.fillWidth: true
-            text: "模型会自主调用工具（robot_exec SSH：普通命令直接执行、高危需你在弹窗确认；靶向实测；只读工作流；学生代码诊断）收集证据并提交动作卡；ATTENTION 禁止项（重启/卸力/写零位等）不会执行。真实修复仍走“计划 → 二次确认 → 服务端复核”。"
+            text: "模型可自主调用只读工作流、靶向实测、代码诊断与 SSH 查询工具取证，高危命令与真实修复均需人工逐次确认。"
             color: pal.faint
             font.pixelSize: 12
             wrapMode: Text.Wrap

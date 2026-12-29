@@ -136,8 +136,8 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 5
                                         Pill { text: modelData.kindLabel || "报告"; tone: "muted" }
-                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.faint; font.pixelSize: 10 }
-                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.faint; font.pixelSize: 10 }
+                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.faint; font.pixelSize: 11 }
+                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.faint; font.pixelSize: 11 }
                                         Item { Layout.fillWidth: true }
                                     }
                                 }

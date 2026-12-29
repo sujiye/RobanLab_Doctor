@@ -24,7 +24,56 @@ Popup {
     property bool changed: false
     property bool repairing: false
     property string pendingDelete: ""
+    property string newIdText: ""
+    property string newHostText: ""
+    property string secretText: ""
+    property string editHost: ""
+    property string editLabel: ""
     readonly property var batch: st.fleetBatch || null
+    function batchStatusLabel(s) {
+        if (s === "running") return "执行中";
+        if (s === "completed") return "已完成";
+        if (s === "failed") return "部分失败";
+        if (s === "cancelled") return "已取消";
+        return String(s || "—");
+    }
+    function itemStatusLabel(s) {
+        if (s === "ok") return "正常";
+        if (s === "warn") return "警告";
+        if (s === "fail") return "故障";
+        if (s === "error") return "出错";
+        if (s === "unreachable") return "不可达";
+        if (s === "running") return "检测中";
+        if (s === "pending") return "排队中";
+        if (s === "skipped_changed") return "已变更跳过";
+        return String(s || "—");
+    }
+    readonly property var failedBatchIds: {
+        if (!batch || batch.status === "running") return [];
+        var arr = [];
+        var items = batch.items || [];
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i] || {};
+            if (it.id && it.status && it.status !== "ok" && it.status !== "warn") arr.push(it.id);
+        }
+        return arr;
+    }
+    readonly property var singleSelectedDevice: {
+        if (selected.length !== 1) return null;
+        for (var i = 0; i < devices.length; i++) {
+            if (devices[i] && devices[i].id === selected[0]) return devices[i];
+        }
+        return null;
+    }
+    onSingleSelectedDeviceChanged: {
+        if (singleSelectedDevice) {
+            editHost = String(singleSelectedDevice.host || "");
+            editLabel = String(singleSelectedDevice.name || "");
+        } else {
+            editHost = "";
+            editLabel = "";
+        }
+    }
     readonly property var labels: ({
         camera_chin: "下巴相机画面", chin_camera_node: "下巴相机节点", camera_color: "头部相机画面",
         expected_nodes: "预期节点", servo_temperature: "舵机温度", usb_cam_device: "相机 USB",
@@ -38,7 +87,7 @@ Popup {
     }
     onOpened: if (!busy) refresh()
     onClosed: {
-        secret.clear(); approval.checked = false; newId.clear(); newHost.clear()
+        secretText = ""; approval.checked = false; newIdText = ""; newHostText = ""
         app.load_reports(true)
     }
     background: Rectangle { color: pal.panel; radius: 14; border.color: pal.lineStrong }
@@ -69,51 +118,108 @@ Popup {
             text: "选择 2–20 台同型号设备。先并行只读检测，只有单台异常且其余设备正常时才考虑相机修复。"
             color: pal.muted; wrapMode: Text.Wrap
         }
+        // 第一行：登记新设备 + 临时 SSH 密码
         RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
             enabled: !box.busy
-            Basic.TextField { id: newId; placeholderText: "新编号"; maximumLength: 40; Layout.preferredWidth: 115 }
-            Basic.TextField { id: newHost; placeholderText: "固定 IPv4 地址"; Layout.preferredWidth: 150 }
-            Btn {
-                text: "登记"; small: true
-                enabled: !!newId.text.trim() && !!newHost.text.trim()
-                onClicked: {
-                    box.selected = []
-                    app.fleet_action("add", newId.text, newHost.text, "")
-                }
+            InputField {
+                Layout.preferredWidth: 120
+                text: box.newIdText
+                placeholder: "新编号"
+                mono: true
+                onEdited: function (t) { box.newIdText = t }
+            }
+            InputField {
+                Layout.preferredWidth: 168
+                text: box.newHostText
+                placeholder: "机器人 IPv4 地址"
+                mono: true
+                onEdited: function (t) { box.newHostText = t }
             }
             Btn {
-                text: "批量体检 (" + box.selected.length + ")"
-                small: true
-                enabled: !box.busy && box.selected.length >= 1
+                text: "登记设备"; small: true; kind: "secondary"
+                enabled: !!box.newIdText.trim() && !!box.newHostText.trim()
                 onClicked: {
-                    app.fleet_batch(JSON.stringify(box.selected), secret.text)
-                    secret.clear()
+                    box.selected = []
+                    app.fleet_action("add", box.newIdText, box.newHostText, "")
                 }
             }
             Item { Layout.fillWidth: true }
-            Basic.TextField {
-                id: secret; placeholderText: "临时 SSH 密码（可选）"
-                echoMode: TextInput.Password; maximumLength: 256
-                Layout.preferredWidth: 190
+            InputField {
+                Layout.preferredWidth: 210
+                text: box.secretText
+                placeholder: "临时 SSH 密码"
+                password: true
+                mono: true
+                onEdited: function (t) { box.secretText = t }
             }
+        }
+        // 第二行：所选设备批量操作
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            enabled: !box.busy
             Btn {
                 objectName: "preview"
                 text: "只读对比 (" + box.selected.length + ")"
                 kind: "primary"
+                small: true
                 enabled: box.selected.length >= 2 && box.selected.length <= 20
                 onClicked: {
                     box.changed = false
                     box.repairing = false
                     approval.checked = false
-                    app.fleet_action("compare", JSON.stringify(box.selected), "", secret.text)
-                    secret.clear()
+                    app.fleet_action("compare", JSON.stringify(box.selected), "", box.secretText)
+                    box.secretText = ""
                 }
             }
+            Btn {
+                text: "批量体检 (" + box.selected.length + ")"
+                small: true
+                kind: "secondary"
+                enabled: !box.busy && box.selected.length >= 1
+                onClicked: {
+                    app.fleet_batch(JSON.stringify(box.selected), box.secretText)
+                    box.secretText = ""
+                }
+            }
+            Btn {
+                text: "安装公钥 (" + box.selected.length + ")"
+                small: true
+                kind: "secondary"
+                enabled: !box.busy && box.selected.length >= 1
+                onClicked: {
+                    app.fleet_bootstrap_keys(JSON.stringify(box.selected), box.secretText)
+                    box.secretText = ""
+                }
+            }
+            Item { Layout.fillWidth: true }
         }
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
             visible: box.selected.length === 1 && !box.busy
+            InputField {
+                Layout.preferredWidth: 164
+                text: box.editHost
+                placeholder: "更新 IPv4"
+                mono: true
+                onEdited: function (t) { box.editHost = t }
+            }
+            InputField {
+                Layout.preferredWidth: 128
+                text: box.editLabel
+                placeholder: "设备名称"
+                onEdited: function (t) { box.editLabel = t }
+            }
+            Btn {
+                text: "更新地址"
+                small: true
+                kind: "secondary"
+                enabled: !!box.editHost.trim()
+                onClicked: app.fleet_update_host(box.selected[0], box.editHost, box.editLabel)
+            }
             Btn {
                 text: "生成单机验收报告"
                 small: true
@@ -148,15 +254,42 @@ Popup {
                 ScrollBar.vertical: Basic.ScrollBar {}
                 Text { visible: !box.devices.length; text: "暂无设备，请先登记。"; color: pal.muted }
                 delegate: Basic.CheckBox {
+                    id: devCheck
                     required property var modelData
                     objectName: "pick-" + modelData.id
                     text: modelData.id
                     width: ListView.view.width - 12
                     checked: box.selected.indexOf(modelData.id) >= 0
+                    indicator: Rectangle {
+                        implicitWidth: 16; implicitHeight: 16
+                        x: devCheck.leftPadding
+                        y: devCheck.height / 2 - height / 2
+                        radius: 4
+                        color: devCheck.checked ? pal.accent : pal.panelAlt
+                        border.width: 1
+                        border.color: devCheck.checked ? pal.accent : pal.lineStrong
+                        Icon {
+                            visible: devCheck.checked
+                            anchors.centerIn: parent
+                            name: "checkmark"
+                            color: pal.accentInk
+                            size: 10
+                        }
+                    }
                     contentItem: Text {
                         leftPadding: parent.indicator.width + 7
-                        text: parent.text + "\n" + modelData.host
-                        color: pal.text; elide: Text.ElideRight; font.pixelSize: 13
+                        readonly property bool staleHost: !!(modelData.lastSelfcheck && modelData.lastSelfcheck.staleForCurrentHost === true)
+                        text: {
+                            var sub = String(modelData.host || "");
+                            var tags = [];
+                            if (staleHost) tags.push("已换址·待复检");
+                            var dis = modelData.disabledJointIds || [];
+                            if (dis.length > 0) tags.push("隔离" + dis.length + "轴");
+                            if (tags.length > 0) sub += " · " + tags.join(" / ");
+                            return parent.text + ((modelData.name && modelData.name !== modelData.id) ? " · " + modelData.name : "") + "\n" + sub;
+                        }
+                        color: staleHost ? pal.amber : pal.text
+                        elide: Text.ElideRight; font.pixelSize: 12
                     }
                     onToggled: {
                         const id = modelData.id
@@ -218,17 +351,30 @@ Popup {
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                             anchors.margins: 6
                             spacing: 2
-                            Text {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: box.batch ? ("批量体检 · " + (box.batch.status || "") + " · " + (box.batch.completed || 0) + "/" + (box.batch.total || 0)) : ""
-                                color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: box.batch ? ("批量体检 · " + box.batchStatusLabel(box.batch.status) + " · " + (box.batch.completed || 0) + "/" + (box.batch.total || 0)) : ""
+                                    color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                                }
+                                Btn {
+                                    visible: box.failedBatchIds.length > 0 && !box.busy
+                                    text: "重试失败项 (" + box.failedBatchIds.length + ")"
+                                    small: true
+                                    kind: "secondary"
+                                    onClicked: {
+                                        app.fleet_batch(JSON.stringify(box.failedBatchIds), box.secretText)
+                                        box.secretText = ""
+                                    }
+                                }
                             }
                             Repeater {
                                 model: box.batch ? (box.batch.items || []) : []
                                 delegate: Text {
                                     required property var modelData
                                     Layout.fillWidth: true
-                                    text: (modelData.id || "") + " · " + (modelData.status || "") + (modelData.error ? " · " + modelData.error : "")
+                                    text: (modelData.id || "") + " · " + box.itemStatusLabel(modelData.status) + (modelData.error ? " · " + modelData.error : "")
                                     color: modelData.status === "ok" ? pal.ok : (modelData.status === "warn" ? pal.amber : (modelData.status === "fail" || modelData.status === "error" || modelData.status === "unreachable" ? pal.red : pal.muted))
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
@@ -251,6 +397,22 @@ Popup {
                 objectName: "approval"
                 text: box.proposal ? "确认仅重启 " + box.proposal.robotId + " 的下巴相机节点一次。请确认现场安全，如需密码请重新输入。" : ""
                 Layout.fillWidth: true
+                indicator: Rectangle {
+                    implicitWidth: 16; implicitHeight: 16
+                    x: approval.leftPadding
+                    y: approval.height / 2 - height / 2
+                    radius: 4
+                    color: approval.checked ? pal.accent : pal.panelAlt
+                    border.width: 1
+                    border.color: approval.checked ? pal.accent : pal.lineStrong
+                    Icon {
+                        visible: approval.checked
+                        anchors.centerIn: parent
+                        name: "checkmark"
+                        color: pal.accentInk
+                        size: 10
+                    }
+                }
                 contentItem: Text {
                     leftPadding: approval.indicator.width + 8
                     wrapMode: Text.Wrap; color: pal.text
@@ -264,8 +426,8 @@ Popup {
                 onClicked: {
                     box.repairing = true
                     approval.checked = false
-                    app.fleet_action("repair", box.result.planId, "", secret.text)
-                    secret.clear()
+                    app.fleet_action("repair", box.result.planId, "", box.secretText)
+                    box.secretText = ""
                 }
             }
         }
