@@ -26,7 +26,11 @@ function createToolExecutor(deps, getAttention, redactIps) {
 
   async function executeTool(name, input, sessionId, opts = {}) {
     const args = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    const remoteTool = ['robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow', 'compare_robots'].includes(name);
+    const remoteTool = [
+      'robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow', 'compare_robots'
+    ].includes(name) || (
+      ['modify_student_code', 'diagnose_student_code'].includes(name) && args.mode !== 'local'
+    );
     if (remoteTool && RED_FLAG_RE.test(String(opts.userText || ''))) {
       throw httpError(409, '用户描述包含冒烟/焦味/过热/火花/跌落等高风险信号：按 ATTENTION 规则不得继续远程诊断或运行，请立即提示用户停止机器人并人工断电检查。', 'RED_FLAG_BLOCKED');
     }
@@ -198,6 +202,7 @@ function createToolExecutor(deps, getAttention, redactIps) {
         imports: (result.imports || []).slice(0, 40),
         rosRefs: (result.rosRefs || []).slice(0, 40),
         motionRisk: result.motionRisk,
+        actionAnalysis: result.actionAnalysis || null,
         traceback: result.traceback,
         findings: result.findings,
         summary: result.summary,
@@ -305,6 +310,19 @@ function createToolExecutor(deps, getAttention, redactIps) {
         errorText: cleanText(args.errorText, 2500),
         mode: ['auto', 'local', 'remote'].includes(args.mode) ? args.mode : 'auto',
         generateFix: args.generateFix !== false,
+        robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
+      }, needSession()));
+    }
+    if (name === 'modify_student_code') {
+      if (typeof deps.modifyCode !== 'function') throw httpError(501, 'modify_student_code 未接入服务端代码修改通道', 'TOOL_UNAVAILABLE');
+      const targetPath = cleanText(args.targetPath, 400).trim();
+      const instruction = cleanText(args.instruction, 2000).trim();
+      if (!targetPath) throw httpError(400, 'modify_student_code 需要 targetPath');
+      if (!instruction) throw httpError(400, 'modify_student_code 需要 instruction');
+      return redactJson(await deps.modifyCode({
+        targetPath,
+        instruction,
+        mode: ['auto', 'local', 'remote'].includes(args.mode) ? args.mode : 'auto',
         robot: args.robot ? cleanText(args.robot, 40).trim() : undefined
       }, needSession()));
     }

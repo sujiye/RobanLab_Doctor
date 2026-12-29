@@ -8,7 +8,8 @@ const codeInspect = require('./code-inspect.js');
 const path = require('path');
 const { atomicLocalWrite, buildRemoteRollbackScript, buildRemoteAtomicApplyScript } = require('./code/writes.js');
 const { applyEditsToContent, diffForbiddenHits, summarizeFindingDelta } = require('./code/edits.js');
-const { runPreflightSyntax } = require('./code/preflight.js');
+const { runPreflightAnalysis } = require('./code/preflight.js');
+const actionFrames = require('./code/action-frames.js');
 
 /**
  * code-patch —— 学生实验脚本受控补丁预演、备份写入、静态复测与一键回滚（R0/R1）。
@@ -177,9 +178,15 @@ async function run(ctx, input = {}) {
   const fileLabel = mode === 'remote' ? path.posix.basename(pathCheck.normalized) : path.basename(pathCheck.normalized);
   const diff = common.createUnifiedDiff(inspectBefore.content, patchedContent, fileLabel);
   const proposedHash = common.sha256(patchedContent);
-  const preflightSyntax = await runPreflightSyntax(safeCtx, mode, pathCheck.ext, patchedContent, pathCheck.normalized, pythonBin);
+  const preflight = await runPreflightAnalysis(safeCtx, mode, pathCheck.ext, patchedContent, pathCheck.normalized, pythonBin);
+  const preflightSyntax = preflight.syntax;
+  const afterActionAnalysis = preflight.actionAnalysis;
   const afterMotionRisk = common.scanMotionRisk(patchedContent);
+  if (afterActionAnalysis && afterActionAnalysis.hasActionCalls) {
+    afterMotionRisk.involvesMotion = true;
+  }
   const newForbiddenHits = diffForbiddenHits(inspectBefore.motionRisk, afterMotionRisk);
+  const newActionBlocking = actionFrames.diffNewActionBlocking(inspectBefore.actionAnalysis, afterActionAnalysis);
   const candidateBackupPath = common.buildBackupPath(pathCheck.normalized, inspectBefore.baseHash, mode);
 
   const preflightWarnings = [];
@@ -192,13 +199,21 @@ async function run(ctx, input = {}) {
   if (newForbiddenHits.length) {
     preflightWarnings.push(`补丁试图引入禁止内容：${newForbiddenHits.map((h) => h.reason).join('；')}`);
   }
+  if (newActionBlocking.length) {
+    preflightWarnings.push(`补丁新增危险动作帧错误：${newActionBlocking.map((h) => h.message).join('；')}`);
+  }
 
   if (operation === 'preview') {
+    const blockedStatus = newForbiddenHits.length > 0
+      ? 'blocked_forbidden'
+      : (preflightSyntax && preflightSyntax.ok !== true
+        ? 'blocked_syntax'
+        : (newActionBlocking.length > 0 ? 'blocked_motion_limit' : 'ready'));
     const out = {
       ok: true,
       operation: 'preview',
-      status: newForbiddenHits.length > 0 ? 'blocked_forbidden' : (preflightSyntax && preflightSyntax.ok !== true ? 'blocked_syntax' : 'ready'),
-      canApply: newForbiddenHits.length === 0 && (preflightSyntax ? preflightSyntax.ok === true : true),
+      status: blockedStatus,
+      canApply: blockedStatus === 'ready',
       mode,
       targetPath: pathCheck.normalized,
       baseHash: inspectBefore.baseHash,
@@ -207,6 +222,8 @@ async function run(ctx, input = {}) {
       reason: String(input.reason || '').trim(),
       diff,
       preflightSyntax,
+      actionAnalysis: afterActionAnalysis,
+      newActionBlocking,
       motionRisk: {
         involvesMotion: afterMotionRisk.involvesMotion,
         hits: afterMotionRisk.hits,
@@ -234,6 +251,14 @@ async function run(ctx, input = {}) {
       'FORBIDDEN_PATCH',
       403,
       { newForbiddenHits }
+    );
+  }
+  if (newActionBlocking.length > 0) {
+    throw common.makeError(
+      `补丁新增越界或非法动作帧，已阻止写入：${newActionBlocking.map((h) => h.message).join('；')}`,
+      'UNSAFE_ACTION_PATCH',
+      422,
+      { newActionBlocking }
     );
   }
   if (preflightSyntax && preflightSyntax.ok !== true && input.allowInvalidSyntax !== true) {

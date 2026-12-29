@@ -30,6 +30,9 @@ function toolSummary(name, data) {
     const category = data && data.diagnosis && data.diagnosis.faultCategory;
     return `${category || '已诊断'}${data && data.fix ? ' · 已生成补丁草案' : ''}`;
   }
+  if (name === 'modify_student_code') {
+    return data && data.fix ? '已按需求生成补丁草案' : '未生成补丁草案';
+  }
   if (name === 'robot_exec' || name === 'robot_ssh_read') {
     if (!data) return '完成';
     if (data.approvalRequired) return `需人工批准 · ${String((data.reasons || [])[0] || '').slice(0, 46)}`;
@@ -78,6 +81,10 @@ function proposalFromTool(input) {
   }
   if (action === 'code_repair') {
     if (args.targetPath) params.targetPath = cleanText(args.targetPath, 400);
+    if (args.planId) params.planId = cleanText(args.planId, 80);
+    if (['repair', 'modify'].includes(args.taskMode)) params.taskMode = args.taskMode;
+    if (args.instruction) params.instruction = cleanText(args.instruction, 2000);
+    if (['auto', 'local', 'remote'].includes(args.mode)) params.mode = args.mode;
     if (Array.isArray(args.edits)) {
       params.edits = args.edits.slice(0, 12)
         .filter((e) => e && typeof e.oldText === 'string' && typeof e.newText === 'string')

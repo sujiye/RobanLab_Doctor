@@ -12,7 +12,8 @@ import { ensureReports } from './resources.js';
 function codeRepairState() {
   if (!state.codeRepair) {
     state.codeRepair = {
-      targetPath: '', resolvedMode: '', edits: [], reason: '', planId: null,
+      targetPath: '', resolvedMode: '', requestedMode: 'auto', robot: null,
+      taskMode: 'repair', instruction: '', edits: [], reason: '', planId: null,
       preview: null, apply: null, rollback: null, backups: [],
       pendingRollback: null, busy: false, error: null, generation: 0
     };
@@ -51,17 +52,26 @@ async function openCodeRepair(proposal) {
   const rawEdits = proposal && Array.isArray(proposal.edits) ? proposal.edits : [];
   const edits = rawEdits
     .filter((e) => e && typeof e.oldText === 'string' && typeof e.newText === 'string')
-    .map((e) => ({ oldText: e.oldText, newText: e.newText }));
+    .map((e) => ({
+      oldText: e.oldText,
+      newText: e.newText,
+      ...(e.replaceAll === true ? { replaceAll: true } : {})
+    }));
   const cr = codeRepairState();
   cr.generation += 1;
   cr.targetPath = targetPath;
   cr.resolvedMode = '';
+  cr.requestedMode = ['auto', 'local', 'remote'].includes(proposal && proposal.mode) ? proposal.mode : 'auto';
+  cr.robot = proposal && proposal.robot ? String(proposal.robot).trim() : null;
+  cr.taskMode = (proposal && proposal.taskMode === 'modify') ? 'modify' : 'repair';
+  cr.instruction = String((proposal && proposal.instruction) || '');
   cr.edits = edits;
   cr.reason = String((proposal && proposal.reason) || '');
-  cr.planId = null;
+  cr.planId = (proposal && proposal.planId) ? String(proposal.planId).trim() : null;
   cr.preview = null;
   cr.apply = null;
   cr.rollback = null;
+  cr.backups = [];
   cr.pendingRollback = null;
   cr.error = null;
   cr.busy = false;
@@ -96,10 +106,13 @@ async function runCodePreview() {
     const targetPath = cr.targetPath;
     const edits = cr.edits;
     const reason = cr.reason;
+    const reqMode = cr.requestedMode || 'auto';
+    const reqRobot = cr.robot || undefined;
     const response = await withCodeSession((sessionId) => api.codePreview({
       sessionId,
       targetPath,
-      mode: 'auto',
+      mode: reqMode,
+      ...(reqRobot ? { robot: reqRobot } : {}),
       edits,
       reason: reason || undefined
     }));
@@ -217,7 +230,8 @@ async function confirmCodeRollback() {
     return;
   }
   const generation = cr.generation;
-  const mode = backup.mode || cr.resolvedMode || undefined;
+  const mode = backup.mode || cr.resolvedMode || cr.requestedMode || undefined;
+  const robot = backup.robotAlias || cr.robot || undefined;
   cr.busy = true;
   cr.error = null;
   renderCodeRepairModalInPlace();
@@ -227,6 +241,7 @@ async function confirmCodeRollback() {
       targetPath,
       backupPath,
       mode,
+      ...(robot ? { robot } : {}),
       confirm: true
     }));
     if (generation !== cr.generation) return;
@@ -255,8 +270,9 @@ async function loadCodeBackups() {
   const targetPath = cr.targetPath;
   if (!targetPath) return;
   const generation = cr.generation;
+  const reqRobot = cr.robot || undefined;
   try {
-    const response = await withCodeSession((sessionId) => api.codeBackups(sessionId, targetPath));
+    const response = await withCodeSession((sessionId) => api.codeBackups(sessionId, targetPath, reqRobot));
     if (generation !== cr.generation || cr.targetPath !== targetPath) return;
     cr.backups = Array.isArray(response.backups) ? response.backups : [];
     if (state.modal && state.modal.type === 'codeRepair') renderCodeRepairModalInPlace();

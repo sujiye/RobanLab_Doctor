@@ -62,7 +62,10 @@ export const api = {
   codePreview: (payload) => request('/api/code/preview', { method: 'POST', body: payload }),
   codeApply: (payload) => request('/api/code/apply', { method: 'POST', body: payload }),
   codeRollback: (payload) => request('/api/code/rollback', { method: 'POST', body: payload }),
-  codeBackups: (sessionId, targetPath) => request(`/api/code/backups?sessionId=${encodeURIComponent(sessionId)}&targetPath=${encodeURIComponent(targetPath)}`),
+  codeBackups: (sessionId, targetPath, robot) => request(
+    `/api/code/backups?sessionId=${encodeURIComponent(sessionId)}&targetPath=${encodeURIComponent(targetPath)}` +
+    (robot ? `&robot=${encodeURIComponent(robot)}` : '')
+  ),
   // 高危 SSH 命令人工确认后执行（confirm=true 只能由确认交互传入）
   robotExec: (payload) => request('/api/robot/exec', { method: 'POST', body: payload }),
   // 知识库分层检索与调用热力图

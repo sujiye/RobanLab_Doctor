@@ -18,6 +18,7 @@ const { spawnSync } = require('child_process');
 const safety = require('./safety.js');
 const sshRun = require('./ssh-run.js');
 const common = require('./code-common.js');
+const actionFrames = require('./code/action-frames.js');
 
 const INSPECTOR_PY_PATH = path.join(__dirname, '..', 'tools', 'student_code_inspector.py');
 
@@ -158,7 +159,7 @@ function analyzeJsonSyntax(content) {
   }
 }
 
-function buildFindings({ ext, syntax, imports, rosRefs, motionRisk, traceback, logError }) {
+function buildFindings({ ext, syntax, imports, rosRefs, motionRisk, actionAnalysis, traceback, logError }) {
   const findings = [];
 
   if (syntax && syntax.ok === false) {
@@ -232,6 +233,12 @@ function buildFindings({ ext, syntax, imports, rosRefs, motionRisk, traceback, l
       message: `脚本包含 ${motionRisk.hits.length} 处可能触发机器人运动/状态机切换的调用（如 ${motionRisk.hits[0].label}）`,
       suggestion: '受控代码修复后仅执行静态复测（partial_motion_unverified），不得自动运行该脚本，实机运行前需走 R3 人工确认与急停准备。'
     });
+  }
+
+  if (actionAnalysis && Array.isArray(actionAnalysis.findings) && actionAnalysis.findings.length) {
+    for (const af of actionAnalysis.findings) {
+      findings.push(af);
+    }
   }
 
   if (traceback && traceback.hasTraceback) {
@@ -414,6 +421,12 @@ async function run(ctx, input = {}) {
       })
     : [];
   const motionRisk = common.scanMotionRisk(content);
+  const actionAnalysis = pathCheck.ext === '.py'
+    ? actionFrames.analyzeActionFrames(pyAnalysis)
+    : actionFrames.analyzeActionFrames(null);
+  if (actionAnalysis.hasActionCalls && !motionRisk.involvesMotion) {
+    motionRisk.involvesMotion = true;
+  }
   const combinedLog = [logText, input.errorText || ''].filter(Boolean).join('\n');
   const basename = mode === 'remote' ? path.posix.basename(realPath) : path.basename(realPath);
   const traceback = common.parseTraceback(combinedLog, basename);
@@ -423,6 +436,7 @@ async function run(ctx, input = {}) {
     imports,
     rosRefs,
     motionRisk,
+    actionAnalysis,
     traceback,
     logError
   });
@@ -446,6 +460,7 @@ async function run(ctx, input = {}) {
     imports,
     rosRefs,
     motionRisk,
+    actionAnalysis,
     traceback,
     findings,
     summary: {

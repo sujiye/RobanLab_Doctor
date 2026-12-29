@@ -43,12 +43,20 @@ function applyEditsToContent(original, edits, newContent) {
 }
 
 function diffForbiddenHits(beforeRisk, afterRisk) {
-  const beforeKeys = new Set(
-    ((beforeRisk && beforeRisk.forbiddenHits) || []).map((h) => `${h.id}:${h.snippet}`)
-  );
-  return ((afterRisk && afterRisk.forbiddenHits) || []).filter(
-    (h) => !beforeKeys.has(`${h.id}:${h.snippet}`)
-  );
+  // 使用多重集计数而非 Set，防止复制已有禁止调用绕过新增禁止内容检测。
+  const beforeCounts = new Map();
+  for (const h of (beforeRisk && beforeRisk.forbiddenHits) || []) {
+    const k = `${h.id}:${h.snippet}`;
+    beforeCounts.set(k, (beforeCounts.get(k) || 0) + 1);
+  }
+  const added = [];
+  for (const h of (afterRisk && afterRisk.forbiddenHits) || []) {
+    const k = `${h.id}:${h.snippet}`;
+    const remain = beforeCounts.get(k) || 0;
+    if (remain > 0) beforeCounts.set(k, remain - 1);
+    else added.push(h);
+  }
+  return added;
 }
 
 function summarizeFindingDelta(beforeFindings = [], afterFindings = []) {

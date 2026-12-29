@@ -93,19 +93,58 @@ async function handleCode(req, res, url) {
         return { kind: 'diagnose', payload: { ok: true, agent, logs: ctx._logs } };
       }
 
-      // 只认同一会话、同一机器人和同一版本的诊断，客户端不能改写故障分类。
-      const saved = session.lastCodeDiagnosis;
-      if (!saved || saved.mode !== mode || ![saved.requestedPath, saved.targetPath].includes(body.targetPath) ||
-          saved.host !== (mode === 'remote' ? startHost : null)) {
-        throw Object.assign(new Error('请先对当前文件执行诊断'), { statusCode: 428, code: 'DIAGNOSIS_REQUIRED' });
+      const taskMode = body.taskMode === undefined || body.taskMode === null || body.taskMode === ''
+        ? 'repair'
+        : String(body.taskMode).trim();
+      if (!['repair', 'modify'].includes(taskMode)) {
+        throw Object.assign(new Error(`不支持的 taskMode：${taskMode}（仅支持 repair 或 modify）`), {
+          statusCode: 400,
+          code: 'INVALID_TASK_MODE'
+        });
       }
-      const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
-      if (inspection.baseHash !== saved.baseHash || inspection.targetPath !== saved.targetPath) {
-        throw Object.assign(new Error('文件已变化，请重新诊断'), { statusCode: 409, code: 'HASH_MISMATCH' });
+
+      let fixer;
+      if (taskMode === 'modify') {
+        const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+        if (!instruction) {
+          throw Object.assign(new Error('按需求修改代码必须填写自然语言修改需求（instruction）'), {
+            statusCode: 400,
+            code: 'INSTRUCTION_REQUIRED'
+          });
+        }
+        if (instruction.length > 2000) {
+          throw Object.assign(new Error('修改需求长度不能超过 2000 字符'), {
+            statusCode: 400,
+            code: 'INVALID_INSTRUCTION'
+          });
+        }
+        const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
+        ({ fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
+          ...input,
+          taskMode: 'modify',
+          instruction,
+          targetPath: inspection.targetPath,
+          inspection
+        }));
+      } else {
+        // repair 模式：只认同一会话、同一机器人和同一版本的诊断，客户端不能改写故障分类。
+        const saved = session.lastCodeDiagnosis;
+        if (!saved || saved.mode !== mode || ![saved.requestedPath, saved.targetPath].includes(body.targetPath) ||
+            saved.host !== (mode === 'remote' ? startHost : null)) {
+          throw Object.assign(new Error('请先对当前文件执行诊断'), { statusCode: 428, code: 'DIAGNOSIS_REQUIRED' });
+        }
+        const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
+        if (inspection.baseHash !== saved.baseHash || inspection.targetPath !== saved.targetPath) {
+          throw Object.assign(new Error('文件已变化，请重新诊断'), { statusCode: 409, code: 'HASH_MISMATCH' });
+        }
+        ({ fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
+          ...input,
+          taskMode: 'repair',
+          targetPath: saved.targetPath,
+          diagnosis: saved.diagnosis,
+          inspection
+        }));
       }
-      const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
-        ...input, targetPath: saved.targetPath, diagnosis: saved.diagnosis, inspection
-      });
       if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
         throw Object.assign(new Error('机器人连接已变更，旧补丁计划已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
@@ -121,6 +160,7 @@ async function handleCode(req, res, url) {
           createdAt,
           expiresAt,
           mode,
+          taskMode,
           host: startHost,
           connectSeq: startSeq,
           targetPath: proposed.targetPath,
@@ -128,12 +168,12 @@ async function handleCode(req, res, url) {
           proposedHash: proposed.preview.proposedHash,
           edits: proposed.edits,
           newContent: undefined,
-          reason: proposed.reason || 'DeepSeek Agent 自动诊断修复',
+          reason: proposed.reason || (taskMode === 'modify' ? '按自然语言需求生成受控修改补丁' : 'DeepSeek Agent 自动诊断修复'),
           pythonBin: body.pythonBin || null,
           canApply: true
         });
       }
-      return { kind: 'fix', payload: { ok: true, planId, expiresAt, fixer, logs: ctx._logs } };
+      return { kind: 'fix', payload: { ok: true, taskMode, planId, expiresAt, fixer, logs: ctx._logs } };
     };
     const resObj = mode === 'remote'
       ? await withRemoteDeviceLock(session, pathname === '/api/code/diagnose' ? '远端代码诊断' : '远端补丁生成', doDiagOrFix, { robot })

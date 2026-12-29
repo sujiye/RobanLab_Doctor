@@ -37,7 +37,12 @@ async function handleRunProposal(el) {
       await openCodeRepair({
         targetPath: params.targetPath || '',
         edits: Array.isArray(params.edits) ? params.edits : [],
-        reason: (proposal && proposal.reason) || ''
+        reason: (proposal && proposal.reason) || '',
+        planId: params.planId || null,
+        mode: params.mode || 'auto',
+        robot: params.robot || null,
+        taskMode: params.taskMode || 'repair',
+        instruction: params.instruction || ''
       });
       return;
     }

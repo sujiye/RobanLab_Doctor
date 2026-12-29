@@ -5,6 +5,7 @@ const MOTION_API_PATTERNS = [
   { id: 'servo_lock', re: /SetServoLockState|Torque_Enable\s*=\s*0/i, severity: 'critical', forbiddenInNewPatch: true, label: '舵机力矩/卸力控制' },
   { id: 'servo_target', re: /SetServoTarPosition|SyncWrite|InstWrite/i, severity: 'high', forbiddenInNewPatch: false, label: '舵机目标位置/寄存器直写' },
   { id: 'motion_topic', re: /\/MediumSize\/BodyHub\/(jointControl|MotoPosition|HeadPosition)|\/gaitCommand|\/VirtualPanel|\/cmd_vel/i, severity: 'high', forbiddenInNewPatch: false, label: '运动控制话题发布' },
+  { id: 'action_client', re: /\b(?:client_action|action_client)\.action\s*\(/, severity: 'high', forbiddenInNewPatch: false, label: '课程动作帧序列 client_action.action' },
   { id: 'motion_helper', re: /\b(set_joint_position|set_arm_mode|walking_send|bodyhub_walk|ActionPlayer|JointControlPoint)\b/, severity: 'medium', forbiddenInNewPatch: false, label: '课程运动辅助接口' }
 ];
 

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const codeRepairWorkflow = require('../../../workflow/code-repair-workflow.js');
 const safetyRules = require('../../../skills/safety.js');
 const { createModelService } = require('../../model.js');
@@ -8,13 +9,13 @@ const motionDegrade = require('../../../skills/motion-degrade.js');
 const motionState = require('../motion-state.js');
 const fs = require('fs');
 const { getSession } = require('../sessions.js');
-const { resolveCodeMode, makeCodeCtx, serverAllowedCodeRoots, rememberCodeDiagnosis } = require('../code/plans.js');
+const { resolveCodeMode, makeCodeCtx, serverAllowedCodeRoots, rememberCodeDiagnosis, pruneCodePlans } = require('../code/plans.js');
 const { latestRunForModel } = require('./context.js');
 const { clipAgentText, readRepoFileForAgent } = require('./repository.js');
 const { redactIps, dataRel } = require('../paths.js');
 const { sessions } = require('../runtime.js');
 const { loadRulesInfo, listKb, listReports, resolveReport } = require('../artifacts.js');
-const { KB_ROOT } = require('../config.js');
+const { KB_ROOT, PLAN_TTL_MS } = require('../config.js');
 const {
   robotReadForAgent, robotTestsForAgent, runWorkflowForAgent, compareRobotsForAgent
 } = require('./tasks.js');
@@ -65,8 +66,34 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
         });
         const proposed = generated.fixer && generated.fixer.proposedPatch;
         if (proposed && proposed.preview) {
+          pruneCodePlans(session);
+          let planId = null;
+          if (proposed.preview.canApply) {
+            planId = crypto.randomUUID();
+            const createdAt = Date.now();
+            session.codePlans.set(planId, {
+              id: planId,
+              createdAt,
+              expiresAt: createdAt + PLAN_TTL_MS,
+              mode,
+              taskMode: 'repair',
+              host: startHost,
+              connectSeq: startSeq,
+              targetPath: proposed.targetPath,
+              baseHash: proposed.preview.baseHash,
+              proposedHash: proposed.preview.proposedHash,
+              edits: proposed.edits,
+              newContent: undefined,
+              reason: proposed.reason || 'DeepSeek Agent 自动诊断修复',
+              pythonBin: null,
+              canApply: true
+            });
+          }
           const unified = clipAgentText(proposed.preview.diff && proposed.preview.diff.unified, 3500);
           fix = {
+            planId,
+            mode,
+            robot: robot ? (robot.alias || null) : null,
             targetPath: proposed.targetPath,
             reason: proposed.reason || '',
             edits: (proposed.edits || []).slice(0, 12).map((e) => ({
@@ -106,7 +133,14 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
       syntax: inspection.syntax || null,
       summary: inspection.summary || null,
       motionRisk: inspection.motionRisk ? { involvesMotion: inspection.motionRisk.involvesMotion === true } : null,
-      findings: (inspection.findings || []).slice(0, 10).map((f) => ({
+      actionAnalysis: inspection.actionAnalysis ? {
+        hasActionCalls: inspection.actionAnalysis.hasActionCalls,
+        totalCalls: inspection.actionAnalysis.totalCalls,
+        totalFrames: inspection.actionAnalysis.totalFrames,
+        blockingCount: inspection.actionAnalysis.blockingCount,
+        warningCount: inspection.actionAnalysis.warningCount
+      } : null,
+      findings: (inspection.findings || []).slice(0, 12).map((f) => ({
         ruleId: f.ruleId, severity: f.severity, category: f.category,
         line: f.line == null ? null : f.line,
         message: String(f.message || '').slice(0, 400),
@@ -117,8 +151,124 @@ async function diagnoseStudentCodeForAgent(args, sessionId) {
     fix,
     fixError,
     note: fix
-      ? '补丁仅为预演草案：请调用 propose_action(action="code_repair", targetPath, edits) 交给用户在修复弹窗里查看 Diff 并确认写入。'
+      ? '补丁仅为预演草案：请调用 propose_action(action="code_repair", targetPath, edits, taskMode="repair") 交给用户在修复弹窗里查看 Diff 并确认写入。'
       : '未生成可应用补丁；按诊断结论向用户说明下一步。'
+  });
+}
+
+/** Agent 按用户自然语言需求为正常课程脚本生成受控修改补丁草案（不写文件，随后交由 code_repair 弹窗确认）。 */
+async function modifyStudentCodeForAgent(args, sessionId) {
+  const session = getSession(sessionId);
+  const targetPath = String(args.targetPath || '').trim();
+  const instruction = String(args.instruction || '').trim();
+  if (!targetPath) throw Object.assign(new Error('modify_student_code 需要 targetPath'), { statusCode: 400 });
+  if (!instruction) throw Object.assign(new Error('modify_student_code 需要 instruction'), { statusCode: 400 });
+  const creds = modelService.getRuntimeCredentials();
+  if (!creds.apiKey) throw Object.assign(new Error('模型未配置：无法生成代码修改补丁'), { statusCode: 428, code: 'MODEL_NOT_CONFIGURED' });
+  const robot = args.robot ? resolveSessionRobot(session, args.robot) : session.robot;
+  const mode = resolveCodeMode(args.mode || 'auto', session, robot);
+  const runModify = async () => {
+    const ctx = makeCodeCtx(session, mode, { skipLockCheck: mode === 'remote', robot });
+    const startHost = mode === 'remote' && robot ? robot.host : null;
+    const startSeq = robot ? robot.connectSeq : null;
+    const input = {
+      targetPath,
+      mode,
+      taskMode: 'modify',
+      instruction: instruction.slice(0, 2000),
+      allowedRoots: serverAllowedCodeRoots(mode, session, robot),
+      llm: { apiKey: creds.apiKey, baseUrl: creds.baseUrl, model: creds.model, sessionId: session.id },
+      maxRounds: 4,
+      writeReport: false
+    };
+    const { inspection } = await codeRepairWorkflow.runInspect(ctx, input);
+    const { fixer } = await codeRepairWorkflow.runGenerateFix(ctx, {
+      ...input,
+      targetPath: inspection.targetPath,
+      inspection
+    });
+    if (mode === 'remote' && !robotStillConnected(session, startHost, startSeq)) {
+      throw Object.assign(new Error('补丁生成期间机器人连接已变更，旧结果已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+    }
+    const proposed = fixer && fixer.proposedPatch;
+    let fix = null;
+    if (proposed && proposed.preview) {
+      pruneCodePlans(session);
+      let planId = null;
+      if (proposed.preview.canApply) {
+        planId = crypto.randomUUID();
+        const createdAt = Date.now();
+        session.codePlans.set(planId, {
+          id: planId,
+          createdAt,
+          expiresAt: createdAt + PLAN_TTL_MS,
+          mode,
+          taskMode: 'modify',
+          host: startHost,
+          connectSeq: startSeq,
+          targetPath: proposed.targetPath,
+          baseHash: proposed.preview.baseHash,
+          proposedHash: proposed.preview.proposedHash,
+          edits: proposed.edits,
+          newContent: undefined,
+          reason: proposed.reason || '按自然语言需求生成受控修改补丁',
+          pythonBin: null,
+          canApply: true
+        });
+      }
+      const unified = clipAgentText(proposed.preview.diff && proposed.preview.diff.unified, 3500);
+      fix = {
+        planId,
+        mode,
+        robot: robot ? (robot.alias || null) : null,
+        targetPath: proposed.targetPath,
+        taskMode: 'modify',
+        instruction: proposed.instruction || instruction,
+        reason: proposed.reason || '',
+        edits: (proposed.edits || []).slice(0, 12).map((e) => ({
+          oldText: e.oldText, newText: e.newText,
+          ...(e.replaceAll === true ? { replaceAll: true } : {})
+        })),
+        canApply: proposed.preview.canApply === true,
+        status: proposed.preview.status,
+        baseHash: proposed.preview.baseHash,
+        proposedHash: proposed.preview.proposedHash,
+        preflightSyntax: proposed.preview.preflightSyntax || null,
+        warnings: (proposed.preview.warnings || []).slice(0, 6),
+        added: proposed.preview.diff ? proposed.preview.diff.added : null,
+        removed: proposed.preview.diff ? proposed.preview.diff.removed : null,
+        unifiedDiff: unified.text,
+        unifiedDiffTruncated: unified.truncated
+      };
+    }
+    return { inspection, fixer, fix };
+  };
+  const { inspection, fixer, fix } = mode === 'remote'
+    ? await withRemoteDeviceLock(session, 'Agent 按需求生成代码补丁', runModify, { robot })
+    : await runModify();
+  return safetyRules.redactIps({
+    targetPath: inspection.targetPath,
+    mode: inspection.mode,
+    robot: robot ? (robot.alias || null) : null,
+    taskMode: 'modify',
+    modelRounds: fixer && fixer.model ? fixer.model.roundsUsed : null,
+    fix,
+    inspection: {
+      baseHash: inspection.baseHash,
+      lineCount: inspection.lineCount,
+      syntax: inspection.syntax || null,
+      summary: inspection.summary || null,
+      actionAnalysis: inspection.actionAnalysis ? {
+        hasActionCalls: inspection.actionAnalysis.hasActionCalls,
+        totalCalls: inspection.actionAnalysis.totalCalls,
+        totalFrames: inspection.actionAnalysis.totalFrames,
+        blockingCount: inspection.actionAnalysis.blockingCount,
+        warningCount: inspection.actionAnalysis.warningCount
+      } : null
+    },
+    note: fix
+      ? '补丁仅为预演草案：请调用 propose_action(action="code_repair", targetPath, edits, taskMode="modify", mode=..., robot=..., planId=..., instruction=...) 交给用户在弹窗中核对 Diff 并确认写入。'
+      : '未生成通过预检的补丁草案。'
   });
 }
 
@@ -256,6 +406,7 @@ const modelService = createModelService({
   runWorkflow: (args, sessionId, signal) => runWorkflowForAgent(sessionId, args && args.mode, signal, args && args.robot),
   compareRobots: (args, sessionId, signal) => compareRobotsForAgent(args, sessionId, signal),
   diagnoseCode: diagnoseStudentCodeForAgent,
+  modifyCode: modifyStudentCodeForAgent,
   readRepoFile: readRepoFileForAgent,
   redactIps
 });

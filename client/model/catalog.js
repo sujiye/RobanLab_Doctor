@@ -34,6 +34,7 @@ const TOOL_LABELS = {
   read_repo_file: '读取仓库代码',
   inspect_student_script: '只读检查学生脚本',
   diagnose_student_code: '学生代码诊断 Agent',
+  modify_student_code: '按需求生成学生代码补丁',
   robot_exec: 'SSH 执行',
   robot_ssh_read: 'SSH 执行',
   robot_run_tests: '机器人靶向实测',
@@ -43,7 +44,7 @@ const TOOL_LABELS = {
 
 const ROBOT_TOOLS = new Set([
   'robot_exec', 'robot_ssh_read', 'robot_run_tests', 'run_diagnosis_workflow',
-  'inspect_student_script', 'diagnose_student_code', 'compare_robots', 'get_last_run'
+  'inspect_student_script', 'diagnose_student_code', 'modify_student_code', 'compare_robots', 'get_last_run'
 ]);
 
 function robotParam() {
@@ -270,6 +271,21 @@ const TOOLS = [
     }
   },
   {
+    name: 'modify_student_code',
+    description: '针对白名单实验目录内的正常学生 Python 脚本，按用户自然语言需求（如重复动作、调整幅度/时长、增加日志等）在内存中预演最小受控修改补丁，无需先制造报错诊断。不写文件；得到补丁后必须调用 propose_action(action="code_repair", targetPath, edits, taskMode="modify", instruction=...) 交给用户在弹窗核对 Diff 并确认写入。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        targetPath: { type: 'string', description: '目标学生脚本路径' },
+        instruction: { type: 'string', description: '用户的自然语言修改需求' },
+        mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto（会话已连接机器人则走远端）' },
+        robot: robotParam()
+      },
+      required: ['targetPath', 'instruction'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'propose_action',
     description: '向客户端提交一个动作卡，由用户点击后通过客户端安全流程执行。用于需要用户界面/确认的下一步：selfcheck/plan/auto_dry_run（让用户触发完整工作流）、repair_confirm（打开修复确认弹窗，真实写入必须由用户勾选确认）、code_repair（打开补丁 Diff 预览与确认写入弹窗）、connect_robot（让用户输入当前 IP 并确认连接）、calibration/identify/visual_diagnosis/demo/open_* 等。一次只提交一个动作；纯问答或已有工具能完成的只读调查不要用。',
     input_schema: {
@@ -283,6 +299,10 @@ const TOOLS = [
         supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '仅 motion_fault_review 使用：建议的支撑模式' },
         draftId: { type: 'string', description: '仅 motion_fault_review 使用：parse_motion_faults 返回的草稿编号' },
         targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
+        planId: { type: 'string', description: '仅 code_repair 使用：由 diagnose_student_code / modify_student_code 返回的服务端预检计划编号' },
+        taskMode: { type: 'string', enum: ['repair', 'modify'], description: '仅 code_repair 使用：repair=故障修复，modify=按需求修改正常脚本' },
+        instruction: { type: 'string', description: '仅 code_repair（taskMode=modify）使用：自然语言修改需求' },
+        mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '仅 code_repair 使用：目标位置 auto / local / remote' },
         command: { type: 'string', description: '仅 exec_confirm 使用：需要人工批准的高危 SSH 命令（必须是 robot_exec 返回 APPROVAL_REQUIRED 的原样命令，不得改写规避审批）' },
         robot: robotParam(),
         edits: {

@@ -80,6 +80,679 @@ def check_module_resolvable(root_name, script_dir):
         return "unknown"
 
 
+def _eval_num_detail(node, env):
+    """返回 (kind, value): kind in ('num', 'invalid', 'dynamic')."""
+    if isinstance(node, ast.Name):
+        if node.id in env:
+            bound = env[node.id]
+            if isinstance(bound, dict) and bound.get("kind") in ("num", "invalid"):
+                return bound["kind"], bound.get("value")
+            if isinstance(bound, dict) and bound.get("kind") == "dynamic":
+                return "dynamic", None
+            return "invalid", None
+        if node.id in ("None", "True", "False"):
+            return "invalid", None
+        return "dynamic", None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        k, val = _eval_num_detail(node.operand, env)
+        if k != "num":
+            return k, None
+        return "num", (-val if isinstance(node.op, ast.USub) else val)
+    if isinstance(node, ast.Call) and _call_name(node) == "float" and len(node.args) == 1:
+        arg0 = node.args[0]
+        sval = None
+        if hasattr(ast, "Constant") and isinstance(arg0, ast.Constant) and isinstance(arg0.value, (str, bytes)):
+            sval = to_text(arg0.value).strip().lower()
+        elif hasattr(ast, "Str") and isinstance(arg0, ast.Str):
+            sval = to_text(arg0.s).strip().lower()
+        if sval in ("nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+            return "invalid", None
+    if hasattr(ast, "Constant") and isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or node.value is None or isinstance(node.value, (str, bytes)):
+            return "invalid", None
+        if isinstance(node.value, (int, float)):
+            fval = float(node.value)
+            if fval != fval or fval == float("inf") or fval == float("-inf"):
+                return "invalid", None
+            return "num", fval
+        return "invalid", None
+    if hasattr(ast, "Num") and isinstance(node, ast.Num):
+        if isinstance(node.n, bool):
+            return "invalid", None
+        fval = float(node.n)
+        if fval != fval or fval == float("inf") or fval == float("-inf"):
+            return "invalid", None
+        return "num", fval
+    if hasattr(ast, "NameConstant") and isinstance(node, ast.NameConstant):
+        return "invalid", None
+    if hasattr(ast, "Str") and isinstance(node, ast.Str):
+        return "invalid", None
+    return "dynamic", None
+
+
+def _clone_snapshot(snap, memo=None):
+    if not isinstance(snap, dict):
+        return snap
+    if memo is not None and id(snap) in memo:
+        return memo[id(snap)]
+    kind = snap.get("kind")
+    if kind == "num_list":
+        res = {
+            "kind": "num_list",
+            "values": list(snap.get("values") or []),
+            "invalidIndices": list(snap.get("invalidIndices") or []),
+            "hasDynamic": bool(snap.get("hasDynamic")),
+        }
+        if memo is not None:
+            memo[id(snap)] = res
+        return res
+    if kind == "frame":
+        f = dict(snap.get("frame") or {})
+        if isinstance(f.get("angles"), list):
+            f["angles"] = list(f["angles"])
+        if isinstance(f.get("invalidAngleIndices"), list):
+            f["invalidAngleIndices"] = list(f["invalidAngleIndices"])
+        if memo is not None and isinstance(f.get("_anglesRef"), dict):
+            f["_anglesRef"] = _clone_snapshot(f["_anglesRef"], memo)
+        res = {"kind": "frame", "frame": f}
+        if memo is not None:
+            memo[id(snap)] = res
+        return res
+    if kind == "frames":
+        frames_copy = []
+        for item in snap.get("frames") or []:
+            fc = dict(item)
+            if isinstance(fc.get("angles"), list):
+                fc["angles"] = list(fc["angles"])
+            if isinstance(fc.get("invalidAngleIndices"), list):
+                fc["invalidAngleIndices"] = list(fc["invalidAngleIndices"])
+            if memo is not None and isinstance(fc.get("_anglesRef"), dict):
+                fc["_anglesRef"] = _clone_snapshot(fc["_anglesRef"], memo)
+            frames_copy.append(fc)
+        res = {
+            "kind": "frames",
+            "dynamic": bool(snap.get("dynamic")),
+            "emptyFrames": bool(snap.get("emptyFrames")),
+            "frames": frames_copy,
+        }
+        if memo is not None:
+            memo[id(snap)] = res
+        return res
+    res = dict(snap)
+    if memo is not None:
+        memo[id(snap)] = res
+    return res
+
+
+def _clone_env(outer_env):
+    """深拷贝环境映射同时保留同一作用域内的共享对象引用，防止未调用函数/分支内的原地修改污染外层环境。"""
+    memo = {}
+    out = {}
+    for k, v in outer_env.items():
+        out[k] = _clone_snapshot(v, memo)
+    return out
+
+
+def _eval_num_list_snapshot(node, env):
+    """返回可变 num_list 快照对象；普通变量引用直接共享同一对象以对齐 Python 列表引用语义，切片 a[:] 返回拷贝。"""
+    if isinstance(node, ast.Name):
+        bound = env.get(node.id)
+        if isinstance(bound, dict) and bound.get("kind") == "num_list":
+            return bound
+        return None
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        if node.slice.lower is None and node.slice.upper is None and node.slice.step is None:
+            inner = _eval_num_list_snapshot(node.value, env)
+            return _clone_snapshot(inner) if inner is not None else None
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return None
+    values = []
+    invalid_indices = []
+    has_dynamic = False
+    for idx, elt in enumerate(node.elts):
+        kind, val = _eval_num_detail(elt, env)
+        if kind == "num":
+            values.append(val)
+        elif kind == "invalid":
+            invalid_indices.append(idx)
+            values.append(None)
+        else:
+            has_dynamic = True
+            values.append(None)
+    return {
+        "kind": "num_list",
+        "values": values,
+        "invalidIndices": invalid_indices,
+        "hasDynamic": has_dynamic,
+    }
+
+
+def _materialize_frame(frame_obj):
+    out = dict(frame_obj)
+    angles_ref = out.pop("_anglesRef", None)
+    if isinstance(angles_ref, dict) and angles_ref.get("kind") == "num_list":
+        out["angles"] = list(angles_ref["values"])
+        out["angleCount"] = len(angles_ref["values"])
+        out["invalidAngleIndices"] = list(angles_ref["invalidIndices"])
+        if angles_ref.get("hasDynamic"):
+            out["dynamic"] = True
+    return out
+
+
+def _eval_frame_snapshot(frame_node, env, fallback_line):
+    if isinstance(frame_node, ast.Name):
+        bound = env.get(frame_node.id)
+        if isinstance(bound, dict) and bound.get("kind") == "frame":
+            snap = dict(bound["frame"])
+            snap["line"] = getattr(frame_node, "lineno", fallback_line)
+            return snap
+        return {
+            "line": getattr(frame_node, "lineno", fallback_line),
+            "dynamic": True,
+            "invalidStructure": False,
+            "elementCount": None,
+            "angles": None,
+            "angleCount": None,
+            "invalidAngleIndices": [],
+            "durationKind": "dynamic",
+            "durationMs": None,
+            "delayKind": "dynamic",
+            "delayMs": None,
+        }
+    line = getattr(frame_node, "lineno", fallback_line)
+    if not isinstance(frame_node, (ast.Tuple, ast.List)):
+        return {
+            "line": line,
+            "dynamic": True,
+            "invalidStructure": False,
+            "elementCount": None,
+            "angles": None,
+            "angleCount": None,
+            "invalidAngleIndices": [],
+            "durationKind": "dynamic",
+            "durationMs": None,
+            "delayKind": "dynamic",
+            "delayMs": None,
+        }
+    # 实际课程库 bezier.py:36 直接读取 (angles, duration_ms, delay_ms) 三个元素，缺第三个元素会运行报错
+    if len(frame_node.elts) != 3:
+        return {
+            "line": line,
+            "dynamic": False,
+            "invalidStructure": True,
+            "elementCount": len(frame_node.elts),
+            "angles": None,
+            "angleCount": None,
+            "invalidAngleIndices": [],
+            "durationKind": "invalid",
+            "durationMs": None,
+            "delayKind": "invalid",
+            "delayMs": None,
+        }
+    ang_ref = _eval_num_list_snapshot(frame_node.elts[0], env)
+    dur_kind, dur_val = _eval_num_detail(frame_node.elts[1], env)
+    delay_kind, delay_val = _eval_num_detail(frame_node.elts[2], env)
+    angles_dynamic = ang_ref is None or ang_ref["hasDynamic"]
+    return {
+        "line": line,
+        "dynamic": bool(angles_dynamic or dur_kind == "dynamic" or delay_kind == "dynamic"),
+        "invalidStructure": False,
+        "elementCount": len(frame_node.elts),
+        "_anglesRef": ang_ref,
+        "angles": list(ang_ref["values"]) if ang_ref is not None else None,
+        "angleCount": len(ang_ref["values"]) if ang_ref is not None else None,
+        "invalidAngleIndices": list(ang_ref["invalidIndices"]) if ang_ref is not None else [],
+        "durationKind": dur_kind,
+        "durationMs": dur_val,
+        "delayKind": delay_kind,
+        "delayMs": delay_val,
+    }
+
+
+def _eval_frames_list_snapshot(node, env, materialize=True):
+    if isinstance(node, ast.Name):
+        bound = env.get(node.id)
+        if isinstance(bound, dict) and bound.get("kind") == "frames":
+            frames_out = [_materialize_frame(f) for f in bound["frames"]] if materialize else list(bound["frames"])
+            return {
+                "dynamic": bool(bound["dynamic"]) or any(bool(f.get("dynamic")) for f in frames_out),
+                "emptyFrames": bool(bound["emptyFrames"]) and len(frames_out) == 0,
+                "frames": frames_out,
+            }
+        return {"dynamic": True, "emptyFrames": False, "frames": []}
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        if node.slice.lower is None and node.slice.upper is None and node.slice.step is None:
+            return _eval_frames_list_snapshot(node.value, env, materialize=materialize)
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return {"dynamic": True, "emptyFrames": False, "frames": []}
+    if len(node.elts) == 0:
+        return {"dynamic": False, "emptyFrames": True, "frames": []}
+    frames = []
+    dynamic = False
+    fallback_line = getattr(node, "lineno", None)
+    for idx, elt in enumerate(node.elts):
+        snap = _eval_frame_snapshot(elt, env, fallback_line)
+        snap["frameIndex"] = idx
+        if materialize:
+            snap = _materialize_frame(snap)
+        if snap["dynamic"]:
+            dynamic = True
+        frames.append(snap)
+    return {"dynamic": dynamic, "emptyFrames": False, "frames": frames}
+
+
+def _looks_like_single_frame(expr, env):
+    if not isinstance(expr, (ast.Tuple, ast.List)):
+        return False
+    n = len(expr.elts)
+    if n < 1 or n > 3:
+        return False
+    # 任意元素已绑定为 frame，或后续元素本身是元组/列表 → 这是帧列表（如 [(a, 1000, 0), f]），不是单帧
+    for elt in expr.elts:
+        if isinstance(elt, ast.Name) and isinstance(env.get(elt.id), dict) and env[elt.id].get("kind") == "frame":
+            return False
+    for rest_elt in expr.elts[1:]:
+        if isinstance(rest_elt, (ast.Tuple, ast.List)):
+            return False
+    first = expr.elts[0]
+    if isinstance(first, (ast.List, ast.Tuple)):
+        # 若首元素本身像单帧（如 [(a, 1000, 0), other_var]），则外层是帧列表而非单帧
+        if _looks_like_single_frame(first, env):
+            return False
+        if any(isinstance(sub, (ast.List, ast.Tuple)) for sub in first.elts):
+            return False
+        # 长度为 2/3 且首元素是角度列表字面量时识别为单帧
+        if n == 3:
+            return True
+        if n == 2:
+            dur_k, _ = _eval_num_detail(expr.elts[1], env)
+            return dur_k in ("num", "invalid") and len(first.elts) >= 2
+        return False
+    if _eval_num_list_snapshot(first, env) is not None:
+        if n == 3:
+            return True
+        if n == 2:
+            dur_k, _ = _eval_num_detail(expr.elts[1], env)
+            return dur_k in ("num", "invalid")
+        if n == 1:
+            return isinstance(expr, ast.Tuple)
+    # 首元素为函数形参/动态变量/调用（非标量数字、非 frames）：(a, 1000) 或 (a, 1000, 0) 识别为单帧
+    if isinstance(first, (ast.Name, ast.Call)):
+        fk, _ = _eval_num_detail(first, env)
+        if fk in ("num", "invalid"):
+            return False
+        if isinstance(first, ast.Name) and isinstance(env.get(first.id), dict) and env[first.id].get("kind") == "frames":
+            return False
+        if n == 3:
+            dur_k, _ = _eval_num_detail(expr.elts[1], env)
+            del_k, _ = _eval_num_detail(expr.elts[2], env)
+            if dur_k in ("num", "invalid") or del_k in ("num", "invalid"):
+                return True
+        elif n == 2 and isinstance(expr, ast.Tuple):
+            dur_k, _ = _eval_num_detail(expr.elts[1], env)
+            if dur_k in ("num", "invalid"):
+                return True
+    return False
+
+
+def _snapshot_binding(expr, env):
+    """在赋值点构造变量绑定：普通变量别名共享可变列表对象，切片拷贝，重新赋值绑定新对象（兼容 Python 2.7）。"""
+    if isinstance(expr, ast.Name) and expr.id in env:
+        return env[expr.id]
+    if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Slice):
+        if expr.slice.lower is None and expr.slice.upper is None and expr.slice.step is None:
+            if isinstance(expr.value, ast.Name) and expr.value.id in env:
+                return _clone_snapshot(env[expr.value.id])
+    k, v = _eval_num_detail(expr, env)
+    if k in ("num", "invalid"):
+        return {"kind": k, "value": v}
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        if len(expr.elts) == 0:
+            return {"kind": "frames", "dynamic": False, "emptyFrames": True, "frames": []}
+        if _looks_like_single_frame(expr, env):
+            return {
+                "kind": "frame",
+                "frame": _eval_frame_snapshot(expr, env, getattr(expr, "lineno", None)),
+            }
+        has_frame_like = False
+        for elt in expr.elts:
+            if isinstance(elt, (ast.Tuple, ast.List)):
+                has_frame_like = True
+                break
+            if isinstance(elt, ast.Name) and isinstance(env.get(elt.id), dict) and env[elt.id].get("kind") == "frame":
+                has_frame_like = True
+                break
+        if has_frame_like:
+            fs = _eval_frames_list_snapshot(expr, env, materialize=False)
+            return {
+                "kind": "frames",
+                "dynamic": fs["dynamic"],
+                "emptyFrames": fs["emptyFrames"],
+                "frames": fs["frames"],
+            }
+        nl = _eval_num_list_snapshot(expr, env)
+        if nl is not None:
+            return nl
+    return {"kind": "dynamic"}
+
+
+def _eval_index_node(slice_node, env):
+    # Python 3.8 以下为 ast.Index(value=...)，3.9+ 直接是表达式节点
+    target = slice_node.value if hasattr(ast, "Index") and isinstance(slice_node, ast.Index) else slice_node
+    k, val = _eval_num_detail(target, env)
+    if k == "num" and val == int(val):
+        return int(val)
+    return None
+
+
+def _apply_subscript_assign(sub_node, value_node, env):
+    """原地修改可变列表对象（对齐 Python 列表共享引用语义：b = a; b[20] = 95 会同步反映到 a 与引用 a 的帧）。"""
+    if not isinstance(sub_node.value, ast.Name):
+        return
+    var_name = sub_node.value.id
+    bound = env.get(var_name)
+    if not isinstance(bound, dict):
+        return
+    idx = _eval_index_node(sub_node.slice, env)
+    if idx is None:
+        return
+    kind = bound.get("kind")
+    if kind == "num_list":
+        vals = bound["values"]
+        if -len(vals) <= idx < len(vals):
+            pos = idx if idx >= 0 else len(vals) + idx
+            vk, vv = _eval_num_detail(value_node, env)
+            inv = set(bound["invalidIndices"])
+            if vk == "num":
+                vals[pos] = vv
+                inv.discard(pos)
+            elif vk == "invalid":
+                vals[pos] = None
+                inv.add(pos)
+            else:
+                vals[pos] = None
+                inv.discard(pos)
+                bound["hasDynamic"] = True
+            bound["invalidIndices"] = sorted(inv)
+    elif kind == "frames":
+        frames = bound["frames"]
+        if -len(frames) <= idx < len(frames):
+            pos = idx if idx >= 0 else len(frames) + idx
+            snap = _eval_frame_snapshot(value_node, env, getattr(value_node, "lineno", None))
+            snap["frameIndex"] = pos
+            frames[pos] = snap
+            bound["dynamic"] = any(bool(f.get("dynamic")) for f in frames)
+
+
+def _apply_list_mutation_call(call_node, env):
+    """处理 frames 与 num_list 的原地列表变更（append/extend/insert/pop/clear），准确同步帧数与角度长度。"""
+    if not isinstance(call_node, ast.Call):
+        return
+    fn = call_node.func
+    if not (isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name)):
+        return
+    bound = env.get(fn.value.id)
+    if not isinstance(bound, dict):
+        return
+    kind = bound.get("kind")
+    method = fn.attr
+    if kind == "frames":
+        if method == "append" and len(call_node.args) == 1:
+            snap = _eval_frame_snapshot(call_node.args[0], env, getattr(call_node, "lineno", None))
+            snap["frameIndex"] = len(bound["frames"])
+            bound["frames"].append(snap)
+            bound["emptyFrames"] = False
+            if snap.get("dynamic"):
+                bound["dynamic"] = True
+        elif method == "extend" and len(call_node.args) == 1:
+            ext = _eval_frames_list_snapshot(call_node.args[0], env, materialize=False)
+            if ext["frames"]:
+                for item in ext["frames"]:
+                    item = dict(item)
+                    item["frameIndex"] = len(bound["frames"])
+                    bound["frames"].append(item)
+                bound["emptyFrames"] = False
+                if ext["dynamic"]:
+                    bound["dynamic"] = True
+            elif ext["dynamic"]:
+                bound["emptyFrames"] = False
+                bound["dynamic"] = True
+        elif method == "clear":
+            bound["frames"] = []
+            bound["emptyFrames"] = True
+            bound["dynamic"] = False
+        elif method == "insert":
+            bound["emptyFrames"] = False
+            bound["dynamic"] = True
+    elif kind == "num_list":
+        vals = bound["values"]
+        inv = set(bound["invalidIndices"])
+        if method == "clear":
+            bound["values"] = []
+            bound["invalidIndices"] = []
+            bound["hasDynamic"] = False
+        elif method == "append" and len(call_node.args) == 1:
+            pos = len(vals)
+            vk, vv = _eval_num_detail(call_node.args[0], env)
+            if vk == "num":
+                vals.append(vv)
+            elif vk == "invalid":
+                vals.append(None)
+                inv.add(pos)
+            else:
+                vals.append(None)
+                bound["hasDynamic"] = True
+            bound["invalidIndices"] = sorted(inv)
+        elif method == "extend" and len(call_node.args) == 1:
+            ext = _eval_num_list_snapshot(call_node.args[0], env)
+            if ext is not None:
+                base = len(vals)
+                vals.extend(ext["values"])
+                for idx in ext["invalidIndices"]:
+                    inv.add(base + idx)
+                if ext["hasDynamic"]:
+                    bound["hasDynamic"] = True
+                bound["invalidIndices"] = sorted(inv)
+            else:
+                bound["hasDynamic"] = True
+        elif method == "pop":
+            if len(vals) > 0:
+                if len(call_node.args) == 0:
+                    pos = len(vals) - 1
+                else:
+                    pk, pv = _eval_num_detail(call_node.args[0], env)
+                    if pk == "num" and pv == int(pv):
+                        raw_idx = int(pv)
+                        pos = raw_idx if raw_idx >= 0 else len(vals) + raw_idx
+                    else:
+                        pos = None
+                if pos is not None and 0 <= pos < len(vals):
+                    vals.pop(pos)
+                    bound["invalidIndices"] = sorted(
+                        (i if i < pos else i - 1) for i in inv if i != pos
+                    )
+        elif method == "insert" and len(call_node.args) == 2:
+            ik, iv = _eval_num_detail(call_node.args[0], env)
+            if ik == "num" and iv == int(iv):
+                raw_idx = int(iv)
+                if raw_idx < 0:
+                    pos = max(0, len(vals) + raw_idx)
+                else:
+                    pos = min(len(vals), raw_idx)
+                vk, vv = _eval_num_detail(call_node.args[1], env)
+                shifted = set((i if i < pos else i + 1) for i in inv)
+                if vk == "num":
+                    vals.insert(pos, vv)
+                elif vk == "invalid":
+                    vals.insert(pos, None)
+                    shifted.add(pos)
+                else:
+                    vals.insert(pos, None)
+                    bound["hasDynamic"] = True
+                bound["invalidIndices"] = sorted(shifted)
+
+
+def _call_name(node):
+    if not isinstance(node, ast.Call):
+        return ""
+    fn = node.func
+    if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+        return fn.value.id + "." + fn.attr
+    if isinstance(fn, ast.Attribute):
+        return fn.attr
+    if isinstance(fn, ast.Name):
+        return fn.id
+    return ""
+
+
+ACTION_CALLEES = set(["client_action.action", "action_client.action"])
+
+
+def _extract_action_arg(call_node):
+    if call_node.args:
+        return call_node.args[0]
+    for kw in call_node.keywords or []:
+        if kw.arg in ("act_frames", "frames", "action_frames"):
+            return kw.value
+    return None
+
+
+def _scan_expr_for_actions(expr, env, action_calls):
+    if expr is None:
+        return
+    stack = [expr]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Call):
+            cname = _call_name(cur)
+            if cname in ACTION_CALLEES:
+                arg0 = _extract_action_arg(cur)
+                if arg0 is not None:
+                    extracted = _eval_frames_list_snapshot(arg0, env)
+                    action_calls.append({
+                        "callee": cname,
+                        "line": getattr(cur, "lineno", None),
+                        "dynamic": extracted["dynamic"],
+                        "emptyFrames": extracted["emptyFrames"],
+                        "frames": extracted["frames"],
+                    })
+        for child in ast.iter_child_nodes(cur):
+            if not isinstance(child, (ast.FunctionDef, ast.ClassDef, ast.Lambda)):
+                stack.append(child)
+
+
+def _func_param_names(func_node):
+    names = []
+    args = getattr(func_node, "args", None)
+    if args is None:
+        return names
+    for a in (
+        list(getattr(args, "posonlyargs", []) or [])
+        + list(getattr(args, "args", []) or [])
+        + list(getattr(args, "kwonlyargs", []) or [])
+    ):
+        if hasattr(a, "arg"):
+            names.append(a.arg)
+        elif isinstance(a, ast.Name):
+            names.append(a.id)
+    for extra in (getattr(args, "vararg", None), getattr(args, "kwarg", None)):
+        if isinstance(extra, str):
+            names.append(extra)
+        elif hasattr(extra, "arg"):
+            names.append(extra.arg)
+    return names
+
+
+def _extract_action_and_lifecycle(tree):
+    action_calls = []
+    lifecycle_notes = []
+
+    def walk_block(stmts, outer_env):
+        env = _clone_env(outer_env)
+        for idx, stmt in enumerate(stmts):
+            if isinstance(stmt, ast.Assign):
+                _scan_expr_for_actions(stmt.value, env, action_calls)
+                snap = _snapshot_binding(stmt.value, env)
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        env[target.id] = snap
+                    elif isinstance(target, ast.Subscript):
+                        _apply_subscript_assign(target, stmt.value, env)
+                continue
+            if isinstance(stmt, ast.AugAssign):
+                _scan_expr_for_actions(stmt.value, env, action_calls)
+                if isinstance(stmt.target, ast.Name):
+                    env.pop(stmt.target.id, None)
+                continue
+
+            # 检测同一语句块内 rospy.signal_shutdown(...) 紧接 rospy.spin()
+            if isinstance(stmt, ast.Expr) and _call_name(stmt.value) == "rospy.signal_shutdown":
+                if idx + 1 < len(stmts):
+                    nxt = stmts[idx + 1]
+                    if isinstance(nxt, ast.Expr) and _call_name(nxt.value) == "rospy.spin":
+                        lifecycle_notes.append({
+                            "kind": "shutdown_before_spin",
+                            "shutdownLine": getattr(stmt, "lineno", None),
+                            "spinLine": getattr(nxt, "lineno", None),
+                        })
+
+            if isinstance(stmt, ast.FunctionDef):
+                fn_env = _clone_env(env)
+                for pname in _func_param_names(stmt):
+                    fn_env[pname] = {"kind": "dynamic"}
+                walk_block(stmt.body, fn_env)
+            elif isinstance(stmt, ast.ClassDef):
+                walk_block(stmt.body, env)
+            elif isinstance(stmt, ast.If):
+                _scan_expr_for_actions(stmt.test, env, action_calls)
+                walk_block(stmt.body, env)
+                if stmt.orelse:
+                    walk_block(stmt.orelse, env)
+            elif isinstance(stmt, ast.For):
+                _scan_expr_for_actions(stmt.iter, env, action_calls)
+                walk_block(stmt.body, env)
+                if stmt.orelse:
+                    walk_block(stmt.orelse, env)
+            elif isinstance(stmt, ast.While):
+                _scan_expr_for_actions(stmt.test, env, action_calls)
+                walk_block(stmt.body, env)
+                if stmt.orelse:
+                    walk_block(stmt.orelse, env)
+            elif isinstance(stmt, ast.With):
+                if hasattr(stmt, "items"):
+                    for item in stmt.items:
+                        _scan_expr_for_actions(item.context_expr, env, action_calls)
+                elif hasattr(stmt, "context_expr"):
+                    _scan_expr_for_actions(stmt.context_expr, env, action_calls)
+                walk_block(stmt.body, env)
+            elif hasattr(ast, "Try") and isinstance(stmt, ast.Try):
+                walk_block(stmt.body, env)
+                for h in stmt.handlers:
+                    walk_block(h.body, env)
+                if stmt.orelse:
+                    walk_block(stmt.orelse, env)
+                if stmt.finalbody:
+                    walk_block(stmt.finalbody, env)
+            elif hasattr(ast, "TryExcept") and isinstance(stmt, ast.TryExcept):
+                walk_block(stmt.body, env)
+                for h in stmt.handlers:
+                    walk_block(h.body, env)
+                if stmt.orelse:
+                    walk_block(stmt.orelse, env)
+            elif hasattr(ast, "TryFinally") and isinstance(stmt, ast.TryFinally):
+                walk_block(stmt.body, env)
+                walk_block(stmt.finalbody, env)
+            else:
+                # 简单语句（Expr / Return / Raise 等）：处理列表原地 append/extend 并扫描其表达式子树
+                if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                    _apply_list_mutation_call(stmt.value, env)
+                for child in ast.iter_child_nodes(stmt):
+                    _scan_expr_for_actions(child, env, action_calls)
+
+    walk_block(tree.body, {})
+    return action_calls, lifecycle_notes
+
+
 def analyze_source(source_text, script_path="<script>"):
     script_dir = (
         os.path.dirname(os.path.abspath(script_path))
@@ -100,6 +773,8 @@ def analyze_source(source_text, script_path="<script>"):
             "text": None,
         },
         "imports": [],
+        "actionCalls": [],
+        "lifecycleNotes": [],
     }
 
     try:
@@ -161,6 +836,9 @@ def analyze_source(source_text, script_path="<script>"):
             else check_module_resolvable(item["root"], script_dir)
         )
         result["imports"].append(item)
+    action_calls, lifecycle_notes = _extract_action_and_lifecycle(tree)
+    result["actionCalls"] = action_calls
+    result["lifecycleNotes"] = lifecycle_notes
     return result
 
 
