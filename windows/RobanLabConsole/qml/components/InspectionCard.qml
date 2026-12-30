@@ -528,7 +528,7 @@ PanelBox {
             onClicked: app.inspection_next_step(root.sid)
         }
         Btn {
-            visible: root.mode === "remote" && root.fleetRobot !== null
+            visible: root.mode === "remote" && root.fleetRobot !== null && String((root.insp && root.insp.inspectionId) || "").length > 0
             text: root.insp && root.insp.reportLoading ? "正在生成报告…" : "生成本次验收报告"
             iconName: "doc.text"
             kind: root.allStepsDone ? "primary" : "secondary"

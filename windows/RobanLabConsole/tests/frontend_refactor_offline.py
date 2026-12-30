@@ -331,6 +331,67 @@ def main():
     st.inspection_select_step(real_sid, 0)
     assert insp["retesting"] is True and insp["prepared"]["testCase"]["testId"] == "CP-HEAD-SWEEP"
 
+    # 收口回归 A (P0): 切换支撑工况立即失效旧计划/预演，重新规划失败后不可执行旧动作
+    st.inspection_set_mode(real_sid, "remote")
+    assert insp["supportMode"] == "standing" and insp["prepared"] is not None
+    orig_post_plan = st.api.post
+    def fail_plan_suite(path, body=None, timeout=30):
+        if path == "/api/motion/plan-suite":
+            raise APIError("模拟工况重新规划失败", status=500, code="PLAN_FAILED")
+        return orig_post_plan(path, body, timeout)
+    st.api.post = fail_plan_suite
+    old_ver = int(insp.get("planVersion") or 0)
+    st.inspection_set_support_mode(real_sid, "suspended")
+    assert insp["supportMode"] == "suspended" and int(insp["planVersion"]) > old_ver
+    assert insp["planning"] is False and insp["steps"] == [] and insp["prepared"] is None and insp["preview"] is None
+    st.api.calls.clear()
+    st.inspection_execute_current(real_sid)
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), "重新规划失败后严禁执行旧动作"
+    # 即使被注入旧版本的 prepared，也必须被执行入口校验拦截
+    insp["prepared"] = {"motionPlanId": "stale-plan", "_planVersion": old_ver, "_mode": "remote", "_supportMode": "standing", "testCase": {"testId": "CP-HEAD-SWEEP"}}
+    st.inspection_execute_current(real_sid)
+    assert insp["prepared"] is None and not any(c[1] == "/api/motion/execute" for c in st.api.calls)
+    st.api.post = orig_post_plan
+    # 失败后允许再次点击当前工况重新规划恢复
+    st.inspection_set_support_mode(real_sid, "suspended")
+    assert len(insp["steps"]) == 2 and insp["prepared"] is not None
+
+    # 收口回归 B (P1): 首次执行启动前即取消 -> 中止下发且 inspectionId 保持空 -> 禁止拉取空批次验收报告
+    st.api.calls.clear()
+    orig_bg_cancel = st.bg
+    pending_exec_jobs = []
+    st.bg = lambda fn: pending_exec_jobs.append(fn)
+    st.inspection_execute_current(real_sid)
+    assert st.s["activeInspectionMotion"] and st.s["activeInspectionMotion"]["serverSessionId"] == ""
+    st.inspection_cancel_active()
+    st.bg = orig_bg_cancel
+    while pending_exec_jobs:
+        pending_exec_jobs.pop(0)()
+    assert insp["halted"] is True and insp["inspectionId"] is None
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), "启动前取消不得向服务端下发执行"
+    st.api.calls.clear()
+    st.inspection_generate_report(real_sid)
+    assert not any(c[1] == "/api/fleet/report" for c in st.api.calls), "无有效本次 inspectionId 时严禁调用验收报告接口"
+
+    # 收口回归 C (P1): 实机提交观察期间切换模式 -> 过期观察回调不得写入新仿真规划的 stepResults
+    st.inspection_set_support_mode(real_sid, "standing")
+    st.api.next_execute_result = None
+    st.inspection_execute_current(real_sid)
+    assert insp["pendingObserveStep"] and insp["pendingObserveStep"]["testId"] == "CP-HEAD-SWEEP"
+    orig_bg_obs = st.bg
+    obs_jobs = []
+    st.bg = lambda fn: obs_jobs.append(fn)
+    st.inspection_submit_observation(real_sid, "normal", {})
+    assert insp["observing"] is True
+    st.bg = orig_bg_obs
+    # 在观察请求尚未返回前切换至仿真模式
+    st.inspection_set_mode(real_sid, "simulate")
+    assert insp["mode"] == "simulate" and insp["stepResults"] == {} and insp["observing"] is False
+    # 延迟的旧实机观察回调现在返回 -> 必须被 planVersion/obs_gen 丢弃
+    while obs_jobs:
+        obs_jobs.pop(0)()
+    assert insp["stepResults"] == {}, "过期观察回调不得写入新规划的 stepResults"
+
     # P1 #3: 图片上传期间切换会话，模型回复与附件严格留在原发起会话 A
     sess_a = st.create_session("会话A", inherit_robot=False, is_demo=False)
     sess_b = st.create_session("会话B", inherit_robot=False, is_demo=False)

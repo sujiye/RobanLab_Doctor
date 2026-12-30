@@ -374,6 +374,8 @@ class InspectionMixin:
                 if isinstance(plan_data, dict):
                     steps = [s for s in (plan_data.get("steps") or []) if isinstance(s, dict)]
                     cur["planVersion"] = int(cur.get("planVersion") or 0) + 1
+                    gens["prep:" + session_id] = int(gens.get("prep:" + session_id, 0)) + 1
+                    gens["obs:" + session_id] = int(gens.get("obs:" + session_id, 0)) + 1
                     gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
                     cur["steps"] = steps
                     cur["disabledJointIds"] = list(plan_data.get("disabledJointIds") or [])
@@ -384,6 +386,8 @@ class InspectionMixin:
                     cur["stepResults"] = {}
                     cur["prepared"] = None
                     cur["preview"] = None
+                    cur["preparing"] = False
+                    cur["observing"] = False
                     cur["pendingObserveStep"] = None
                     cur["retesting"] = False
                     cur["halted"] = False
@@ -402,6 +406,34 @@ class InspectionMixin:
 
         self.bg(work)
 
+    def _invalidate_inspection_plan(self, session_id, cur):
+        """切换模式或支撑工况时立即失效旧计划、旧预演、旧观察与旧报告，避免重新规划失败后仍可执行旧动作。"""
+        gens = self._insp_gens()
+        gens["prep:" + session_id] = int(gens.get("prep:" + session_id, 0)) + 1
+        gens["obs:" + session_id] = int(gens.get("obs:" + session_id, 0)) + 1
+        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
+        cur["planVersion"] = int(cur.get("planVersion") or 0) + 1
+        cur["steps"] = []
+        cur["disabledJointIds"] = []
+        cur["suspendedUpgradeSteps"] = []
+        cur["manualOrRepair"] = []
+        cur["currentIndex"] = 0
+        cur["stepResults"] = {}
+        cur["prepared"] = None
+        cur["preview"] = None
+        cur["preparing"] = False
+        cur["observing"] = False
+        cur["pendingObserveStep"] = None
+        cur["autoSimulating"] = False
+        cur["retesting"] = False
+        cur["halted"] = False
+        cur["haltReason"] = ""
+        cur["inspectionId"] = None
+        cur["report"] = None
+        cur["reportLoading"] = False
+        cur["reportError"] = ""
+        cur["error"] = ""
+
     def _inspection_prepare_step_async(self, session_id, insp_local_id, step_index, then_execute=False):
         cur = self._get_inspection(session_id)
         if not cur or cur.get("id") != insp_local_id:
@@ -416,6 +448,7 @@ class InspectionMixin:
         gens = self._insp_gens()
         gen = int(gens.get("prep:" + session_id, 0)) + 1
         gens["prep:" + session_id] = gen
+        plan_ver = int(cur.get("planVersion") or 0)
         cur["currentIndex"] = step_index
         cur["preparing"] = True
         cur["prepared"] = None
@@ -445,6 +478,10 @@ class InspectionMixin:
                     body["robotId"] = robot_id
                 raw = self.api.post("/api/motion/prepare", body, timeout=45)
                 prep = _slim_prepared(raw)
+                if isinstance(prep, dict):
+                    prep["_planVersion"] = plan_ver
+                    prep["_mode"] = mode
+                    prep["_supportMode"] = support_mode
                 reg = getattr(self, "_inspection_registry", None)
                 if reg is None:
                     reg = slim_motion_registry(self.api.get("/api/motion/registry", timeout=20))
@@ -457,7 +494,10 @@ class InspectionMixin:
                 if int(gens.get("prep:" + session_id, 0)) != gen:
                     return
                 st = self._get_inspection(session_id)
-                if not st or st.get("id") != insp_local_id:
+                if (not st or st.get("id") != insp_local_id
+                        or int(st.get("planVersion") or 0) != plan_ver
+                        or str(st.get("mode") or "") != mode
+                        or str(st.get("supportMode") or "") != support_mode):
                     return
                 st["preparing"] = False
                 if err:
@@ -482,18 +522,11 @@ class InspectionMixin:
         cur = self._get_inspection(session_id)
         if not cur or cur.get("executing") or cur.get("planning"):
             return
-        if cur.get("supportMode") == mode:
+        if cur.get("supportMode") == mode and cur.get("steps"):
             return
-        gens = self._insp_gens()
-        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
         cur["supportMode"] = mode
+        self._invalidate_inspection_plan(session_id, cur)
         cur["planning"] = True
-        cur["autoSimulating"] = False
-        cur["retesting"] = False
-        cur["inspectionId"] = None
-        cur["report"] = None
-        cur["reportLoading"] = False
-        cur["reportError"] = ""
         self.notify()
         self._inspection_bootstrap_async(session_id, cur["id"])
 
@@ -504,18 +537,11 @@ class InspectionMixin:
         cur = self._get_inspection(session_id)
         if not cur or cur.get("executing") or cur.get("planning"):
             return
-        if cur.get("mode") == mode:
+        if cur.get("mode") == mode and cur.get("steps"):
             return
-        gens = self._insp_gens()
-        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
         cur["mode"] = mode
+        self._invalidate_inspection_plan(session_id, cur)
         cur["planning"] = True
-        cur["autoSimulating"] = False
-        cur["retesting"] = False
-        cur["inspectionId"] = None
-        cur["report"] = None
-        cur["reportLoading"] = False
-        cur["reportError"] = ""
         self.notify()
         self._inspection_bootstrap_async(session_id, cur["id"])
 
@@ -569,7 +595,7 @@ class InspectionMixin:
         cur = self._get_inspection(session_id)
         if not cur:
             return
-        if cur.get("executing") or self.s.get("hasRunningRun"):
+        if cur.get("executing") or cur.get("planning") or cur.get("preparing") or self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "请先等待当前任务完成", "warn")
             return
         prep = cur.get("prepared")
@@ -577,6 +603,19 @@ class InspectionMixin:
             self.toast("请等待运动预演就绪", "", "warn")
             return
         mode = str(cur.get("mode") or "remote")
+        support_mode = str(cur.get("supportMode") or "standing")
+        cur_plan_ver = int(cur.get("planVersion") or 0)
+        prep_ver = prep.get("_planVersion")
+        prep_mode = prep.get("_mode") or prep.get("mode")
+        prep_support = prep.get("_supportMode") or prep.get("supportMode")
+        if ((prep_ver is not None and int(prep_ver) != cur_plan_ver)
+                or (prep_mode and str(prep_mode) != mode)
+                or (prep_support and str(prep_support) != support_mode)):
+            cur["prepared"] = None
+            cur["preview"] = None
+            self.notify()
+            self.toast("当前运动预演已过期", "工况或执行模式已变更，请重新准备当前步骤", "warn")
+            return
         session = self._session_by_id(session_id)
         if mode == "remote":
             cur_host = str(((session or {}).get("robot") or {}).get("host") or "")
@@ -692,8 +731,6 @@ class InspectionMixin:
                     self.notify()
                     return
                 st["executing"] = False
-                if allocated_inspection_id and st.get("mode") == "remote":
-                    st["inspectionId"] = allocated_inspection_id
                 if aborted_before_start:
                     st["autoSimulating"] = False
                     st["retesting"] = False
@@ -702,6 +739,8 @@ class InspectionMixin:
                     self.notify()
                     self.toast("已取消运动", "未向机器人下发动作指令", "warn")
                     return
+                if allocated_inspection_id and st.get("mode") == "remote":
+                    st["inspectionId"] = allocated_inspection_id
                 st["prepared"] = None
                 if err:
                     st["error"] = err
@@ -814,6 +853,11 @@ class InspectionMixin:
         test_id = str(pending["testId"])
         step_idx = int(pending.get("stepIndex") or 0)
         insp_local_id = cur["id"]
+        plan_ver = int(cur.get("planVersion") or 0)
+        mode = str(cur.get("mode") or "remote")
+        gens = self._insp_gens()
+        obs_gen = int(gens.get("obs:" + session_id, 0)) + 1
+        gens["obs:" + session_id] = obs_gen
         cur["observing"] = True
         cur["error"] = ""
         self.notify()
@@ -832,8 +876,12 @@ class InspectionMixin:
                 err = exc.message if isinstance(exc, APIError) else str(exc)
 
             def apply():
+                if int(gens.get("obs:" + session_id, 0)) != obs_gen:
+                    return
                 st = self._get_inspection(session_id)
-                if not st or st.get("id") != insp_local_id:
+                if (not st or st.get("id") != insp_local_id
+                        or int(st.get("planVersion") or 0) != plan_ver
+                        or str(st.get("mode") or "") != mode):
                     return
                 st["observing"] = False
                 if err:
@@ -841,15 +889,21 @@ class InspectionMixin:
                     self.notify()
                     self.toast("观察提交失败", err, "fail")
                     return
+                existing_rec = st["stepResults"].get(test_id)
+                if not isinstance(existing_rec, dict) or str(existing_rec.get("executionId") or "") != exec_id:
+                    self.notify()
+                    return
                 ev = (updated or {}).get("evaluation") if isinstance(updated, dict) else {}
                 ev = ev if isinstance(ev, dict) else {}
-                rec = st["stepResults"].get(test_id) or {"testId": test_id}
+                rec = existing_rec
                 rec["verdict"] = ev.get("verdict") or rec.get("verdict") or "inconclusive"
                 rec["triage"] = ev.get("triage") or rec.get("triage") or ""
                 rec["reasons"] = list(ev.get("reasons") or rec.get("reasons") or [])
                 rec["observed"] = True
                 st["stepResults"][test_id] = rec
-                st["pendingObserveStep"] = None
+                cur_pending = st.get("pendingObserveStep")
+                if isinstance(cur_pending, dict) and str(cur_pending.get("executionId") or "") == exec_id:
+                    st["pendingObserveStep"] = None
 
                 # 仅在用户判定正常且服务端评估非异常时自动准备下一项；异常直接暂停自动推进
                 if kind == "abnormal" or rec["verdict"] in ("fail", "abnormal"):
@@ -955,7 +1009,10 @@ class InspectionMixin:
             self.toast("无法生成正式验收报告", "正式验收报告仅针对已登记台账的实机体检生成", "warn")
             return
         robot_id = str(fleet_robot["id"])
-        inspection_id = cur.get("inspectionId")
+        inspection_id = str(cur.get("inspectionId") or "").strip()
+        if not inspection_id:
+            self.toast("暂无可生成报告的实机验机批次", "请先完成至少一项实机标准运动后再生成本次验收报告", "warn")
+            return
         support_mode = str(cur.get("supportMode") or "standing")
         insp_local_id = cur["id"]
         plan_ver = int(cur.get("planVersion") or 0)
