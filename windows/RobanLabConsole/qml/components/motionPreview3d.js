@@ -112,13 +112,13 @@ function getThemePalette(mode) {
             stageMid: "#17222C",
             stageBottom: "#101820",
             stageGlow: "rgba(125, 211, 252, 0.08)",
-            gridLine: "rgba(140, 165, 187, 0.18)",
-            gridSusp: "rgba(224, 179, 65, 0.24)",
-            floorPlate: "rgba(140, 165, 187, 0.07)",
+            gridLine: "rgba(140, 165, 187, 0.16)",
+            gridSusp: "rgba(224, 179, 65, 0.22)",
+            floorPlate: "rgba(140, 165, 187, 0.06)",
             shadowCore: "rgba(4, 8, 12, 0.36)",
             shadowOuter: "rgba(4, 8, 12, 0.16)",
             gantryBar: "#768B9E",
-            gantryStrap: "rgba(156, 176, 196, 0.72)",
+            gantryStrap: "rgba(156, 176, 196, 0.70)",
             gantryClamp: "#9CB0C4",
             text: "#E8F0F7",
             textMuted: "rgba(216, 228, 240, 0.78)",
@@ -126,11 +126,11 @@ function getThemePalette(mode) {
             clearance: "#57BFFF",
             disabled: "#FF7474",
             neutral: "#8FA2B6",
-            trail: "#FFB43F",
-            trailDim: "rgba(255, 180, 63, 0.34)",
-            trailHalo: "rgba(10, 16, 24, 0.78)",
+            trail: "#F4AD55",
+            trailClearance: "#67B7F7",
+            trailFuture: "#94A3B8",
             forward: "#7DD3FC",
-            dimLine: "rgba(186, 206, 224, 0.70)",
+            dimLine: "rgba(186, 206, 224, 0.65)",
             shellEdge: "rgba(102, 120, 138, 0.44)",
             seamLine: "rgba(86, 104, 122, 0.56)",
             visorSheen: "rgba(138, 178, 210, 0.30)",
@@ -142,10 +142,11 @@ function getThemePalette(mode) {
             xrayBone: "rgba(168, 194, 216, 0.62)",
             ringOuter: "#0D151D",
             ringInner: "#F8FAFC",
-            labelBg: "rgba(14, 22, 30, 0.88)",
-            labelBorder: "rgba(156, 182, 206, 0.36)",
-            labelText: "#F1F5F9",
-            badgeBg: "rgba(14, 22, 30, 0.76)",
+            labelBg: "rgba(24, 35, 48, 0.80)",
+            labelBorder: "rgba(148, 163, 184, 0.34)",
+            labelText: "#E2E8F0",
+            leaderAlpha: 0.35,
+            badgeBg: "rgba(14, 22, 30, 0.78)",
             badgeBorder: "rgba(140, 165, 187, 0.28)",
             whiteRamp: RAMPS.whiteDark
         };
@@ -156,13 +157,13 @@ function getThemePalette(mode) {
         stageMid: "#DAE3EB",
         stageBottom: "#CCD8E2",
         stageGlow: "rgba(255, 255, 255, 0.46)",
-        gridLine: "rgba(116, 134, 152, 0.24)",
-        gridSusp: "rgba(185, 96, 0, 0.24)",
-        floorPlate: "rgba(128, 146, 164, 0.10)",
+        gridLine: "rgba(116, 134, 152, 0.22)",
+        gridSusp: "rgba(185, 96, 0, 0.22)",
+        floorPlate: "rgba(128, 146, 164, 0.09)",
         shadowCore: "rgba(42, 58, 74, 0.22)",
         shadowOuter: "rgba(42, 58, 74, 0.09)",
         gantryBar: "#5E7286",
-        gantryStrap: "rgba(96, 114, 132, 0.72)",
+        gantryStrap: "rgba(96, 114, 132, 0.70)",
         gantryClamp: "#4A5E72",
         text: "#263747",
         textMuted: "rgba(38, 55, 71, 0.78)",
@@ -170,11 +171,11 @@ function getThemePalette(mode) {
         clearance: "#1766B0",
         disabled: "#C52F35",
         neutral: "#64748B",
-        trail: "#B96000",
-        trailDim: "rgba(185, 96, 0, 0.34)",
-        trailHalo: "rgba(250, 252, 255, 0.82)",
+        trail: "#C86813",
+        trailClearance: "#2B78B8",
+        trailFuture: "#64748B",
         forward: "#286986",
-        dimLine: "rgba(56, 78, 98, 0.65)",
+        dimLine: "rgba(56, 78, 98, 0.62)",
         shellEdge: "rgba(118, 134, 150, 0.50)",
         seamLine: "rgba(104, 120, 136, 0.60)",
         visorSheen: "rgba(154, 186, 212, 0.34)",
@@ -186,10 +187,11 @@ function getThemePalette(mode) {
         xrayBone: "rgba(74, 96, 118, 0.62)",
         ringOuter: "#FFFFFF",
         ringInner: "#14202C",
-        labelBg: "rgba(24, 36, 48, 0.88)",
-        labelBorder: "rgba(255, 255, 255, 0.24)",
-        labelText: "#F8FAFC",
-        badgeBg: "rgba(247, 250, 253, 0.84)",
+        labelBg: "rgba(255, 255, 255, 0.85)",
+        labelBorder: "rgba(100, 116, 139, 0.38)",
+        labelText: "#1E293B",
+        leaderAlpha: 0.35,
+        badgeBg: "rgba(247, 250, 253, 0.88)",
         badgeBorder: "rgba(120, 138, 156, 0.36)",
         whiteRamp: RAMPS.whiteLight
     };
@@ -258,11 +260,9 @@ function rotateThroughChain(v, startJointId, angles22) {
 function makeBasisFromUpForward(upHint, forwardHint) {
     var up = vNorm(upHint, [0, 1, 0]);
     var f = forwardHint ? [forwardHint[0], forwardHint[1], forwardHint[2]] : [0, 0, 1];
-    // 投影 f 到与 up 正交的平面
     var d = vDot(f, up);
     var fProj = [f[0] - up[0] * d, f[1] - up[1] * d, f[2] - up[2] * d];
     if (vLen(fProj) <= 1e-4) {
-        // 选择与 up 点积绝对值最小的备用参考轴
         var cands = [[0, 0, 1], [1, 0, 0], [0, 1, 0]];
         var best = cands[0];
         var bestAbs = Math.abs(vDot(best, up));
@@ -288,7 +288,7 @@ function localToWorld(origin, basis, p) {
 }
 
 // ============================================================================
-// 状态判定（严格优先级：隔离 > 正式检测 > 避碰辅助 > 普通）
+// 状态判定与统一末端取点（腕心去夹爪钩子）
 // ============================================================================
 function hasJoint(list, id) {
     if (!list) return false;
@@ -311,6 +311,24 @@ function roleColor(role, pal) {
     if (role === "tested") return pal.tested;
     if (role === "clearance") return pal.clearance;
     return pal.neutral;
+}
+
+// 手部空间轨迹统一取腕心（frame.j[18]/[19]），剥离 J19/J20 X 轴假想小钩子，夹爪开合交由独立横向爪指与开合弧表达
+function trailPoint(frame, key) {
+    if (!frame) return null;
+    var k = String(key);
+    if (k === "19") return (frame.j && frame.j[18]) ? frame.j[18] : (frame.e ? frame.e["19"] : null);
+    if (k === "20") return (frame.j && frame.j[19]) ? frame.j[19] : (frame.e ? frame.e["20"] : null);
+    return frame.e ? frame.e[k] : null;
+}
+
+function _limbEndKeyForJoint(jid) {
+    if (jid >= 1 && jid <= 6) return "6";
+    if (jid >= 7 && jid <= 12) return "12";
+    if (jid === 13 || jid === 14 || jid === 15 || jid === 19) return "19";
+    if (jid === 16 || jid === 17 || jid === 18 || jid === 20) return "20";
+    if (jid >= 21) return "22";
+    return null;
 }
 
 // ============================================================================
@@ -339,7 +357,6 @@ function _hashStr(h, s) {
 
 function previewKey(preview) {
     if (!preview || !preview.frames || preview.frames.length === 0) return "";
-    // 全量规范化双 32 位摘要：覆盖全部元数据、阶段与每一帧的关节/末端/角度，杜绝局部参数变动漏判
     var h = [2166136261, 374761393];
     function feed(v) { _hashStr(h, String(v) + "|"); }
     feed(preview.caseId || "");
@@ -445,15 +462,11 @@ function buildScene(preview) {
     var activeTrailMap = {};
     var allActive = _uniqueIds(jointIds.concat(testedIds).concat(clearanceIds));
     for (var ai = 0; ai < allActive.length; ai++) {
-        var id = allActive[ai];
-        if (id >= 1 && id <= 6) activeTrailMap["6"] = true;
-        else if (id >= 7 && id <= 12) activeTrailMap["12"] = true;
-        else if (id === 13 || id === 14 || id === 15 || id === 19) activeTrailMap["19"] = true;
-        else if (id === 16 || id === 17 || id === 18 || id === 20) activeTrailMap["20"] = true;
-        else if (id >= 21) activeTrailMap["22"] = true;
+        var ekMap = _limbEndKeyForJoint(allActive[ai]);
+        if (ekMap) activeTrailMap[ekMap] = true;
     }
 
-    // 统计各末端空间最大位移与各关节角度变化范围
+    // 统计各末端空间最大位移与全程轨迹（腕部统一使用腕心 trailPoint）
     var trailMeta = {};
     var endKeys = ["6", "12", "19", "20", "22"];
     for (var ei = 0; ei < endKeys.length; ei++) {
@@ -461,7 +474,7 @@ function buildScene(preview) {
         var pts = [];
         var ts = [];
         for (var fi2 = 0; fi2 < frames.length; fi2++) {
-            var ep = frames[fi2].e[ek2];
+            var ep = trailPoint(frames[fi2], ek2);
             if (ep) {
                 pts.push(ep);
                 ts.push(frames[fi2].t);
@@ -477,9 +490,19 @@ function buildScene(preview) {
                 totalLen += vDist(pts[pi], pts[pi - 1]);
             }
         }
+        // 判断该腕部是否仅由避碰辅助轴驱动（如双爪用例的准备与回位阶段）
+        var isClearanceOnly = false;
+        if (ek2 === "19") {
+            isClearanceOnly = !hasJoint(testedIds, 13) && !hasJoint(testedIds, 14) && !hasJoint(testedIds, 15) &&
+                (hasJoint(clearanceIds, 13) || hasJoint(clearanceIds, 14) || hasJoint(clearanceIds, 15));
+        } else if (ek2 === "20") {
+            isClearanceOnly = !hasJoint(testedIds, 16) && !hasJoint(testedIds, 17) && !hasJoint(testedIds, 18) &&
+                (hasJoint(clearanceIds, 16) || hasJoint(clearanceIds, 17) || hasJoint(clearanceIds, 18));
+        }
         trailMeta[ek2] = {
             id: ek2,
             active: !!activeTrailMap[ek2],
+            isClearanceOnly: isClearanceOnly,
             pts: pts,
             ts: ts,
             maxDisp: maxDisp,
@@ -513,7 +536,7 @@ function buildScene(preview) {
         }
     }
 
-    // 地面高度按整段轨迹最低足底确定（固定，避免播放时地面上下跳动）
+    // 地面高度按整段轨迹最低足底确定
     var minFootY = Infinity;
     for (var fi4 = 0; fi4 < frames.length; fi4++) {
         var f4 = frames[fi4];
@@ -525,7 +548,7 @@ function buildScene(preview) {
     if (!isFinite(minFootY)) minFootY = -0.40;
     var groundY = minFootY - MODEL_DIMS.footHeight - (requiresSuspension ? 0.072 : 0.004);
 
-    // 预构建全程包围采样云（用于恒定自动取景，包含头顶/胸甲/足板余量及全部关键帧）
+    // 预构建全程包围采样云（用于恒定自动取景）
     var boundPts = [
         [-0.145, 0.31,  0.085], [ 0.145, 0.31,  0.085],
         [-0.145, 0.31, -0.085], [ 0.145, 0.31, -0.085],
@@ -543,17 +566,58 @@ function buildScene(preview) {
     }
     if (frames.length > 1) _collectFrameBoundPts(frames[frames.length - 1], boundPts);
 
-    // 阶段时间点（用于峰值刻度与当前阶段名称）
+    // 阶段时间点与每阶段精确活跃关节/末端位移分析（严格采用阶段自身时间区间，杜绝跨阶段渗漏）
     var phases = [];
     var rawPhases = preview.phases || [];
     for (var phi = 0; phi < rawPhases.length; phi++) {
         var ph = rawPhases[phi] || {};
+        var pStart = Number(ph.startSec || 0);
+        var pReach = Number(ph.reachSec || pStart);
+        var pHold = Number(ph.holdEndSec || pReach);
+        var activeJoints = {};
+        var movingEnds = { "6": 0, "12": 0, "19": 0, "20": 0, "22": 0 };
+
+        // 构造严格位于 [pStart, pHold] 内的采样时刻（含起止/到达点插值与区间内原始帧）
+        var sampleTs = [pStart, pReach, pHold];
+        for (var pfi = 0; pfi < frames.length; pfi++) {
+            var ft = frames[pfi].t;
+            if (ft > pStart + 1e-6 && ft < pHold - 1e-6) sampleTs.push(ft);
+        }
+        var pMinA = {}, pMaxA = {};
+        var pFirstEnd = {};
+        var tmpScene = { frames: frames, durationSec: durationSec };
+        for (var si = 0; si < sampleTs.length; si++) {
+            var sfr = interpolateFrame(tmpScene, sampleTs[si]);
+            if (!sfr) continue;
+            var fa = sfr.a || {};
+            for (var fak in fa) {
+                var fv = fa[fak];
+                if (pMinA[fak] === undefined || fv < pMinA[fak]) pMinA[fak] = fv;
+                if (pMaxA[fak] === undefined || fv > pMaxA[fak]) pMaxA[fak] = fv;
+            }
+            for (var ek3 = 0; ek3 < endKeys.length; ek3++) {
+                var k3 = endKeys[ek3];
+                var pt3 = trailPoint(sfr, k3);
+                if (!pt3) continue;
+                if (!pFirstEnd[k3]) pFirstEnd[k3] = pt3;
+                else {
+                    var dd = vDist(pt3, pFirstEnd[k3]);
+                    if (dd > movingEnds[k3]) movingEnds[k3] = dd;
+                }
+            }
+        }
+        for (var ak2 in pMinA) {
+            if ((pMaxA[ak2] - pMinA[ak2]) >= 0.5) activeJoints[Number(ak2)] = true;
+        }
+
         phases.push({
             label: String(ph.label || ph.phase || ""),
             phase: String(ph.phase || ""),
-            startSec: Number(ph.startSec || 0),
-            reachSec: Number(ph.reachSec || ph.startSec || 0),
-            holdEndSec: Number(ph.holdEndSec || ph.reachSec || ph.startSec || 0)
+            startSec: pStart,
+            reachSec: pReach,
+            holdEndSec: pHold,
+            activeJoints: activeJoints,
+            movingEnds: movingEnds
         });
     }
 
@@ -608,7 +672,6 @@ function _collectFrameBoundPts(frame, out) {
     for (var i = 0; i < js.length; i++) {
         var p = js[i];
         if (!p) continue;
-        // 外壳包络余量
         var pad = (i >= 12 && i <= 19) ? 0.042 : (i >= 20 ? 0.095 : 0.055);
         out.push([p[0] + pad, p[1] + pad, p[2] + pad]);
         out.push([p[0] - pad, p[1] - pad, p[2] - pad]);
@@ -624,7 +687,7 @@ function _collectFrameBoundPts(frame, out) {
 }
 
 // ============================================================================
-// 共享当前帧插值与阶段查询（无副作用）
+// 共享当前帧插值与精确阶段查询（左闭右开区间 + 分离总进度与本阶段进度）
 // ============================================================================
 function interpolateFrame(scene, time) {
     if (!scene || !scene.frames || scene.frames.length === 0) return null;
@@ -715,21 +778,119 @@ function interpolateFrame(scene, time) {
     };
 }
 
-function phaseAt(scene, time) {
-    if (!scene || !scene.phases || !scene.phases.length) return "";
+function phaseInfoAt(scene, time) {
+    var dur = (scene && scene.durationSec > 0) ? scene.durationSec : 0.1;
+    var t = Math.max(0, Math.min(dur, Number(time || 0)));
+    var overallPct = Math.round(Math.max(0, Math.min(100, (t / dur) * 100)));
+    if (!scene || !scene.phases || !scene.phases.length) {
+        return {
+            index: -1,
+            total: 0,
+            label: "",
+            phase: "",
+            isHolding: false,
+            startSec: 0,
+            reachSec: 0,
+            holdEndSec: dur,
+            phasePct: overallPct,
+            overallPct: overallPct,
+            progressPct: overallPct,
+            activeJoints: null,
+            movingEnds: null
+        };
+    }
     var ps = scene.phases;
-    var t = Number(time || 0);
+    var pickedIdx = ps.length - 1;
     for (var i = 0; i < ps.length; i++) {
         var p = ps[i];
-        if (t >= p.startSec && t <= p.holdEndSec) return p.label || p.phase || "";
+        var isLast = (i === ps.length - 1);
+        if (t >= p.startSec && (isLast ? (t <= p.holdEndSec + 1e-9) : (t < p.holdEndSec))) {
+            pickedIdx = i;
+            break;
+        }
+        if (t < p.startSec) {
+            pickedIdx = i;
+            break;
+        }
     }
-    var last = ps[ps.length - 1];
-    return last ? (last.label || last.phase || "") : "";
+    var cur = ps[pickedIdx];
+    var moveSpan = Math.max(0.001, cur.reachSec - cur.startSec);
+    var holding = (cur.holdEndSec > cur.reachSec + 0.02) && (t >= cur.reachSec);
+    var phasePct = holding ? 100 : Math.round(Math.max(0, Math.min(1, (t - cur.startSec) / moveSpan)) * 100);
+    return {
+        index: pickedIdx,
+        total: ps.length,
+        label: cur.label || cur.phase || "",
+        phase: cur.phase || "",
+        isHolding: holding,
+        startSec: cur.startSec,
+        reachSec: cur.reachSec,
+        holdEndSec: cur.holdEndSec,
+        phasePct: phasePct,
+        overallPct: overallPct,
+        progressPct: overallPct,
+        activeJoints: cur.activeJoints || null,
+        movingEnds: cur.movingEnds || null
+    };
+}
+
+function phaseAt(scene, time) {
+    return phaseInfoAt(scene, time).label;
 }
 
 // ============================================================================
-// 局部坐标系与姿态推导（确保正交、无翻转、支持缺失角度回退）
+// 局部坐标系、姿态推导与共享夹爪几何计算
 // ============================================================================
+// 统一计算夹爪双指铰点、旋转局部基与指尖坐标（供 3D 实体、透视骨架与横向开合弧共用）
+function resolveGripper(hand, openingDeg) {
+    if (!hand || !hand.origin || !hand.basis) return null;
+    var s = hand.side >= 0 ? 1 : -1;
+    var hb = hand.basis;
+    var ho = hand.origin;
+    var deg = (openingDeg !== undefined && isFinite(openingDeg))
+        ? Math.abs(Number(openingDeg))
+        : Math.abs(Number(hand.openingDeg || 0));
+    var theta = Math.min(0.85, deg * DEG2RAD * 1.45);
+    var outerAngle = s * theta;
+    var innerAngle = -s * theta * 0.55;
+
+    var outerPivot = localToWorld(ho, hb, [s * 0.008, -0.014, 0]);
+    var innerPivot = localToWorld(ho, hb, [-s * 0.007, -0.014, 0]);
+
+    var outerBasis = {
+        right: vNorm(rotAxis(hb.right, hb.forward, outerAngle), hb.right),
+        up: vNorm(rotAxis(hb.up, hb.forward, outerAngle), hb.up),
+        forward: hb.forward
+    };
+    var innerBasis = {
+        right: vNorm(rotAxis(hb.right, hb.forward, innerAngle), hb.right),
+        up: vNorm(rotAxis(hb.up, hb.forward, innerAngle), hb.up),
+        forward: hb.forward
+    };
+
+    var outerLen = 0.048;
+    var innerLen = 0.043;
+    var outerTip = localToWorld(outerPivot, outerBasis, [s * 0.003, -outerLen, 0]);
+    var outerArcPt = localToWorld(outerPivot, outerBasis, [s * 0.003, -(outerLen + 0.004), 0]);
+    var innerTip = localToWorld(innerPivot, innerBasis, [-s * 0.002, -innerLen, 0]);
+
+    return {
+        side: s,
+        openingDeg: deg,
+        theta: theta,
+        outerAngle: outerAngle,
+        innerAngle: innerAngle,
+        outerPivot: outerPivot,
+        innerPivot: innerPivot,
+        outerBasis: outerBasis,
+        innerBasis: innerBasis,
+        outerTip: outerTip,
+        outerArcPt: outerArcPt,
+        innerTip: innerTip,
+        tipGap: vDist(outerTip, innerTip)
+    };
+}
+
 function resolvePose(scene, frame) {
     if (!frame) return null;
     var pts = frame.j || [];
@@ -742,7 +903,7 @@ function resolvePose(scene, frame) {
         angles22.push(isFinite(v) ? v : JOINT_SPECS[id].initPoseDeg);
     }
 
-    // 预计算 1..22 关节正向运动学局部正交基（由祖先链旋转标准基得到）
+    // 预计算 1..22 关节正向运动学局部正交基
     var jointBases = {};
     jointBases[0] = { right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1] };
     for (var jid = 1; jid <= 22; jid++) {
@@ -753,7 +914,6 @@ function resolvePose(scene, frame) {
         jointBases[jid] = { right: rx, up: ry, forward: rz };
     }
 
-    // 头部局部基：优先读取 J21/J22 角度；若 J22 角度缺失则结合 e["22"] - J22 对齐上方向
     var headOrigin = pts[21] || [0, 0.40, 0];
     var headTip = ends["22"] || vAdd(headOrigin, [0, 0.03, 0]);
     var headBase = jointBases[22];
@@ -764,7 +924,6 @@ function resolvePose(scene, frame) {
         }
     }
 
-    // 左右足局部基：up = normalize(ankle - sole)，forward 为腿部父链前向投影到足底平面
     function _footFrame(ankleIdx, endKey, fkId) {
         var ankle = pts[ankleIdx];
         var sole = ends[endKey];
@@ -779,24 +938,19 @@ function resolvePose(scene, frame) {
     var leftFoot = _footFrame(5, "6", 6);
     var rightFoot = _footFrame(11, "12", 12);
 
-    // 手部局部基：主方向由 wrist -> tip 决定，横向来自父链 right 投影
-    function _handFrame(wristIdx, endKey, fkId) {
-        var wrist = pts[wristIdx];
-        var tip = ends[endKey];
-        var fk = jointBases[fkId];
-        if (!wrist) return null;
-        var downVec = (tip && vDist(tip, wrist) > 1e-4) ? vSub(tip, wrist) : vScale(fk.up, -1);
-        var upVec = vScale(downVec, -1);
-        var basis = makeBasisFromUpForward(upVec, fk.forward);
-        return {
-            origin: wrist,
-            tip: tip || vAdd(wrist, vScale(basis.up, -0.03)),
-            basis: basis
-        };
-    }
-
-    var rightHand = _handFrame(18, "19", 19);
-    var leftHand = _handFrame(19, "20", 20);
+    // 手掌基严格沿用父关节（J15 右肘 / J18 左肘）的局部正交基，绝不随 J19/J20 X 轴偏转歪斜
+    var rightHand = pts[18] ? {
+        origin: pts[18],
+        basis: jointBases[15],
+        side: 1,
+        openingDeg: Math.abs(angles22[18] || 0)
+    } : null;
+    var leftHand = pts[19] ? {
+        origin: pts[19],
+        basis: jointBases[18],
+        side: -1,
+        openingDeg: Math.abs(angles22[19] || 0)
+    } : null;
 
     return {
         pts: pts,
@@ -823,7 +977,6 @@ function buildCamera(scene, width, height, yaw, pitch, zoom) {
     var cy = Math.cos(yaw), sy = Math.sin(yaw);
     var cp = Math.cos(pitch), sp = Math.sin(pitch);
 
-    // 相机旋转矩阵行向量（世界 -> 相机空间）
     var rx = [cy, 0, -sy];
     var ry = [-sy * sp, cp, -cy * sp];
     var rz = [sy * cp, sp, cy * cp];
@@ -846,7 +999,6 @@ function buildCamera(scene, width, height, yaw, pitch, zoom) {
         ];
     }
 
-    // 计算全程包围云在透视平面上的归一化范围，以实现稳定自动取景
     var minU = Infinity, maxU = -Infinity;
     var minV = Infinity, maxV = -Infinity;
     var bpts = (scene && scene.boundPts) ? scene.boundPts : [[-0.25, -0.45, -0.15], [0.25, 0.48, 0.15]];
@@ -854,7 +1006,7 @@ function buildCamera(scene, width, height, yaw, pitch, zoom) {
         var c = toCam(bpts[i]);
         var denom = Math.max(0.25, dist - c[2]);
         var u = c[0] / denom;
-        var v = -c[1] / denom; // 屏幕向下为正
+        var v = -c[1] / denom;
         if (u < minU) minU = u;
         if (u > maxU) maxU = u;
         if (v < minV) minV = v;
@@ -961,7 +1113,6 @@ function _addFace(faces, camera, worldPts, fill, stroke, lineW, partId, faceId, 
     avgX *= inv; avgY *= inv; avgZ *= inv;
     wAvgX *= inv; wAvgY *= inv; wAvgZ *= inv;
 
-    // 精确透视背面剔除（相机在 [0, 0, camera.dist]）
     var viewDot = nCam[0] * (-avgX) + nCam[1] * (-avgY) + nCam[2] * (camera.dist - avgZ);
     if (!doubleSided && viewDot <= -0.004) return null;
     if (doubleSided && viewDot < 0) nCam = [-nCam[0], -nCam[1], -nCam[2]];
@@ -985,7 +1136,6 @@ function _addFace(faces, camera, worldPts, fill, stroke, lineW, partId, faceId, 
 }
 
 function _addLoft(faces, camera, origin, basis, rings, nSeg, partId, pal, xray, options) {
-    // rings: [{ y, rx, rz, exp, ramp, stroke, depthBias, xOff, zOff }]
     var opts = options || {};
     var capTop = opts.capTop !== false;
     var capBottom = opts.capBottom !== false;
@@ -1008,12 +1158,9 @@ function _addLoft(faces, camera, origin, basis, rings, nSeg, partId, pal, xray, 
         var upper = worldRings[r2 + 1];
         var ramp = rings[r2].ramp || pal.whiteRamp;
         var isWhite = (ramp === pal.whiteRamp);
-        var strokeCol = xray
-            ? pal.xrayStroke
-            : (rings[r2].stroke || (isWhite ? null : null));
+        var strokeCol = xray ? pal.xrayStroke : (rings[r2].stroke || null);
         for (var k = 0; k < nSeg; k++) {
             var kn = (k + 1) % nSeg;
-            // 外法线朝外：lower[k], lower[kn], upper[kn], upper[k]
             var quad = [lower[k], lower[kn], upper[kn], upper[k]];
             var fillFn = xray
                 ? (isWhite ? pal.xrayFill : "rgba(52, 68, 84, 0.22)")
@@ -1049,22 +1196,22 @@ function _addLoft(faces, camera, origin, basis, rings, nSeg, partId, pal, xray, 
 
 function _addBox(faces, camera, origin, basis, cx, cy, cz, hx, hy, hz, ramp, partId, pal, xray, strokeOverride, depthBias) {
     var corners = [
-        localToWorld(origin, basis, [cx - hx, cy - hy, cz + hz]), // 0 flb
-        localToWorld(origin, basis, [cx + hx, cy - hy, cz + hz]), // 1 frb
-        localToWorld(origin, basis, [cx + hx, cy + hy, cz + hz]), // 2 frt
-        localToWorld(origin, basis, [cx - hx, cy + hy, cz + hz]), // 3 flt
-        localToWorld(origin, basis, [cx - hx, cy - hy, cz - hz]), // 4 blb
-        localToWorld(origin, basis, [cx + hx, cy - hy, cz - hz]), // 5 brb
-        localToWorld(origin, basis, [cx + hx, cy + hy, cz - hz]), // 6 brt
-        localToWorld(origin, basis, [cx - hx, cy + hy, cz - hz])  // 7 blt
+        localToWorld(origin, basis, [cx - hx, cy - hy, cz + hz]),
+        localToWorld(origin, basis, [cx + hx, cy - hy, cz + hz]),
+        localToWorld(origin, basis, [cx + hx, cy + hy, cz + hz]),
+        localToWorld(origin, basis, [cx - hx, cy + hy, cz + hz]),
+        localToWorld(origin, basis, [cx - hx, cy - hy, cz - hz]),
+        localToWorld(origin, basis, [cx + hx, cy - hy, cz - hz]),
+        localToWorld(origin, basis, [cx + hx, cy + hy, cz - hz]),
+        localToWorld(origin, basis, [cx - hx, cy + hy, cz - hz])
     ];
     var quads = [
-        [0, 1, 2, 3], // +Z front
-        [5, 4, 7, 6], // -Z back
-        [1, 5, 6, 2], // +X right
-        [4, 0, 3, 7], // -X left
-        [3, 2, 6, 7], // +Y top
-        [4, 5, 1, 0]  // -Y bottom
+        [0, 1, 2, 3],
+        [5, 4, 7, 6],
+        [1, 5, 6, 2],
+        [4, 0, 3, 7],
+        [3, 2, 6, 7],
+        [4, 5, 1, 0]
     ];
     var isWhite = (ramp === pal.whiteRamp);
     var fillFn = xray
@@ -1080,7 +1227,7 @@ function _addBox(faces, camera, origin, basis, cx, cy, cz, hx, hy, hz, ramp, par
 
 function _addBoneSegmentLoft(faces, camera, pStart, pEnd, forwardHint, rTopX, rTopZ, rBotX, rBotZ, trimStart, trimEnd, exp, nSeg, ramp, partId, pal, xray) {
     if (!pStart || !pEnd) return null;
-    var diff = vSub(pStart, pEnd); // 由下指向上的轴（+Y）
+    var diff = vSub(pStart, pEnd);
     var len = vLen(diff);
     if (len <= 0.008) return null;
     var t0 = Math.min(len * 0.28, trimStart || 0);
@@ -1091,18 +1238,18 @@ function _addBoneSegmentLoft(faces, camera, pStart, pEnd, forwardHint, rTopX, rT
     var basis = makeBasisFromUpForward(up, forwardHint);
     var origin = vAdd(pEnd, vScale(up, t1));
     var rings = [
-        { y: 0,               rx: rBotX * 0.90, rz: rBotZ * 0.90, exp: exp, ramp: ramp },
-        { y: usable * 0.12,   rx: rBotX,        rz: rBotZ,        exp: exp, ramp: ramp },
-        { y: usable * 0.50,   rx: (rTopX + rBotX) * 0.51, rz: (rTopZ + rBotZ) * 0.51, exp: exp, ramp: ramp },
-        { y: usable * 0.88,   rx: rTopX,        rz: rTopZ,        exp: exp, ramp: ramp },
-        { y: usable,          rx: rTopX * 0.90, rz: rTopZ * 0.90, exp: exp, ramp: ramp }
+        { y: 0,             rx: rBotX * 0.90, rz: rBotZ * 0.90, exp: exp, ramp: ramp },
+        { y: usable * 0.12, rx: rBotX,        rz: rBotZ,        exp: exp, ramp: ramp },
+        { y: usable * 0.50, rx: (rTopX + rBotX) * 0.51, rz: (rTopZ + rBotZ) * 0.51, exp: exp, ramp: ramp },
+        { y: usable * 0.88, rx: rTopX,        rz: rTopZ,        exp: exp, ramp: ramp },
+        { y: usable,        rx: rTopX * 0.90, rz: rTopZ * 0.90, exp: exp, ramp: ramp }
     ];
     _addLoft(faces, camera, origin, basis, rings, nSeg, partId, pal, xray);
     return { origin: origin, basis: basis, usable: usable };
 }
 
 function buildRobotGeometry(pose, camera, pal, xray, quality) {
-    var faces = []; // 统一渲染队列（含实体面片与表面附着细节，统一按深度排序）
+    var faces = [];
     if (!pose) return { faces: faces, overlays: [] };
 
     var pts = pose.pts;
@@ -1113,9 +1260,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     var nJoint = hi ? 8 : 6;
     var worldBasis = { right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1] };
 
-    // ------------------------------------------------------------------
     // 1. 骨盆黑色髋关节桥 + 胸甲盾形珍珠白外壳
-    // ------------------------------------------------------------------
     _addBox(faces, camera, [0, -0.024, 0], worldBasis, 0, 0, 0, 0.088, 0.024, 0.044, RAMPS.darkMech, 10, pal, xray);
 
     var torsoStartIdx = faces.length;
@@ -1129,7 +1274,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     ];
     _addLoft(faces, camera, [0, 0, 0], worldBasis, torsoRings, nTorso, 20, pal, xray);
 
-    // 胸前标识细节（锚定到前胸可见表层最大深度并按局部子层级严格排序，避免俯视下被胸甲/底板反盖）
     if (!xray) {
         var chestFrontCam = camera.normToCam([0, 0, 1]);
         var chestCenterCam = camera.toCam([0, 0.175, 0.078]);
@@ -1146,22 +1290,18 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
             if (!isFinite(chestBaseDepth)) chestBaseDepth = chestCenterCam[2];
             var decalDepth = chestBaseDepth + 0.002;
 
-            // 中胸内凹圆角方形接口区（底层 faceId=0）
             var bx = 0.050, by0 = 0.118, by1 = 0.208;
             _addFace(faces, camera, [
                 [-bx, by0, cz], [bx, by0, cz], [bx, by1, cz], [-bx, by1, cz]
             ], function (nCam) { return _shadeColor(RAMPS.recess, nCam, false); }, pal.seamLine, 0.9, 21, 0, false, 0, 1.0, decalDepth);
-            // 凹槽顶沿暗影（faceId=1）
             _addFace(faces, camera, [
                 [-bx + 0.003, by1 - 0.011, cz + 0.001], [bx - 0.003, by1 - 0.011, cz + 0.001],
                 [bx - 0.003, by1 - 0.001, cz + 0.001], [-bx + 0.003, by1 - 0.001, cz + 0.001]
             ], "rgba(92, 108, 124, 0.45)", null, 0, 21, 1, false, 0, 1.0, decalDepth);
-            // 居中微细铭牌线（faceId=2）
             _addFace(faces, camera, [
                 [-0.016, 0.161, cz + 0.002], [0.016, 0.161, cz + 0.002],
                 [0.016, 0.166, cz + 0.002], [-0.016, 0.166, cz + 0.002]
             ], "rgba(96, 112, 128, 0.50)", null, 0, 21, 2, false, 0, 1.0, decalDepth);
-            // 两条横向黑色接口条（faceId=3, 4，保证严格在凹槽底板之后绘制）
             _addFace(faces, camera, [
                 [-0.020, 0.176, cz + 0.002], [0.020, 0.176, cz + 0.002],
                 [0.020, 0.185, cz + 0.002], [-0.020, 0.185, cz + 0.002]
@@ -1170,16 +1310,13 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
                 [-0.020, 0.141, cz + 0.002], [0.020, 0.141, cz + 0.002],
                 [0.020, 0.150, cz + 0.002], [-0.020, 0.150, cz + 0.002]
             ], "#18212B", null, 0, 21, 4, false, 0, 1.0, decalDepth);
-            // 上胸黑色圆角状态条（faceId=5）
             _addFace(faces, camera, [
                 [-0.026, 0.246, cz], [0.026, 0.246, cz], [0.026, 0.258, cz], [-0.026, 0.258, cz]
             ], "#151D26", "rgba(96,112,128,0.45)", 0.7, 21, 5, false, 0, 1.0, decalDepth);
         }
     }
 
-    // ------------------------------------------------------------------
     // 2. 颈部与宽胶囊头盔 + 环绕亮黑面罩 + 三枚光学镜头
-    // ------------------------------------------------------------------
     var neckRings = [
         { y: 0.304, rx: 0.048, rz: 0.044, exp: 0.85, ramp: pal.whiteRamp },
         { y: 0.352, rx: 0.042, rz: 0.040, exp: 0.90, ramp: pal.whiteRamp },
@@ -1191,7 +1328,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     var headO = pose.head.origin;
     var headB = pose.head.basis;
     var headStartIdx = faces.length;
-    // 宽扁横胶囊头盔（总宽 0.184 < 胸甲 0.250；面罩占中段约 48%）
     var headRings = [
         { y: -0.024, rx: 0.050, rz: 0.044, exp: 0.82, ramp: pal.whiteRamp },
         { y: -0.006, rx: 0.082, rz: 0.060, exp: 0.72, ramp: pal.whiteRamp },
@@ -1202,7 +1338,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     ];
     _addLoft(faces, camera, headO, headB, headRings, nHead, 30, pal, xray);
 
-    // 面罩正面三枚深色光学镜头与斜向微反光（并入主深度队列，既紧贴面罩又受前方手臂正确遮挡）
     if (!xray) {
         var hFwdCam = camera.normToCam(headB.forward);
         var visorCenterCam = camera.toCam(localToWorld(headO, headB, [0, 0.022, 0.066]));
@@ -1216,7 +1351,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
                 }
             }
             var visorDetailDepth = visorBaseDepth + 0.002;
-            // 细微高光条（faceId=0）
             _addFace(faces, camera, [
                 localToWorld(headO, headB, [-0.068, 0.032, 0.063]),
                 localToWorld(headO, headB, [-0.012, 0.036, 0.067]),
@@ -1224,7 +1358,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
                 localToWorld(headO, headB, [-0.070, 0.037, 0.063])
             ], pal.visorSheen, null, 0, 31, 0, false, 0, 1.0, visorDetailDepth);
 
-            // 三枚光学镜头（faceId=1, 2, 3，与实体同入深度排序）
             var lensXs = [-0.034, 0.0, 0.034];
             for (var li = 0; li < lensXs.length; li++) {
                 var lx = lensXs[li];
@@ -1251,9 +1384,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 3. 双臂（深色肩轴 + 卵形白色肩甲罩 + 分段白壳 + 黑色肘腕关节 + 雕塑手部）
-    // ------------------------------------------------------------------
+    // 3. 双臂与共享横向开合夹爪几何
     function _buildArm(sideSign, shPitchIdx, shRollIdx, elbowIdx, wristIdx, handFrame, partBase) {
         var jPitch = pts[shPitchIdx];
         var jRoll = pts[shRollIdx];
@@ -1261,11 +1392,9 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         var jWrist = pts[wristIdx];
         if (!jPitch || !jRoll) return;
 
-        // 躯干到肩部的深色机械轴
         var torsoAnchor = [sideSign * 0.114, 0.274, 0];
         _addBoneSegmentLoft(faces, camera, torsoAnchor, jPitch, [0, 0, 1], 0.022, 0.022, 0.022, 0.022, 0, 0, 0.95, nJoint, RAMPS.darkMech, partBase, pal, xray);
 
-        // 卵形水滴状白色肩甲罩（沿肩外展骨架方向微外凸）
         var shFk = pose.jointBases[shRollIdx + 1];
         var armDir = (jElbow && vDist(jRoll, jElbow) > 1e-4) ? vSub(jRoll, jElbow) : shFk.up;
         var shBasis = makeBasisFromUpForward(armDir, shFk.forward);
@@ -1278,38 +1407,37 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         ];
         _addLoft(faces, camera, shOrigin, shBasis, capRings, nLimb, partBase + 1, pal, xray);
 
-        // 上臂白壳（两端留缝露黑关节）
         if (jElbow) {
             _addBoneSegmentLoft(faces, camera, jRoll, jElbow, shFk.forward, 0.031, 0.034, 0.028, 0.030, 0.024, 0.014, 0.82, nLimb, pal.whiteRamp, partBase + 2, pal, xray);
-            // 黑色肘部关节鼓（向两端延伸 6mm 嵌入上臂与前臂，避免任何折角露空）
             var elbBasis = makeBasisFromUpForward(armDir, shFk.forward);
             _addBox(faces, camera, jElbow, elbBasis, 0, 0, 0, 0.021, 0.020, 0.022, RAMPS.darkMech, partBase + 3, pal, xray);
         }
 
-        // 前臂白壳与腕部机械缝
         if (jElbow && jWrist) {
             var foreFk = pose.jointBases[elbowIdx + 1];
             _addBoneSegmentLoft(faces, camera, jElbow, jWrist, foreFk.forward, 0.029, 0.031, 0.024, 0.026, 0.014, 0.010, 0.80, nLimb, pal.whiteRamp, partBase + 4, pal, xray);
             _addBox(faces, camera, jWrist, foreFk, 0, 0, 0, 0.018, 0.016, 0.019, RAMPS.darkMech, partBase + 5, pal, xray);
         }
 
-        // 雕塑手部：外侧白色手背壳 + 内侧黑色机械掌与两片窄机械指
+        // 夹爪（共享 resolveGripper：外侧白爪 48mm 向远离身体方向张开，内侧深色爪 43mm 向靠近身体一侧微张）
         if (handFrame) {
+            var g = resolveGripper(handFrame, handFrame.openingDeg);
             var hb = handFrame.basis;
             var ho = handFrame.origin;
-            _addBox(faces, camera, ho, hb, sideSign * 0.008, -0.024, 0.002, 0.012, 0.022, 0.018, pal.whiteRamp, partBase + 6, pal, xray);
-            _addBox(faces, camera, ho, hb, -sideSign * 0.005, -0.024, 0.002, 0.008, 0.020, 0.015, RAMPS.darkMech, partBase + 7, pal, xray);
-            _addBox(faces, camera, ho, hb, -sideSign * 0.003, -0.048,  0.008, 0.007, 0.011, 0.005, RAMPS.darkMech, partBase + 8, pal, xray);
-            _addBox(faces, camera, ho, hb, -sideSign * 0.003, -0.048, -0.008, 0.007, 0.011, 0.005, RAMPS.darkMech, partBase + 9, pal, xray);
+            _addBox(faces, camera, ho, hb, 0, -0.010, 0, 0.014, 0.010, 0.016, RAMPS.darkMech, partBase + 6, pal, xray);
+            if (g) {
+                var s = g.side;
+                _addBox(faces, camera, g.outerPivot, g.outerBasis, s * 0.004, -0.018, 0, 0.0075, 0.018, 0.015, pal.whiteRamp, partBase + 7, pal, xray);
+                _addBox(faces, camera, g.outerPivot, g.outerBasis, s * 0.003, -0.041, 0, 0.0055, 0.008, 0.012, pal.whiteRamp, partBase + 8, pal, xray);
+                _addBox(faces, camera, g.innerPivot, g.innerBasis, -s * 0.002, -0.0215, 0, 0.006, 0.0215, 0.012, RAMPS.darkMech, partBase + 9, pal, xray);
+            }
         }
     }
 
     _buildArm( 1, 12, 13, 14, 18, pose.rightHand, 40);
     _buildArm(-1, 15, 16, 17, 19, pose.leftHand,  55);
 
-    // ------------------------------------------------------------------
-    // 4. 双腿（黑色髋关节 + 厚实圆角大腿白壳 + U形板线 + 膝盖/小腿分段 + 连续踝轴 + 大足板与脚背罩）
-    // ------------------------------------------------------------------
+    // 4. 双腿
     function _buildLeg(sideSign, hipYawIdx, hipPitchIdx, kneeIdx, anklePitchIdx, ankleRollIdx, footFrame, partBase) {
         var jHipY = pts[hipYawIdx];
         var jHipP = pts[hipPitchIdx];
@@ -1323,12 +1451,10 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
             _addBox(faces, camera, jHipP, hpFk, 0, -0.004, 0, 0.028, 0.020, 0.028, RAMPS.darkMech, partBase, pal, xray);
         }
 
-        // 大腿厚实圆角矩形白壳
         if (jHipP && jKnee) {
             var thFk = pose.jointBases[hipPitchIdx + 1];
             var thighStartIdx = faces.length;
             var thighSeg = _addBoneSegmentLoft(faces, camera, jHipP, jKnee, thFk.forward, 0.042, 0.045, 0.040, 0.043, 0.012, 0.016, 0.60, nLimb, pal.whiteRamp, partBase + 1, pal, xray);
-            // 大腿前表面标志性 U 形内嵌板线（进入主深度排序，受前方肢体正确遮挡）
             if (!xray && thighSeg && hi) {
                 var thFwdCam = camera.normToCam(thighSeg.basis.forward);
                 var thMidW = localToWorld(thighSeg.origin, thighSeg.basis, [0, thighSeg.usable * 0.52, 0.044]);
@@ -1368,15 +1494,12 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
                     });
                 }
             }
-            // 黑色膝关节鼓（嵌入大腿与小腿各 6mm，屈膝不断开）
             _addBox(faces, camera, jKnee, thFk, 0, 0, 0, 0.032, 0.022, 0.032, RAMPS.darkMech, partBase + 2, pal, xray);
         }
 
-        // 小腿分段护甲 + 沿小腿延伸至踝部的连续黑色连接轴（彻底消除小腿末端与踝部空隙）
         if (jKnee && jAnkP) {
             var shFk = pose.jointBases[kneeIdx + 1];
             _addBoneSegmentLoft(faces, camera, jKnee, jAnkP, shFk.forward, 0.040, 0.043, 0.035, 0.038, 0.016, 0.014, 0.64, nLimb, pal.whiteRamp, partBase + 3, pal, xray);
-            // 沿小腿轴向下延伸至踝俯仰关节的黑色内轴（嵌入小腿白壳 18mm，直达 J5/J11）
             var shinUp = vNorm(vSub(jKnee, jAnkP), [0, 1, 0]);
             var shaftTop = vAdd(jAnkP, vScale(shinUp, 0.032));
             _addBoneSegmentLoft(faces, camera, shaftTop, jAnkP, shFk.forward, 0.023, 0.024, 0.023, 0.024, 0, 0, 0.88, nJoint, RAMPS.darkMech, partBase + 4, pal, xray);
@@ -1387,20 +1510,17 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
             _addBoneSegmentLoft(faces, camera, jAnkP, jAnkR, anFk.forward, 0.024, 0.025, 0.024, 0.025, 0, 0, 0.88, nJoint, RAMPS.darkMech, partBase + 4, pal, xray);
         }
 
-        // 宽大扁平白色滑雪板式足底板 + 上凸白色脚背/踝罩
         if (footFrame) {
             var fo = footFrame.origin;
             var fb = footFrame.basis;
-            var fw = MODEL_DIMS.footWidth * 0.5;   // 0.049 -> 总宽 0.098 < 0.12 初始双脚间距
-            var fHeel = MODEL_DIMS.footHeel;       // 0.056
-            var fToe = MODEL_DIMS.footToe;         // 0.116
-            var fH = MODEL_DIMS.footHeight;        // 0.019
+            var fw = MODEL_DIMS.footWidth * 0.5;
+            var fHeel = MODEL_DIMS.footHeel;
+            var fToe = MODEL_DIMS.footToe;
+            var fH = MODEL_DIMS.footHeight;
             var zMid = (fToe - fHeel) * 0.5;
             var zHalf = (fToe + fHeel) * 0.5;
 
-            // 薄深灰底缘
             _addBox(faces, camera, fo, fb, 0, -fH + 0.002, zMid, fw * 0.99, 0.0025, zHalf * 0.99, RAMPS.soleRim, partBase + 5, pal, xray, null, -0.002);
-            // 白色足底板主体（圆角前角：用圆角截面 loft 实现平滑滑雪板外形）
             var footRings = [
                 { y: -fH + 0.004, rx: fw,        rz: zHalf,        exp: 0.42, ramp: pal.whiteRamp, zOff: zMid },
                 { y: -0.003,      rx: fw * 0.98, rz: zHalf * 0.98, exp: 0.44, ramp: pal.whiteRamp, zOff: zMid },
@@ -1408,7 +1528,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
             ];
             _addLoft(faces, camera, fo, fb, footRings, hi ? 10 : 8, partBase + 6, pal, xray);
 
-            // 上凸白色脚背/踝罩
             var instepRings = [
                 { y: 0.000, rx: 0.032, rz: 0.050, exp: 0.56, ramp: pal.whiteRamp, zOff: 0.012 },
                 { y: 0.022, rx: 0.030, rz: 0.042, exp: 0.62, ramp: pal.whiteRamp, zOff: 0.006 },
@@ -1416,7 +1535,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
             ];
             _addLoft(faces, camera, fo, fb, instepRings, nJoint, partBase + 7, pal, xray);
 
-            // 右脚前端外侧极小银灰徽标点缀（呼应实拍图，法线朝 +Y）
             if (!xray && sideSign > 0 && hi) {
                 _addFace(faces, camera, [
                     localToWorld(fo, fb, [0.012, 0.001, 0.098]),
@@ -1431,7 +1549,6 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     _buildLeg(-1, 0, 2, 3, 4, 5, pose.leftFoot,  70);
     _buildLeg( 1, 6, 8, 9, 10, 11, pose.rightFoot, 90);
 
-    // 统一画家算法：全部实体面片与表面细节由远至近统一排序（同深度按 partId, faceId 稳定排序）
     faces.sort(function (a, b) {
         if (Math.abs(a.depth - b.depth) > 1e-6) return a.depth - b.depth;
         if (a.partId !== b.partId) return a.partId - b.partId;
@@ -1442,7 +1559,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
 }
 
 // ============================================================================
-// 动线数据构建（末端 3D 轨迹 + 关节旋转弧 + 状态节点）
+// 轻量化动线构建（统一腕心轨迹 + 动作语义化旋转弧 + 共享夹爪开合弧）
 // ============================================================================
 function _projectArrowHead(x0, y0, x1, y1, size) {
     var dx = x1 - x0, dy = y1 - y0;
@@ -1452,24 +1569,42 @@ function _projectArrowHead(x0, y0, x1, y1, size) {
     var px = -uy, py = ux;
     return [
         [x1, y1],
-        [x1 - ux * size + px * size * 0.56, y1 - uy * size + py * size * 0.56],
-        [x1 - ux * size - px * size * 0.56, y1 - uy * size - py * size * 0.56]
+        [x1 - ux * size + px * size * 0.62, y1 - uy * size + py * size * 0.62],
+        [x1 - ux * size - px * size * 0.62, y1 - uy * size - py * size * 0.62]
     ];
 }
 
-function buildTrails(scene, frame, pose, camera, disabledIds) {
+function buildTrails(scene, frame, pose, camera, disabledIds, options) {
     var trails = [];
     if (!scene || !frame || !pose) return trails;
+    var opts = options || {};
+    var isPlaying = opts.playing !== false;
+    var isModal = (opts.isModal !== undefined) ? (opts.isModal === true) : (camera.h >= 340);
+    var arrowSize = isModal ? 6.0 : 5.0;
+
+    var curTime = frame.t;
+    var phInfo = phaseInfoAt(scene, curTime);
+    var isHolding = phInfo.isHolding === true;
+
+    // 头部用例由 J21/J22 旋转弧清晰表达，不画头顶短轨迹
+    var hasHeadArc = (scene.angleStats[21] && scene.angleStats[21].spanDeg >= 0.5) ||
+        (scene.angleStats[22] && scene.angleStats[22].spanDeg >= 0.5);
 
     var keys = ["6", "12", "19", "20", "22"];
-    var curTime = frame.t;
-
     for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
+        if (k === "22" && hasHeadArc) continue;
         var meta = scene.trailMeta[k];
         if (!meta || !meta.active || meta.pts.length < 2) continue;
-        // 仅在末端存在明显空间位移（>= 2mm）时绘制空间轨迹线；纯旋转轴由关节旋转弧表达
         if (meta.maxDisp < 0.002) continue;
+
+        // 双爪用例在夹爪开合阶段腕心静止，隐藏腕心空间轨迹让位于横向开合弧
+        if ((k === "19" || k === "20") && meta.isClearanceOnly && phInfo.activeJoints && phInfo.movingEnds) {
+            var gripId = Number(k);
+            if (phInfo.activeJoints[gripId] && (phInfo.movingEnds[k] || 0) < 0.005) {
+                continue;
+            }
+        }
 
         var full2d = [];
         for (var p = 0; p < meta.pts.length; p++) {
@@ -1477,8 +1612,7 @@ function buildTrails(scene, frame, pose, camera, disabledIds) {
             full2d.push({ x: pr.x, y: pr.y, t: meta.ts[p] });
         }
 
-        // 严格以当前插值末端作为已走与未走轨迹的连接点（无缝衔接）
-        var curEnd3d = frame.e[k];
+        var curEnd3d = trailPoint(frame, k);
         var cur2d = curEnd3d ? camera.project(curEnd3d) : full2d[full2d.length - 1];
         var elapsed2d = [];
         var upcoming2d = [];
@@ -1492,93 +1626,34 @@ function buildTrails(scene, frame, pose, camera, disabledIds) {
             if (full2d[q2].t > curTime) upcoming2d.push([full2d[q2].x, full2d[q2].y]);
         }
 
-        // 沿全轨迹按屏幕像素步长采样静态方向箭头
-        var arrows = [];
-        var accPx = 0;
-        var spacing = 48;
-        for (var a = 1; a < full2d.length; a++) {
-            var segLen = Math.hypot(full2d[a].x - full2d[a - 1].x, full2d[a].y - full2d[a - 1].y);
-            accPx += segLen;
-            if (accPx >= spacing && segLen > 2.5) {
-                var head = _projectArrowHead(full2d[a - 1].x, full2d[a - 1].y, full2d[a].x, full2d[a].y, 7.2);
-                if (head) arrows.push({ pts: head, live: false });
-                accPx = 0;
-            }
-        }
-        if (arrows.length === 0 && full2d.length >= 2) {
-            // 短轨迹回退：优先取最长单段；若每步都很微细（如深蹲足端小幅移动），按累计屏幕弦长选取有效方向
-            var bestIdx = -1, bestSegLen = 0.6;
-            for (var sa = 1; sa < full2d.length; sa++) {
-                var slen = Math.hypot(full2d[sa].x - full2d[sa - 1].x, full2d[sa].y - full2d[sa - 1].y);
-                if (slen > bestSegLen) {
-                    bestSegLen = slen;
-                    bestIdx = sa;
-                }
-            }
-            if (bestIdx > 0) {
-                var midHead = _projectArrowHead(full2d[bestIdx - 1].x, full2d[bestIdx - 1].y, full2d[bestIdx].x, full2d[bestIdx].y, 7.0);
-                if (midHead) arrows.push({ pts: midHead, live: false });
-            } else {
-                // 寻找距离起点最远的投影点，以累计弦长构成非退化方向箭头
-                var farIdx = -1, farDist = 1.5;
-                for (var fi2 = 1; fi2 < full2d.length; fi2++) {
-                    var fd = Math.hypot(full2d[fi2].x - full2d[0].x, full2d[fi2].y - full2d[0].y);
-                    if (fd > farDist) {
-                        farDist = fd;
-                        farIdx = fi2;
-                    }
-                }
-                if (farIdx > 0) {
-                    var baseIdx = Math.max(0, Math.floor(farIdx * 0.35));
-                    var bx0 = full2d[baseIdx].x, by0 = full2d[baseIdx].y;
-                    var bx1 = full2d[farIdx].x, by1 = full2d[farIdx].y;
-                    if (Math.hypot(bx1 - bx0, by1 - by0) < 1.0) {
-                        bx0 = full2d[0].x; by0 = full2d[0].y;
-                    }
-                    var chordHead = _projectArrowHead(bx0, by0, bx1, by1, 6.8);
-                    if (chordHead) arrows.push({ pts: chordHead, live: false });
-                }
-            }
-        }
-
-        // 当前实时运动方向箭头（保持阶段静止时自动隐藏）
+        // 每条轨迹仅保留至多 1 个实时运动方向开口箭头；暂停、到位保持或投影位移极小时隐藏
         var liveArrow = null;
-        var idx = frame.frameIndex;
-        var nextIdx = Math.min(scene.frames.length - 1, idx + 1);
-        var prevEnd = (scene.frames[idx].e || {})[k];
-        var nextEnd = (scene.frames[nextIdx].e || {})[k];
-        if (prevEnd && nextEnd) {
-            var dt = Math.max(1e-4, scene.frames[nextIdx].t - scene.frames[idx].t);
-            var speed3d = vDist(nextEnd, prevEnd) / dt;
-            if (speed3d > 0.008) {
-                var pPrev = camera.project(prevEnd);
-                var pNext = camera.project(nextEnd);
-                var sdx = pNext.x - pPrev.x, sdy = pNext.y - pPrev.y;
-                var sl = Math.hypot(sdx, sdy);
-                if (sl > 1.0) {
-                    var tipX = cur2d.x + (sdx / sl) * 12;
-                    var tipY = cur2d.y + (sdy / sl) * 12;
-                    liveArrow = _projectArrowHead(cur2d.x, cur2d.y, tipX, tipY, 8.2);
-                }
-            }
-        }
-
-        // 阶段峰值刻度点
-        var peaks = [];
-        for (var pi = 0; pi < scene.phases.length; pi++) {
-            var ph = scene.phases[pi];
-            if (ph.phase === "return-to-init" || ph.phase === "return-to-staging") continue;
-            var pfr = interpolateFrame(scene, ph.reachSec);
-            if (pfr && pfr.e[k]) {
-                var pp = camera.project(pfr.e[k]);
-                if (Math.hypot(pp.x - full2d[0].x, pp.y - full2d[0].y) > 8) {
-                    peaks.push([pp.x, pp.y]);
+        if (isPlaying && !isHolding) {
+            var idx = frame.frameIndex;
+            var nextIdx = Math.min(scene.frames.length - 1, idx + 1);
+            var prevEnd = trailPoint(scene.frames[idx], k);
+            var nextEnd = trailPoint(scene.frames[nextIdx], k);
+            if (prevEnd && nextEnd) {
+                var dt = Math.max(1e-4, scene.frames[nextIdx].t - scene.frames[idx].t);
+                var speed3d = vDist(nextEnd, prevEnd) / dt;
+                if (speed3d > 0.008) {
+                    var pPrev = camera.project(prevEnd);
+                    var pNext = camera.project(nextEnd);
+                    var sdx = pNext.x - pPrev.x, sdy = pNext.y - pPrev.y;
+                    var sl = Math.hypot(sdx, sdy);
+                    if (sl > 0.75) {
+                        var lead = isModal ? 10.5 : 9.0;
+                        var tipX = cur2d.x + (sdx / sl) * lead;
+                        var tipY = cur2d.y + (sdy / sl) * lead;
+                        liveArrow = _projectArrowHead(cur2d.x, cur2d.y, tipX, tipY, arrowSize);
+                    }
                 }
             }
         }
 
         trails.push({
             id: k,
+            isClearanceOnly: meta.isClearanceOnly,
             full2d: full2d,
             elapsed2d: elapsed2d,
             upcoming2d: upcoming2d,
@@ -1586,21 +1661,43 @@ function buildTrails(scene, frame, pose, camera, disabledIds) {
             end2d: [full2d[full2d.length - 1].x, full2d[full2d.length - 1].y],
             cur2d: [cur2d.x, cur2d.y],
             closedLoop: meta.closedLoop,
-            arrows: arrows,
-            liveArrow: liveArrow,
-            peaks: peaks
+            arrows: [],
+            liveArrow: liveArrow
         });
     }
     return trails;
 }
 
-function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
+function buildRotationArcs(scene, frame, pose, camera, disabledIds, options) {
     var arcs = [];
     if (!scene || !frame || !pose) return arcs;
+    var opts = options || {};
+    var isPlaying = opts.playing !== false;
+    var isModal = (opts.isModal !== undefined) ? (opts.isModal === true) : (camera.h >= 340);
+    var arrowSize = isModal ? 6.0 : 5.0;
 
-    // 选出实际有角度变化的重点关节（隔离关节不绘运动弧）
-    var cands = [];
+    var phInfo = phaseInfoAt(scene, frame.t);
+    var isHolding = phInfo.isHolding === true;
+    var hasPhases = phInfo.total > 0 && phInfo.activeJoints !== null;
+
     var pool = _uniqueIds(scene.testedIds.concat(scene.clearanceIds).concat(scene.jointIds));
+    // 单轴判定依据用例原始运动轴数量，隔离状态仅过滤显示候选、不得改写阶段语义
+    var movingJointCount = 0;
+    for (var mi = 0; mi < pool.length; mi++) {
+        var mId = pool[mi];
+        if (scene.angleStats[mId] && scene.angleStats[mId].spanDeg >= 0.5) {
+            movingJointCount++;
+        }
+    }
+    var isSingleAxisCase = (movingJointCount <= 1) || (scene.testedIds.length === 1 && scene.clearanceIds.length === 0);
+
+    // 按阶段语义严格筛选旋转弧（速度仅决定方向箭头，不越界放行非本阶段关节）：
+    // 1. 夹爪（J19/J20）：在当前阶段夹爪活跃（或无阶段/单轴）时显示共享横向开合弧；
+    // 2. 头部（J21/J22）：仅在当前阶段活跃（或无阶段/单轴）时显示对应单轴弧；
+    // 3. 髋偏航（J1/J7）：仅在当前阶段为纯髋偏航动作（同侧膝/髋俯仰/踝未大摆）或无阶段/单轴时显示；
+    // 4. 单轴测试或末端几乎无空间位移的轴：保留单轴弧；
+    // 5. 普通多轴手臂/腿部摆动（已有清晰末端轨迹）：不再画肩肘膝踝旋转弧。
+    var cands = [];
     for (var i = 0; i < pool.length; i++) {
         var jid = pool[i];
         if (hasJoint(disabledIds, jid)) continue;
@@ -1608,14 +1705,45 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
         if (!st || !st.hasAngles || st.spanDeg < 0.5) continue;
         var curDeg = frame.a[String(jid)];
         if (!isFinite(curDeg)) continue;
-        var vel = Math.abs(frame.velA[String(jid)] || 0);
+
+        var vel = frame.velA[String(jid)] || 0;
+        var activeNow = !hasPhases || !!phInfo.activeJoints[jid];
+        var isGripper = (jid === 19 || jid === 20);
+        var isHead = (jid === 21 || jid === 22);
+        var isHipYaw = (jid === 1 || jid === 7);
+
+        var eligible = false;
+        if (isGripper) {
+            eligible = activeNow || isSingleAxisCase;
+        } else if (isHead) {
+            eligible = activeNow || isSingleAxisCase;
+        } else if (isHipYaw) {
+            if (isSingleAxisCase || !hasPhases) {
+                eligible = true;
+            } else if (activeNow) {
+                var legBase = (jid === 1) ? 2 : 8;
+                var hasOtherLegActive = false;
+                for (var oj = legBase; oj <= legBase + 4; oj++) {
+                    if (phInfo.activeJoints[oj]) { hasOtherLegActive = true; break; }
+                }
+                eligible = !hasOtherLegActive;
+            }
+        } else if (isSingleAxisCase) {
+            eligible = true;
+        } else {
+            var ek = _limbEndKeyForJoint(jid);
+            var tm = ek ? scene.trailMeta[ek] : null;
+            if (!tm || tm.maxDisp < 0.025) eligible = activeNow;
+        }
+        if (!eligible) continue;
+
         var role = jointRole(jid, scene.testedIds, scene.clearanceIds, disabledIds);
-        var score = (role === "tested" ? 100 : 40) + Math.min(40, vel * 1.5) + Math.min(20, st.spanDeg * 0.4);
-        cands.push({ id: jid, st: st, curDeg: curDeg, vel: frame.velA[String(jid)] || 0, role: role, score: score });
+        var score = (role === "tested" ? 100 : 40) + Math.min(40, Math.abs(vel) * 1.5) + Math.min(20, st.spanDeg * 0.4);
+        cands.push({ id: jid, st: st, curDeg: curDeg, vel: vel, role: role, score: score });
     }
     cands.sort(function (a, b) { return b.score - a.score; });
 
-    // 控制画面清爽：先构造原子单位（完整镜像对 size=2 / 真正单轴 size=1），再按 4 轴预算统一选取，绝不拆散有效镜像对
+    // 镜像关节成对保留，最多 4 条弧
     var candById = {};
     for (var ci = 0; ci < cands.length; ci++) candById[cands[ci].id] = cands[ci];
     var units = [];
@@ -1651,10 +1779,65 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
         var center3d = pose.pts[jid2 - 1];
         if (!sp || !center3d) continue;
 
+        // 夹爪（J19 右手 / J20 左手）：严格共享 resolveGripper() 的外爪指尖弧线，消除几何与轨迹脱离
+        if (jid2 === 19 || jid2 === 20) {
+            var hf = (jid2 === 19) ? pose.rightHand : pose.leftHand;
+            if (hf) {
+                var maxAbsG = Math.max(Math.abs(item.st.minDeg), Math.abs(item.st.maxDeg));
+                var minAbsG = Math.min(Math.abs(item.st.minDeg), Math.abs(item.st.maxDeg));
+                if (item.st.minDeg <= 0 && item.st.maxDeg >= 0) minAbsG = 0;
+                var curAbsG = Math.abs(item.curDeg);
+
+                var gCur = resolveGripper(hf, curAbsG);
+                var cProjG = camera.project(gCur.outerPivot);
+                var gArc2d = [];
+                for (var gs = 0; gs <= 16; gs++) {
+                    var ad = minAbsG + (maxAbsG - minAbsG) * (gs / 16);
+                    var gSample = resolveGripper(hf, ad);
+                    var gp = camera.project(gSample.outerArcPt);
+                    gArc2d.push([gp.x, gp.y]);
+                }
+                var gPtrP = camera.project(gCur.outerArcPt);
+                var gDirArrow = null;
+
+                // 用相邻真实帧的绝对张角差决定当前张开/闭合方向（J19 负角与 J20 正角完全同步）
+                if (isPlaying && !isHolding) {
+                    var fIdx = frame.frameIndex;
+                    var fNext = Math.min(scene.frames.length - 1, fIdx + 1);
+                    var prevDeg = (scene.frames[fIdx].a || {})[String(jid2)];
+                    var nextDeg = (scene.frames[fNext].a || {})[String(jid2)];
+                    var deltaOpen = (isFinite(prevDeg) && isFinite(nextDeg))
+                        ? (Math.abs(nextDeg) - Math.abs(prevDeg))
+                        : ((Math.abs(item.curDeg + item.vel * 0.1) - curAbsG));
+                    if (Math.abs(deltaOpen) > 0.08) {
+                        var dirDeg = deltaOpen > 0 ? Math.min(maxAbsG + 4, curAbsG + 7) : Math.max(0, curAbsG - 7);
+                        var gNext = resolveGripper(hf, dirDeg);
+                        var gNextP = camera.project(gNext.outerArcPt);
+                        if (Math.hypot(gNextP.x - gPtrP.x, gNextP.y - gPtrP.y) > 0.8) {
+                            gDirArrow = _projectArrowHead(gPtrP.x, gPtrP.y, gNextP.x, gNextP.y, arrowSize);
+                        }
+                    }
+                }
+                arcs.push({
+                    id: jid2,
+                    role: item.role,
+                    isGripper: true,
+                    center2d: [cProjG.x, cProjG.y],
+                    arc2d: gArc2d,
+                    pointer2d: [gPtrP.x, gPtrP.y],
+                    dirArrow: gDirArrow,
+                    edgeOn: false,
+                    rWorld: 0.052,
+                    minDeg: item.st.minDeg,
+                    maxDeg: item.st.maxDeg,
+                    curDeg: item.curDeg
+                });
+                continue;
+            }
+        }
+
         var parentBase = pose.jointBases[sp.parent] || { right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1] };
-        // 旋转轴转换到世界坐标
         var axisW = vNorm(localToWorld([0, 0, 0], parentBase, sp.axis), [0, 1, 0]);
-        // 构造垂直于旋转轴的零度参考基准向量 refU，使指针随关节实际转动方向一致
         var refHint = (jid2 === 21 || jid2 === 1 || jid2 === 7)
             ? parentBase.forward
             : ((sp.axis[0] !== 0) ? parentBase.forward : parentBase.right);
@@ -1666,9 +1849,9 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
         refU = vNorm(refU, [1, 0, 0]);
 
         var cProj = camera.project(center3d);
-        var screenRadius = Math.max(15, Math.min(27, camera.h * 0.082));
+        var screenRadius = Math.max(15, Math.min(26, camera.h * 0.080));
         var rWorld = Math.max(0.032, Math.min(0.095, screenRadius / Math.max(80, cProj.s)));
-        if (jid2 === 21) rWorld = Math.max(rWorld, 0.112); // 头部偏航弧围绕头盔外缘更清晰
+        if (jid2 === 21) rWorld = Math.max(rWorld, 0.112);
 
         var minDeg = item.st.minDeg;
         var maxDeg = item.st.maxDeg;
@@ -1682,12 +1865,11 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
             return vAdd(center3d, vScale(dir, rWorld));
         }
 
-        // 检查该圆弧在当前视角下是否退化为极扁线段（如正视看水平偏航弧）
         var axisCam = camera.normToCam(axisW);
         var edgeOn = Math.abs(axisCam[2]) < 0.20;
 
         var arc2d = [];
-        var nSteps = Math.max(10, Math.min(28, Math.ceil((maxDeg - minDeg) / 4)));
+        var nSteps = Math.max(10, Math.min(26, Math.ceil((maxDeg - minDeg) / 4)));
         var pointer2d = null;
         var dirArrow = null;
 
@@ -1699,13 +1881,12 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
             }
             var ptrP = camera.project(_ptAtDeg(curDeg2));
             pointer2d = [ptrP.x, ptrP.y];
-            if (Math.abs(item.vel) > 0.35) {
+            if (isPlaying && !isHolding && Math.abs(item.vel) > 0.35) {
                 var stepDeg = (item.vel > 0 ? 1 : -1) * Math.max(4, Math.min(12, (maxDeg - minDeg) * 0.16));
                 var nextP = camera.project(_ptAtDeg(curDeg2 + stepDeg));
-                dirArrow = _projectArrowHead(ptrP.x, ptrP.y, nextP.x, nextP.y, 7.0);
+                dirArrow = _projectArrowHead(ptrP.x, ptrP.y, nextP.x, nextP.y, arrowSize);
             }
         } else {
-            // 退化视角回退：沿垂直于投影旋转轴的方向绘制清晰屏幕弧形指示，并用真实三维旋转切向量对齐正方向（遵循 visualSign）
             var axEnd = camera.project(vAdd(center3d, vScale(axisW, 0.05)));
             var axDx = axEnd.x - cProj.x, axDy = axEnd.y - cProj.y;
             var axL = Math.hypot(axDx, axDy);
@@ -1714,7 +1895,6 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
             var upX = axL > 0.5 ? (axDx / axL) : 0;
             var upY = axL > 0.5 ? (axDy / axL) : -1;
 
-            // 用中间角度处真实三维局部切向量对齐轨迹主方向（避免跨过投影极值点时 min->max 反转）
             var midDeg = 0.5 * (minDeg + maxDeg);
             var pMid0 = camera.project(_ptAtDeg(midDeg - 2.0));
             var pMid1 = camera.project(_ptAtDeg(midDeg + 2.0));
@@ -1731,11 +1911,10 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
             }
 
             var halfW = Math.max(18, Math.min(34, screenRadius * 1.15));
-            var bowH = halfW * 0.36;
+            var bowH = halfW * 0.34;
             var yShift = (jid2 === 21) ? -Math.min(26, camera.h * 0.11) : 0;
 
             function _edgePt(uNorm) {
-                // uNorm in [-1, 1] 对应 minDeg -> maxDeg
                 var ang = uNorm * 1.05;
                 var bx = cProj.x + perpX * (Math.sin(ang) * halfW) + upX * (yShift - (1 - Math.cos(ang)) * bowH);
                 var by = cProj.y + perpY * (Math.sin(ang) * halfW) + upY * (yShift - (1 - Math.cos(ang)) * bowH);
@@ -1743,13 +1922,11 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
             }
 
             for (var es = 0; es <= 14; es++) {
-                var un = -1 + 2 * (es / 14);
-                arc2d.push(_edgePt(un));
+                arc2d.push(_edgePt(-1 + 2 * (es / 14)));
             }
             var curU = (maxDeg - minDeg) > 1e-4 ? (-1 + 2 * ((curDeg2 - minDeg) / (maxDeg - minDeg))) : 0;
             pointer2d = _edgePt(curU);
-            if (Math.abs(item.vel) > 0.35) {
-                // 独立按当前角度与角速度计算实时三维投影位移，并通过最终箭头点积门禁防止任何反向
+            if (isPlaying && !isHolding && Math.abs(item.vel) > 0.35) {
                 var velSign = item.vel > 0 ? 1 : -1;
                 var pNow3 = camera.project(_ptAtDeg(curDeg2));
                 var pNext3 = camera.project(_ptAtDeg(curDeg2 + velSign * 6.0));
@@ -1760,7 +1937,7 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
                     var dirSign = liveDot >= 0 ? 1 : -1;
                     var du = dirSign * 0.28;
                     var nextE = _edgePt(Math.max(-1.08, Math.min(1.08, curU + du)));
-                    var candArrow = _projectArrowHead(pointer2d[0], pointer2d[1], nextE[0], nextE[1], 7.0);
+                    var candArrow = _projectArrowHead(pointer2d[0], pointer2d[1], nextE[0], nextE[1], arrowSize);
                     if (candArrow) {
                         var abx = 0.5 * (candArrow[1][0] + candArrow[2][0]);
                         var aby = 0.5 * (candArrow[1][1] + candArrow[2][1]);
@@ -1775,6 +1952,7 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
         arcs.push({
             id: jid2,
             role: item.role,
+            isGripper: false,
             center2d: [cProj.x, cProj.y],
             arc2d: arc2d,
             pointer2d: pointer2d,
@@ -1790,23 +1968,128 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds) {
 }
 
 // ============================================================================
-// 防遮挡关节标签布局（8 方向候选 + 优先级排序 + 小尺寸紧凑保护）
+// 实体轮廓分带 + 外侧硬无冲突关节标签布局（永不覆盖机身）
 // ============================================================================
 function _rectsOverlap(a, b, pad) {
-    var p = pad || 2;
+    var p = pad || 0;
     return !(a.x + a.w + p <= b.x || b.x + b.w + p <= a.x || a.y + a.h + p <= b.y || b.y + b.h + p <= a.y);
 }
 
-function layoutJointLabels(nodes, bounds, exclusions) {
+// 从已投影的实体面片以 6px 为一行建立无空隙轮廓左右边界（边-分带交点精确包络，双向外扩 >= 5px）
+function buildSilhouetteBands(geometry, width, height) {
+    var step = 6;
+    var pad = 5.5;
+    var nRows = Math.max(1, Math.ceil(height / step) + 1);
+    var minXs = [];
+    var maxXs = [];
+    for (var r = 0; r < nRows; r++) {
+        minXs.push(Infinity);
+        maxXs.push(-Infinity);
+    }
+    var gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+
+    function _updateRow(row, x) {
+        if (row >= 0 && row < nRows) {
+            if (x < minXs[row]) minXs[row] = x;
+            if (x > maxXs[row]) maxXs[row] = x;
+        }
+    }
+    function _mark(x, y) {
+        if (!isFinite(x) || !isFinite(y)) return;
+        if (x < gMinX) gMinX = x;
+        if (x > gMaxX) gMaxX = x;
+        if (y < gMinY) gMinY = y;
+        if (y > gMaxY) gMaxY = y;
+        _updateRow(Math.floor(y / step), x);
+    }
+
+    var faces = (geometry && geometry.faces) ? geometry.faces : [];
+    for (var i = 0; i < faces.length; i++) {
+        var f = faces[i];
+        if (!f || f.kind !== "face" || !f.pts || f.pts.length < 3) continue;
+        var pts = f.pts;
+        for (var e = 0; e < pts.length; e++) {
+            var a = pts[e];
+            var b = pts[(e + 1) % pts.length];
+            _mark(a[0], a[1]);
+            var y0 = a[1], y1 = b[1];
+            var dy = y1 - y0;
+            if (Math.abs(dy) > 1e-4) {
+                var yLo = Math.min(y0, y1);
+                var yHi = Math.max(y0, y1);
+                var rStart = Math.max(0, Math.ceil(yLo / step));
+                var rEnd = Math.min(nRows - 1, Math.floor(yHi / step));
+                for (var rr = rStart; rr <= rEnd; rr++) {
+                    var yBound = rr * step;
+                    var t = (yBound - y0) / dy;
+                    if (t >= 0 && t <= 1) {
+                        var xs = a[0] + (b[0] - a[0]) * t;
+                        _updateRow(rr - 1, xs);
+                        _updateRow(rr, xs);
+                    }
+                }
+            }
+        }
+    }
+
+    var bands = [];
+    for (var r2 = 0; r2 < nRows; r2++) {
+        if (isFinite(minXs[r2]) && isFinite(maxXs[r2])) {
+            bands.push({ minX: minXs[r2] - pad, maxX: maxXs[r2] + pad });
+        } else {
+            bands.push(null);
+        }
+    }
+    var box = isFinite(gMinX)
+        ? { x: gMinX - pad, y: gMinY - pad, w: (gMaxX - gMinX) + pad * 2, h: (gMaxY - gMinY) + pad * 2 }
+        : null;
+    return { step: step, pad: pad, bands: bands, box: box };
+}
+
+function _overlapsSilhouette(box, sil) {
+    if (!sil || !sil.bands) return false;
+    var step = sil.step;
+    var vPad = sil.pad || 5.5;
+    var r0 = Math.max(0, Math.floor((box.y - vPad) / step));
+    var r1 = Math.min(sil.bands.length - 1, Math.floor((box.y + box.h + vPad) / step));
+    for (var r = r0; r <= r1; r++) {
+        var b = sil.bands[r];
+        if (!b) continue;
+        if (!(box.x + box.w <= b.minX || box.x >= b.maxX)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function _formatGroupText(grp) {
+    var ids = grp.map(function (n) { return n.id; }).sort(function (a, b) { return a - b; });
+    if (ids.length <= 2) return ids.map(function (id) { return "J" + id; }).join("/");
+    var runs = [];
+    var rs = ids[0], re = ids[0];
+    for (var ri2 = 1; ri2 < ids.length; ri2++) {
+        if (ids[ri2] === re + 1) {
+            re = ids[ri2];
+        } else {
+            runs.push(rs === re ? ("J" + rs) : (re === rs + 1 ? ("J" + rs + "/J" + re) : ("J" + rs + "-" + re)));
+            rs = re = ids[ri2];
+        }
+    }
+    runs.push(rs === re ? ("J" + rs) : (re === rs + 1 ? ("J" + rs + "/J" + re) : ("J" + rs + "-" + re)));
+    var joined = runs.join(",");
+    if (joined.length <= 13) return joined;
+    return "J" + ids[0] + "/J" + ids[1] + "+" + (ids.length - 2);
+}
+
+function layoutJointLabels(nodes, bounds, exclusions, silhouette, isModal) {
     var placed = [];
     if (!nodes || !nodes.length) return placed;
 
     var w = bounds.w, h = bounds.h;
-    var margin = 5;
-    var chipH = h < 190 ? 16 : 18;
-    var fontPx = 11;
+    var margin = 6;
+    var fontPx = isModal ? 12 : 11;
+    var chipH = isModal ? 18 : 16;
 
-    // 仅布局重点关节；按优先级（隔离 > 检测 > 辅助）排序
     var hiNodes = [];
     var disBoxes = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -1817,17 +2100,17 @@ function layoutJointLabels(nodes, bounds, exclusions) {
             }
         }
     }
-    var prio = { disabled: 3, tested: 2, clearance: 1 };
-    hiNodes.sort(function (a, b) {
-        var pa = prio[a.role] || 0, pb = prio[b.role] || 0;
-        if (pa !== pb) return pb - pa;
-        return a.id - b.id;
-    });
+    if (!hiNodes.length) return placed;
+
+    var bodyBox = (silhouette && silhouette.box) ? silhouette.box : null;
+    var centerX = bodyBox ? (bodyBox.x + bodyBox.w * 0.5) : (w * 0.5);
 
     function _inBounds(box) {
         return box.x >= margin && box.x + box.w <= w - margin && box.y >= margin && box.y + box.h <= h - margin;
     }
     function _hasHardConflict(box) {
+        if (!_inBounds(box)) return true;
+        if (_overlapsSilhouette(box, silhouette)) return true;
         for (var p = 0; p < placed.length; p++) {
             if (_rectsOverlap(box, placed[p], 2)) return true;
         }
@@ -1841,193 +2124,167 @@ function layoutJointLabels(nodes, bounds, exclusions) {
         }
         return false;
     }
-    function _softNodePenalty(box, selfNode) {
-        var pen = 0;
-        for (var oi = 0; oi < hiNodes.length; oi++) {
-            var on = hiNodes[oi];
-            if (on.x >= box.x - 6 && on.x <= box.x + box.w + 6 && on.y >= box.y - 6 && on.y <= box.y + box.h + 6) {
-                pen += (on === selfNode ? 180 : 240);
-            }
-        }
-        return pen;
+
+    function _chipWidth(text) {
+        return Math.max(28, Math.round(text.length * (fontPx * 0.62) + 10));
     }
 
-    // 侧栏无冲突扫描放置器（左右主栏 + 内缩次栏，逐 3px 搜索零硬冲突槽位）
-    function _findRailSlot(nd, cw, preferLeft) {
-        var rails = preferLeft
-            ? [margin, Math.max(margin, w - cw - margin), margin + cw + 4, Math.max(margin, w - cw * 2 - margin - 4)]
-            : [Math.max(margin, w - cw - margin), margin, Math.max(margin, w - cw * 2 - margin - 4), margin + cw + 4];
+    // 仅在机器人投影外侧空白（左右外栏及必要时的上下边栏）寻找无碰撞槽位，绝不回退覆盖机身
+    function _findOuterSlot(anchorX, anchorY, cw, preferLeft) {
+        var edgeL = margin;
+        var edgeR = Math.max(margin, w - cw - margin);
+        var candXs = [];
+        function _pushX(vx) {
+            var r = Math.round(vx);
+            if (r >= margin && r + cw <= w - margin && candXs.indexOf(r) < 0) candXs.push(r);
+        }
+
+        // 先根据锚点所在行处的真实轮廓外沿生成紧贴轮廓外的优雅外栏 X
+        var nearL = edgeL, nearR = edgeR;
+        if (silhouette && silhouette.bands) {
+            var rMid = Math.max(0, Math.min(silhouette.bands.length - 1, Math.floor(anchorY / silhouette.step)));
+            var b = silhouette.bands[rMid];
+            if (b) {
+                nearL = Math.max(margin, b.minX - cw - 8);
+                nearR = Math.min(edgeR, b.maxX + 8);
+            }
+        } else if (bodyBox) {
+            nearL = Math.max(margin, bodyBox.x - cw - 8);
+            nearR = Math.min(edgeR, bodyBox.x + bodyBox.w + 8);
+        }
+
+        if (preferLeft) {
+            _pushX(nearL); _pushX(edgeL); _pushX(margin + cw + 4);
+            _pushX(nearR); _pushX(edgeR); _pushX(edgeR - cw - 4);
+        } else {
+            _pushX(nearR); _pushX(edgeR); _pushX(edgeR - cw - 4);
+            _pushX(nearL); _pushX(edgeL); _pushX(margin + cw + 4);
+        }
+
         var best = null, bestScore = Infinity;
-        for (var ri = 0; ri < rails.length; ri++) {
-            var rx = rails[ri];
-            if (rx < margin || rx + cw > w - margin) continue;
+        for (var xi = 0; xi < candXs.length; xi++) {
+            var rx = candXs[xi];
+            var sidePenalty = (preferLeft && rx > centerX) || (!preferLeft && rx + cw < centerX) ? 90 : 0;
             for (var ry = margin; ry <= h - chipH - margin; ry += 3) {
                 var box = { x: rx, y: ry, w: cw, h: chipH };
                 if (_hasHardConflict(box)) continue;
-                var sc = ri * 40 + Math.hypot((rx + cw * 0.5) - nd.x, (ry + chipH * 0.5) - nd.y) + _softNodePenalty(box, nd);
+                var sc = sidePenalty + xi * 12 + Math.abs((ry + chipH * 0.5) - anchorY) * 1.2 + Math.abs((rx + cw * 0.5) - anchorX) * 0.18;
                 if (sc < bestScore) {
                     bestScore = sc;
                     best = box;
                 }
             }
-            if (best && ri < 2) break;
+            if (best && bestScore < 48 && xi < 2) break;
+        }
+        if (best) return best;
+
+        // 兜底全局细网格扫描（仍严格满足 _hasHardConflict 包括实体轮廓与全部排除区）
+        var stepX = Math.max(8, Math.floor((w - cw) / 14));
+        for (var gx = margin; gx <= w - cw - margin; gx += stepX) {
+            for (var gy = margin; gy <= h - chipH - margin; gy += 4) {
+                var gb = { x: gx, y: gy, w: cw, h: chipH };
+                if (_hasHardConflict(gb)) continue;
+                var gd = Math.hypot((gx + cw * 0.5) - anchorX, (gy + chipH * 0.5) - anchorY);
+                if (gd < bestScore) {
+                    bestScore = gd;
+                    best = gb;
+                }
+            }
         }
         return best;
     }
 
-    // 紧凑分栏布局（严格禁止跨角色合并；隔离轴独立；所有槽位硬避让已放置标签、隔离节点与排除区）
-    function _compactPack(list) {
-        var leftItems = [], rightItems = [];
-        for (var c = 0; c < list.length; c++) {
-            if (list[c].x < w * 0.5) leftItems.push(list[c]);
-            else rightItems.push(list[c]);
+    function _packCompactSide(sideList, isLeft) {
+        if (!sideList.length) return;
+        var disList = [], tstList = [], clrList = [];
+        for (var k = 0; k < sideList.length; k++) {
+            if (sideList[k].role === "disabled") disList.push(sideList[k]);
+            else if (sideList[k].role === "tested") tstList.push(sideList[k]);
+            else clrList.push(sideList[k]);
         }
-        function _packSide(sideList, isLeft) {
-            var disList = [], tstList = [], clrList = [];
-            for (var i2 = 0; i2 < sideList.length; i2++) {
-                if (sideList[i2].role === "disabled") disList.push(sideList[i2]);
-                else if (sideList[i2].role === "tested") tstList.push(sideList[i2]);
-                else clrList.push(sideList[i2]);
-            }
-            disList.sort(function (a, b) { return a.y - b.y; });
-            tstList.sort(function (a, b) { return a.y - b.y; });
-            clrList.sort(function (a, b) { return a.y - b.y; });
+        disList.sort(function (a, b) { return a.y - b.y; });
+        tstList.sort(function (a, b) { return a.y - b.y; });
+        clrList.sort(function (a, b) { return a.y - b.y; });
 
-            var maxSlots = Math.max(3, Math.floor((h - 24) / (chipH + 2)));
-            var groups = [];
-            for (var di2 = 0; di2 < disList.length; di2++) groups.push([disList[di2]]);
-            var remSlots = Math.max(1, maxSlots - groups.length);
-            function _bucketGroups(arr, slotBudget) {
-                if (!arr.length) return;
-                var gs = Math.max(1, Math.ceil(arr.length / Math.max(1, slotBudget)));
-                for (var s = 0; s < arr.length; s += gs) groups.push(arr.slice(s, s + gs));
-            }
-            var nonDisCount = tstList.length + clrList.length;
-            if (nonDisCount > 0) {
-                var tstBudget = tstList.length ? Math.max(1, Math.round(remSlots * tstList.length / nonDisCount)) : 0;
-                var clrBudget = clrList.length ? Math.max(1, remSlots - tstBudget) : 0;
-                _bucketGroups(tstList, tstBudget);
-                _bucketGroups(clrList, clrBudget);
-            }
-
-            function _formatGroupText(grp) {
-                var ids = grp.map(function (n) { return n.id; }).sort(function (a, b) { return a - b; });
-                if (ids.length <= 2) return ids.map(function (id) { return "J" + id; }).join("/");
-                var runs = [];
-                var rs = ids[0], re = ids[0];
-                for (var ri2 = 1; ri2 < ids.length; ri2++) {
-                    if (ids[ri2] === re + 1) {
-                        re = ids[ri2];
-                    } else {
-                        runs.push(rs === re ? ("J" + rs) : (re === rs + 1 ? ("J" + rs + "/J" + re) : ("J" + rs + "-" + re)));
-                        rs = re = ids[ri2];
-                    }
-                }
-                runs.push(rs === re ? ("J" + rs) : (re === rs + 1 ? ("J" + rs + "/J" + re) : ("J" + rs + "-" + re)));
-                var joined = runs.join(",");
-                if (joined.length <= 13) return joined;
-                return "J" + ids[0] + "/J" + ids[1] + "+" + (ids.length - 2);
-            }
-
-            for (var gi2 = 0; gi2 < groups.length; gi2++) {
-                var grp = groups[gi2];
-                var text = _formatGroupText(grp);
-                var cw = Math.max(26, text.length * 6.5 + 11);
-                var box = _findRailSlot(grp[0], cw, isLeft);
-                if (!box) {
-                    // 全画布无硬冲突网格搜索（仍严格调用 _hasHardConflict，绝不覆盖旋转弧、+Z、双脚距或隔离节点）
-                    var bestGrid = null, bestGridDist = Infinity;
-                    for (var gx = margin; gx <= w - cw - margin; gx += 12) {
-                        for (var gy2 = margin; gy2 <= h - chipH - margin; gy2 += 4) {
-                            var tb = { x: gx, y: gy2, w: cw, h: chipH };
-                            if (_hasHardConflict(tb)) continue;
-                            var gd = Math.hypot((gx + cw * 0.5) - grp[0].x, (gy2 + chipH * 0.5) - grp[0].y);
-                            if (gd < bestGridDist) {
-                                bestGridDist = gd;
-                                bestGrid = tb;
-                            }
-                        }
-                    }
-                    box = bestGrid;
-                }
-                if (box) {
-                    placed.push({
-                        id: grp[0].id,
-                        text: text,
-                        role: grp[0].role,
-                        anchorX: grp[0].x,
-                        anchorY: grp[0].y,
-                        x: box.x,
-                        y: box.y,
-                        w: box.w,
-                        h: box.h,
-                        fontPx: fontPx,
-                        leader: true
-                    });
-                }
+        var maxSlots = Math.max(2, Math.floor((h - 24) / (chipH + 2)));
+        var groups = [];
+        for (var d = 0; d < disList.length; d++) groups.push([disList[d]]);
+        var rem = Math.max(1, maxSlots - groups.length);
+        function _bucket(arr, budget) {
+            if (!arr.length || budget <= 0) return;
+            var gs = Math.max(1, Math.ceil(arr.length / budget));
+            for (var s = 0; s < arr.length; s += gs) groups.push(arr.slice(s, s + gs));
+        }
+        var nonDis = tstList.length + clrList.length;
+        if (nonDis > 0) {
+            var tBud = tstList.length ? Math.max(1, Math.round(rem * tstList.length / nonDis)) : 0;
+            var cBud = clrList.length ? Math.max(1, rem - tBud) : 0;
+            _bucket(tstList, tBud);
+            _bucket(clrList, cBud);
+        }
+        for (var g = 0; g < groups.length; g++) {
+            var grp = groups[g];
+            var txt = _formatGroupText(grp);
+            var cw = _chipWidth(txt);
+            var slot = _findOuterSlot(grp[0].x, grp[0].y, cw, isLeft);
+            if (slot) {
+                placed.push({
+                    id: grp[0].id,
+                    text: txt,
+                    role: grp[0].role,
+                    anchorX: grp[0].x,
+                    anchorY: grp[0].y,
+                    x: slot.x,
+                    y: slot.y,
+                    w: slot.w,
+                    h: slot.h,
+                    fontPx: fontPx,
+                    leader: true
+                });
             }
         }
-        _packSide(leftItems, true);
-        _packSide(rightItems, false);
     }
 
+    // 优先级：隔离 > 测试 > 避碰；同优先级按屏幕纵坐标排序，保证引线顺滑少交叉
+    var prio = { disabled: 3, tested: 2, clearance: 1 };
+    hiNodes.sort(function (a, b) {
+        var pa = prio[a.role] || 0, pb = prio[b.role] || 0;
+        if (pa !== pb) return pb - pa;
+        if (Math.abs(a.y - b.y) > 2) return a.y - b.y;
+        return a.id - b.id;
+    });
+
     if (h <= 185 && hiNodes.length > 9) {
-        _compactPack(hiNodes);
+        var cLeft = [], cRight = [];
+        for (var ci = 0; ci < hiNodes.length; ci++) {
+            if (hiNodes[ci].x < centerX) cLeft.push(hiNodes[ci]);
+            else cRight.push(hiNodes[ci]);
+        }
+        _packCompactSide(cLeft, true);
+        _packCompactSide(cRight, false);
         return placed;
     }
 
-    // 12 方向 × 5 半径硬无冲突径向搜索，找不到则回退至侧栏无冲突扫描；仍不足则对剩余同角色合并
-    var dirs = [];
-    for (var da = 0; da < 12; da++) {
-        var ang = (da / 12) * Math.PI * 2;
-        dirs.push([Math.cos(ang), Math.sin(ang)]);
-    }
-    var dists = [16, 24, 34, 46, 60];
     var unplaced = [];
-
     for (var ni = 0; ni < hiNodes.length; ni++) {
         var nd = hiNodes[ni];
         var label = "J" + nd.id;
-        var cw2 = Math.max(26, label.length * (fontPx * 0.64) + 12);
-        var bestBox = null;
-        var bestCost = Infinity;
-
-        for (var di = 0; di < dists.length; di++) {
-            var rad = dists[di];
-            for (var k = 0; k < dirs.length; k++) {
-                var dx = dirs[k][0] * rad;
-                var dy = dirs[k][1] * rad;
-                var bx = nd.x + dx - (dx < -3 ? cw2 : (dx > 3 ? 0 : cw2 * 0.5));
-                var by = nd.y + dy - chipH * 0.5;
-                var box = { x: bx, y: by, w: cw2, h: chipH };
-                if (!_inBounds(box)) continue;
-                if (_hasHardConflict(box)) continue;
-                var cost = di * 10 + Math.hypot(dx, dy) * 0.35 + _softNodePenalty(box, nd);
-                if (cost < bestCost) {
-                    bestCost = cost;
-                    bestBox = box;
-                }
-            }
-            if (bestBox && bestCost < 120) break;
-        }
-
-        if (!bestBox) {
-            bestBox = _findRailSlot(nd, cw2, nd.x < w * 0.5);
-        }
-
-        if (bestBox) {
+        var cw2 = _chipWidth(label);
+        var preferLeft = nd.x < centerX;
+        var box = _findOuterSlot(nd.x, nd.y, cw2, preferLeft);
+        if (box) {
             placed.push({
                 id: nd.id,
                 text: label,
                 role: nd.role,
                 anchorX: nd.x,
                 anchorY: nd.y,
-                x: bestBox.x,
-                y: bestBox.y,
-                w: bestBox.w,
-                h: bestBox.h,
+                x: box.x,
+                y: box.y,
+                w: box.w,
+                h: box.h,
                 fontPx: fontPx,
-                leader: Math.hypot((bestBox.x + bestBox.w * 0.5) - nd.x, (bestBox.y + bestBox.h * 0.5) - nd.y) > 15
+                leader: true
             });
         } else {
             unplaced.push(nd);
@@ -2035,7 +2292,13 @@ function layoutJointLabels(nodes, bounds, exclusions) {
     }
 
     if (unplaced.length > 0) {
-        _compactPack(unplaced);
+        var uLeft = [], uRight = [];
+        for (var ui = 0; ui < unplaced.length; ui++) {
+            if (unplaced[ui].x < centerX) uLeft.push(unplaced[ui]);
+            else uRight.push(unplaced[ui]);
+        }
+        _packCompactSide(uLeft, true);
+        _packCompactSide(uRight, false);
     }
     return placed;
 }
@@ -2113,13 +2376,25 @@ function _strokePath2D(ctx, pts, color, width, dash) {
     _setDash(ctx, []);
 }
 
+function _drawOpenChevron(ctx, arrowPts, color, lineW) {
+    if (!arrowPts || arrowPts.length < 3) return;
+    ctx.beginPath();
+    ctx.moveTo(arrowPts[1][0], arrowPts[1][1]);
+    ctx.lineTo(arrowPts[0][0], arrowPts[0][1]);
+    ctx.lineTo(arrowPts[2][0], arrowPts[2][1]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineW || 1.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+}
+
 // ============================================================================
-// 分层渲染管线（8 层）
+// 分层渲染管线（展台 -> 底层轨迹 -> 机器人实体 -> 实时端点/细弧 -> 节点/文字/隔离顶层）
 // ============================================================================
 function drawStage(ctx, scene, pose, camera, pal) {
     var w = camera.w, h = camera.h;
 
-    // 1. 柔光工作室展台背景
     var bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0.0, pal.stageTop);
     bg.addColorStop(0.58, pal.stageMid);
@@ -2138,7 +2413,6 @@ function drawStage(ctx, scene, pose, camera, pal) {
     var gy = scene.groundY;
     var susp = scene.requiresSuspension;
 
-    // 地面参考圆盘/底板与低对比度透视网格
     var floorCorners = [
         camera.project([-0.42, gy, -0.32]),
         camera.project([ 0.42, gy, -0.32]),
@@ -2161,7 +2435,6 @@ function drawStage(ctx, scene, pose, camera, pal) {
         _strokeLine3D(ctx, camera, [gj * 0.14, gy, -0.33], [gj * 0.14, gy, 0.33], gridCol, 1.0, gridDash);
     }
 
-    // 2. 足底接触阴影与悬空吊挂支架
     if (pose) {
         var feet = [pose.leftFoot, pose.rightFoot];
         for (var fi = 0; fi < feet.length; fi++) {
@@ -2194,6 +2467,32 @@ function drawStage(ctx, scene, pose, camera, pal) {
     }
 }
 
+// 底层空间轨迹（先于机器人绘制，使经过胸口/身体后方的线条被实体自然遮挡）
+function drawTrailsUnder(ctx, trails, pal, isModal) {
+    if (!trails || !trails.length) return;
+    var elapsedW = isModal ? 2.0 : 1.6;
+    var elapsedAlpha = isModal ? 0.78 : 0.72;
+    var futureW = isModal ? 1.3 : 1.1;
+    var futureAlpha = isModal ? 0.36 : 0.32;
+
+    for (var i = 0; i < trails.length; i++) {
+        var tr = trails[i];
+        var col = tr.isClearanceOnly ? pal.trailClearance : pal.trail;
+        if (tr.upcoming2d.length >= 2) {
+            ctx.save();
+            ctx.globalAlpha = futureAlpha;
+            _strokePath2D(ctx, tr.upcoming2d, pal.trailFuture, futureW, [4, 4]);
+            ctx.restore();
+        }
+        if (tr.elapsed2d.length >= 2) {
+            ctx.save();
+            ctx.globalAlpha = elapsedAlpha;
+            _strokePath2D(ctx, tr.elapsed2d, col, elapsedW, []);
+            ctx.restore();
+        }
+    }
+}
+
 function drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds) {
     if (!geometry) return;
     var items = geometry.faces;
@@ -2219,7 +2518,6 @@ function drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds) {
         }
     }
 
-    // 第 5 层：透视模式下的完整内部骨架
     if (xray && pose && scene) {
         var pts = pose.pts;
         var meta = scene.jointsMeta;
@@ -2231,134 +2529,100 @@ function drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds) {
             if (!prev) continue;
             var role = jointRole(jm.id, scene.testedIds, scene.clearanceIds, disabledIds);
             var col = (role === "neutral") ? pal.xrayBone : roleColor(role, pal);
-            _strokeLine3D(ctx, camera, prev, cur, col, role === "neutral" ? 2.0 : 3.2, []);
+            _strokeLine3D(ctx, camera, prev, cur, col, role === "neutral" ? 2.0 : 3.0, []);
         }
-        var endIds = [6, 12, 19, 20, 22];
+        // 透视模式下，双脚与头部画末端线，双爪改画真实横向开合双指骨架
+        var endIds = [6, 12, 22];
         for (var ei = 0; ei < endIds.length; ei++) {
             var eid = endIds[ei];
             var tip = pose.ends[String(eid)];
             var base = pts[eid - 1];
             if (!tip || !base) continue;
             var erole = jointRole(eid, scene.testedIds, scene.clearanceIds, disabledIds);
-            _strokeLine3D(ctx, camera, base, tip, erole === "neutral" ? pal.xrayBone : roleColor(erole, pal), 2.4, []);
+            _strokeLine3D(ctx, camera, base, tip, erole === "neutral" ? pal.xrayBone : roleColor(erole, pal), 2.2, []);
+        }
+        var hands = [
+            { id: 19, hand: pose.rightHand },
+            { id: 20, hand: pose.leftHand }
+        ];
+        for (var hi2 = 0; hi2 < hands.length; hi2++) {
+            var hh = hands[hi2];
+            if (!hh.hand) continue;
+            var gg = resolveGripper(hh.hand, hh.hand.openingDeg);
+            if (!gg) continue;
+            var hRole = jointRole(hh.id, scene.testedIds, scene.clearanceIds, disabledIds);
+            var hCol = hRole === "neutral" ? pal.xrayBone : roleColor(hRole, pal);
+            _strokeLine3D(ctx, camera, gg.outerPivot, gg.outerTip, hCol, 2.2, []);
+            _strokeLine3D(ctx, camera, gg.innerPivot, gg.innerTip, hCol, 1.8, []);
         }
     }
 }
 
-function drawMotion(ctx, trails, arcs, pal) {
-    // 6a. 末端 3D 动线轨迹（底描边 + 全程淡底 + 未走虚线 + 已走实线 + 起终点 + 方向箭头 + 当前光点）
+// 顶层实时运动提示（细端点、单一开口方向箭头、轻透旋转/开合弧）
+function drawMotionOverlay(ctx, trails, arcs, pal, isModal) {
+    var dotR = isModal ? 3.0 : 2.5;
+    var chevronW = isModal ? 1.8 : 1.5;
+
     for (var i = 0; i < trails.length; i++) {
         var tr = trails[i];
-        var fullPts = tr.full2d.map(function (p) { return [p.x, p.y]; });
+        var col = tr.isClearanceOnly ? pal.trailClearance : pal.trail;
 
-        // 高对比细底描边
-        _strokePath2D(ctx, fullPts, pal.trailHalo, 4.4, []);
-        // 全程淡底线
-        _strokePath2D(ctx, fullPts, pal.trailDim, 1.8, []);
-        // 尚未经过的路径（虚线）
-        if (tr.upcoming2d.length >= 2) {
-            _strokePath2D(ctx, tr.upcoming2d, pal.trail, 2.0, [5, 4]);
-        }
-        // 已经过的路径（高亮实线）
-        if (tr.elapsed2d.length >= 2) {
-            _strokePath2D(ctx, tr.elapsed2d, pal.trail, 3.0, []);
-        }
-
-        // 阶段峰值刻度菱形
-        for (var pk = 0; pk < tr.peaks.length; pk++) {
-            var px = tr.peaks[pk][0], py = tr.peaks[pk][1];
-            _drawPoly2D(ctx, [[px, py - 3.2], [px + 3.2, py], [px, py + 3.2], [px - 3.2, py]], pal.trailHalo, pal.trail, 1.3);
-        }
-
-        // 轨迹切线方向箭头
-        for (var ai = 0; ai < tr.arrows.length; ai++) {
-            _drawPoly2D(ctx, tr.arrows[ai].pts, pal.trail, pal.trailHalo, 0.9);
-        }
+        ctx.save();
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.arc(tr.cur2d[0], tr.cur2d[1], dotR, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
         if (tr.liveArrow) {
-            _drawPoly2D(ctx, tr.liveArrow, pal.trail, pal.trailHalo, 1.2);
+            _drawOpenChevron(ctx, tr.liveArrow, col, chevronW);
         }
-
-        // 起点空心圆 & 终点空心菱形（往返闭合时合并同心标记）
-        var sx = tr.start2d[0], sy = tr.start2d[1];
-        ctx.beginPath();
-        ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
-        ctx.fillStyle = pal.trailHalo;
-        ctx.fill();
-        ctx.strokeStyle = pal.trail;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-
-        if (tr.closedLoop) {
-            _drawPoly2D(ctx, [[sx, sy - 6.0], [sx + 6.0, sy], [sx, sy + 6.0], [sx - 6.0, sy]], null, pal.trail, 1.4);
-        } else {
-            var ex = tr.end2d[0], ey = tr.end2d[1];
-            _drawPoly2D(ctx, [[ex, ey - 4.4], [ex + 4.4, ey], [ex, ey + 4.4], [ex - 4.4, ey]], pal.trailHalo, pal.trail, 1.6);
-        }
-
-        // 当前末端光点 + 外环
-        var cx = tr.cur2d[0], cy = tr.cur2d[1];
-        ctx.beginPath();
-        ctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
-        ctx.fillStyle = pal.trailDim;
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(cx, cy, 4.1, 0, Math.PI * 2);
-        ctx.fillStyle = pal.trail;
-        ctx.fill();
-        ctx.strokeStyle = pal.ringOuter;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+        ctx.restore();
     }
 
-    // 6b. 独立关节旋转弧（直观呈现 J21 偏航、J22 俯仰、髋/肩/肘/腕旋转范围与实时方向）
     for (var j = 0; j < arcs.length; j++) {
         var arc = arcs[j];
-        var col = (arc.role === "neutral") ? pal.trail : roleColor(arc.role, pal);
-        if (arc.arc2d.length < 2) continue;
+        if (!arc.arc2d || arc.arc2d.length < 2) continue;
+        var aCol = arc.isGripper ? pal.trail : ((arc.role === "neutral") ? pal.trail : roleColor(arc.role, pal));
 
-        // 柔和范围扇区（仅非退化视角）
-        if (!arc.edgeOn) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(arc.center2d[0], arc.center2d[1]);
-            for (var s = 0; s < arc.arc2d.length; s++) {
-                ctx.lineTo(arc.arc2d[s][0], arc.arc2d[s][1]);
-            }
-            ctx.closePath();
-            ctx.globalAlpha = pal.dark ? 0.14 : 0.13;
-            ctx.fillStyle = col;
-            ctx.fill();
-            ctx.restore();
-        }
-
-        // 旋转弧底描边 + 彩色主弧
-        _strokePath2D(ctx, arc.arc2d, pal.trailHalo, 4.0, []);
-        _strokePath2D(ctx, arc.arc2d, col, 2.2, []);
-
-        // 起止端点小刻度
-        var a0 = arc.arc2d[0], a1 = arc.arc2d[arc.arc2d.length - 1];
-        ctx.fillStyle = col;
-        ctx.beginPath(); ctx.arc(a0[0], a0[1], 2.2, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(a1[0], a1[1], 2.2, 0, Math.PI * 2); ctx.fill();
-
-        // 当前角度指针与实时方向箭头
+        ctx.save();
+        ctx.globalAlpha = 0.60;
+        _strokePath2D(ctx, arc.arc2d, aCol, 1.4, []);
         if (arc.pointer2d) {
-            if (!arc.edgeOn) {
-                _strokePath2D(ctx, [arc.center2d, arc.pointer2d], pal.trailHalo, 3.0, []);
-                _strokePath2D(ctx, [arc.center2d, arc.pointer2d], col, 1.7, []);
-            }
+            ctx.globalAlpha = 0.88;
             ctx.beginPath();
-            ctx.arc(arc.pointer2d[0], arc.pointer2d[1], 3.5, 0, Math.PI * 2);
-            ctx.fillStyle = col;
+            ctx.arc(arc.pointer2d[0], arc.pointer2d[1], isModal ? 2.8 : 2.4, 0, Math.PI * 2);
+            ctx.fillStyle = aCol;
             ctx.fill();
-            ctx.strokeStyle = pal.ringOuter;
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
         }
         if (arc.dirArrow) {
-            _drawPoly2D(ctx, arc.dirArrow, col, pal.trailHalo, 1.0);
+            ctx.globalAlpha = 0.88;
+            _drawOpenChevron(ctx, arc.dirArrow, aCol, chevronW);
+        }
+        ctx.restore();
+    }
+}
+
+function _trailExclusionBoxes(trails) {
+    var boxes = [];
+    if (!trails) return boxes;
+    for (var i = 0; i < trails.length; i++) {
+        var pts = trails[i].full2d || [];
+        var step = Math.max(1, Math.floor(pts.length / 6));
+        for (var s = 0; s < pts.length; s += step) {
+            var end = Math.min(pts.length - 1, s + step);
+            var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (var k = s; k <= end; k++) {
+                if (pts[k].x < minX) minX = pts[k].x;
+                if (pts[k].y < minY) minY = pts[k].y;
+                if (pts[k].x > maxX) maxX = pts[k].x;
+                if (pts[k].y > maxY) maxY = pts[k].y;
+            }
+            if (isFinite(minX)) {
+                boxes.push({ x: minX - 4, y: minY - 4, w: (maxX - minX) + 8, h: (maxY - minY) + 8 });
+            }
         }
     }
+    return boxes;
 }
 
 function _arcExclusionBoxes(arcs) {
@@ -2367,7 +2631,6 @@ function _arcExclusionBoxes(arcs) {
     for (var i = 0; i < arcs.length; i++) {
         var arc = arcs[i];
         var pts = arc.arc2d || [];
-        // 将圆弧按段拆成紧凑小包围盒，精确避让弧线本身而不误伤空白区
         var step = Math.max(1, Math.floor(pts.length / 4));
         for (var s = 0; s < pts.length; s += step) {
             var end = Math.min(pts.length - 1, s + step);
@@ -2383,7 +2646,7 @@ function _arcExclusionBoxes(arcs) {
             }
         }
         if (arc.pointer2d) {
-            boxes.push({ x: arc.pointer2d[0] - 6, y: arc.pointer2d[1] - 6, w: 12, h: 12 });
+            boxes.push({ x: arc.pointer2d[0] - 5, y: arc.pointer2d[1] - 5, w: 10, h: 10 });
         }
         if (arc.dirArrow) {
             var aMinX = Infinity, aMinY = Infinity, aMaxX = -Infinity, aMaxY = -Infinity;
@@ -2401,8 +2664,73 @@ function _arcExclusionBoxes(arcs) {
     return boxes;
 }
 
-function computeAnnotations(scene, pose, camera, pal, disabledIds, arcs) {
-    if (!scene || !pose) return { nodes: [], nonDisabledNodes: [], disabledNodes: [], labels: [], exclusions: [], footDistCm: 0, forwardInfo: null, footInfo: null };
+// 计算点到矩形的欧氏最小距离（用于保证 "+Z" 文字框距箭头尖端至少 6px）
+function _pointToRectDist(px, py, rect) {
+    var dx = Math.max(rect.x - px, 0, px - (rect.x + rect.w));
+    var dy = Math.max(rect.y - py, 0, py - (rect.y + rect.h));
+    return Math.hypot(dx, dy);
+}
+
+function _layoutForwardInfo(scene, camera) {
+    var gy = scene.groundY;
+    var z0 = camera.project([0, gy, 0.04]);
+    var z1 = camera.project([0, gy, 0.34]);
+    var dx = z1.x - z0.x, dy = z1.y - z0.y;
+    var zLen = Math.hypot(dx, dy);
+    var tw = 52, th = 14, pad = 6;
+
+    if (zLen >= 18) {
+        var ux = dx / zLen, uy = dy / zLen;
+        var nx = -uy, ny = ux;
+        var extAlong = Math.abs(ux) * (tw * 0.5) + Math.abs(uy) * (th * 0.5) + 8;
+        var extNorm = Math.abs(nx) * (tw * 0.5) + Math.abs(ny) * (th * 0.5) + 8;
+
+        var cands = [
+            { cx: z1.x + ux * extAlong, cy: z1.y + uy * extAlong },
+            { cx: z1.x - ux * 6 + nx * extNorm, cy: z1.y - uy * 6 + ny * extNorm },
+            { cx: z1.x - ux * 6 - nx * extNorm, cy: z1.y - uy * 6 - ny * extNorm }
+        ];
+        for (var ci = 0; ci < cands.length; ci++) {
+            var r = { x: cands[ci].cx - tw * 0.5, y: cands[ci].cy - th * 0.5, w: tw, h: th };
+            if (r.x < pad || r.x + r.w > camera.w - pad || r.y < pad || r.y + r.h > camera.h - pad) continue;
+            if (_pointToRectDist(z1.x, z1.y, r) < 5.5) continue;
+            // 确保文字框不压住箭头线段中后段
+            var hitSeg = false;
+            for (var s = 0; s <= 4; s++) {
+                var sx = z0.x + dx * (s / 4), sy = z0.y + dy * (s / 4);
+                if (_pointToRectDist(sx, sy, r) < 3.5) { hitSeg = true; break; }
+            }
+            if (hitSeg) continue;
+            return {
+                mode: "arrow",
+                z0: z0,
+                z1: z1,
+                flx: r.x,
+                fly: r.y + th - 2,
+                textRect: r
+            };
+        }
+    }
+
+    var bx = camera.w - 72, by = camera.h - 25;
+    return {
+        mode: "badge",
+        bx: bx,
+        by: by,
+        bw: 64,
+        bh: 19,
+        textRect: { x: bx, y: by, w: 64, h: 19 }
+    };
+}
+
+function computeAnnotations(scene, pose, camera, pal, disabledIds, arcs, trails, geometry, options) {
+    if (!scene || !pose) {
+        return { nodes: [], nonDisabledNodes: [], disabledNodes: [], labels: [], exclusions: [], silhouette: null, footDistCm: 0, forwardInfo: null, footInfo: null };
+    }
+    var opts = options || {};
+    var wantLabels = opts.showLabels !== false;
+    var isModal = (opts.isModal !== undefined) ? (opts.isModal === true) : (camera.h >= 340);
+
     var pts = pose.pts;
     var meta = scene.jointsMeta;
     var nodes = [];
@@ -2421,7 +2749,6 @@ function computeAnnotations(scene, pose, camera, pal, disabledIds, arcs) {
             color: roleColor(role, pal)
         });
     }
-    // 严格按角色层级排序（普通 -> 避碰辅助 -> 正式检测 -> 已隔离），同角色内部按深度由远至近
     nodes.sort(function (a, b) {
         var la = ROLE_LAYER[a.role] || 0;
         var lb = ROLE_LAYER[b.role] || 0;
@@ -2435,32 +2762,9 @@ function computeAnnotations(scene, pose, camera, pal, disabledIds, arcs) {
         else nonDisabledNodes.push(nodes[ni]);
     }
 
-    var exclusions = _arcExclusionBoxes(arcs);
-    // 右上角缩放百分比浮标（非 100% 时显示）纳入标签排除区，主画布与放大弹窗统一生效
-    if (Math.abs(camera.zoom - 1.0) > 0.02) {
-        var zTxt = Math.round(camera.zoom * 100) + "%";
-        var zW = Math.max(44, zTxt.length * 7.2 + 16);
-        exclusions.push({ x: camera.w - zW - 10, y: 5, w: zW + 6, h: 24 });
-    }
+    var forwardInfo = _layoutForwardInfo(scene, camera);
+
     var gy = scene.groundY;
-
-    // 8a. 前方 (+Z)
-    var z0 = camera.project([0, gy, 0.04]);
-    var z1 = camera.project([0, gy, 0.34]);
-    var zLen = Math.hypot(z1.x - z0.x, z1.y - z0.y);
-    var forwardInfo;
-    if (zLen >= 18) {
-        var flx = Math.max(8, Math.min(camera.w - 64, z1.x - 24));
-        var fly = Math.max(14, Math.min(camera.h - 8, z1.y + 13));
-        forwardInfo = { mode: "arrow", z0: z0, z1: z1, flx: flx, fly: fly };
-        exclusions.push({ x: flx - 3, y: fly - 12, w: 62, h: 16 });
-    } else {
-        var bx = camera.w - 72, by = camera.h - 25;
-        forwardInfo = { mode: "badge", bx: bx, by: by, bw: 64, bh: 19 };
-        exclusions.push({ x: bx, y: by, w: 64, h: 19 });
-    }
-
-    // 8b. 双脚距
     var lf = pose.ends["6"] || pts[5];
     var rf = pose.ends["12"] || pts[11];
     var footDistCm = (lf && rf) ? vDist(lf, rf) * 100.0 : 0;
@@ -2472,90 +2776,102 @@ function computeAnnotations(scene, pose, camera, pal, disabledIds, arcs) {
         if (spanPx >= 58 && camera.h >= 190) {
             var mx = (pL.x + pR.x) * 0.5;
             var my = (pL.y + pR.y) * 0.5;
-            footInfo = { mode: "line", pL: pL, pR: pR, mx: mx, my: my, tw: 54 };
-            exclusions.push({ x: mx - 27, y: my - 9, w: 54, h: 18 });
+            footInfo = { mode: "line", pL: pL, pR: pR, mx: mx, my: my, tw: 54, box: { x: mx - 27, y: my - 9, w: 54, h: 18 } };
         } else {
             var fx = 8, fy = camera.h - 25;
-            footInfo = { mode: "badge", fx: fx, fy: fy, fw: 104, fh: 19 };
-            exclusions.push({ x: fx, y: fy, w: 104, h: 19 });
+            footInfo = { mode: "badge", fx: fx, fy: fy, fw: 104, fh: 19, box: { x: fx, y: fy, w: 104, h: 19 } };
         }
     }
 
-    var labels = layoutJointLabels(nodes, { w: camera.w, h: camera.h }, exclusions);
+    // 标签关闭时真正跳过轮廓扫描、轨迹/弧线排除区和标签布局，节省 CPU
+    if (!wantLabels) {
+        return {
+            nodes: nodes,
+            nonDisabledNodes: nonDisabledNodes,
+            disabledNodes: disabledNodes,
+            labels: [],
+            exclusions: [],
+            silhouette: null,
+            footDistCm: footDistCm,
+            forwardInfo: forwardInfo,
+            footInfo: footInfo
+        };
+    }
+
+    var exclusions = _arcExclusionBoxes(arcs).concat(_trailExclusionBoxes(trails));
+    if (Math.abs(camera.zoom - 1.0) > 0.02) {
+        var zTxt = Math.round(camera.zoom * 100) + "%";
+        var zW = Math.max(44, zTxt.length * 7.2 + 16);
+        exclusions.push({ x: camera.w - zW - 10, y: 5, w: zW + 6, h: 24 });
+    }
+    if (forwardInfo && forwardInfo.textRect) exclusions.push(forwardInfo.textRect);
+    if (footInfo && footInfo.box) exclusions.push(footInfo.box);
+
+    var geomForSil = geometry || buildRobotGeometry(pose, camera, pal, false, "fast");
+    var silhouette = buildSilhouetteBands(geomForSil, camera.w, camera.h);
+    var labels = layoutJointLabels(nodes, { w: camera.w, h: camera.h }, exclusions, silhouette, isModal);
+
     return {
         nodes: nodes,
         nonDisabledNodes: nonDisabledNodes,
         disabledNodes: disabledNodes,
         labels: labels,
         exclusions: exclusions,
+        silhouette: silhouette,
         footDistCm: footDistCm,
         forwardInfo: forwardInfo,
         footInfo: footInfo
     };
 }
 
-function drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledIds, arcs) {
+function drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledIds, arcs, trails, geometry, options) {
     if (!scene || !pose) return { nodes: [], labels: [], footDistCm: 0 };
-    var ann = computeAnnotations(scene, pose, camera, pal, disabledIds, arcs);
+    var opts = options || {};
+    var ann = computeAnnotations(scene, pose, camera, pal, disabledIds, arcs, trails, geometry, opts);
 
-    // 第 7 层：非隔离关节状态环（普通 -> 避碰辅助 -> 正式检测）
+    // 轻量化关节小圆点（普通模式：测试轴 2.8px 绿点，避碰轴 3.0px 蓝空心圈；中性轴仅透视模式显示）
     var nonDis = ann.nonDisabledNodes;
     for (var k = 0; k < nonDis.length; k++) {
         var nd = nonDis[k];
         if (nd.role === "neutral") {
             if (!xray) continue;
             ctx.beginPath();
+            ctx.arc(nd.x, nd.y, 2.4, 0, Math.PI * 2);
+            ctx.fillStyle = nd.color;
+            ctx.fill();
+            ctx.strokeStyle = pal.ringOuter;
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+        } else if (nd.role === "tested") {
+            ctx.beginPath();
             ctx.arc(nd.x, nd.y, 2.8, 0, Math.PI * 2);
             ctx.fillStyle = nd.color;
             ctx.fill();
             ctx.strokeStyle = pal.ringOuter;
-            ctx.lineWidth = 1.0;
-            ctx.stroke();
-        } else if (nd.role === "tested") {
-            ctx.beginPath();
-            ctx.arc(nd.x, nd.y, 7.6, 0, Math.PI * 2);
-            ctx.strokeStyle = pal.ringOuter;
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(nd.x, nd.y, 6.5, 0, Math.PI * 2);
-            ctx.strokeStyle = nd.color;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(nd.x, nd.y, 3.8, 0, Math.PI * 2);
-            ctx.fillStyle = nd.color;
-            ctx.fill();
-            ctx.strokeStyle = pal.ringOuter;
-            ctx.lineWidth = 1.1;
+            ctx.lineWidth = 0.9;
             ctx.stroke();
         } else if (nd.role === "clearance") {
             ctx.beginPath();
-            ctx.arc(nd.x, nd.y, 7.4, 0, Math.PI * 2);
+            ctx.arc(nd.x, nd.y, 3.0, 0, Math.PI * 2);
             ctx.strokeStyle = pal.ringOuter;
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(nd.x, nd.y, 6.3, 0, Math.PI * 2);
-            ctx.strokeStyle = nd.color;
-            ctx.lineWidth = 1.8;
+            ctx.lineWidth = 2.0;
             ctx.stroke();
             ctx.beginPath();
             ctx.arc(nd.x, nd.y, 3.0, 0, Math.PI * 2);
             ctx.strokeStyle = nd.color;
-            ctx.lineWidth = 1.4;
+            ctx.lineWidth = 1.2;
             ctx.stroke();
         }
     }
 
-    // 第 8a 层：方向标记 (+Z)
+    // 方向标记 (+Z)
     var fwd = ann.forwardInfo;
     if (fwd) {
         if (fwd.mode === "arrow") {
-            _strokePath2D(ctx, [[fwd.z0.x, fwd.z0.y], [fwd.z1.x, fwd.z1.y]], pal.forward, 2.0, []);
-            var zHead = _projectArrowHead(fwd.z0.x, fwd.z0.y, fwd.z1.x, fwd.z1.y, 7.5);
+            _strokePath2D(ctx, [[fwd.z0.x, fwd.z0.y], [fwd.z1.x, fwd.z1.y]], pal.forward, 1.8, []);
+            var zHead = _projectArrowHead(fwd.z0.x, fwd.z0.y, fwd.z1.x, fwd.z1.y, 7.0);
             if (zHead) _drawPoly2D(ctx, zHead, pal.forward, null, 0);
-            ctx.font = "bold 11px sans-serif";
+            ctx.font = "600 11px sans-serif";
             ctx.fillStyle = pal.forward;
             ctx.fillText("前方 +Z", fwd.flx, fwd.fly);
         } else {
@@ -2563,37 +2879,37 @@ function drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledI
             ctx.fillStyle = pal.badgeBg; ctx.fill();
             ctx.strokeStyle = pal.badgeBorder; ctx.lineWidth = 1; ctx.stroke();
             ctx.fillStyle = pal.forward;
-            ctx.font = "bold 11px sans-serif";
+            ctx.font = "600 11px sans-serif";
             ctx.fillText("前方 +Z", fwd.bx + 9, fwd.by + 13.5);
         }
     }
 
-    // 第 8b 层：双脚距
+    // 双脚距
     var fi = ann.footInfo;
     if (fi) {
         var footText = ann.footDistCm.toFixed(1) + " cm";
         if (fi.mode === "line") {
-            _strokePath2D(ctx, [[fi.pL.x, fi.pL.y], [fi.pR.x, fi.pR.y]], pal.dimLine, 1.3, [3, 3]);
+            _strokePath2D(ctx, [[fi.pL.x, fi.pL.y], [fi.pR.x, fi.pR.y]], pal.dimLine, 1.2, [3, 3]);
             ctx.fillStyle = pal.dimLine;
-            ctx.fillRect(fi.pL.x - 1, fi.pL.y - 4, 2, 8);
-            ctx.fillRect(fi.pR.x - 1, fi.pR.y - 4, 2, 8);
+            ctx.fillRect(fi.pL.x - 1, fi.pL.y - 3.5, 2, 7);
+            ctx.fillRect(fi.pR.x - 1, fi.pR.y - 3.5, 2, 7);
             _roundedRectPath(ctx, fi.mx - fi.tw * 0.5, fi.my - 9, fi.tw, 18, 4);
             ctx.fillStyle = pal.badgeBg; ctx.fill();
-            ctx.strokeStyle = pal.badgeBorder; ctx.lineWidth = 0.9; ctx.stroke();
+            ctx.strokeStyle = pal.badgeBorder; ctx.lineWidth = 0.8; ctx.stroke();
             ctx.fillStyle = pal.text;
             ctx.font = "600 11px Consolas, monospace";
             ctx.fillText(footText, fi.mx - fi.tw * 0.5 + 6, fi.my + 3.5);
         } else {
             _roundedRectPath(ctx, fi.fx, fi.fy, fi.fw, fi.fh || 19, 5);
             ctx.fillStyle = pal.badgeBg; ctx.fill();
-            ctx.strokeStyle = pal.badgeBorder; ctx.lineWidth = 1; ctx.stroke();
+            ctx.strokeStyle = pal.badgeBorder; ctx.lineWidth = 0.9; ctx.stroke();
             ctx.fillStyle = pal.textMuted;
             ctx.font = "600 11px sans-serif";
             ctx.fillText("双脚距 " + footText, fi.fx + 7, fi.fy + 13.5);
         }
     }
 
-    // 第 8c 层：防遮挡关节标签
+    // 外侧极轻磨砂标签（按需开启；细引线 0.8px alpha=0.35 + 中性细边 0.7px + 无多余彩点）
     var labels = ann.labels;
     for (var li = 0; li < labels.length; li++) {
         var lb = labels[li];
@@ -2601,44 +2917,47 @@ function drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledI
         if (lb.leader) {
             var tx = Math.max(lb.x, Math.min(lb.x + lb.w, lb.anchorX));
             var ty = Math.max(lb.y, Math.min(lb.y + lb.h, lb.anchorY));
-            _strokePath2D(ctx, [[lb.anchorX, lb.anchorY], [tx, ty]], lcol, 1.1, []);
+            ctx.save();
+            ctx.globalAlpha = pal.leaderAlpha || 0.35;
+            _strokePath2D(ctx, [[lb.anchorX, lb.anchorY], [tx, ty]], lcol, 0.8, []);
+            ctx.restore();
         }
         _roundedRectPath(ctx, lb.x, lb.y, lb.w, lb.h, 4);
         ctx.fillStyle = pal.labelBg;
         ctx.fill();
-        ctx.strokeStyle = lcol;
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = lb.role === "disabled" ? pal.disabled : pal.labelBorder;
+        ctx.lineWidth = 0.7;
         ctx.stroke();
 
-        ctx.fillStyle = pal.labelText;
-        ctx.font = "bold " + lb.fontPx + "px Consolas, monospace";
-        ctx.fillText(lb.text, lb.x + 6, lb.y + lb.h - (lb.h - lb.fontPx) * 0.5 - 1);
+        ctx.fillStyle = lb.role === "disabled" ? pal.disabled : pal.labelText;
+        ctx.font = "500 " + lb.fontPx + "px Consolas, monospace";
+        ctx.fillText(lb.text, lb.x + 5, lb.y + lb.h - (lb.h - lb.fontPx) * 0.5 - 1);
     }
 
-    // 最终顶层：已隔离损坏轴红色叉号置于最顶层绘制，永不被任何节点、引线或标签覆盖
+    // 最终顶层：已隔离损坏轴红色叉号常驻最顶层，永不被节点、引线或标签覆盖
     var disNodes = ann.disabledNodes;
     for (var dk = 0; dk < disNodes.length; dk++) {
         var dn = disNodes[dk];
         ctx.beginPath();
-        ctx.arc(dn.x, dn.y, 7.8, 0, Math.PI * 2);
+        ctx.arc(dn.x, dn.y, 7.2, 0, Math.PI * 2);
         ctx.fillStyle = pal.ringOuter;
         ctx.fill();
         ctx.beginPath();
-        ctx.arc(dn.x, dn.y, 6.4, 0, Math.PI * 2);
+        ctx.arc(dn.x, dn.y, 5.9, 0, Math.PI * 2);
         ctx.fillStyle = dn.color;
         ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(dn.x - 3.1, dn.y - 3.1);
-        ctx.lineTo(dn.x + 3.1, dn.y + 3.1);
-        ctx.moveTo(dn.x + 3.1, dn.y - 3.1);
-        ctx.lineTo(dn.x - 3.1, dn.y + 3.1);
+        ctx.moveTo(dn.x - 2.9, dn.y - 2.9);
+        ctx.lineTo(dn.x + 2.9, dn.y + 2.9);
+        ctx.moveTo(dn.x + 2.9, dn.y - 2.9);
+        ctx.lineTo(dn.x - 2.9, dn.y + 2.9);
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1.9;
+        ctx.lineWidth = 1.8;
         ctx.lineCap = "round";
         ctx.stroke();
     }
 
-    return { nodes: ann.nodes, labels: labels, footDistCm: ann.footDistCm };
+    return { nodes: ann.nodes, disabledNodes: ann.disabledNodes, labels: labels, footDistCm: ann.footDistCm, forwardInfo: ann.forwardInfo };
 }
 
 // ============================================================================
@@ -2650,6 +2969,10 @@ function render(ctx, scene, frame, options) {
     var h = Math.max(1, Number(opts.height) || 1);
     var pal = getThemePalette(opts.themeMode || "dark");
     var xray = opts.xray === true;
+    var showTrails = opts.showTrails !== false;
+    var showLabels = opts.showLabels === true;
+    var isPlaying = opts.playing !== false;
+    var isModal = (opts.isModal !== undefined) ? (opts.isModal === true) : (h >= 340);
     var disabledIds = opts.disabledJoints || [];
     var quality = opts.dragging ? "fast" : "high";
 
@@ -2659,7 +2982,7 @@ function render(ctx, scene, frame, options) {
     if (!scene || !frame) {
         var emptyCam = buildCamera(null, w, h, 0.52, 0.22, 1.0);
         drawStage(ctx, null, null, emptyCam, pal);
-        return { empty: true, faceCount: 0, trailCount: 0, arcCount: 0, labelCount: 0, drawMs: Date.now() - t0 };
+        return { empty: true, faceCount: 0, trailCount: 0, arcCount: 0, labelCount: 0, disabledNodeCount: 0, drawMs: Date.now() - t0 };
     }
 
     var yaw = (opts.yaw !== undefined && isFinite(opts.yaw)) ? Number(opts.yaw) : VIEW_PRESETS.iso.yaw;
@@ -2670,14 +2993,20 @@ function render(ctx, scene, frame, options) {
     var tPose = Date.now();
 
     var geometry = buildRobotGeometry(pose, camera, pal, xray, quality);
-    var trails = buildTrails(scene, frame, pose, camera, disabledIds);
-    var arcs = buildRotationArcs(scene, frame, pose, camera, disabledIds);
+    var motionOpts = { playing: isPlaying, isModal: isModal };
+    var trails = showTrails ? buildTrails(scene, frame, pose, camera, disabledIds, motionOpts) : [];
+    var arcs = showTrails ? buildRotationArcs(scene, frame, pose, camera, disabledIds, motionOpts) : [];
     var tGeom = Date.now();
 
+    // 渲染顺序：展台 -> 底层轨迹 -> 机器人实体 -> 顶层实时端点/细弧 -> 节点/文字/隔离顶层
     drawStage(ctx, scene, pose, camera, pal);
+    if (showTrails) drawTrailsUnder(ctx, trails, pal, isModal);
     drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds);
-    drawMotion(ctx, trails, arcs, pal);
-    var ann = drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledIds, arcs);
+    if (showTrails) drawMotionOverlay(ctx, trails, arcs, pal, isModal);
+    var ann = drawJointsAndAnnotations(ctx, scene, pose, camera, pal, xray, disabledIds, arcs, trails, geometry, {
+        showLabels: showLabels,
+        isModal: isModal
+    });
     var tEnd = Date.now();
 
     return {
@@ -2685,11 +3014,14 @@ function render(ctx, scene, frame, options) {
         width: w,
         height: h,
         themeMode: pal.dark ? "dark" : "light",
+        showTrails: showTrails,
+        showLabels: showLabels,
         faceCount: geometry.faces.length,
         overlayCount: 0,
         trailCount: trails.length,
         arcCount: arcs.length,
         labelCount: ann.labels.length,
+        disabledNodeCount: ann.disabledNodes ? ann.disabledNodes.length : 0,
         footDistCm: ann.footDistCm,
         poseMs: tPose - t0,
         geomMs: tGeom - tPose,

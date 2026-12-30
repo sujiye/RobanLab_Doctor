@@ -6,7 +6,7 @@ import "../pages/motionOverviewData.js" as OverviewData
 import "motionPreview3d.js" as Preview3D
 
 // 内置 3D 运动预演：基于 schematicFrames 的原生 Canvas 分层渲染
-// 支持拖动旋转、双向倍速、工具栏与 Ctrl+滚轮缩放、透视骨架、放大弹窗预览与时间轴拖动。
+// 支持拖动旋转、双向倍速、工具栏与 Ctrl+滚轮缩放、透视/轨迹/标签独立开关、阶段进度导航与放大弹窗预览。
 Rectangle {
     id: root
     property var preview: null
@@ -17,6 +17,7 @@ Rectangle {
     property var scene: null
     readonly property var frames: scene ? scene.frames : []
     readonly property var jointsMeta: scene ? scene.jointsMeta : []
+    readonly property var phases: scene ? scene.phases : []
     readonly property real durationSec: scene ? scene.durationSec : 0.1
     readonly property var testedIds: scene ? scene.testedIds : []
     readonly property var clearanceIds: scene ? scene.clearanceIds : []
@@ -35,6 +36,8 @@ Rectangle {
     property real camZoom: 1.0
     property string viewName: "iso"
     property bool xrayMode: false
+    property bool showTrails: true
+    property bool showLabels: false
     property real lastX: 0
     property real lastY: 0
     property bool dragging: false
@@ -47,7 +50,15 @@ Rectangle {
     readonly property bool expanded: expandPopup.opened
 
     readonly property var currentFrame: Preview3D.interpolateFrame(scene, simTime)
-    readonly property string phaseText: Preview3D.phaseAt(scene, simTime)
+    readonly property var phaseInfo: Preview3D.phaseInfoAt(scene, simTime)
+    readonly property int activePhaseIndex: phaseInfo ? phaseInfo.index : -1
+    readonly property string phaseText: phaseInfo ? phaseInfo.label : ""
+    readonly property string phaseStatusText: {
+        if (!root.scene) return "";
+        if (!root.playing) return "已暂停";
+        if (root.phaseInfo && root.phaseInfo.isHolding) return "到位保持";
+        return "运动中";
+    }
     readonly property var stagePalette: Preview3D.getThemePalette(pal.mode)
 
     property var cachedCamera: null
@@ -86,7 +97,7 @@ Rectangle {
         var nextScene = Preview3D.buildScene(root.preview);
         root.scene = nextScene;
         if (nextScene) {
-            root.simTime = nextScene.durationSec * 0.22;
+            root.simTime = 0;
             root.playing = true;
             root.camZoom = 1.0;
             root.setView("iso");
@@ -106,6 +117,9 @@ Rectangle {
     }
     onDisabledJointsChanged: root.requestRedraw(false)
     onXrayModeChanged: root.requestRedraw(false)
+    onShowTrailsChanged: root.requestRedraw(false)
+    onShowLabelsChanged: root.requestRedraw(false)
+    onPlayingChanged: root.requestRedraw(false)
     onSimTimeChanged: root.requestRedraw(false)
 
     function invalidateCamera() {
@@ -144,6 +158,18 @@ Rectangle {
     }
     function toggleXray() {
         root.xrayMode = !root.xrayMode;
+    }
+    function toggleTrails() {
+        root.showTrails = !root.showTrails;
+    }
+    function toggleLabels() {
+        root.showLabels = !root.showLabels;
+    }
+    function jumpToPhase(idx) {
+        if (!root.phases || idx < 0 || idx >= root.phases.length) return;
+        root.playing = false;
+        root.simTime = root.phases[idx].startSec;
+        root.requestRedraw(false);
     }
     function openExpanded() {
         if (!root.scene) return;
@@ -229,6 +255,9 @@ Rectangle {
     function phaseAt(t) {
         return Preview3D.phaseAt(root.scene, t);
     }
+    function phaseInfoAt(t) {
+        return Preview3D.phaseInfoAt(root.scene, t);
+    }
 
     function draw3D(ctx, w, h, isModal) {
         var sc = root.scene;
@@ -248,6 +277,10 @@ Rectangle {
             camera: sc ? cam : null,
             themeMode: pal.mode,
             xray: root.xrayMode,
+            showTrails: root.showTrails,
+            showLabels: root.showLabels,
+            playing: root.playing,
+            isModal: isModal,
             dragging: root.dragging,
             disabledJoints: root.disabledJoints
         });
@@ -361,6 +394,110 @@ Rectangle {
         }
     }
 
+    // 轻量开关按钮（用于轨迹 / 标签独立开关）
+    component ToggleChip: Rectangle {
+        id: tc
+        property string label: ""
+        property bool checked: false
+        property bool controlEnabled: true
+        signal toggled()
+
+        height: 26
+        implicitWidth: Math.max(58, tcRow.implicitWidth + 14)
+        width: implicitWidth
+        radius: 6
+        color: tc.checked
+            ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, pal.mode === "dark" ? 0.22 : 0.26)
+            : (tcArea.pressed ? pal.panelAlt : pal.panel)
+        border.width: 1
+        border.color: tc.checked ? pal.accentFg : pal.lineStrong
+        opacity: tc.controlEnabled ? 1.0 : 0.42
+
+        Row {
+            id: tcRow
+            anchors.centerIn: parent
+            spacing: 4
+            Text {
+                visible: tc.checked
+                text: "✓"
+                color: pal.accentFg
+                font.pixelSize: 11
+                font.weight: Font.Bold
+            }
+            Text {
+                text: tc.label
+                color: tc.checked ? pal.text : pal.muted
+                font.pixelSize: 12
+                font.weight: tc.checked ? Font.DemiBold : Font.Normal
+            }
+        }
+        MouseArea {
+            id: tcArea
+            anchors.fill: parent
+            enabled: tc.controlEnabled
+            cursorShape: Qt.PointingHandCursor
+            onClicked: tc.toggled()
+        }
+    }
+
+    // 按各阶段真实时长比例切分的 6px 阶段进度条
+    component SegmentedPhaseBar: Item {
+        id: spb
+        property var phaseList: []
+        property real totalDur: 0.1
+        property real currentTime: 0
+        height: 6
+
+        // 无阶段时退化为连续总进度条
+        Rectangle {
+            visible: !spb.phaseList || spb.phaseList.length === 0
+            anchors.fill: parent
+            radius: 3
+            color: pal.line
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, spb.currentTime / Math.max(0.1, spb.totalDur)))
+                height: parent.height
+                radius: 3
+                color: pal.accent
+            }
+        }
+
+        Row {
+            visible: spb.phaseList && spb.phaseList.length > 0
+            anchors.fill: parent
+            spacing: 2
+            readonly property real gapTotal: Math.max(0, ((spb.phaseList ? spb.phaseList.length : 1) - 1) * 2)
+            readonly property real usableW: Math.max(10, spb.width - gapTotal)
+            Repeater {
+                model: spb.phaseList
+                delegate: Rectangle {
+                    id: segItem
+                    required property var modelData
+                    required property int index
+                    readonly property real s0: Number(modelData.startSec || 0)
+                    readonly property real s1: Number(modelData.holdEndSec || modelData.reachSec || s0)
+                    readonly property real segDur: Math.max(0.05, s1 - s0)
+                    readonly property real frac: Math.max(0, Math.min(1, (spb.currentTime - s0) / segDur))
+                    readonly property bool isDone: spb.currentTime >= s1 - 1e-5
+                    width: Math.max(4, parent.usableW * (segDur / Math.max(0.1, spb.totalDur)))
+                    height: spb.height
+                    radius: 3
+                    color: pal.line
+                    clip: true
+
+                    Rectangle {
+                        width: segItem.isDone ? parent.width : (parent.width * segItem.frac)
+                        height: parent.height
+                        radius: 3
+                        color: segItem.isDone
+                            ? Qt.rgba(pal.accentFg.r, pal.accentFg.g, pal.accentFg.b, pal.mode === "dark" ? 0.50 : 0.45)
+                            : pal.accentFg
+                    }
+                }
+            }
+        }
+    }
+
     Timer {
         id: playTimer
         property double lastTickMs: 0
@@ -389,32 +526,106 @@ Rectangle {
         anchors.margins: 10
         spacing: 7
 
-        // 状态摘要行：仅展示不重复的关键运行状态
-        RowLayout {
+        // 运行条件摘要行
+        Flow {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 5
             visible: root.scene !== null
-            Flow {
-                Layout.fillWidth: true
-                spacing: 5
-                Pill {
-                    visible: root.scene !== null && root.scene.prepared === true
-                    text: "自定义参数"
-                    tone: "violet"
-                }
-                Pill {
-                    text: (root.requiresSuspension ? "悬空吊挂" : "平地站立")
-                        + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/秒" : "")
-                    tone: root.requiresSuspension ? "warn" : "ok"
-                }
+            Pill {
+                visible: root.scene !== null && root.scene.prepared === true
+                text: "自定义参数"
+                tone: "violet"
             }
-            Text {
-                visible: (root.phaseText || "").length > 0
-                text: root.phaseText
-                color: pal.muted
-                font.pixelSize: 12
-                elide: Text.ElideRight
-                Layout.maximumWidth: 136
+            Pill {
+                text: (root.requiresSuspension ? "悬空吊挂" : "平地站立")
+                    + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/秒" : "")
+                tone: root.requiresSuspension ? "warn" : "ok"
+            }
+        }
+
+        // 独立阶段进度区（画布正上方，阶段名清晰醒目，窄栏自适应不挤压）
+        Rectangle {
+            id: phaseBanner
+            objectName: "motionPhaseBanner"
+            visible: root.scene !== null
+            Layout.fillWidth: true
+            implicitHeight: phaseBannerCol.implicitHeight + 14
+            radius: 7
+            color: pal.panelAlt
+            border.width: 1
+            border.color: pal.line
+
+            ColumnLayout {
+                id: phaseBannerCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 7
+                spacing: 4
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text {
+                        objectName: "motionPhaseStepText"
+                        text: (root.phaseInfo && root.phaseInfo.total > 0)
+                            ? ("阶段 " + (root.phaseInfo.index + 1) + "/" + root.phaseInfo.total)
+                            : "运动进度"
+                        color: pal.accentFg
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Rectangle {
+                        height: 18
+                        implicitWidth: statusLbl.implicitWidth + 10
+                        radius: 4
+                        color: !root.playing
+                            ? Qt.rgba(pal.muted.r, pal.muted.g, pal.muted.b, 0.14)
+                            : (root.phaseInfo && root.phaseInfo.isHolding
+                                ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.14)
+                                : Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.20))
+                        Text {
+                            id: statusLbl
+                            objectName: "motionPhaseStatusText"
+                            anchors.centerIn: parent
+                            text: root.phaseStatusText
+                            color: root.playing ? pal.text : pal.muted
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        objectName: "motionPhasePctText"
+                        text: (root.phaseInfo && root.phaseInfo.total > 0)
+                            ? ("本阶段 " + root.phaseInfo.phasePct + "%")
+                            : ("总进度 " + (root.phaseInfo ? root.phaseInfo.overallPct : 0) + "%")
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.family: "Consolas"
+                        font.weight: Font.DemiBold
+                    }
+                }
+
+                Text {
+                    objectName: "motionPhaseLabelText"
+                    visible: (root.phaseText || "").length > 0
+                    Layout.fillWidth: true
+                    text: root.phaseText
+                    color: pal.text
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                SegmentedPhaseBar {
+                    Layout.fillWidth: true
+                    phaseList: root.phases
+                    totalDur: root.durationSec
+                    currentTime: root.simTime
+                }
             }
         }
 
@@ -455,8 +666,10 @@ Rectangle {
                 font.pixelSize: 13
             }
 
-            // 缩放比例轻微浮标（字号 >= 11px）
+            // 缩放比例轻微浮标（原生 QML 配色，字号 >= 11px）
             Rectangle {
+                id: zoomBadge
+                objectName: "motionZoomBadge"
                 visible: root.scene !== null && Math.abs(root.camZoom - 1.0) > 0.02
                 anchors.top: parent.top
                 anchors.right: parent.right
@@ -464,16 +677,17 @@ Rectangle {
                 height: 20
                 width: zoomLabel.implicitWidth + 12
                 radius: 5
-                color: root.stagePalette.badgeBg
+                color: Qt.rgba(pal.panel.r, pal.panel.g, pal.panel.b, 0.94)
                 border.width: 1
-                border.color: root.stagePalette.badgeBorder
+                border.color: pal.lineStrong
                 Text {
                     id: zoomLabel
                     anchors.centerIn: parent
                     text: Math.round(root.camZoom * 100) + "%"
-                    color: root.stagePalette.text
+                    color: pal.text
                     font.pixelSize: 11
                     font.family: "Consolas"
+                    font.weight: Font.DemiBold
                 }
             }
 
@@ -660,7 +874,7 @@ Rectangle {
             }
         }
 
-        // 时间轴进度条（防滚动抢事件，可流畅拖动）
+        // 时间轴进度条（按阶段标注细刻度，防滚动抢事件，可流畅拖动）
         Item {
             id: track
             objectName: "motionTimelineTrack"
@@ -680,6 +894,18 @@ Rectangle {
                     height: parent.height
                     radius: 3
                     color: pal.accent
+                }
+                Repeater {
+                    model: root.phases
+                    delegate: Rectangle {
+                        required property var modelData
+                        required property int index
+                        visible: index > 0 && root.durationSec > 0.1
+                        x: Math.round(parent.width * Math.max(0, Math.min(1, Number(modelData.startSec || 0) / root.durationSec)))
+                        width: 1.5
+                        height: parent.height
+                        color: pal.panel
+                    }
                 }
             }
             Rectangle {
@@ -710,48 +936,70 @@ Rectangle {
             }
         }
 
-        // 图例（与 3D 画布双主题配色及形状一一对应）
+        // 辅助显示开关（轨迹 / 标签）与紧凑图例同行整合
         Flow {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
             visible: root.scene !== null
+
+            ToggleChip {
+                objectName: "motionTrailsBtn"
+                label: "轨迹"
+                checked: root.showTrails
+                controlEnabled: root.scene !== null
+                onToggled: root.toggleTrails()
+            }
+            ToggleChip {
+                objectName: "motionLabelsBtn"
+                label: "标签"
+                checked: root.showLabels
+                controlEnabled: root.scene !== null
+                onToggled: root.toggleLabels()
+            }
+
             Row {
+                height: 26
                 spacing: 4
                 Rectangle {
-                    width: 9; height: 9; radius: 4.5
+                    width: 8; height: 8; radius: 4
                     color: root.stagePalette.tested
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Text { text: "正式检测轴"; color: pal.muted; font.pixelSize: 12 }
+                Text { text: "正式检测轴"; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
             }
             Row {
+                height: 26
                 spacing: 4
                 Rectangle {
-                    width: 9; height: 9; radius: 4.5
+                    width: 8; height: 8; radius: 4
                     color: "transparent"
-                    border.width: 2
+                    border.width: 1.8
                     border.color: root.stagePalette.clearance
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Text { text: "避碰辅助轴"; color: pal.muted; font.pixelSize: 12 }
+                Text { text: "避碰辅助轴"; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
             }
             Row {
+                height: 26
                 spacing: 4
                 Rectangle {
-                    width: 9; height: 9; radius: 4.5
+                    width: 8; height: 8; radius: 4
                     color: root.stagePalette.disabled
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Text { text: "已隔离损坏轴"; color: pal.muted; font.pixelSize: 12 }
+                Text { text: "已隔离损坏轴"; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
             }
             Row {
+                objectName: "motionTrailLegend"
+                visible: root.showTrails
+                height: 26
                 spacing: 4
                 Rectangle {
-                    width: 12; height: 3; radius: 1.5
+                    width: 12; height: 2.5; radius: 1.2
                     color: root.stagePalette.trail
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Text { text: "末端轨迹与方向"; color: pal.muted; font.pixelSize: 12 }
+                Text { text: "末端轨迹与方向"; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
             }
         }
 
@@ -763,7 +1011,7 @@ Rectangle {
             font.weight: Font.DemiBold
         }
 
-        // 实时关节角度卡片（共享 currentFrame，统一走 jointRole 判定）
+        // 实时关节角度卡片
         Flow {
             Layout.fillWidth: true
             spacing: 5
@@ -892,7 +1140,6 @@ Rectangle {
                 border.width: 1
                 border.color: pal.lineStrong
 
-                // 阻止卡片内空白处点击冒泡到外部遮罩关闭弹窗
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
@@ -904,306 +1151,473 @@ Rectangle {
                     anchors.margins: 14
                     spacing: 9
 
-            // 弹窗顶栏：标题、状态徽标与右上角关闭按钮
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Icon { name: "activity"; color: pal.muted; size: 13 }
-                Text {
-                    text: root.scene && root.scene.caseId ? ("3D 运动预演 · " + OverviewData.caseShortTitle(root.scene.caseId)) : "3D 运动预演"
-                    color: pal.text
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                Pill {
-                    visible: root.scene !== null
-                    text: (root.requiresSuspension ? "悬空吊挂" : "平地站立")
-                        + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/秒" : "")
-                    tone: root.requiresSuspension ? "warn" : "ok"
-                }
-                Text {
-                    visible: (root.phaseText || "").length > 0
-                    text: root.phaseText
-                    color: pal.muted
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
-                Item { Layout.fillWidth: true; visible: (root.phaseText || "").length === 0 }
-                Btn {
-                    objectName: "motionExpandCloseBtn"
-                    text: "关闭"
-                    iconName: "xmark"
-                    small: true
-                    kind: "ghost"
-                    onClicked: expandPopup.close()
-                }
-            }
-
-            // 大画幅 3D 展台
-            Rectangle {
-                id: modalStage
-                objectName: "motionModalStage"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 200
-                radius: 8
-                color: root.stagePalette.stageBottom
-                border.width: 1
-                border.color: pal.line
-                clip: true
-
-                Canvas {
-                    id: modalCanvas
-                    objectName: "motionModalCanvas"
-                    anchors.fill: parent
-                    antialiasing: true
-                    renderStrategy: Canvas.Immediate
-                    onPaint: {
-                        if (expandPopup.opened) root.draw3D(getContext("2d"), width, height, true);
-                    }
-                    onWidthChanged: if (expandPopup.opened) root.requestRedraw(true)
-                    onHeightChanged: if (expandPopup.opened) root.requestRedraw(true)
-                }
-
-                Rectangle {
-                    visible: root.scene !== null && Math.abs(root.camZoom - 1.0) > 0.02
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.margins: 8
-                    height: 20
-                    width: modalZoomLabel.implicitWidth + 12
-                    radius: 5
-                    color: root.stagePalette.badgeBg
-                    border.width: 1
-                    border.color: root.stagePalette.badgeBorder
-                    Text {
-                        id: modalZoomLabel
-                        anchors.centerIn: parent
-                        text: Math.round(root.camZoom * 100) + "%"
-                        color: root.stagePalette.text
-                        font.pixelSize: 11
-                        font.family: "Consolas"
-                    }
-                }
-
-                MouseArea {
-                    id: modalStageMouse
-                    anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
-                    hoverEnabled: true
-                    preventStealing: true
-                    cursorShape: root.scene !== null ? (root.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
-                    onPressed: function(mouse) {
-                        if (!root.scene) return;
-                        root.dragging = true;
-                        root.lastX = mouse.x;
-                        root.lastY = mouse.y;
-                        mouse.accepted = true;
-                    }
-                    onPositionChanged: function(mouse) {
-                        if (!root.dragging) return;
-                        var dx = mouse.x - root.lastX;
-                        var dy = mouse.y - root.lastY;
-                        root.camYaw -= dx * 0.011;
-                        root.camPitch = Math.max(-1.2, Math.min(1.25, root.camPitch + dy * 0.011));
-                        root.lastX = mouse.x;
-                        root.lastY = mouse.y;
-                        root.viewName = "free";
-                        root.requestRedraw(true);
-                    }
-                    onReleased: {
-                        if (root.dragging) {
-                            root.dragging = false;
-                            root.requestRedraw(false);
+                    // 弹窗顶栏：标题、支撑条件与关闭按钮
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Icon { name: "activity"; color: pal.muted; size: 13 }
+                        Text {
+                            text: root.scene && root.scene.caseId ? ("3D 运动预演 · " + OverviewData.caseShortTitle(root.scene.caseId)) : "3D 运动预演"
+                            color: pal.text
+                            font.pixelSize: 15
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Pill {
+                            visible: root.scene !== null
+                            text: (root.requiresSuspension ? "悬空吊挂" : "平地站立")
+                                + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/秒" : "")
+                            tone: root.requiresSuspension ? "warn" : "ok"
+                        }
+                        Item { Layout.fillWidth: true }
+                        Btn {
+                            objectName: "motionExpandCloseBtn"
+                            text: "关闭"
+                            iconName: "xmark"
+                            small: true
+                            kind: "ghost"
+                            onClicked: expandPopup.close()
                         }
                     }
-                    onCanceled: {
-                        if (root.dragging) {
-                            root.dragging = false;
-                            root.requestRedraw(false);
-                        }
-                    }
-                    onDoubleClicked: {
-                        if (root.scene) root.resetView();
-                    }
-                    onWheel: function(wheel) {
-                        if (!root.scene) { wheel.accepted = false; return; }
-                        var dy = wheel.angleDelta.y;
-                        if (dy !== 0) root.zoomBy(dy > 0 ? 1.12 : (1.0 / 1.12));
-                        wheel.accepted = true;
-                    }
-                }
-            }
 
-            // 弹窗工具栏（与主卡片双向共享状态）
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-                Btn {
-                    text: root.playing ? "暂停" : "播放"
-                    iconName: root.playing ? "stop.fill" : "play"
-                    small: true
-                    kind: "primary"
-                    enabled: root.scene !== null && root.frames.length > 1
-                    onClicked: {
-                        if (root.simTime >= root.durationSec - 0.01) root.simTime = 0;
-                        root.playing = !root.playing;
-                        root.requestRedraw(false);
-                    }
-                }
-                StepperGroup {
-                    valueText: root.formatSpeed(root.speed)
-                    minusEnabled: root.scene !== null && root.canSlowDown
-                    valueEnabled: root.scene !== null
-                    plusEnabled: root.scene !== null && root.canSpeedUp
-                    valueMinWidth: 44
-                    onMinusClicked: root.stepSpeed(-1)
-                    onValueClicked: root.resetSpeed()
-                    onPlusClicked: root.stepSpeed(1)
-                }
-                StepperGroup {
-                    valueText: Math.round(root.camZoom * 100) + "%"
-                    minusEnabled: root.scene !== null && root.canZoomOut
-                    valueEnabled: root.scene !== null
-                    plusEnabled: root.scene !== null && root.canZoomIn
-                    valueMinWidth: 44
-                    onMinusClicked: root.stepZoom(-1)
-                    onValueClicked: root.resetZoom()
-                    onPlusClicked: root.stepZoom(1)
-                }
-                Btn {
-                    text: "透视"
-                    iconName: root.xrayMode ? "eye" : "eye.slash"
-                    small: true
-                    kind: root.xrayMode ? "primary" : "secondary"
-                    enabled: root.scene !== null
-                    onClicked: root.toggleXray()
-                }
-                Btn {
-                    text: "复位"
-                    iconName: "arrow.counterclockwise"
-                    small: true
-                    kind: "ghost"
-                    enabled: root.scene !== null
-                    onClicked: root.resetView()
-                }
-                Btn {
-                    text: "等轴测"
-                    small: true
-                    kind: root.viewName === "iso" ? "primary" : "ghost"
-                    enabled: root.scene !== null
-                    onClicked: root.setView("iso")
-                }
-                Btn {
-                    text: "正面"
-                    small: true
-                    kind: root.viewName === "front" ? "primary" : "ghost"
-                    enabled: root.scene !== null
-                    onClicked: root.setView("front")
-                }
-                Btn {
-                    text: "侧面"
-                    small: true
-                    kind: root.viewName === "side" ? "primary" : "ghost"
-                    enabled: root.scene !== null
-                    onClicked: root.setView("side")
-                }
-                Btn {
-                    text: "俯视"
-                    small: true
-                    kind: root.viewName === "top" ? "primary" : "ghost"
-                    enabled: root.scene !== null
-                    onClicked: root.setView("top")
-                }
-                Text {
-                    visible: root.scene !== null
-                    height: 27
-                    verticalAlignment: Text.AlignVCenter
-                    text: root.simTime.toFixed(1) + " / " + root.durationSec.toFixed(1) + " s"
-                    color: pal.faint
-                    font.pixelSize: 12
-                    font.family: "Consolas"
-                }
-            }
-
-            // 弹窗时间轴
-            Item {
-                id: modalTrack
-                objectName: "motionModalTimelineTrack"
-                Layout.fillWidth: true
-                height: 16
-                readonly property real ratio: root.durationSec > 0 ? Math.max(0, Math.min(1, root.simTime / root.durationSec)) : 0
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    height: 6
-                    radius: 3
-                    color: pal.line
+                    // 弹窗醒目阶段进度条（大字号阶段名 + 本阶段/总进度双读数）
                     Rectangle {
-                        width: parent.width * modalTrack.ratio
-                        height: parent.height
-                        radius: 3
-                        color: pal.accent
-                    }
-                }
-                Rectangle {
-                    visible: root.scene !== null
-                    width: 12
-                    height: 12
-                    radius: 6
-                    x: Math.max(0, Math.min(modalTrack.width - width, modalTrack.width * modalTrack.ratio - width * 0.5))
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: pal.accent
-                    border.width: 1.5
-                    border.color: pal.panel
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
-                    preventStealing: true
-                    enabled: root.scene !== null
-                    cursorShape: Qt.PointingHandCursor
-                    onPressed: function(mouse) {
-                        root.playing = false;
-                        root.scrub(mouse.x, modalTrack.width);
-                        mouse.accepted = true;
-                    }
-                    onPositionChanged: function(mouse) {
-                        if (pressed) root.scrub(mouse.x, modalTrack.width);
-                    }
-                }
-            }
+                        objectName: "motionModalPhaseBanner"
+                        visible: root.scene !== null
+                        Layout.fillWidth: true
+                        implicitHeight: modalPhaseLayout.implicitHeight + 14
+                        radius: 8
+                        color: pal.panelAlt
+                        border.width: 1
+                        border.color: pal.line
 
-            // 弹窗图例
-            Flow {
-                Layout.fillWidth: true
-                spacing: 12
-                visible: root.scene !== null
-                Row {
-                    spacing: 4
-                    Rectangle { width: 9; height: 9; radius: 4.5; color: root.stagePalette.tested; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "正式检测轴"; color: pal.muted; font.pixelSize: 12 }
-                }
-                Row {
-                    spacing: 4
-                    Rectangle { width: 9; height: 9; radius: 4.5; color: "transparent"; border.width: 2; border.color: root.stagePalette.clearance; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "避碰辅助轴"; color: pal.muted; font.pixelSize: 12 }
-                }
-                Row {
-                    spacing: 4
-                    Rectangle { width: 9; height: 9; radius: 4.5; color: root.stagePalette.disabled; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "已隔离损坏轴"; color: pal.muted; font.pixelSize: 12 }
-                }
-                Row {
-                    spacing: 4
-                    Rectangle { width: 12; height: 3; radius: 1.5; color: root.stagePalette.trail; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "末端轨迹与方向"; color: pal.muted; font.pixelSize: 12 }
-                }
-            }
+                        RowLayout {
+                            id: modalPhaseLayout
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 10
+                            spacing: 12
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Text {
+                                        objectName: "motionModalPhaseStepText"
+                                        text: (root.phaseInfo && root.phaseInfo.total > 0)
+                                            ? ("阶段 " + (root.phaseInfo.index + 1) + " / " + root.phaseInfo.total)
+                                            : "运动进度"
+                                        color: pal.accentFg
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        objectName: "motionModalPhaseLabelText"
+                                        Layout.fillWidth: true
+                                        visible: (root.phaseText || "").length > 0
+                                        text: root.phaseText
+                                        color: pal.text
+                                        font.pixelSize: 19
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Rectangle {
+                                        height: 22
+                                        implicitWidth: mStatusLbl.implicitWidth + 12
+                                        radius: 5
+                                        color: !root.playing
+                                            ? Qt.rgba(pal.muted.r, pal.muted.g, pal.muted.b, 0.14)
+                                            : Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.18)
+                                        Text {
+                                            id: mStatusLbl
+                                            anchors.centerIn: parent
+                                            text: root.phaseStatusText
+                                            color: root.playing ? pal.text : pal.muted
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: root.simTime.toFixed(1) + " / " + root.durationSec.toFixed(1) + " s"
+                                    color: pal.faint
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 2
+                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                                Text {
+                                    Layout.alignment: Qt.AlignRight
+                                    visible: root.phaseInfo && root.phaseInfo.total > 0
+                                    text: "本阶段 " + (root.phaseInfo ? root.phaseInfo.phasePct : 0) + "%"
+                                    color: pal.text
+                                    font.pixelSize: 13
+                                    font.family: "Consolas"
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    Layout.alignment: Qt.AlignRight
+                                    text: "总进度 " + (root.phaseInfo ? root.phaseInfo.overallPct : 0) + "%"
+                                    color: pal.muted
+                                    font.pixelSize: 13
+                                    font.family: "Consolas"
+                                }
+                            }
+                        }
+                    }
+
+                    // 大画幅 3D 展台
+                    Rectangle {
+                        id: modalStage
+                        objectName: "motionModalStage"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 200
+                        radius: 8
+                        color: root.stagePalette.stageBottom
+                        border.width: 1
+                        border.color: pal.line
+                        clip: true
+
+                        Canvas {
+                            id: modalCanvas
+                            objectName: "motionModalCanvas"
+                            anchors.fill: parent
+                            antialiasing: true
+                            renderStrategy: Canvas.Immediate
+                            onPaint: {
+                                if (expandPopup.opened) root.draw3D(getContext("2d"), width, height, true);
+                            }
+                            onWidthChanged: if (expandPopup.opened) root.requestRedraw(true)
+                            onHeightChanged: if (expandPopup.opened) root.requestRedraw(true)
+                        }
+
+                        Rectangle {
+                            id: modalZoomBadge
+                            objectName: "motionModalZoomBadge"
+                            visible: root.scene !== null && Math.abs(root.camZoom - 1.0) > 0.02
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.margins: 8
+                            height: 20
+                            width: modalZoomLabel.implicitWidth + 12
+                            radius: 5
+                            color: Qt.rgba(pal.panel.r, pal.panel.g, pal.panel.b, 0.94)
+                            border.width: 1
+                            border.color: pal.lineStrong
+                            Text {
+                                id: modalZoomLabel
+                                anchors.centerIn: parent
+                                text: Math.round(root.camZoom * 100) + "%"
+                                color: pal.text
+                                font.pixelSize: 11
+                                font.family: "Consolas"
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        MouseArea {
+                            id: modalStageMouse
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton
+                            hoverEnabled: true
+                            preventStealing: true
+                            cursorShape: root.scene !== null ? (root.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
+                            onPressed: function(mouse) {
+                                if (!root.scene) return;
+                                root.dragging = true;
+                                root.lastX = mouse.x;
+                                root.lastY = mouse.y;
+                                mouse.accepted = true;
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!root.dragging) return;
+                                var dx = mouse.x - root.lastX;
+                                var dy = mouse.y - root.lastY;
+                                root.camYaw -= dx * 0.011;
+                                root.camPitch = Math.max(-1.2, Math.min(1.25, root.camPitch + dy * 0.011));
+                                root.lastX = mouse.x;
+                                root.lastY = mouse.y;
+                                root.viewName = "free";
+                                root.requestRedraw(true);
+                            }
+                            onReleased: {
+                                if (root.dragging) {
+                                    root.dragging = false;
+                                    root.requestRedraw(false);
+                                }
+                            }
+                            onCanceled: {
+                                if (root.dragging) {
+                                    root.dragging = false;
+                                    root.requestRedraw(false);
+                                }
+                            }
+                            onDoubleClicked: {
+                                if (root.scene) root.resetView();
+                            }
+                            onWheel: function(wheel) {
+                                if (!root.scene) { wheel.accepted = false; return; }
+                                var dy = wheel.angleDelta.y;
+                                if (dy !== 0) root.zoomBy(dy > 0 ? 1.12 : (1.0 / 1.12));
+                                wheel.accepted = true;
+                            }
+                        }
+                    }
+
+                    // 弹窗工具栏（透视 / 轨迹 / 标签成组并列，与主卡片双向共享状态）
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Btn {
+                            text: root.playing ? "暂停" : "播放"
+                            iconName: root.playing ? "stop.fill" : "play"
+                            small: true
+                            kind: "primary"
+                            enabled: root.scene !== null && root.frames.length > 1
+                            onClicked: {
+                                if (root.simTime >= root.durationSec - 0.01) root.simTime = 0;
+                                root.playing = !root.playing;
+                                root.requestRedraw(false);
+                            }
+                        }
+                        StepperGroup {
+                            valueText: root.formatSpeed(root.speed)
+                            minusEnabled: root.scene !== null && root.canSlowDown
+                            valueEnabled: root.scene !== null
+                            plusEnabled: root.scene !== null && root.canSpeedUp
+                            valueMinWidth: 44
+                            onMinusClicked: root.stepSpeed(-1)
+                            onValueClicked: root.resetSpeed()
+                            onPlusClicked: root.stepSpeed(1)
+                        }
+                        StepperGroup {
+                            valueText: Math.round(root.camZoom * 100) + "%"
+                            minusEnabled: root.scene !== null && root.canZoomOut
+                            valueEnabled: root.scene !== null
+                            plusEnabled: root.scene !== null && root.canZoomIn
+                            valueMinWidth: 44
+                            onMinusClicked: root.stepZoom(-1)
+                            onValueClicked: root.resetZoom()
+                            onPlusClicked: root.stepZoom(1)
+                        }
+                        Row {
+                            spacing: 4
+                            Btn {
+                                text: "透视"
+                                iconName: root.xrayMode ? "eye" : "eye.slash"
+                                small: true
+                                kind: root.xrayMode ? "primary" : "secondary"
+                                enabled: root.scene !== null
+                                onClicked: root.toggleXray()
+                            }
+                            ToggleChip {
+                                objectName: "motionModalTrailsBtn"
+                                label: "轨迹"
+                                checked: root.showTrails
+                                controlEnabled: root.scene !== null
+                                onToggled: root.toggleTrails()
+                            }
+                            ToggleChip {
+                                objectName: "motionModalLabelsBtn"
+                                label: "标签"
+                                checked: root.showLabels
+                                controlEnabled: root.scene !== null
+                                onToggled: root.toggleLabels()
+                            }
+                        }
+                        Btn {
+                            text: "复位"
+                            iconName: "arrow.counterclockwise"
+                            small: true
+                            kind: "ghost"
+                            enabled: root.scene !== null
+                            onClicked: root.resetView()
+                        }
+                        Btn {
+                            text: "等轴测"
+                            small: true
+                            kind: root.viewName === "iso" ? "primary" : "ghost"
+                            enabled: root.scene !== null
+                            onClicked: root.setView("iso")
+                        }
+                        Btn {
+                            text: "正面"
+                            small: true
+                            kind: root.viewName === "front" ? "primary" : "ghost"
+                            enabled: root.scene !== null
+                            onClicked: root.setView("front")
+                        }
+                        Btn {
+                            text: "侧面"
+                            small: true
+                            kind: root.viewName === "side" ? "primary" : "ghost"
+                            enabled: root.scene !== null
+                            onClicked: root.setView("side")
+                        }
+                        Btn {
+                            text: "俯视"
+                            small: true
+                            kind: root.viewName === "top" ? "primary" : "ghost"
+                            enabled: root.scene !== null
+                            onClicked: root.setView("top")
+                        }
+                    }
+
+                    // 弹窗分段时间轴（保留连续拖动 + 清晰阶段分隔刻度）
+                    Item {
+                        id: modalTrack
+                        objectName: "motionModalTimelineTrack"
+                        Layout.fillWidth: true
+                        height: 16
+                        readonly property real ratio: root.durationSec > 0 ? Math.max(0, Math.min(1, root.simTime / root.durationSec)) : 0
+
+                        SegmentedPhaseBar {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            phaseList: root.phases
+                            totalDur: root.durationSec
+                            currentTime: root.simTime
+                        }
+                        Rectangle {
+                            visible: root.scene !== null
+                            width: 12
+                            height: 12
+                            radius: 6
+                            x: Math.max(0, Math.min(modalTrack.width - width, modalTrack.width * modalTrack.ratio - width * 0.5))
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: pal.accent
+                            border.width: 1.5
+                            border.color: pal.panel
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton
+                            preventStealing: true
+                            enabled: root.scene !== null
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: function(mouse) {
+                                root.playing = false;
+                                root.scrub(mouse.x, modalTrack.width);
+                                mouse.accepted = true;
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed) root.scrub(mouse.x, modalTrack.width);
+                            }
+                        }
+                    }
+
+                    // 可点击阶段导航条（横向滚动，当前阶段自动滚入视野）
+                    Flickable {
+                        id: phaseNavFlick
+                        objectName: "motionModalPhaseNav"
+                        visible: root.scene !== null && root.phases.length > 0
+                        Layout.fillWidth: true
+                        height: 28
+                        clip: true
+                        contentWidth: phaseNavRow.implicitWidth
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        function ensureActiveVisible() {
+                            if (phaseNavFlick.dragging || phaseNavFlick.flicking || phaseNavFlick.moving) return;
+                            var idx = root.activePhaseIndex;
+                            if (idx < 0 || idx >= phaseNavRep.count) return;
+                            var item = phaseNavRep.itemAt(idx);
+                            if (!item) return;
+                            var maxX = Math.max(0, contentWidth - width);
+                            if (item.x < contentX) {
+                                contentX = Math.max(0, item.x - 8);
+                            } else if (item.x + item.width > contentX + width) {
+                                contentX = Math.min(maxX, item.x + item.width - width + 8);
+                            }
+                        }
+
+                        Connections {
+                            target: root
+                            function onActivePhaseIndexChanged() { phaseNavFlick.ensureActiveVisible(); }
+                        }
+
+                        Row {
+                            id: phaseNavRow
+                            spacing: 6
+                            height: parent.height
+                            Repeater {
+                                id: phaseNavRep
+                                model: root.phases
+                                delegate: Rectangle {
+                                    id: navPill
+                                    required property var modelData
+                                    required property int index
+                                    objectName: "motionModalPhaseBtn_" + index
+                                    readonly property int activeIdx: root.phaseInfo ? root.phaseInfo.index : -1
+                                    readonly property bool isActive: index === activeIdx
+                                    readonly property bool isDone: activeIdx > index
+                                    height: 26
+                                    width: navLbl.implicitWidth + 16
+                                    radius: 13
+                                    color: navPill.isActive
+                                        ? pal.accent
+                                        : (navPill.isDone
+                                            ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, pal.mode === "dark" ? 0.24 : 0.16)
+                                            : pal.panelAlt)
+                                    border.width: 1
+                                    border.color: navPill.isActive ? pal.accentFg : (navPill.isDone ? Qt.rgba(pal.accentFg.r, pal.accentFg.g, pal.accentFg.b, 0.50) : pal.line)
+
+                                    Text {
+                                        id: navLbl
+                                        anchors.centerIn: parent
+                                        text: (navPill.index + 1) + ". " + (navPill.modelData.label || navPill.modelData.phase || "")
+                                        color: navPill.isActive ? pal.accentInk : (navPill.isDone ? pal.text : pal.muted)
+                                        font.pixelSize: 12
+                                        font.weight: navPill.isActive ? Font.DemiBold : Font.Normal
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.jumpToPhase(navPill.index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 弹窗图例
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        visible: root.scene !== null
+                        Row {
+                            spacing: 4
+                            Rectangle { width: 8; height: 8; radius: 4; color: root.stagePalette.tested; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "正式检测轴"; color: pal.muted; font.pixelSize: 12 }
+                        }
+                        Row {
+                            spacing: 4
+                            Rectangle { width: 8; height: 8; radius: 4; color: "transparent"; border.width: 1.8; border.color: root.stagePalette.clearance; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "避碰辅助轴"; color: pal.muted; font.pixelSize: 12 }
+                        }
+                        Row {
+                            spacing: 4
+                            Rectangle { width: 8; height: 8; radius: 4; color: root.stagePalette.disabled; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "已隔离损坏轴"; color: pal.muted; font.pixelSize: 12 }
+                        }
+                        Row {
+                            objectName: "motionModalTrailLegend"
+                            visible: root.showTrails
+                            spacing: 4
+                            Rectangle { width: 12; height: 2.5; radius: 1.2; color: root.stagePalette.trail; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "末端轨迹与方向"; color: pal.muted; font.pixelSize: 12 }
+                        }
+                    }
                 }
             }
         }

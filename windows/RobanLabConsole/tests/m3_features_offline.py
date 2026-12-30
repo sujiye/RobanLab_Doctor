@@ -228,6 +228,8 @@ def _load_real_motion_previews(st):
     """通过 Node 调用仓库真实 motion-registry.prepare() 并经生产 _build_motion_preview() 转换。"""
     repo_root = ROOT.parent.parent
     case_ids = [
+        "SJ-19",
+        "SJ-20",
         "SJ-21",
         "SJ-22",
         "CP-HEAD-SWEEP",
@@ -429,6 +431,15 @@ QtObject {
                     errs.push("joint out of frame w=" + w + " h=" + h + " J" + (ji+1) + " xy=" + pr.x.toFixed(1) + "," + pr.y.toFixed(1));
                 }
             }
+            // 腕心统一取点一致性校验
+            if (frA.j[18]) {
+                var tp19 = P3D.trailPoint(frA, "19");
+                if (!tp19 || P3D.vDist(tp19, frA.j[18]) > 1e-9) errs.push("trailPoint(19) mismatch wrist j[18]");
+            }
+            if (frA.j[19]) {
+                var tp20 = P3D.trailPoint(frA, "20");
+                if (!tp20 || P3D.vDist(tp20, frA.j[19]) > 1e-9) errs.push("trailPoint(20) mismatch wrist j[19]");
+            }
             // 已走与未走轨迹在当前末端连续连接
             for (var ti = 0; ti < trails.length; ti++) {
                 var tr = trails[ti];
@@ -504,13 +515,40 @@ QtObject {
             }
         }
 
+        // 独立几何顶点距校验（不复用生产 _overlapsSilhouette，直接测量所有实体顶点到标签矩形的最小欧氏距离 >= 5.0px）
+        function _assertNoLabelCoversSilhouette(labels, geom, tag) {
+            if (!geom || !geom.faces || !geom.faces.length) {
+                errs.push(tag + " silhouette check vacuous: missing geometry");
+                return;
+            }
+            for (var i = 0; i < labels.length; i++) {
+                var lb = labels[i];
+                for (var fi = 0; fi < geom.faces.length; fi++) {
+                    var f = geom.faces[fi];
+                    if (!f || f.kind !== "face" || !f.pts) continue;
+                    for (var pi = 0; pi < f.pts.length; pi++) {
+                        var px = f.pts[pi][0], py = f.pts[pi][1];
+                        var dx = Math.max(lb.x - px, 0, px - (lb.x + lb.w));
+                        var dy = Math.max(lb.y - py, 0, py - (lb.y + lb.h));
+                        var dist = Math.hypot(dx, dy);
+                        if (dist < 5.0) {
+                            errs.push(tag + " label " + lb.text + " within 5px of robot vertex (" + px.toFixed(1) + "," + py.toFixed(1) + ") dist=" + dist.toFixed(2));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         // R1 & R2 (生产 computeAnnotations 直接校验): CP-LEGS-SUSPENDED-FULL 300x160 侧视下隔离轴独立成签且位于 disabledNodes 最终顶层
         var suspSc = P3D.buildScene(previewsMap["CP-LEGS-SUSPENDED-FULL"]);
-        var suspFr22 = P3D.interpolateFrame(suspSc, suspSc.durationSec * 0.22);
-        var suspPose22 = P3D.resolvePose(suspSc, suspFr22);
+        var suspFrHip = P3D.interpolateFrame(suspSc, 6.8); // 双髋偏航阶段
+        var suspPoseHip = P3D.resolvePose(suspSc, suspFrHip);
         var sideCam300 = P3D.buildCamera(suspSc, 300, 160, P3D.VIEW_PRESETS.side.yaw, P3D.VIEW_PRESETS.side.pitch, 1.0);
-        var arcsR1 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, sideCam300, [8]);
-        var annR1 = P3D.computeAnnotations(suspSc, suspPose22, sideCam300, palDark, [8], arcsR1);
+        var arcsR1 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, sideCam300, [8]);
+        var trailsR1 = P3D.buildTrails(suspSc, suspFrHip, suspPoseHip, sideCam300, [8]);
+        var geomR1 = P3D.buildRobotGeometry(suspPoseHip, sideCam300, palDark, false, "high");
+        var annR1 = P3D.computeAnnotations(suspSc, suspPoseHip, sideCam300, palDark, [8], arcsR1, trailsR1, geomR1, { showLabels: true });
         var foundJ8 = null;
         for (var li = 0; li < annR1.labels.length; li++) {
             if (annR1.labels[li].text.indexOf("J8") >= 0) foundJ8 = annR1.labels[li];
@@ -519,9 +557,10 @@ QtObject {
             errs.push("R1 compact label lost disabled role for J8: " + JSON.stringify(foundJ8));
         }
         _assertNoLabelOverlap(annR1.labels, "R1-300x160-side");
+        _assertNoLabelCoversSilhouette(annR1.labels, geomR1, "R1-300x160-side");
 
         // R2: 直接检查生产 computeAnnotations 返回的节点排序与 disabledNodes 顶层分离
-        var annR2 = P3D.computeAnnotations(suspSc, suspPose22, sideCam300, palDark, [2], []);
+        var annR2 = P3D.computeAnnotations(suspSc, suspPoseHip, sideCam300, palDark, [2], [], [], geomR1, { showLabels: true });
         var idxJ2 = -1, idxJ8 = -1;
         for (var k2 = 0; k2 < annR2.nodes.length; k2++) {
             if (annR2.nodes[k2].id === 2) idxJ2 = k2;
@@ -532,31 +571,38 @@ QtObject {
             errs.push("R2 disabledNodes should isolate J2 into topmost pass");
         }
 
-        // 二轮反例 #1a: CP-LEGS-SUSPENDED-FULL 420x260 iso 75% 全部标签互不重叠
+        // 反例 #1a/#1b: CP-LEGS-SUSPENDED-FULL 420x260 iso 75% & top 60% 标签互不重叠、不覆盖弧线、不覆盖机器人轮廓
         var suspFr75 = P3D.interpolateFrame(suspSc, suspSc.durationSec * 0.75);
         var suspPose75 = P3D.resolvePose(suspSc, suspFr75);
         var isoCam420 = P3D.buildCamera(suspSc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
         var arcs75 = P3D.buildRotationArcs(suspSc, suspFr75, suspPose75, isoCam420, []);
-        var ann75 = P3D.computeAnnotations(suspSc, suspPose75, isoCam420, palDark, [], arcs75);
+        var trails75 = P3D.buildTrails(suspSc, suspFr75, suspPose75, isoCam420, []);
+        var geom75 = P3D.buildRobotGeometry(suspPose75, isoCam420, palDark, false, "high");
+        var ann75 = P3D.computeAnnotations(suspSc, suspPose75, isoCam420, palDark, [], arcs75, trails75, geom75, { showLabels: true });
         _assertNoLabelOverlap(ann75.labels, "R1-420x260-iso-75%");
         _assertNoLabelCoversArcs(ann75.labels, arcs75, "R1-420x260-iso-75%");
+        _assertNoLabelCoversSilhouette(ann75.labels, geom75, "R1-420x260-iso-75%");
 
-        // 二轮反例 #1b: CP-LEGS-SUSPENDED-FULL 420x260 top 60% 标签不重叠且不覆盖旋转弧
         var suspFr60 = P3D.interpolateFrame(suspSc, suspSc.durationSec * 0.60);
         var suspPose60 = P3D.resolvePose(suspSc, suspFr60);
         var topCam420 = P3D.buildCamera(suspSc, 420, 260, P3D.VIEW_PRESETS.top.yaw, P3D.VIEW_PRESETS.top.pitch, 1.0);
         var arcs60 = P3D.buildRotationArcs(suspSc, suspFr60, suspPose60, topCam420, []);
-        var ann60 = P3D.computeAnnotations(suspSc, suspPose60, topCam420, palDark, [], arcs60);
+        var trails60 = P3D.buildTrails(suspSc, suspFr60, suspPose60, topCam420, []);
+        var geom60 = P3D.buildRobotGeometry(suspPose60, topCam420, palDark, false, "high");
+        var ann60 = P3D.computeAnnotations(suspSc, suspPose60, topCam420, palDark, [], arcs60, trails60, geom60, { showLabels: true });
         _assertNoLabelOverlap(ann60.labels, "R1-420x260-top-60%");
         _assertNoLabelCoversArcs(ann60.labels, arcs60, "R1-420x260-top-60%");
+        _assertNoLabelCoversSilhouette(ann60.labels, geom60, "R1-420x260-top-60%");
 
-        // 二轮反例 #2: CP-ARMS-FULL 300x160 side 22% 隔离 J1 时，任何标签不得覆盖隔离 J1 中心点
+        // 反例 #2 & 实体硬避让: CP-ARMS-FULL 在 300x160 侧视隔离 J1 及 320x390 1.8x 缩放下，标签绝不覆盖隔离节点与机器人实体轮廓
         var armsSc = P3D.buildScene(previewsMap["CP-ARMS-FULL"]);
         var armsFr22 = P3D.interpolateFrame(armsSc, armsSc.durationSec * 0.22);
         var armsPose22 = P3D.resolvePose(armsSc, armsFr22);
         var sideArms300 = P3D.buildCamera(armsSc, 300, 160, P3D.VIEW_PRESETS.side.yaw, P3D.VIEW_PRESETS.side.pitch, 1.0);
         var armsArcsSide = P3D.buildRotationArcs(armsSc, armsFr22, armsPose22, sideArms300, [1]);
-        var annArmsDis1 = P3D.computeAnnotations(armsSc, armsPose22, sideArms300, palDark, [1], armsArcsSide);
+        var armsTrailsSide = P3D.buildTrails(armsSc, armsFr22, armsPose22, sideArms300, [1]);
+        var armsGeomSide = P3D.buildRobotGeometry(armsPose22, sideArms300, palDark, false, "high");
+        var annArmsDis1 = P3D.computeAnnotations(armsSc, armsPose22, sideArms300, palDark, [1], armsArcsSide, armsTrailsSide, armsGeomSide, { showLabels: true });
         var j1Node = annArmsDis1.disabledNodes[0];
         if (!j1Node || j1Node.id !== 1) {
             errs.push("R2-arms missing disabled J1 in disabledNodes");
@@ -569,17 +615,73 @@ QtObject {
             }
         }
         _assertNoLabelOverlap(annArmsDis1.labels, "R2-arms-300x160-side");
+        _assertNoLabelCoversSilhouette(annArmsDis1.labels, armsGeomSide, "R2-arms-300x160-side");
 
-        // R3: CP-HEAD-SWEEP 300x160 正面 22% 时，J21 标签不得遮挡 J21 回退旋转弧
+        // 复核 I2 反例：双臂 0.86s, 300x160 俯视 1.6x 隔离 J8 时所有标签距实体顶点 >= 5px
+        var armsFr086 = P3D.interpolateFrame(armsSc, 0.86);
+        var armsPose086 = P3D.resolvePose(armsSc, armsFr086);
+        var armsTop160 = P3D.buildCamera(armsSc, 300, 160, P3D.VIEW_PRESETS.top.yaw, P3D.VIEW_PRESETS.top.pitch, 1.6);
+        var armsGeom086 = P3D.buildRobotGeometry(armsPose086, armsTop160, palDark, false, "high");
+        var armsTr086 = P3D.buildTrails(armsSc, armsFr086, armsPose086, armsTop160, [8]);
+        var armsAnn086 = P3D.computeAnnotations(armsSc, armsPose086, armsTop160, palDark, [8], [], armsTr086, armsGeom086, { showLabels: true });
+        _assertNoLabelOverlap(armsAnn086.labels, "I2-arms-0.86s-top-1.6x");
+        _assertNoLabelCoversSilhouette(armsAnn086.labels, armsGeom086, "I2-arms-0.86s-top-1.6x");
+
+        // 双臂 320x390 1.8x 缩放 24 时刻实体硬避让检查（原软惩罚 120/144 压身问题须归零）
+        var armsCam180 = P3D.buildCamera(armsSc, 320, 390, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.8);
+        for (var s24 = 0; s24 < 24; s24++) {
+            var fr24 = P3D.interpolateFrame(armsSc, armsSc.durationSec * (s24 / 23));
+            var ps24 = P3D.resolvePose(armsSc, fr24);
+            var gm24 = P3D.buildRobotGeometry(ps24, armsCam180, palDark, false, "high");
+            var tr24 = P3D.buildTrails(armsSc, fr24, ps24, armsCam180, []);
+            var ar24 = P3D.buildRotationArcs(armsSc, fr24, ps24, armsCam180, []);
+            var an24 = P3D.computeAnnotations(armsSc, ps24, armsCam180, palDark, [], ar24, tr24, gm24, { showLabels: true });
+            _assertNoLabelOverlap(an24.labels, "Arms-320x390-1.8x@" + s24);
+            _assertNoLabelCoversSilhouette(an24.labels, gm24, "Arms-320x390-1.8x@" + s24);
+        }
+
+        // R3 & I1: CP-HEAD-SWEEP 与 CP-LEGS-SUSPENDED-FULL 严格阶段语义（边界不渗漏、伸膝前踢不显示 J1/J7）
         var headSc = P3D.buildScene(previewsMap["CP-HEAD-SWEEP"]);
-        var headFr = P3D.interpolateFrame(headSc, headSc.durationSec * 0.22);
+        var headFr = P3D.interpolateFrame(headSc, 1.8);
         var headPose = P3D.resolvePose(headSc, headFr);
         var frontCam = P3D.buildCamera(headSc, 300, 160, P3D.VIEW_PRESETS.front.yaw, P3D.VIEW_PRESETS.front.pitch, 1.0);
         var headArcs = P3D.buildRotationArcs(headSc, headFr, headPose, frontCam, []);
-        var headAnn = P3D.computeAnnotations(headSc, headPose, frontCam, palDark, [], headArcs);
+        var headTrails = P3D.buildTrails(headSc, headFr, headPose, frontCam, []);
+        var headGeom = P3D.buildRobotGeometry(headPose, frontCam, palDark, false, "high");
+        if (headTrails.length !== 0) errs.push("CP-HEAD-SWEEP should suppress head-top short trail, got " + headTrails.length);
+        if (headArcs.length !== 1 || headArcs[0].id !== 21) errs.push("CP-HEAD-SWEEP yaw phase should show only J21 arc: " + JSON.stringify(headArcs.map(function (a) { return a.id; })));
+        var headPitchStart = headSc.phases[3].startSec;
+        var headFrBound = P3D.interpolateFrame(headSc, headPitchStart - 0.01);
+        var headArcsBound = P3D.buildRotationArcs(headSc, headFrBound, P3D.resolvePose(headSc, headFrBound), frontCam, []);
+        if (headArcsBound.length !== 1 || headArcsBound[0].id !== 21) errs.push("I1 CP-HEAD-SWEEP pre-pitch leaked J22: " + JSON.stringify(headArcsBound.map(function (a) { return a.id; })));
+        var headFrPitch0 = P3D.interpolateFrame(headSc, headPitchStart);
+        var headArcsPitch0 = P3D.buildRotationArcs(headSc, headFrPitch0, P3D.resolvePose(headSc, headFrPitch0), frontCam, []);
+        if (headArcsPitch0.length !== 1 || headArcsPitch0[0].id !== 22) errs.push("I1 CP-HEAD-SWEEP@pitchStart should switch cleanly to J22: " + JSON.stringify(headArcsPitch0.map(function (a) { return a.id; })));
+        var headFrPitch = P3D.interpolateFrame(headSc, 16.0);
+        var headPosePitch = P3D.resolvePose(headSc, headFrPitch);
+        var headArcsPitch = P3D.buildRotationArcs(headSc, headFrPitch, headPosePitch, frontCam, []);
+        if (headArcsPitch.length !== 1 || headArcsPitch[0].id !== 22) errs.push("CP-HEAD-SWEEP pitch phase should show only J22 arc: " + JSON.stringify(headArcsPitch.map(function (a) { return a.id; })));
+        var headAnn = P3D.computeAnnotations(headSc, headPose, frontCam, palDark, [], headArcs, headTrails, headGeom, { showLabels: true });
         _assertNoLabelCoversArcs(headAnn.labels, headArcs, "R3-head-front");
+        _assertNoLabelCoversSilhouette(headAnn.labels, headGeom, "R3-head-front");
 
-        // 二轮/三轮反例 #1c: 极端紧凑场景（300x160, yaw=270°, 隔离 J13-20 及 yaw=75°, pitch=-0.6）下标签严禁覆盖任何排除区（弧线/+Z/双脚距）
+        // I1 悬空腿边界与伸膝前踢阶段 + 隔离关节不得破坏阶段语义
+        var suspFrPrepEnd = P3D.interpolateFrame(suspSc, 4.85);
+        var suspArcsPrepEnd = P3D.buildRotationArcs(suspSc, suspFrPrepEnd, P3D.resolvePose(suspSc, suspFrPrepEnd), isoCam420, []);
+        if (suspArcsPrepEnd.length !== 0) errs.push("I1 CP-LEGS-SUSPENDED-FULL@4.85s leaked hip-yaw arcs: " + JSON.stringify(suspArcsPrepEnd.map(function (a) { return a.id; })));
+        var suspFrKick = P3D.interpolateFrame(suspSc, 20.0);
+        var suspArcsKick = P3D.buildRotationArcs(suspSc, suspFrKick, P3D.resolvePose(suspSc, suspFrKick), isoCam420, []);
+        if (suspArcsKick.length !== 0) errs.push("I1 CP-LEGS-SUSPENDED-FULL@20.0s kick phase should not show J1/J7 arcs: " + JSON.stringify(suspArcsKick.map(function (a) { return a.id; })));
+        var headFr0 = P3D.interpolateFrame(headSc, 0.0);
+        var headArcsDis21 = P3D.buildRotationArcs(headSc, headFr0, P3D.resolvePose(headSc, headFr0), frontCam, [21]);
+        if (headArcsDis21.length !== 0) errs.push("I1 CP-HEAD-SWEEP@0s dis=[21] leaked J22: " + JSON.stringify(headArcsDis21.map(function (a) { return a.id; })));
+        var disJ2to12 = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        var suspFr0 = P3D.interpolateFrame(suspSc, 0.0);
+        if (P3D.buildRotationArcs(suspSc, suspFr0, P3D.resolvePose(suspSc, suspFr0), isoCam420, disJ2to12).length !== 0) errs.push("I1 susp@0s dis=[2..12] leaked J1");
+        var suspFr172 = P3D.interpolateFrame(suspSc, 17.2);
+        if (P3D.buildRotationArcs(suspSc, suspFr172, P3D.resolvePose(suspSc, suspFr172), isoCam420, disJ2to12).length !== 0) errs.push("I1 susp@17.2s dis=[2..12] leaked J1");
+
+        // 极端紧凑场景排除区 + 连续区间防误含隔离轴校验
         function _assertNoLabelCoversExclusions(labels, exclusions, tag) {
             for (var li2 = 0; li2 < labels.length; li2++) {
                 for (var ei2 = 0; ei2 < exclusions.length; ei2++) {
@@ -592,29 +694,35 @@ QtObject {
         var cam270 = P3D.buildCamera(suspSc, 300, 160, 270 * Math.PI / 180, 0.07, 1.0);
         var disArms = [13, 14, 15, 16, 17, 18, 19, 20];
         var arcs270 = P3D.buildRotationArcs(suspSc, suspFr75, suspPose75, cam270, disArms);
-        var ann270 = P3D.computeAnnotations(suspSc, suspPose75, cam270, palDark, disArms, arcs270);
+        var trails270 = P3D.buildTrails(suspSc, suspFr75, suspPose75, cam270, disArms);
+        var geom270 = P3D.buildRobotGeometry(suspPose75, cam270, palDark, false, "high");
+        var ann270 = P3D.computeAnnotations(suspSc, suspPose75, cam270, palDark, disArms, arcs270, trails270, geom270, { showLabels: true });
         _assertNoLabelOverlap(ann270.labels, "R1-300x160-yaw270-disArms");
         _assertNoLabelCoversArcs(ann270.labels, arcs270, "R1-300x160-yaw270-disArms");
         _assertNoLabelCoversExclusions(ann270.labels, ann270.exclusions, "R1-300x160-yaw270-disArms");
+        _assertNoLabelCoversSilhouette(ann270.labels, geom270, "R1-300x160-yaw270-disArms");
 
         var camYaw75 = P3D.buildCamera(suspSc, 300, 160, 75 * Math.PI / 180, -0.6, 1.0);
-        var arcsYaw75 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, camYaw75, []);
-        var annYaw75 = P3D.computeAnnotations(suspSc, suspPose22, camYaw75, palDark, [], arcsYaw75);
+        var arcsYaw75 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, camYaw75, []);
+        var trailsYaw75 = P3D.buildTrails(suspSc, suspFrHip, suspPoseHip, camYaw75, []);
+        var geomYaw75 = P3D.buildRobotGeometry(suspPoseHip, camYaw75, palDark, false, "high");
+        var annYaw75 = P3D.computeAnnotations(suspSc, suspPoseHip, camYaw75, palDark, [], arcsYaw75, trailsYaw75, geomYaw75, { showLabels: true });
         _assertNoLabelOverlap(annYaw75.labels, "R1-300x160-yaw75");
         _assertNoLabelCoversExclusions(annYaw75.labels, annYaw75.exclusions, "R1-300x160-yaw75");
+        _assertNoLabelCoversSilhouette(annYaw75.labels, geomYaw75, "R1-300x160-yaw75");
 
-        // 非连续合并标签不得误包含未入组或已隔离关节（如 yaw=60°, 隔离 J8 与 J13-20）
         var camYaw60 = P3D.buildCamera(suspSc, 300, 160, 60 * Math.PI / 180, 0.07, 1.0);
         var disJ8Arms = [8, 13, 14, 15, 16, 17, 18, 19, 20];
-        var arcsYaw60 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, camYaw60, disJ8Arms);
-        var annYaw60 = P3D.computeAnnotations(suspSc, suspPose22, camYaw60, palDark, disJ8Arms, arcsYaw60);
+        var arcsYaw60 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, camYaw60, disJ8Arms);
+        var trailsYaw60 = P3D.buildTrails(suspSc, suspFrHip, suspPoseHip, camYaw60, disJ8Arms);
+        var geomYaw60 = P3D.buildRobotGeometry(suspPoseHip, camYaw60, palDark, false, "high");
+        var annYaw60 = P3D.computeAnnotations(suspSc, suspPoseHip, camYaw60, palDark, disJ8Arms, arcsYaw60, trailsYaw60, geomYaw60, { showLabels: true });
         _assertNoLabelOverlap(annYaw60.labels, "R1-300x160-yaw60-disJ8");
         _assertNoLabelCoversExclusions(annYaw60.labels, annYaw60.exclusions, "R1-300x160-yaw60-disJ8");
         for (var l60 = 0; l60 < annYaw60.labels.length; l60++) {
             var lb60 = annYaw60.labels[l60];
             if (lb60.role === "disabled") continue;
             if (lb60.text.indexOf("..") >= 0) errs.push("R1-range legacy .. found: " + lb60.text);
-            // 解析任何 Jx-y 连续区间，确认绝不包含已隔离的 J8
             var mRanges = lb60.text.match(/J(\\d+)-(\\d+)/g) || [];
             for (var mr = 0; mr < mRanges.length; mr++) {
                 var parts = mRanges[mr].slice(1).split("-");
@@ -625,8 +733,9 @@ QtObject {
             }
         }
 
-        // 复核反例：非 100% 缩放时独立构造右上角缩放浮标矩形，确保绝不被任何关节标签遮挡
+        // 独立构造右上角缩放浮标矩形与前方 +Z 箭头文字间距校验（覆盖 60%, 100%, 180%, 250% 缩放）
         function _assertNoLabelCoversZoomBadge(labels, w, zoom, tag) {
+            if (Math.abs(zoom - 1.0) <= 0.02) return;
             var zTxt = Math.round(zoom * 100) + "%";
             var zW = Math.max(44, zTxt.length * 7.2 + 16);
             var zBox = { x: w - zW - 10, y: 5, w: zW + 6, h: 24 };
@@ -636,19 +745,29 @@ QtObject {
                 }
             }
         }
-        var headSide250 = P3D.buildCamera(headSc, 400, 260, P3D.VIEW_PRESETS.side.yaw, P3D.VIEW_PRESETS.side.pitch, 2.50);
-        var headArcs250 = P3D.buildRotationArcs(headSc, headFr, headPose, headSide250, []);
-        var headAnn250 = P3D.computeAnnotations(headSc, headPose, headSide250, palDark, [], headArcs250);
-        _assertNoLabelOverlap(headAnn250.labels, "ZoomBadge-head-250%");
-        _assertNoLabelCoversZoomBadge(headAnn250.labels, 400, 2.50, "ZoomBadge-head-250%");
-
+        var zoomCases = [0.60, 1.00, 1.80, 2.50];
+        for (var zi = 0; zi < zoomCases.length; zi++) {
+            var zv = zoomCases[zi];
+            var zCam = P3D.buildCamera(headSc, 400, 260, P3D.VIEW_PRESETS.side.yaw, P3D.VIEW_PRESETS.side.pitch, zv);
+            var zArcs = P3D.buildRotationArcs(headSc, headFr, headPose, zCam, []);
+            var zGeom = P3D.buildRobotGeometry(headPose, zCam, palDark, false, "high");
+            var zAnn = P3D.computeAnnotations(headSc, headPose, zCam, palDark, [], zArcs, [], zGeom, { showLabels: true });
+            _assertNoLabelOverlap(zAnn.labels, "Zoom-" + zv);
+            _assertNoLabelCoversZoomBadge(zAnn.labels, 400, zv, "Zoom-" + zv);
+            _assertNoLabelCoversSilhouette(zAnn.labels, zGeom, "Zoom-" + zv);
+            if (zAnn.forwardInfo && zAnn.forwardInfo.mode === "arrow") {
+                var fd = P3D._pointToRectDist(zAnn.forwardInfo.z1.x, zAnn.forwardInfo.z1.y, zAnn.forwardInfo.textRect);
+                if (fd < 5.4) errs.push("Forward +Z text too close to arrow tip at zoom=" + zv + " dist=" + fd.toFixed(2));
+            }
+        }
         var suspIso60 = P3D.buildCamera(suspSc, 320, 160, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 0.60);
-        var suspArcs60 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, suspIso60, []);
-        var suspAnn60 = P3D.computeAnnotations(suspSc, suspPose22, suspIso60, palDark, [], suspArcs60);
+        var suspArcs60 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, suspIso60, []);
+        var suspGeom60 = P3D.buildRobotGeometry(suspPoseHip, suspIso60, palDark, false, "high");
+        var suspAnn60 = P3D.computeAnnotations(suspSc, suspPoseHip, suspIso60, palDark, [], suspArcs60, [], suspGeom60, { showLabels: true });
         _assertNoLabelOverlap(suspAnn60.labels, "ZoomBadge-susp-60%");
         _assertNoLabelCoversZoomBadge(suspAnn60.labels, 320, 0.60, "ZoomBadge-susp-60%");
 
-        // 复核反例：previewKey 全量敏感性（含 maxSpeedDegPerSec、局部帧角度、phases 及 joints 骨架元数据）
+        // previewKey 全量敏感性
         var pOrig = previewsMap["CP-ARMS-FULL"];
         var kOrig = P3D.previewKey(pOrig);
         var pSpeedMod = JSON.parse(JSON.stringify(pOrig));
@@ -675,14 +794,17 @@ QtObject {
             if (P3D.previewKey(pJointMod) === kOrig) errs.push("previewKey missed joints metadata change");
         }
 
-        // 二轮/三轮反例 #3: CP-LEGS-SUSPENDED-FULL 420x260 side 22% / side 12% / back 22% 使用生产半径 rWorld 实测方向校验（禁止空通过）
-        var suspFr12 = P3D.interpolateFrame(suspSc, suspSc.durationSec * 0.12);
-        var suspPose12 = P3D.resolvePose(suspSc, suspFr12);
+        // R3 髋偏航退化视角实时方向校验（按实际髋偏航阶段 t=6.8s / t=11.5s / t=12.5s 抽样，禁止空通过）
+        var suspFrHip2 = P3D.interpolateFrame(suspSc, 11.5);
+        var suspPoseHip2 = P3D.resolvePose(suspSc, suspFrHip2);
+        var suspFrHip3 = P3D.interpolateFrame(suspSc, 12.5);
+        var suspPoseHip3 = P3D.resolvePose(suspSc, suspFrHip3);
         var sideCam420 = P3D.buildCamera(suspSc, 420, 260, P3D.VIEW_PRESETS.side.yaw, P3D.VIEW_PRESETS.side.pitch, 1.0);
-        var sideArcs22 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, sideCam420, []);
-        var sideArcs12 = P3D.buildRotationArcs(suspSc, suspFr12, suspPose12, sideCam420, []);
+        var sideArcsHip1 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, sideCam420, []);
+        var sideArcsHip2 = P3D.buildRotationArcs(suspSc, suspFrHip2, suspPoseHip2, sideCam420, []);
+        var sideArcsHip3 = P3D.buildRotationArcs(suspSc, suspFrHip3, suspPoseHip3, sideCam420, []);
         var backCam420 = P3D.buildCamera(suspSc, 420, 260, Math.PI, 0.07, 1.0);
-        var backArcs22 = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, backCam420, []);
+        var backArcsHip1 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, backCam420, []);
         function _verifyEdgeOnLiveDir(arcsList, camObj, poseObj, frObj, tag, minChecks) {
             var checked = 0;
             for (var fa = 0; fa < arcsList.length; fa++) {
@@ -716,30 +838,159 @@ QtObject {
                 errs.push(tag + " direction check vacuous: checked=" + checked + " expected>=" + minChecks);
             }
         }
-        _verifyEdgeOnLiveDir(sideArcs22, sideCam420, suspPose22, suspFr22, "R3-side-22%", 2);
-        _verifyEdgeOnLiveDir(sideArcs12, sideCam420, suspPose12, suspFr12, "R3-side-12%", 1);
-        _verifyEdgeOnLiveDir(backArcs22, backCam420, suspPose22, suspFr22, "R3-back-22%", 2);
+        _verifyEdgeOnLiveDir(sideArcsHip1, sideCam420, suspPoseHip, suspFrHip, "R3-hip-side-1", 2);
+        _verifyEdgeOnLiveDir(sideArcsHip2, sideCam420, suspPoseHip2, suspFrHip2, "R3-hip-side-2", 2);
+        _verifyEdgeOnLiveDir(sideArcsHip3, sideCam420, suspPoseHip3, suspFrHip3, "R3-hip-side-3", 1);
+        _verifyEdgeOnLiveDir(backArcsHip1, backCam420, suspPoseHip, suspFrHip, "R3-hip-back-1", 2);
 
-        // M2: 镜像关节成对保留（常规对称 & 隔离 J1 均不得拆散任何可用镜像对）
+        // 语义化旋转弧与镜像成对校验（双臂无肩肘弧；髋偏航与夹爪非空且镜像成对）
         var isoArmsCam = P3D.buildCamera(armsSc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
         var armsArcsIso = P3D.buildRotationArcs(armsSc, armsFr22, armsPose22, isoArmsCam, []);
-        var arcIds = armsArcsIso.map(function (a) { return a.id; });
-        for (var ai = 0; ai < arcIds.length; ai++) {
-            var m = P3D.MIRROR_PAIR[arcIds[ai]];
-            if (m && arcIds.indexOf(m) < 0) errs.push("M2 mirror partner missing for J" + arcIds[ai] + " in " + JSON.stringify(arcIds));
+        var armsTrailsIso = P3D.buildTrails(armsSc, armsFr22, armsPose22, isoArmsCam, []);
+        if (armsArcsIso.length !== 0) errs.push("CP-ARMS-FULL should suppress shoulder/elbow arcs, got " + JSON.stringify(armsArcsIso.map(function (a) { return a.id; })));
+        if (armsTrailsIso.length < 2) errs.push("CP-ARMS-FULL expected >=2 wrist trails, got " + armsTrailsIso.length);
+        // 运动中存在实时方向箭头；暂停或到位保持时隐藏
+        var armsTrailsPaused = P3D.buildTrails(armsSc, armsFr22, armsPose22, isoArmsCam, [], { playing: false });
+        var hasLiveMoving = false;
+        for (var at = 0; at < armsTrailsIso.length; at++) {
+            if (armsTrailsIso[at].liveArrow) hasLiveMoving = true;
+            if (armsTrailsIso[at].arrows.length !== 0) errs.push("static trail arrows should be removed");
         }
-        var suspDis1Arcs = P3D.buildRotationArcs(suspSc, suspFr22, suspPose22, isoCam420, [1]);
-        var suspDis1Ids = suspDis1Arcs.map(function (a) { return a.id; });
-        for (var si2 = 0; si2 < suspDis1Ids.length; si2++) {
-            var jidS = suspDis1Ids[si2];
-            var mS = P3D.MIRROR_PAIR[jidS];
-            // 仅当镜像伙伴未被隔离且也在有效运动范围内时，不得被拆对
-            if (mS && mS !== 1 && suspSc.angleStats[mS] && suspSc.angleStats[mS].spanDeg >= 0.5 && suspDis1Ids.indexOf(mS) < 0) {
-                errs.push("M2-dis1 split mirror pair for J" + jidS + " in " + JSON.stringify(suspDis1Ids));
-            }
+        if (!hasLiveMoving) errs.push("CP-ARMS-FULL moving phase should show live direction arrow");
+        for (var ap = 0; ap < armsTrailsPaused.length; ap++) {
+            if (armsTrailsPaused[ap].liveArrow !== null) errs.push("paused trail should hide liveArrow");
         }
 
-        // R4: 严格断言俯视下胸前接口、正视下三镜头与两条 U 形线实际存在且排序正确
+        // 髋偏航镜像成对（非空 [1,7]；隔离 J1 时仅剩 [7]）
+        var hipIsoArcs = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, isoCam420, []);
+        var hipIds = hipIsoArcs.map(function (a) { return a.id; }).sort(function (a, b) { return a - b; });
+        if (hipIds.join(",") !== "1,7") errs.push("M2 hip-yaw mirror pair expected [1,7], got " + JSON.stringify(hipIds));
+        var hipDis1 = P3D.buildRotationArcs(suspSc, suspFrHip, suspPoseHip, isoCam420, [1]).map(function (a) { return a.id; });
+        if (hipDis1.join(",") !== "7") errs.push("M2 hip-yaw dis1 expected [7], got " + JSON.stringify(hipDis1));
+
+        // 新回归 #1: 夹爪几何（resolveGripper 单调递增、左右镜像、手掌基不随夹爪偏转、腕心静止无钩子 + SJ-19/SJ-20）
+        var gripSc = P3D.buildScene(previewsMap["CP-GRIPPERS-SYNC"]);
+        var gripCam = P3D.buildCamera(gripSc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
+        var frStage = P3D.interpolateFrame(gripSc, 1.0);
+        var poseStage = P3D.resolvePose(gripSc, frStage);
+        var stageTrails = P3D.buildTrails(gripSc, frStage, poseStage, gripCam, []);
+        var stageArcs = P3D.buildRotationArcs(gripSc, frStage, poseStage, gripCam, []);
+        if (stageTrails.length !== 2 || !stageTrails[0].isClearanceOnly) errs.push("CP-GRIPPERS-SYNC staging should show 2 clearance wrist trails");
+        if (stageArcs.length !== 0) errs.push("CP-GRIPPERS-SYNC staging should show 0 gripper arcs");
+
+        var frOpenStart = P3D.interpolateFrame(gripSc, 2.6);
+        var frOpenMid = P3D.interpolateFrame(gripSc, 3.8);
+        var frOpenEnd = P3D.interpolateFrame(gripSc, 5.1);
+        var frOpenHold = P3D.interpolateFrame(gripSc, 5.35);
+        var poseStart = P3D.resolvePose(gripSc, frOpenStart);
+        var poseMid = P3D.resolvePose(gripSc, frOpenMid);
+        var poseEnd = P3D.resolvePose(gripSc, frOpenEnd);
+        var poseHold = P3D.resolvePose(gripSc, frOpenHold);
+
+        // 准备完成(2.6s)到首次张开完成(5.1s)：左右手掌基均严格不变、双腕心无额外位移（彻底消除 15.5mm 小钩子）
+        var rhStart = poseStart.rightHand, rhEnd = poseEnd.rightHand;
+        var lhStart = poseStart.leftHand, lhEnd = poseEnd.leftHand;
+        if (!rhStart || !rhEnd || !lhStart || !lhEnd) {
+            errs.push("missing rightHand/leftHand in CP-GRIPPERS-SYNC");
+        } else {
+            if (P3D.vDist(rhStart.basis.up, rhEnd.basis.up) > 1e-6 || P3D.vDist(rhStart.basis.forward, rhEnd.basis.forward) > 1e-6) {
+                errs.push("rightHand basis tilted with gripper angle");
+            }
+            if (P3D.vDist(lhStart.basis.up, lhEnd.basis.up) > 1e-6 || P3D.vDist(lhStart.basis.forward, lhEnd.basis.forward) > 1e-6) {
+                errs.push("leftHand basis tilted with gripper angle");
+            }
+            if (P3D.vDist(P3D.trailPoint(frOpenStart, "19"), P3D.trailPoint(frOpenEnd, "19")) > 1e-6) {
+                errs.push("wrist trailPoint(19) drifted during gripper-only opening");
+            }
+            if (P3D.vDist(P3D.trailPoint(frOpenStart, "20"), P3D.trailPoint(frOpenEnd, "20")) > 1e-6) {
+                errs.push("wrist trailPoint(20) drifted during gripper-only opening");
+            }
+            // 0 -> 10 -> 20 -> 30° 指尖间距单调增大；右外爪向 +X 远离身体、右内爪向 -X 靠近身体；左外爪向 -X 远离身体、左内爪向 +X 靠近身体
+            var prevGap = -1;
+            var prevROutX = -Infinity, prevRInX = Infinity;
+            var prevLOutX = Infinity, prevLInX = -Infinity;
+            var testDegs = [0, 10, 20, 30];
+            for (var td = 0; td < testDegs.length; td++) {
+                var gr = P3D.resolveGripper(poseMid.rightHand, testDegs[td]);
+                var gl = P3D.resolveGripper(poseMid.leftHand, testDegs[td]);
+                if (!(gr.tipGap > prevGap + 1e-4)) errs.push("right gripper tipGap not monotonic at " + testDegs[td]);
+                if (Math.abs(gr.tipGap - gl.tipGap) > 1e-4) errs.push("left/right gripper tipGap not symmetric at " + testDegs[td]);
+                if (!(gr.outerTip[0] > prevROutX)) errs.push("right outer claw did not move away (+X) at " + testDegs[td]);
+                if (!(gr.innerTip[0] < prevRInX)) errs.push("right inner claw did not move inward (-X) at " + testDegs[td]);
+                if (!(gl.outerTip[0] < prevLOutX)) errs.push("left outer claw did not move away (-X) at " + testDegs[td]);
+                if (!(gl.innerTip[0] > prevLInX)) errs.push("left inner claw did not move inward (+X) at " + testDegs[td]);
+                prevGap = gr.tipGap;
+                prevROutX = gr.outerTip[0]; prevRInX = gr.innerTip[0];
+                prevLOutX = gl.outerTip[0]; prevLInX = gl.innerTip[0];
+            }
+        }
+        // 开合阶段：隐藏腕心轨迹，展示双爪镜像开合弧 [19,20]；闭合阶段箭头与张开阶段反向；到位保持时弧仍在且箭头隐藏
+        var openTrails = P3D.buildTrails(gripSc, frOpenMid, poseMid, gripCam, []);
+        var openArcs = P3D.buildRotationArcs(gripSc, frOpenMid, poseMid, gripCam, []);
+        var openArcIds = openArcs.map(function (a) { return a.id; }).sort(function (a, b) { return a - b; });
+        if (openTrails.length !== 0) errs.push("CP-GRIPPERS-SYNC opening phase should hide wrist trails, got " + openTrails.length);
+        if (openArcIds.join(",") !== "19,20") errs.push("CP-GRIPPERS-SYNC opening phase expected arcs [19,20], got " + JSON.stringify(openArcIds));
+        var openVecs = {};
+        for (var oa = 0; oa < openArcs.length; oa++) {
+            if (!openArcs[oa].isGripper || !openArcs[oa].dirArrow) errs.push("gripper arc missing live dirArrow during opening J" + openArcs[oa].id);
+            else {
+                var daO = openArcs[oa].dirArrow;
+                openVecs[openArcs[oa].id] = [daO[0][0] - 0.5 * (daO[1][0] + daO[2][0]), daO[0][1] - 0.5 * (daO[1][1] + daO[2][1])];
+            }
+        }
+        var frCloseMid = P3D.interpolateFrame(gripSc, 6.8);
+        var closeArcs = P3D.buildRotationArcs(gripSc, frCloseMid, P3D.resolvePose(gripSc, frCloseMid), gripCam, []);
+        if (closeArcs.length !== 2) errs.push("CP-GRIPPERS-SYNC closing phase expected 2 gripper arcs, got " + closeArcs.length);
+        for (var ca = 0; ca < closeArcs.length; ca++) {
+            var daC = closeArcs[ca].dirArrow;
+            if (!daC) errs.push("gripper arc missing live dirArrow during closing J" + closeArcs[ca].id);
+            else if (openVecs[closeArcs[ca].id]) {
+                var cv = [daC[0][0] - 0.5 * (daC[1][0] + daC[2][0]), daC[0][1] - 0.5 * (daC[1][1] + daC[2][1])];
+                var ov = openVecs[closeArcs[ca].id];
+                if (cv[0] * ov[0] + cv[1] * ov[1] >= 0) errs.push("closing gripper arrow did not reverse vs opening for J" + closeArcs[ca].id);
+            }
+        }
+        var holdArcs = P3D.buildRotationArcs(gripSc, frOpenHold, poseHold, gripCam, []);
+        if (holdArcs.length !== 2) errs.push("hold phase should still show 2 gripper arcs, got " + holdArcs.length);
+        for (var ha = 0; ha < holdArcs.length; ha++) {
+            if (holdArcs[ha].dirArrow !== null) errs.push("gripper arc should hide dirArrow during hold phase");
+        }
+
+        // SJ-19 / SJ-20 单爪用例：腕心静止无空间轨迹，仅显示对应单爪横向开合弧
+        var sj19Sc = P3D.buildScene(previewsMap["SJ-19"]);
+        var sj19Fr = P3D.interpolateFrame(sj19Sc, 1.0);
+        var sj19Pose = P3D.resolvePose(sj19Sc, sj19Fr);
+        var sj19Cam = P3D.buildCamera(sj19Sc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
+        if (P3D.buildTrails(sj19Sc, sj19Fr, sj19Pose, sj19Cam, []).length !== 0) errs.push("SJ-19 should have 0 wrist trails");
+        var sj19Arcs = P3D.buildRotationArcs(sj19Sc, sj19Fr, sj19Pose, sj19Cam, []);
+        if (sj19Arcs.length !== 1 || sj19Arcs[0].id !== 19 || !sj19Arcs[0].isGripper) errs.push("SJ-19 expected single gripper arc 19");
+
+        var sj20Sc = P3D.buildScene(previewsMap["SJ-20"]);
+        var sj20Fr = P3D.interpolateFrame(sj20Sc, 1.0);
+        var sj20Pose = P3D.resolvePose(sj20Sc, sj20Fr);
+        var sj20Cam = P3D.buildCamera(sj20Sc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
+        if (P3D.buildTrails(sj20Sc, sj20Fr, sj20Pose, sj20Cam, []).length !== 0) errs.push("SJ-20 should have 0 wrist trails");
+        var sj20Arcs = P3D.buildRotationArcs(sj20Sc, sj20Fr, sj20Pose, sj20Cam, []);
+        if (sj20Arcs.length !== 1 || sj20Arcs[0].id !== 20 || !sj20Arcs[0].isGripper) errs.push("SJ-20 expected single gripper arc 20");
+
+        // 新回归 #3: 阶段算法精确左闭右开边界（含 2.5999995s 不提前切段 + 分离 overallPct 与 phasePct + 空阶段兜底）
+        var p0 = P3D.phaseInfoAt(gripSc, 0.0);
+        var pPre26 = P3D.phaseInfoAt(gripSc, 2.5999995);
+        var p26 = P3D.phaseInfoAt(gripSc, 2.6);
+        var p51 = P3D.phaseInfoAt(gripSc, 5.1);
+        var p56 = P3D.phaseInfoAt(gripSc, 5.6);
+        var pEnd = P3D.phaseInfoAt(gripSc, gripSc.durationSec);
+        if (p0.total !== 6 || p0.index !== 0 || p0.phasePct !== 0 || p0.isHolding) errs.push("phase@0 wrong: " + JSON.stringify(p0));
+        if (pPre26.index !== 0) errs.push("M2 phase@2.5999995 should still be phase 0: " + JSON.stringify(pPre26));
+        if (p26.index !== 1 || p26.phasePct !== 0 || p26.isHolding) errs.push("phase@2.6 boundary wrong: " + JSON.stringify(p26));
+        if (p51.index !== 1 || p51.phasePct !== 100 || !p51.isHolding) errs.push("phase@5.1 hold wrong: " + JSON.stringify(p51));
+        if (p56.index !== 2 || p56.phasePct !== 0 || p56.isHolding) errs.push("phase@5.6 boundary wrong: " + JSON.stringify(p56));
+        if (pEnd.index !== 5 || pEnd.overallPct !== 100) errs.push("phase@end wrong: " + JSON.stringify(pEnd));
+        var noPhaseSc = P3D.buildScene({ caseId: "NO-PHASE", durationSec: 4.0, frames: previewsMap["SJ-19"].frames, phases: [] });
+        var pNone = P3D.phaseInfoAt(noPhaseSc, 2.0);
+        if (pNone.total !== 0 || pNone.index !== -1 || pNone.overallPct !== 50) errs.push("empty phase fallback wrong: " + JSON.stringify(pNone));
+
+        // R4: 俯视下胸前接口、正视下三镜头与两条 U 形线排序校验
         var topCam = P3D.buildCamera(headSc, 420, 260, P3D.VIEW_PRESETS.top.yaw, P3D.VIEW_PRESETS.top.pitch, 1.0);
         var topGeom = P3D.buildRobotGeometry(headPose, topCam, palDark, false, "high");
         var maxTorsoFrontIdx = -1, recessIdx = -1, barLowIdx = -1, barHighIdx = -1;
@@ -789,22 +1040,6 @@ QtObject {
         if (!(ankY[1] >= shinY[0] - 0.001)) errs.push("R5 gap between left shin and ankle shaft: shinMin=" + shinY[0] + " ankMax=" + ankY[1]);
         if (!(instY[1] >= ankY[0] - 0.001)) errs.push("R5 gap between left ankle shaft and instep: ankMin=" + ankY[0] + " instMax=" + instY[1]);
 
-        // M1: CP-GRIPPERS-SYNC (420x260) 与 CP-LEGS-SQUAT-STAND (300x160) 短轨迹均必须有方向箭头
-        var gripSc = P3D.buildScene(previewsMap["CP-GRIPPERS-SYNC"]);
-        var gripFr = P3D.interpolateFrame(gripSc, gripSc.durationSec * 0.22);
-        var gripPose = P3D.resolvePose(gripSc, gripFr);
-        var gripCam = P3D.buildCamera(gripSc, 420, 260, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
-        var gripTrails = P3D.buildTrails(gripSc, gripFr, gripPose, gripCam, []);
-        if (gripTrails.length < 2) errs.push("M1 expected >=2 trails for CP-GRIPPERS-SYNC");
-        for (var gt = 0; gt < gripTrails.length; gt++) {
-            if (gripTrails[gt].arrows.length < 1) errs.push("M1 short trail missing arrow: " + gripTrails[gt].id);
-        }
-        var sqCam300 = P3D.buildCamera(sqSc, 300, 160, P3D.VIEW_PRESETS.iso.yaw, P3D.VIEW_PRESETS.iso.pitch, 1.0);
-        var sqTrails = P3D.buildTrails(sqSc, sqFr, sqPose, sqCam300, []);
-        for (var stIdx = 0; stIdx < sqTrails.length; stIdx++) {
-            if (sqTrails[stIdx].arrows.length < 1) errs.push("M1-squat short trail missing arrow: " + sqTrails[stIdx].id);
-        }
-
         return errs;
     }
 }
@@ -828,8 +1063,10 @@ QtObject {
         if cid == "SJ-21":
             assert res["headRotDeltaMax"] >= 10.0, f"SJ-21 头部偏航应明显旋转面罩，实测 {res['headRotDeltaMax']}"
             assert res["arcs"] >= 1, f"SJ-21 头顶位移为 0 时必须存在关节旋转弧，实测 {res['arcs']}"
-        if cid in ("CP-ARMS-FULL", "CP-LEGS-SUSPENDED-FULL"):
-            assert res["trails"] >= 2 and res["arcs"] >= 1, f"{cid} 应同时呈现末端轨迹与旋转弧: {res}"
+        if cid == "CP-ARMS-FULL":
+            assert res["trails"] >= 2 and res["arcs"] == 0, f"CP-ARMS-FULL 应呈现双腕轨迹且不画冗余肩肘弧: {res}"
+        if cid == "CP-LEGS-SUSPENDED-FULL":
+            assert res["trails"] >= 2, f"{cid} 应呈现双足末端轨迹: {res}"
         assert res["faces"] >= 100, f"{cid} 实体面片数异常偏少: {res['faces']}"
 
     # 2) QML 离屏真实绘制、Canvas.painted 同步校验、尺寸响应、双主题与真实事件交互回归
@@ -855,26 +1092,93 @@ QtObject {
                 QTest.qWait(2)
         assert painted_events[0] > prev_count, f"Canvas.painted 未在 {timeout_ms}ms 内触发 (count={painted_events[0]})"
 
-    for stage_w, stage_h in ((340, 160), (420, 260), (540, 360)):
-        c0 = painted_events[0]
-        mp_view.resize(stage_w, stage_h + 360)
-        mp.setProperty("stageHeight", stage_h)
-        mp.setProperty("preview", previews["CP-ARMS-FULL"])
-        mp.setProperty("disabledJoints", [])
-        _wait_for_paint(c0)
-        QTest.qWait(30)
-        stats = mp.property("lastRenderStats")
-        if hasattr(stats, "toVariant"):
-            stats = stats.toVariant()
-        assert stats and stats.get("empty") is False, f"离屏 Canvas 未完成有效绘制 ({stage_w}x{stage_h}): {stats}"
-        assert abs(float(stats.get("height", 0)) - stage_h) <= 2.0, f"绘制高度与目标展台不一致: {stats}"
-        assert stats.get("faceCount", 0) >= 100 and stats.get("trailCount", 0) >= 2 and stats.get("arcCount", 0) >= 1, stats
-        # 窄栏(340px)及各尺寸下校验关键工具栏控件不越出组件右边界
-        for ctrl_name in ("motionPlayBtn", "motionSpeedUpBtn", "motionZoomInBtn", "motionExpandBtn", "motionViewTopBtn"):
-            ctrl_obj = mp.findChild(QObject, ctrl_name)
-            assert ctrl_obj is not None, f"缺少控件 {ctrl_name}"
-            br = ctrl_obj.mapToItem(mp, QPointF(ctrl_obj.width(), ctrl_obj.height()))
-            assert br.x() <= float(mp.width()) + 1.0, f"{ctrl_name} 在宽度 {stage_w}px 下发生水平溢出: right={br.x()} > {mp.width()}"
+    # 宽窄布局（340/420/520px）双主题 + 长阶段名 + 缩放浮标非黑校验 + 初始默认状态（simTime=0, showTrails=True, showLabels=False）
+    for theme_name in ("light", "dark"):
+        palette.set_theme(theme_name)
+        for stage_w, stage_h in ((340, 160), (420, 260), (520, 340)):
+            c0 = painted_events[0]
+            mp_view.resize(stage_w, stage_h + 460)
+            mp.setProperty("stageHeight", stage_h)
+            mp.setProperty("preview", previews["CP-LEGS-SUSPENDED-FULL"] if stage_w == 340 else previews["CP-ARMS-FULL"])
+            mp.setProperty("disabledJoints", [])
+            _wait_for_paint(c0)
+            QTest.qWait(30)
+            assert abs(float(mp.property("simTime"))) < 0.25, "新用例应从 t=0 开始播放"
+            assert mp.property("showTrails") is True and mp.property("showLabels") is False
+            stats = mp.property("lastRenderStats")
+            if hasattr(stats, "toVariant"):
+                stats = stats.toVariant()
+            assert stats and stats.get("empty") is False, f"离屏 Canvas 未完成有效绘制 ({theme_name} {stage_w}x{stage_h}): {stats}"
+            assert abs(float(stats.get("height", 0)) - stage_h) <= 2.0, f"绘制高度与目标展台不一致: {stats}"
+            assert stats.get("faceCount", 0) >= 100 and stats.get("trailCount", 0) >= 2 and stats.get("labelCount", -1) == 0, stats
+            for ctrl_name in ("motionPlayBtn", "motionSpeedUpBtn", "motionZoomInBtn", "motionExpandBtn", "motionViewTopBtn", "motionTrailsBtn", "motionLabelsBtn", "motionPhaseBanner"):
+                ctrl_obj = mp.findChild(QObject, ctrl_name)
+                assert ctrl_obj is not None, f"缺少控件 {ctrl_name}"
+                br = ctrl_obj.mapToItem(mp, QPointF(ctrl_obj.width(), ctrl_obj.height()))
+                assert br.x() <= float(mp.width()) + 1.0, f"{ctrl_name} 在 {theme_name} {stage_w}px 下发生水平溢出: right={br.x()} > {mp.width()}"
+
+    # 缩放浮标 QML 配色校验（浅色模式下不得退化为纯黑 #000000）
+    palette.set_theme("light")
+    mp.setProperty("preview", previews["CP-ARMS-FULL"])
+    mp.zoomBy(1.25)
+    QTest.qWait(30)
+    zbadge = mp.findChild(QObject, "motionZoomBadge")
+    assert zbadge is not None and zbadge.isVisible()
+    zb_col = zbadge.property("color")
+    assert zb_col.red() > 200 and zb_col.green() > 200 and zb_col.blue() > 200 and zb_col.alpha() > 200, f"浅色主题缩放浮标背景不应发黑: {zb_col}"
+    mp.resetZoom()
+    QTest.qWait(20)
+
+    # 轨迹 / 标签双开关 4 种组合（暂停状态下真点击触发重绘 + 隔离红叉常驻 + 图例联动）
+    mp.setProperty("playing", False)
+    mp.setProperty("disabledJoints", [14])
+    QTest.qWait(25)
+    trails_btn = mp.findChild(QObject, "motionTrailsBtn")
+    labels_btn = mp.findChild(QObject, "motionLabelsBtn")
+    trail_legend = mp.findChild(QObject, "motionTrailLegend")
+    assert trails_btn is not None and labels_btn is not None and trail_legend is not None
+
+    def _stats_now():
+        s = mp.property("lastRenderStats")
+        return s.toVariant() if hasattr(s, "toVariant") else s
+
+    # (True, False) 默认态
+    st_tf = _stats_now()
+    assert st_tf["trailCount"] >= 2 and st_tf["labelCount"] == 0 and st_tf["disabledNodeCount"] == 1 and trail_legend.isVisible()
+
+    # -> (True, True) 点击开启标签
+    c_lb1 = painted_events[0]
+    QTest.mouseClick(mp_view, Qt.LeftButton, Qt.NoModifier, labels_btn.mapToScene(QPointF(labels_btn.width() * 0.5, labels_btn.height() * 0.5)).toPoint())
+    _wait_for_paint(c_lb1)
+    st_tt = _stats_now()
+    assert mp.property("showLabels") is True and st_tt["trailCount"] >= 2 and st_tt["labelCount"] > 0 and st_tt["disabledNodeCount"] == 1
+
+    # -> (False, True) 点击关闭轨迹
+    c_tr1 = painted_events[0]
+    QTest.mouseClick(mp_view, Qt.LeftButton, Qt.NoModifier, trails_btn.mapToScene(QPointF(trails_btn.width() * 0.5, trails_btn.height() * 0.5)).toPoint())
+    _wait_for_paint(c_tr1)
+    st_ft = _stats_now()
+    assert mp.property("showTrails") is False and st_ft["trailCount"] == 0 and st_ft["arcCount"] == 0 and st_ft["labelCount"] > 0 and st_ft["disabledNodeCount"] == 1
+    assert not trail_legend.isVisible(), "关闭轨迹时图例中末端轨迹项应同步隐藏"
+
+    # -> (False, False) 点击关闭标签（隔离红叉仍保留）
+    c_lb2 = painted_events[0]
+    QTest.mouseClick(mp_view, Qt.LeftButton, Qt.NoModifier, labels_btn.mapToScene(QPointF(labels_btn.width() * 0.5, labels_btn.height() * 0.5)).toPoint())
+    _wait_for_paint(c_lb2)
+    st_ff = _stats_now()
+    assert mp.property("showLabels") is False and st_ff["trailCount"] == 0 and st_ff["labelCount"] == 0 and st_ff["disabledNodeCount"] == 1
+
+    # 切用例保持开关选择，再恢复 (True, False)
+    mp.setProperty("preview", previews["CP-GRIPPERS-SYNC"])
+    QTest.qWait(30)
+    assert mp.property("showTrails") is False and mp.property("showLabels") is False, "切换用例应保留用户开关偏好"
+    c_tr2 = painted_events[0]
+    QTest.mouseClick(mp_view, Qt.LeftButton, Qt.NoModifier, trails_btn.mapToScene(QPointF(trails_btn.width() * 0.5, trails_btn.height() * 0.5)).toPoint())
+    _wait_for_paint(c_tr2)
+    assert mp.property("showTrails") is True
+    mp.setProperty("preview", previews["CP-ARMS-FULL"])
+    mp.setProperty("disabledJoints", [])
+    QTest.qWait(30)
 
     # 真实鼠标事件：按下 -> 拖动 -> 释放（验证 dragging 降质与释放恢复 + viewName=="free" + painted 触发）
     mp.setProperty("playing", False)
@@ -918,7 +1222,11 @@ QtObject {
     c_play = painted_events[0]
     QTest.mouseClick(mp_view, Qt.LeftButton, Qt.NoModifier, play_pt)
     assert mp.property("playing") is True
-    QTest.qWait(110)
+    play_deadline = time.perf_counter() + 0.5
+    while time.perf_counter() < play_deadline:
+        QTest.qWait(20)
+        if float(mp.property("simTime")) != t_before_play and painted_events[0] > c_play:
+            break
     assert float(mp.property("simTime")) != t_before_play and painted_events[0] > c_play, "计时器应推进 simTime 并触发绘制"
 
     track_pt = track_obj.mapToScene(QPointF(track_obj.width() * 0.75, track_obj.height() * 0.5)).toPoint()
@@ -1062,42 +1370,52 @@ QtObject {
     mp.setProperty("disabledJoints", [])
     _wait_for_paint(c_reload)
 
-    # 3) 真实 Canvas.painted 同步性能实测（复杂悬空全身用例，预热 30 帧 + 采集 120 个独立完整绘制帧）
+    # 3) 真实 Canvas.painted 同步性能实测（默认态 showLabels=False 与开启标签态分别测量，断言完整帧 wall_p95 <= 25ms）
     mp.setProperty("playing", False)
-    mp_view.resize(420, 620)
+    mp_view.resize(420, 720)
     mp.setProperty("stageHeight", 260)
     QTest.qWait(40)
     susp_dur = float(mp.property("durationSec"))
 
-    for i in range(30):
-        c_w = painted_events[0]
-        mp.setProperty("simTime", susp_dur * ((i + 0.5) / 31.0))
-        _wait_for_paint(c_w)
+    def _run_perf_bench(labels_on):
+        mp.setProperty("showTrails", True)
+        mp.setProperty("showLabels", labels_on)
+        QTest.qWait(25)
+        for i in range(30):
+            c_w = painted_events[0]
+            mp.setProperty("simTime", susp_dur * ((i + 0.5) / 31.0))
+            _wait_for_paint(c_w)
+        js_ms, wall_ms = [], []
+        bench_faces = 0
+        paint_count_start = int(mp.property("paintCount"))
+        for i in range(120):
+            c_b = painted_events[0]
+            t_start = time.perf_counter()
+            mp.setProperty("simTime", susp_dur * ((i + 0.5) / 121.0))
+            _wait_for_paint(c_b)
+            wall_ms.append((time.perf_counter() - t_start) * 1000.0)
+            st_now = mp.property("lastRenderStats")
+            if hasattr(st_now, "toVariant"):
+                st_now = st_now.toVariant()
+            assert st_now and abs(float(st_now.get("height", 0)) - 260.0) <= 2.0, st_now
+            js_ms.append(float(st_now["totalMs"]))
+            bench_faces = int(st_now.get("faceCount", 0))
+        paint_count_delta = int(mp.property("paintCount")) - paint_count_start
+        assert paint_count_delta >= 120, f"应完成 120 次独立绘制，实际 {paint_count_delta}"
+        js_ms.sort()
+        wall_ms.sort()
+        return js_ms[len(js_ms) // 2], js_ms[int(len(js_ms) * 0.95)], wall_ms[len(wall_ms) // 2], wall_ms[int(len(wall_ms) * 0.95)], bench_faces
 
-    js_ms = []
-    wall_ms = []
-    bench_faces = 0
-    paint_count_start = int(mp.property("paintCount"))
-    for i in range(120):
-        c_b = painted_events[0]
-        t_start = time.perf_counter()
-        mp.setProperty("simTime", susp_dur * ((i + 0.5) / 121.0))
-        _wait_for_paint(c_b)
-        wall_ms.append((time.perf_counter() - t_start) * 1000.0)
-        st_now = mp.property("lastRenderStats")
-        if hasattr(st_now, "toVariant"):
-            st_now = st_now.toVariant()
-        assert st_now and abs(float(st_now.get("height", 0)) - 260.0) <= 2.0, st_now
-        js_ms.append(float(st_now["totalMs"]))
-        bench_faces = int(st_now.get("faceCount", 0))
-    paint_count_delta = int(mp.property("paintCount")) - paint_count_start
-    assert paint_count_delta >= 120, f"应完成 120 次独立绘制，实际 {paint_count_delta}"
-    js_ms.sort()
-    wall_ms.sort()
-    js_p50, js_p95 = js_ms[len(js_ms) // 2], js_ms[int(len(js_ms) * 0.95)]
-    wall_p50, wall_p95 = wall_ms[len(wall_ms) // 2], wall_ms[int(len(wall_ms) * 0.95)]
-    print(f"INFO: MotionPreview 3D software-backend perf (120 painted frames, 420x260, CP-LEGS-SUSPENDED-FULL): "
-          f"JS P50={js_p50:.1f}ms P95={js_p95:.1f}ms | Full-Frame P50={wall_p50:.1f}ms P95={wall_p95:.1f}ms | faces={bench_faces}")
+    d_jp50, d_jp95, d_wp50, d_wp95, d_faces = _run_perf_bench(False)
+    print(f"INFO: MotionPreview 3D software-backend perf [default labels=off] (120 painted frames, 420x260, CP-LEGS-SUSPENDED-FULL): "
+          f"JS P50={d_jp50:.1f}ms P95={d_jp95:.1f}ms | Full-Frame P50={d_wp50:.1f}ms P95={d_wp95:.1f}ms | faces={d_faces}")
+    assert d_wp95 <= 25.0, f"默认态软件后端完整帧 P95 超限: {d_wp95:.1f}ms > 25ms"
+
+    l_jp50, l_jp95, l_wp50, l_wp95, l_faces = _run_perf_bench(True)
+    print(f"INFO: MotionPreview 3D software-backend perf [labels=on] (120 painted frames, 420x260, CP-LEGS-SUSPENDED-FULL): "
+          f"JS P50={l_jp50:.1f}ms P95={l_jp95:.1f}ms | Full-Frame P50={l_wp50:.1f}ms P95={l_wp95:.1f}ms | faces={l_faces}")
+    assert l_wp95 <= 25.0, f"开启标签态软件后端完整帧 P95 超限: {l_wp95:.1f}ms > 25ms"
+    mp.setProperty("showLabels", False)
 
     canvas_obj.painted.disconnect(_on_painted)
     probe.deleteLater()
@@ -1330,6 +1648,63 @@ Item {
         QTest.qWait(35)
         assert float(mmp.property("simTime")) > t_start_drag + float(mmp.property("durationSec")) * 0.30, "弹窗时间轴按住拖动应持续推进 simTime"
         assert abs(float(mmp.property("simTime")) / float(mmp.property("durationSec")) - 0.75) < 0.08, "弹窗时间轴拖动终位应准确"
+
+        # 弹窗内轨迹/标签开关双向同步 + 可点击阶段导航条精准跳转验证
+        def _find_visual(item, name):
+            if item is None:
+                return None
+            if item.objectName() == name:
+                return item
+            for ch in item.childItems():
+                found = _find_visual(ch, name)
+                if found is not None:
+                    return found
+            return None
+        popup_content = popup_obj.property("contentItem")
+        modal_trails_btn = _find_visual(popup_content, "motionModalTrailsBtn")
+        modal_labels_btn = _find_visual(popup_content, "motionModalLabelsBtn")
+        modal_phase_btn_1 = _find_visual(popup_content, "motionModalPhaseBtn_1")
+        assert modal_trails_btn is not None and modal_labels_btn is not None and modal_phase_btn_1 is not None, (
+            modal_trails_btn, modal_labels_btn, modal_phase_btn_1
+        )
+        QTest.mouseClick(main_view, Qt.LeftButton, Qt.NoModifier, modal_labels_btn.mapToScene(QPointF(modal_labels_btn.width() * 0.5, modal_labels_btn.height() * 0.5)).toPoint())
+        QTest.qWait(35)
+        assert mmp.property("showLabels") is True, "弹窗开启标签应同步至主组件共享属性"
+        QTest.mouseClick(main_view, Qt.LeftButton, Qt.NoModifier, modal_trails_btn.mapToScene(QPointF(modal_trails_btn.width() * 0.5, modal_trails_btn.height() * 0.5)).toPoint())
+        QTest.qWait(35)
+        assert mmp.property("showTrails") is False, "弹窗关闭轨迹应同步至主组件共享属性"
+        # 恢复默认开关再点击第 2 阶段导航按钮，验证暂停并跳到第 2 阶段起点
+        QTest.mouseClick(main_view, Qt.LeftButton, Qt.NoModifier, modal_trails_btn.mapToScene(QPointF(modal_trails_btn.width() * 0.5, modal_trails_btn.height() * 0.5)).toPoint())
+        QTest.mouseClick(main_view, Qt.LeftButton, Qt.NoModifier, modal_labels_btn.mapToScene(QPointF(modal_labels_btn.width() * 0.5, modal_labels_btn.height() * 0.5)).toPoint())
+        QTest.qWait(30)
+        mmp.setProperty("playing", True)
+        QTest.qWait(25)
+        # I3 回归：缩小窗口确保 11 阶段导航条必然横向溢出，验证播放期间同阶段内滚动查看后续阶段不会被拉回
+        main_view.resize(720, 720)
+        QTest.qWait(40)
+        phase_nav_flick = _find_visual(popup_content, "motionModalPhaseNav")
+        assert phase_nav_flick is not None
+        mmp.setProperty("simTime", 2.2)  # CP-ARMS-FULL 第 2 阶段 (2.1..7.6s)
+        mmp.setProperty("playing", True)
+        QTest.qWait(35)
+        max_nav_x = max(0.0, float(phase_nav_flick.property("contentWidth")) - float(phase_nav_flick.width()))
+        assert max_nav_x > 20.0, f"CP-ARMS-FULL 11 阶段导航条在 720px 窗宽下应存在横向溢出，实际 max_nav_x={max_nav_x}"
+        target_cx = min(max_nav_x, 120.0)
+        phase_nav_flick.setProperty("contentX", target_cx)
+        QTest.qWait(140)
+        assert abs(float(phase_nav_flick.property("contentX")) - target_cx) < 1.0, (
+            f"播放期间同阶段内不应抢回阶段导航滚动位置: {phase_nav_flick.property('contentX')} vs {target_cx}"
+        )
+        main_view.resize(1280, 820)
+        QTest.qWait(40)
+
+        QTest.mouseClick(main_view, Qt.LeftButton, Qt.NoModifier, modal_phase_btn_1.mapToScene(QPointF(modal_phase_btn_1.width() * 0.5, modal_phase_btn_1.height() * 0.5)).toPoint())
+        QTest.qWait(35)
+        assert mmp.property("playing") is False, "点击弹窗阶段导航按钮应暂停播放"
+        ph_after = mmp.property("phaseInfo")
+        if hasattr(ph_after, "toVariant"):
+            ph_after = ph_after.toVariant()
+        assert ph_after and int(ph_after.get("index", -1)) == 1 and int(ph_after.get("phasePct", -1)) == 0, f"点击第 2 阶段应精准跳至阶段 2 起点: {ph_after}"
 
         # 点击关闭按钮，同步重绘小画布
         cl_pt = modal_close.mapToScene(QPointF(modal_close.width() * 0.5, modal_close.height() * 0.5)).toPoint()
