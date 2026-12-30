@@ -35,6 +35,15 @@ Rectangle {
     property real lastY: 0
     property bool dragging: false
     property string phaseText: ""
+    // 投影三角函数缓存：拖动旋转时每帧避免对数百个点重复计算 sin/cos，降低卡顿。
+    property real _projYaw: 1e9
+    property real _projPitch: 1e9
+    property real _projW: -1
+    property real _projH: -1
+    property real _projCy: 1
+    property real _projSy: 0
+    property real _projCp: 1
+    property real _projSp: 0
 
     Layout.fillWidth: true
     implicitHeight: mainCol.implicitHeight + 20
@@ -84,11 +93,24 @@ Rectangle {
         return "#94a3b8";
     }
     function project(pt, w, h, yaw, pitch) {
+        var cy = root._projCy, sy = root._projSy, cp = root._projCp, sp = root._projSp;
+        if (root._projYaw !== yaw || root._projPitch !== pitch || root._projW !== w || root._projH !== h) {
+            cy = Math.cos(yaw);
+            sy = Math.sin(yaw);
+            cp = Math.cos(pitch);
+            sp = Math.sin(pitch);
+            root._projYaw = yaw;
+            root._projPitch = pitch;
+            root._projW = w;
+            root._projH = h;
+            root._projCy = cy;
+            root._projSy = sy;
+            root._projCp = cp;
+            root._projSp = sp;
+        }
         var x = pt[0], y = pt[1] + 0.04, z = pt[2];
-        var cy = Math.cos(yaw), sy = Math.sin(yaw);
         var x1 = x * cy - z * sy;
         var z1 = x * sy + z * cy;
-        var cp = Math.cos(pitch), sp = Math.sin(pitch);
         var y2 = y * cp - z1 * sp;
         var z2 = y * sp + z1 * cp;
         var dist = 1.48;
@@ -245,10 +267,12 @@ Rectangle {
         var activeEnds = root.activeTrailEnds();
         var allFrames = root.frames;
         if (allFrames.length > 1) {
+            var trailStride = allFrames.length > 200 ? 2 : 1;
             for (var trailId in activeEnds) {
                 ctx.beginPath();
                 var started = false;
                 for (var fi = 0; fi < allFrames.length; fi++) {
+                    if (trailStride > 1 && fi !== allFrames.length - 1 && (fi % trailStride) !== 0) continue;
                     var ep = (allFrames[fi].e || {})[trailId];
                     if (!ep) continue;
                     var tp = root.project(ep, w, h, yaw, pitch);
@@ -437,6 +461,7 @@ Rectangle {
                 id: canvas
                 anchors.fill: parent
                 antialiasing: true
+                renderStrategy: Canvas.Immediate
                 onPaint: root.draw3D(getContext("2d"), width, height)
                 onWidthChanged: requestPaint()
                 onHeightChanged: requestPaint()
@@ -451,16 +476,21 @@ Rectangle {
             }
             MouseArea {
                 anchors.fill: parent
-                cursorShape: root.preview !== null ? Qt.OpenHandCursor : Qt.ArrowCursor
+                preventStealing: true
+                cursorShape: root.preview !== null ? (root.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
                 onPressed: function(mouse) {
                     root.dragging = true;
                     root.lastX = mouse.x;
                     root.lastY = mouse.y;
+                    mouse.accepted = true;
                 }
                 onPositionChanged: function(mouse) {
                     if (!root.dragging) return;
-                    root.camYaw += (mouse.x - root.lastX) * 0.01;
-                    root.camPitch = Math.max(-1.2, Math.min(1.25, root.camPitch + (mouse.y - root.lastY) * 0.01));
+                    var dx = mouse.x - root.lastX;
+                    var dy = mouse.y - root.lastY;
+                    // 反转 X 轴拖动方向：向右拖动时模型向左旋转，符合“拖动画面”的直觉。
+                    root.camYaw -= dx * 0.01;
+                    root.camPitch = Math.max(-1.2, Math.min(1.25, root.camPitch + dy * 0.01));
                     root.lastX = mouse.x;
                     root.lastY = mouse.y;
                     root.viewName = "free";
