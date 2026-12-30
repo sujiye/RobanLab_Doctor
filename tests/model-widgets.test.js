@@ -182,10 +182,36 @@ test('fleet_panel 窗口：工具结果脱敏且 WIDGET 不含设备/IP；未知
 test('catalog 暴露 render_widget 与 fleet_manage', () => {
   assert.ok(TOOLS.some((tool) => tool.name === 'render_widget'));
   const tool = TOOLS.find((item) => item.name === 'render_widget');
-  assert.deepEqual(tool.input_schema.properties.kind.enum, ['motion_panel', 'fleet_panel', 'choices']);
+  assert.deepEqual(tool.input_schema.properties.kind.enum, ['motion_panel', 'fleet_panel', 'choices', 'visual_evidence']);
   assert.deepEqual(tool.input_schema.required, ['kind']);
   assert.equal(TOOL_LABELS.render_widget, '展示交互窗口');
   assert.deepEqual(ACTIONS.fleet_manage, { label: '实验室台账', button: '打开台账管理', safe: true });
+});
+
+test('render_widget：visual_evidence 仅允许引用本轮真实附件并校验观察项', async () => {
+  const exec = executor();
+  await assert.rejects(
+    () => exec('render_widget', {
+      kind: 'visual_evidence',
+      observations: ['右膝微屈']
+    }, 'sess-1', { supportsWidgets: true, turnAttachments: [] }),
+    (error) => error.code === 'INVALID_WIDGET' && error.status === 400
+  );
+
+  const realAtts = [{ path: 'diagnosis/images/ui-1.png', name: 'stand.png' }];
+  const out = await exec('render_widget', {
+    kind: 'visual_evidence',
+    observations: ['右膝屈曲明显大于左膝'],
+    hypotheses: ['可能存在姿态映射或关节执行偏差'],
+    nextChecks: ['对照标准站立轨迹并读取关节反馈'],
+    imagePaths: ['diagnosis/images/ui-1.png', 'diagnosis/images/fake.png'],
+    testId: 'CP-HEAD-SWEEP'
+  }, 'sess-1', { supportsWidgets: true, turnAttachments: realAtts });
+
+  assert.equal(out.widget.kind, 'visual_evidence');
+  assert.deepEqual(out.widget.images, [{ path: 'diagnosis/images/ui-1.png', name: 'stand.png' }]);
+  assert.equal(out.widget.testId, 'CP-HEAD-SWEEP');
+  assert.equal(out.result.imageCount, 1);
 });
 
 test('createChat：支持活动窗口时发送 widget 事件并继续完成回答', async () => {

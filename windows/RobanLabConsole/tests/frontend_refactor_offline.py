@@ -1,0 +1,324 @@
+# -*- coding: utf-8 -*-
+"""Offline regression suite for the RobanLab Doctor Windows native frontend architecture refactor."""
+import os
+import re
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1")
+from PySide6.QtCore import QUrl
+from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtQuickWidgets import QQuickWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "py"))
+from formatting import Fmt
+from state import AppState
+from theme import Palette
+
+
+class RefactorStubAPI:
+    base_url = "http://127.0.0.1:8790"
+
+    def __init__(self, *args, **kwargs):
+        self.calls = []
+        self.fleet_robots = [
+            {
+                "id": "R01", "name": "一号机", "host": "192.0.2.11",
+                "disabledJointIds": [],
+                "lastSelfcheck": {"status": "ok", "staleForCurrentHost": False},
+            }
+        ]
+        self.next_execute_result = None
+
+    def image_url(self, path):
+        return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+
+    def get(self, path, query=None, timeout=30):
+        self.calls.append(("GET", path, dict(query or {})))
+        if path == "/api/fleet":
+            return {"robots": [dict(r) for r in self.fleet_robots], "summary": {"total": len(self.fleet_robots), "healthy": 1}}
+        if path == "/api/motion/registry":
+            return {
+                "joints": [{"id": i, "label": f"J{i}", "group": "head", "skeleton": {"parent": 0, "length": 0.03}} for i in range(1, 23)],
+                "cases": [
+                    {"testId": "CP-HEAD-SWEEP", "title": "头部扫描", "jointIds": [21, 22], "testedJointIds": [21, 22], "requiresSuspension": False},
+                    {"testId": "CP-ARMS-FULL", "title": "双臂联动", "jointIds": [13, 14], "testedJointIds": [13, 14], "requiresSuspension": False},
+                ],
+            }
+        return {}
+
+    def post(self, path, body=None, timeout=30):
+        body = dict(body or {})
+        self.calls.append(("POST", path, body))
+        if path == "/api/sessions":
+            return {"session": {"id": "srv-insp-1"}}
+        if path == "/api/connect":
+            return {"ok": True, "session": {"id": "srv-insp-1", "robot": {"host": body["host"], "user": "lemon", "port": 22, "sshOk": True}}}
+        if path == "/api/uploads":
+            return {"ok": True, "path": "diagnosis/images/ui-test.png", "name": "ui-test.png", "bytes": 68}
+        if path == "/api/motion/plan-suite":
+            return {
+                "inspectionId": "insp-real-001",
+                "disabledJointIds": list(body.get("disabledJointIds") or []),
+                "steps": [
+                    {"stepNo": 1, "testId": "CP-HEAD-SWEEP", "title": "头部扫描", "jointIds": [21, 22], "testedJointIds": [21, 22], "requiresSuspension": False},
+                    {"stepNo": 2, "testId": "CP-ARMS-FULL", "title": "双臂联动", "jointIds": [13, 14], "testedJointIds": [13, 14], "requiresSuspension": False},
+                ],
+                "suspendedUpgradeSteps": [],
+                "manualOrRepair": [],
+            }
+        if path == "/api/motion/prepare":
+            tid = body.get("testId") or "CP-HEAD-SWEEP"
+            return {
+                "motionPlanId": f"mplan-{tid}",
+                "mode": body.get("mode", "remote"),
+                "trajectoryHash": f"hash-{tid}",
+                "disabledJointIds": [],
+                "requiredApprovals": {"suspensionRequired": False, "commissioningRequired": False, "suspensionKeys": []},
+                "testCase": {
+                    "testId": tid, "title": "头部扫描" if tid == "CP-HEAD-SWEEP" else "双臂联动",
+                    "jointIds": [21, 22], "testedJointIds": [21, 22],
+                    "requiresSuspension": False, "lifecycle": "simulation_checked", "allowCommissioning": True,
+                    "durationSec": 4, "trajectorySpec": {"amplitudeDeg": 15, "maxSpeedDegPerSec": 15},
+                },
+                "schematicFrames": [{"t": 0.0, "joints": [[0, 0, 0]] * 22}, {"t": 1.0, "joints": [[0, 0, 0.1]] * 22}],
+                "previewFrames": [],
+                "phaseTimeline": [{"label": "展开", "startSec": 0, "reachSec": 0.5, "holdEndSec": 1.0}],
+            }
+        if path == "/api/motion/execute":
+            if self.next_execute_result is not None:
+                res = self.next_execute_result
+                self.next_execute_result = None
+                return res
+            return {
+                "executionId": f"exec-{body.get('testId')}",
+                "testId": body.get("testId"),
+                "mode": body.get("mode"),
+                "evaluation": {"verdict": "inconclusive", "triage": "insufficient_evidence", "reasons": []},
+                "result": {"errors": [], "stoppedSafely": True, "cancelled": False, "controlReleased": True},
+            }
+        if path == "/api/motion/observe":
+            obs = body.get("observation") or {}
+            verdict = "pass" if obs.get("physicalMotionMatchesPreview") is True else "abnormal"
+            return {
+                "executionId": body.get("executionId"),
+                "evaluation": {"verdict": verdict, "triage": "normal" if verdict == "pass" else "suspected_device", "reasons": []},
+            }
+        if path == "/api/motion/cancel":
+            return {"ok": True, "cancelState": "cancel_requested"}
+        if path == "/api/fleet/report":
+            return {
+                "ok": True, "robotId": body.get("robotId"), "overallStatus": "通过",
+                "recommendation": "软硬件正常，可用于课程实验。",
+                "reportPath": "reports/fleet/acceptance-R01.md", "markdown": "# 验收报告\n正常",
+            }
+        if path == "/api/runs":
+            return {"runId": "run-demo-1", "label": "演示运行", "demo": body.get("action") == "demo"}
+        return {}
+
+    def run_events(self, run_id, cancel):
+        return iter([])
+
+    def chat(self, body, cancel, holder):
+        self.calls.append(("CHAT", "/api/chat", body))
+        yield {
+            "type": "widget",
+            "widget": {
+                "id": "w-vis-1",
+                "kind": "visual_evidence",
+                "title": "视觉分析 · 已分析 1 张现场图",
+                "images": [{"path": "diagnosis/images/ui-test.png", "name": "ui-test.png"}],
+                "observations": ["右膝屈曲明显大于左膝"],
+                "hypotheses": ["可能存在零位偏移或执行偏差"],
+                "nextChecks": ["执行标准站立轨迹核对"],
+                "testId": "CP-HEAD-SWEEP",
+            },
+        }
+        yield {"type": "delta", "text": "已完成现场图像分析。"}
+        yield {"type": "done", "ok": True}
+
+
+class SyncState(AppState):
+    def _load_settings(self):
+        return {}
+
+    def bg(self, fn):
+        fn()
+
+
+def check_qml_hygiene():
+    refactored = [
+        "Main.qml",
+        "components/Sidebar.qml",
+        "components/Topbar.qml",
+        "components/Inspector.qml",
+        "components/ChatView.qml",
+        "components/Welcome.qml",
+        "components/Composer.qml",
+        "components/UserBubble.qml",
+        "components/ResultCard.qml",
+        "components/ResultCards.qml",
+        "components/PlanCard.qml",
+        "components/VerdictCard.qml",
+        "components/ChecksCard.qml",
+        "components/DiagnosisCard.qml",
+        "components/RepairCard.qml",
+        "components/SafetyCard.qml",
+        "components/ReportCard.qml",
+        "components/RunCard.qml",
+        "components/RunMessage.qml",
+        "components/ModelMessage.qml",
+        "components/ProposalCard.qml",
+        "components/InspectionCard.qml",
+        "sheets/SettingsBody.qml",
+    ]
+    for rel in refactored:
+        src = (ROOT / "qml" / rel).read_text(encoding="utf-8")
+        tiny = [int(x) for x in re.findall(r"font\.pixelSize:\s*(\d+)", src) if int(x) < 12]
+        assert not tiny, f"{rel} 存在小于 12px 的字号: {tiny}"
+        assert "Array.isArray(" not in src, f"{rel} 禁止使用 Array.isArray，应使用 L.list(...)"
+
+    topbar = (ROOT / "qml/components/Topbar.qml").read_text(encoding="utf-8")
+    assert "代码检查" not in topbar and "open_code_repair_proactive" not in topbar
+    settings = (ROOT / "qml/sheets/SettingsBody.qml").read_text(encoding="utf-8")
+    assert "连接默认值" in settings and "任务执行" in settings and "本地服务" in settings
+    assert "深色战术" not in settings and 'open_sheet("model")' not in settings
+    plan = (ROOT / "qml/components/PlanCard.qml").read_text(encoding="utf-8")
+    assert "root.ready.length > 0 && !root.demo" in plan
+
+
+def main():
+    check_qml_hygiene()
+
+    QQuickStyle.setStyle("Basic")
+    app = QApplication([])
+    palette, fmt = Palette(), Fmt()
+    with patch("state.APIClient", RefactorStubAPI), patch("state.ServerLauncher"):
+        st = SyncState(palette)
+
+    # 1. 默认状态：Inspector 收起，侧栏展开可折叠
+    assert st.s["inspectorVisible"] is False
+    assert st.s["sidebarCollapsed"] is False
+    st.toggle_sidebar()
+    assert st.s["sidebarCollapsed"] is True
+    st.toggle_sidebar()
+    assert st.s["sidebarCollapsed"] is False
+
+    # 2. Demo 隔离：真实会话连接机器人后点演示 -> 自动开独立演示会话，不污染 lastPlan.safety 与 _latest_completed_run
+    real_sess = st.active_session()
+    real_sid = real_sess["id"]
+    real_sess["robot"] = {"host": "192.0.2.11", "user": "lemon", "port": 22, "sshOk": True}
+    real_sess["robots"] = [dict(real_sess["robot"])]
+    real_sess["lastPlan"] = {"at": 1, "safety": {"approved": True}}
+    st.start_action_run("demo", "", None, None, "camera")
+    demo_sess = st.active_session()
+    assert demo_sess["id"] != real_sid and demo_sess.get("isDemo") is True
+    assert demo_sess.get("robot") is None
+    st.apply_run_event({"type": "result", "data": {"demo": True, "safety": {"approved": False}}}, "run-demo-1", real_sid)
+    assert real_sess["lastPlan"]["safety"]["approved"] is True, "Demo 结果不得覆盖真实会话计划安全状态"
+    st.s["runs"]["run-demo-1"]["status"] = "completed"
+    st.s["runs"]["run-demo-1"]["demo"] = True
+    assert st._latest_completed_run() is None, "Demo 运行不得进入模型上下文"
+
+    # 3. 切回真实会话：测试多模态图片对话 + visual_evidence 卡片
+    st.select_session(real_sid)
+    st.s["modelStatus"] = {"configured": True, "model": "deepseek-flash[1m]"}
+    st.s["pendingImages"] = [{"id": "img-1", "name": "stand.png", "mime": "image/png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}]
+    st.set_composer_text("帮我看看这张站立照片")
+    st.send_composer_message()
+    assert st.s["route"] == "chat"
+    chat_calls = [c for c in st.api.calls if c[0] == "CHAT"]
+    assert chat_calls and chat_calls[-1][2].get("attachments")[0]["path"] == "diagnosis/images/ui-test.png"
+    model_msgs = [m["message"] for m in real_sess["messages"] if m.get("type") == "model"]
+    assert model_msgs and model_msgs[-1]["widgets"][0]["kind"] == "visual_evidence"
+
+    # 4. 会话内综合体检：静态自检完成 -> 回读台账确认 synced -> 规划与预演 -> 单按钮执行 -> 快速观察自动推进 -> 生成验收报告
+    st.api.calls.clear()
+    fake_selfcheck_run = {
+        "id": "run-sc-1", "sessionLocalID": real_sid, "action": "workflow", "mode": "selfcheck",
+        "demo": False, "status": "completed",
+        "result": {"summary": {"ok": 20, "warn": 0, "fail": 0, "unknown": 0}, "probe": {"sshOk": True}},
+    }
+    st.s["runs"]["run-sc-1"] = fake_selfcheck_run
+    st._on_selfcheck_finished_for_inspection(real_sid, fake_selfcheck_run)
+    insp = st.s["inspections"].get(real_sid)
+    assert insp is not None and insp["fleetSyncState"] == "synced"
+    assert insp["inspectionId"] == "insp-real-001"
+    assert len(insp["steps"]) == 2 and insp["prepared"]["testCase"]["testId"] == "CP-HEAD-SWEEP"
+    assert st.s["motion"]["prepared"] is None, "会话综合体检不得污染 MotionPage 的全局 state.motion"
+
+    # 执行第 1 步并提交正常观察 -> 自动准备第 2 步
+    st.inspection_execute_current(real_sid)
+    assert insp["pendingObserveStep"]["testId"] == "CP-HEAD-SWEEP"
+    st.inspection_submit_observation(real_sid, "normal", {})
+    assert insp["currentIndex"] == 1 and insp["prepared"]["testCase"]["testId"] == "CP-ARMS-FULL"
+
+    # 第 2 步模拟控制权未释放 -> 必须立即停止自动推进并提示 halted
+    st.api.next_execute_result = {
+        "executionId": "exec-CP-ARMS-FULL", "testId": "CP-ARMS-FULL", "mode": "remote",
+        "evaluation": {"verdict": "inconclusive", "triage": "insufficient_evidence", "reasons": []},
+        "result": {"errors": [], "stoppedSafely": False, "cancelled": False, "controlReleased": False},
+    }
+    st.inspection_execute_current(real_sid)
+    assert insp["halted"] is True and insp["pendingObserveStep"] is None
+
+    # 跨会话取消必须精准绑定实际执行的 serverSessionId + motionPlanId
+    st.s["activeInspectionMotion"] = {
+        "executing": True, "canceling": False, "cancelState": None,
+        "localSessionId": real_sid, "serverSessionId": "srv-insp-1",
+        "motionPlanId": "mplan-CP-ARMS-FULL", "testId": "CP-ARMS-FULL", "stepTitle": "双臂联动", "mode": "remote",
+    }
+    st.select_session(demo_sess["id"])
+    st.inspection_cancel_active()
+    cancel_calls = [c for c in st.api.calls if c[1] == "/api/motion/cancel"]
+    assert cancel_calls and cancel_calls[-1][2]["sessionId"] == "srv-insp-1" and cancel_calls[-1][2]["motionPlanId"] == "mplan-CP-ARMS-FULL"
+    st.s["activeInspectionMotion"] = None
+
+    # 正式验收报告仅对已登记实机生成
+    st.select_session(real_sid)
+    st.inspection_generate_report(real_sid)
+    assert insp["report"] and insp["report"]["reportPath"] == "reports/fleet/acceptance-R01.md"
+
+    # 切换仿真模式：不创建真实台账 inspectionId，支持整套仿真自动演练
+    st.api.calls.clear()
+    st.inspection_set_mode(real_sid, "simulate")
+    plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
+    assert plan_calls and "newInspection" not in plan_calls[-1][2]
+    assert insp["inspectionId"] is None
+    st.inspection_run_all_sim(real_sid)
+    assert len(insp["stepResults"]) == 2 and all(v.get("verdict") == "pass" for v in insp["stepResults"].values())
+
+    # 5. 实际 QML 渲染校验（包含新卡片、视觉证据、UserBubble 缩略图与 InspectionCard，零 Qt 警告）
+    view = QQuickWidget()
+    view.setResizeMode(QQuickWidget.SizeRootObjectToView)
+    view.resize(1380, 900)
+    warnings = []
+    view.engine().setOutputWarningsToStandardError(False)
+    view.engine().warnings.connect(lambda errs: warnings.extend(e.description() for e in errs))
+    for name, obj in {"app": st, "pal": palette, "fmt": fmt}.items():
+        view.rootContext().setContextProperty(name, obj)
+    view.setSource(QUrl.fromLocalFile(str(ROOT / "qml/Main.qml")))
+    view.show()
+    QTest.qWait(300)
+    assert view.rootObject(), warnings
+    st.select_session(demo_sess["id"])
+    QTest.qWait(200)
+    st.select_session(real_sid)
+    QTest.qWait(200)
+    errors = [w for w in warnings if any(k in w for k in ("ReferenceError", "TypeError", "is not a type", "Binding loop", "Detected anchors"))]
+    assert not errors, errors
+    if warnings:
+        for w in warnings:
+            print("QT_WARN:", w)
+    view.close()
+    view.deleteLater()
+    app.processEvents()
+    print(f"PASS: frontend_refactor_offline ({len(warnings)} Qt warnings)")
+
+
+if __name__ == "__main__":
+    main()

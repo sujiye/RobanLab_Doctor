@@ -2659,23 +2659,27 @@ def main():
     assert any("最多上传 6 张" in t.get("title", "") for t in st.s["toasts"]), st.s["toasts"]
     st.s["diagnosis"]["images"] = []
 
-    # P1-3 回归：聊天带图合并到视觉诊断页时同样执行 6 张上限截断并提示
-    st.s["diagnosis"]["images"] = [{"id": f"e{i}", "name": f"e{i}.png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"} for i in range(5)]
-    st.s["pendingImages"] = [{"id": f"p{i}", "name": f"p{i}.png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"} for i in range(3)]
-    st.s["composerText"] = "多图上限验证"
+    # P1-3 回归（重构后）：聊天带图保留在当前会话内完成多模态分析，同样严格执行 6 张上限截断并提示
+    st.s["route"] = "chat"
+    st.s["pendingImages"] = []
     st.s["toasts"] = []
+    st.s["pendingImages"] = [{"id": f"p{i}", "name": f"p{i}.png", "mime": "image/png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"} for i in range(8)]
+    st.s["composerText"] = "多图上限验证"
+    st.s["modelStatus"] = {"configured": False}
     st.send_composer_message()
-    assert len(st.s["diagnosis"]["images"]) == 6, f"合并后诊断图片应限 6 张，实际 {len(st.s['diagnosis']['images'])}"
-    assert any("最多上传 6 张" in t.get("title", "") for t in st.s["toasts"]), st.s["toasts"]
-    st.s["diagnosis"]["images"] = []
-    # 带图片发消息应调用 navigate('diagnosis') 更新 lastInspectRoute，斜杠别名大小写兼容
+    active_sess = st.active_session()
+    user_msgs = [m for m in (active_sess or {}).get("messages", []) if m.get("type") == "user"]
+    assert user_msgs and len(user_msgs[-1].get("attachments") or []) == 6, f"会话消息附件应限 6 张，实际 {user_msgs[-1] if user_msgs else None}"
+    assert st.s["route"] == "chat", f"聊天带图应留在会话内，不应跳转表单页，实际 {st.s['route']}"
+    # 斜杠别名大小写兼容
     from intents import command_named
     assert command_named("VISUAL")["run"] == "diagnosis"
     assert command_named("reports")["run"] == "reports"
-    st.s["pendingImages"] = [{"id": "img1", "name": "test.png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}]
+    st.s["pendingImages"] = [{"id": "img1", "name": "test.png", "mime": "image/png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}]
     st.s["composerText"] = "左臂异常"
     st.send_composer_message()
-    assert st.s["route"] == "diagnosis" and st.s["lastInspectRoute"] == "diagnosis"
+    assert st.s["route"] == "chat"
+    assert st.s["pendingImages"] == []
 
     # 精确原文读取：K3 调用 /api/knowledge/item 并传 layer/id/page/courseOnly=1
     st.api.calls.clear()
@@ -2921,7 +2925,7 @@ QtObject {
     # 确保 Flow 直接子项中无 anchors.verticalCenter（口语示例/快捷预设已拆出 Flow）
     assert 'Text { text: "口语示例："' not in motion_qml and 'Text { text: "快捷预设："' not in motion_qml
     inspector_qml = (ROOT / "qml/components/Inspector.qml").read_text(encoding="utf-8")
-    assert '["运行", "机器人"]' in inspector_qml and "服务端会话" not in inspector_qml and '"rules "' not in inspector_qml
+    assert '["运行记录", "当前设备"]' in inspector_qml and "服务端会话" not in inspector_qml and '"rules "' not in inspector_qml
     topbar_qml = (ROOT / "qml/components/Topbar.qml").read_text(encoding="utf-8")
     assert "安全规则 ✓" not in topbar_qml
     welcome_qml = (ROOT / "qml/components/Welcome.qml").read_text(encoding="utf-8")

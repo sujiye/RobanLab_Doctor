@@ -1656,3 +1656,97 @@ test('默认连接口令：纯公钥优先且不写密码；未配公钥时按�
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   }
 });
+
+test('多模态对话 /api/chat：真实附件构造 image+text 块、visual_evidence 窗口、路径穿越拦截与纯文本模型降级', async () => {
+  const mock = startAgentModelMock();
+  await new Promise((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.server.address().port;
+  try {
+    const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'vision-chat' }));
+    const sessionId = created.data.session.id;
+
+    // 1) 上传真实 1x1 PNG 至 diagnosis/images/
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+    const up = await readJson(await jsonRequest('/api/uploads', 'POST', {
+      name: 'stand.png',
+      mime: 'image/png',
+      data: `data:image/png;base64,${pngBase64}`
+    }));
+    assert.equal(up.status, 200);
+    assert.match(up.data.path, /^diagnosis\/images\//);
+
+    // 2) 配置视觉模型并发送带附件对话 -> 服务端构造 image+text 块并触发 visual_evidence 窗口
+    const cfg = await readJson(await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    }));
+    assert.equal(cfg.status, 200);
+
+    mock.state.chatQueue.push(
+      {
+        tools: [{
+          name: 'render_widget',
+          input: {
+            kind: 'visual_evidence',
+            observations: ['右膝比左膝弯曲更明显'],
+            hypotheses: ['可能存在关节零位偏移或执行偏差'],
+            nextChecks: ['核对标准站立轨迹']
+          }
+        }]
+      },
+      { text: '已结合现场照片完成初步视觉分析，请对照建议步骤进一步排查。' }
+    );
+    const resp = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '站立照片右腿偏弯，帮我看看' }],
+      attachments: [{ path: up.data.path, name: 'stand.png', mime: 'image/png' }],
+      context: { supportsWidgets: true }
+    });
+    assert.equal(resp.status, 200);
+    const { events } = await readSseEvents(resp);
+    const firstReq = mock.state.chatRequests[0];
+    const lastMsg = firstReq.messages[firstReq.messages.length - 1];
+    assert.ok(Array.isArray(lastMsg.content), '视觉模型应收到多模态内容块数组');
+    assert.equal(lastMsg.content[0].type, 'image');
+    assert.equal(lastMsg.content[0].source.media_type, 'image/png');
+    assert.equal(lastMsg.content[0].source.data, pngBase64);
+    assert.equal(lastMsg.content[1].type, 'text');
+    const widgetEvent = events.find((ev) => ev.type === 'widget');
+    assert.ok(widgetEvent && widgetEvent.widget.kind === 'visual_evidence');
+    assert.equal(widgetEvent.widget.images.length, 1);
+    assert.equal(widgetEvent.widget.images[0].path, up.data.path);
+
+    // 3) 拒绝超出 diagnosis/images/ 目录的附件路径穿越
+    const bad = await readJson(await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '看图' }],
+      attachments: [{ path: '../README.md', name: 'bad.png', mime: 'image/png' }],
+      context: { supportsWidgets: true }
+    }));
+    assert.equal(bad.status, 400);
+    assert.equal(bad.data.code, 'INVALID_ATTACHMENT_PATH');
+
+    // 4) 已知不支持视觉的模型（deepseek-v4-pro）主动降级提示且不发送 image 块
+    await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-v4-pro'
+    });
+    mock.state.chatRequests.length = 0;
+    mock.state.chatQueue.push({ text: '已按文字描述继续分析。' });
+    const proResp = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '帮我分析这张图' }],
+      attachments: [{ path: up.data.path, name: 'stand.png', mime: 'image/png' }],
+      context: { supportsWidgets: true }
+    });
+    assert.equal(proResp.status, 200);
+    const proEvents = (await readSseEvents(proResp)).events;
+    assert.ok(proEvents.some((ev) => ev.type === 'notice' && /不支持直接读图/.test(ev.text)));
+    assert.equal(typeof mock.state.chatRequests[0].messages[0].content, 'string');
+  } finally {
+    await jsonRequest('/api/model/clear', 'POST', {});
+    mock.server.close();
+  }
+});
