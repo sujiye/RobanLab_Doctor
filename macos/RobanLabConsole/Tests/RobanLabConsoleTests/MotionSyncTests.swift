@@ -454,4 +454,23 @@ final class MotionSyncTests: XCTestCase {
         XCTAssertEqual(app.motion.prepareGeneration, gen)
         XCTAssertNotNil(app.motion.prepared)
     }
+
+    /// 新轨迹用例（targetWaypoints）的 stagingPoseDeg 是 {关节编号: 角度} 对象；旧用例为 null。
+    /// 之前按 [Double] 解码会让 CP-* / 分腿姿势类用例整页报「响应格式错误」。
+    func testMotionPreparedDecodesWaypointStagingPoseObject() throws {
+        let objectCase = try decode(MotionPrepared.self, #"""
+        {"ok":true,"stagingPoseDeg":{"13":-25,"16":25,"19":0,"20":0},"testCase":{"testId":"CP-GRIPPERS-SYNC","jointIds":[13,16,19,20],"trajectorySpec":{"maxSpeedDegPerSec":18,"targetWaypoints":[{"13":-25,"16":25,"19":-30,"20":30,"label":"第一次双爪张开"}],"stagingPoseDeg":{"13":-25,"16":25,"19":0,"20":0}}},"plan":{"testId":"CP-GRIPPERS-SYNC"}}
+        """#)
+        guard case .object(let map)? = objectCase.stagingPoseDeg else {
+            XCTFail("stagingPoseDeg 对象应保留为 JSONValue.object")
+            return
+        }
+        XCTAssertEqual(map["13"]?.compactValue, "-25")
+        XCTAssertEqual(map["19"]?.compactValue, "0")
+        XCTAssertEqual(objectCase.testCase?.trajectorySpec?.hasWaypoints, true)
+
+        let legacyCase = try decode(MotionPrepared.self, #"{"ok":true,"stagingPoseDeg":null,"testCase":{"testId":"SJ-04"}}"#)
+        XCTAssertNil(legacyCase.stagingPoseDeg)
+        XCTAssertEqual(legacyCase.testCase?.testId, "SJ-04")
+    }
 }

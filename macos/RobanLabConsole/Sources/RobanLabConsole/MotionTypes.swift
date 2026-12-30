@@ -217,7 +217,8 @@ struct MotionPrepared: Decodable, Equatable {
     var stopInstructions: JSONValue? = nil
     var phaseTimeline: [MotionPhaseStep]? = nil
     var kinematicConstraint: JSONValue? = nil
-    var stagingPoseDeg: [Double]? = nil
+    /// 新轨迹用例（targetWaypoints）返回 {关节编号: 角度} 对象；旧用例为 null。保留 JSONValue 兼容两种形态。
+    var stagingPoseDeg: JSONValue? = nil
     var scale: Double? = nil
     var testedJointIds: [Int]? = nil
     var clearanceJointIds: [Int]? = nil
