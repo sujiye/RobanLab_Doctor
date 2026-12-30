@@ -353,6 +353,11 @@ class MotionMixin:
                 return
             if case_gen is not None and case_gen != getattr(self, "_motion_case_gen", 0):
                 return
+            cache = getattr(self, "_default_motion_preview_by_case", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._default_motion_preview_by_case = cache
+            cache[test_id] = preview
             m["casePreview"] = data
             # 禁止迟到的默认 /case 回调覆盖已生成或正在生成的自定义预演轨迹
             cur_prev = m.get("preview")
@@ -404,6 +409,30 @@ class MotionMixin:
         self.motion_select_case(str(test_id))
         self.toast("已切换替代用例", str(test_id) + " · 请核对预演后重新生成计划", "info")
 
+    def _invalidate_prepared(self, m):
+        self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
+        m["preparing"] = False
+        m["prepared"] = None
+        m["prepareError"] = None
+        m["prepareAlternatives"] = []
+        if isinstance(m.get("preview"), dict) and m["preview"].get("prepared"):
+            tid = m.get("selectedCaseId")
+            cache = getattr(self, "_default_motion_preview_by_case", None)
+            cached = cache.get(tid) if isinstance(cache, dict) and tid else None
+            if cached is not None:
+                m["preview"] = cached
+            else:
+                m["preview"] = None
+                if tid:
+                    self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
+                    cgen = self._motion_case_gen
+                    self.bg(lambda t=tid, g=cgen: self._load_motion_case_sync(t, silent=True, case_gen=g))
+        m["approval"] = {
+            "confirm": False, "motionApproved": False, "previewConfirmed": False,
+            "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
+            "commissioningApproved": False, "stopPlan": "", "suspension": {},
+        }
+
     # ------------------------------------------------------------------ fault parsing
     def _fault_known(self, res):
         raw = res.get("mergedDisabledJointIds")
@@ -448,12 +477,13 @@ class MotionMixin:
                     m["faultError"] = None
                     m["faultDraft"] = res
                     m["selectedJoints"] = self._fault_known(res)
+                    self._invalidate_prepared(m)
                     self.notify()
                     if res.get("needsClarification"):
                         self.toast("需要人工核对", "解析存在歧义或未识别片段，请选择最终隔离关节后确认", "warn")
                     else:
                         names = "、".join(f"J{i}" for i in m["selectedJoints"]) or "无"
-                        src_label = {"rules": "本地规则", "llm": "DeepSeek 语义复核", "hybrid": "规则 + 语义复核"}.get(res.get("source"), "本地规则")
+                        src_label = {"rules": "本机解析", "llm": "DeepSeek 语义复核", "hybrid": "联合语义复核"}.get(res.get("source"), "本机解析")
                         self.toast("故障关节解析完成", f"已识别：{names}（来源：{src_label}）", "ok")
 
                 self.ui(apply)
@@ -495,6 +525,7 @@ class MotionMixin:
         else:
             current.add(n)
         m["selectedJoints"] = sorted(current)
+        self._invalidate_prepared(m)
         self.notify()
 
     @Slot(str)
@@ -516,6 +547,7 @@ class MotionMixin:
         m["faultDraft"] = None
         m["plan"] = None
         m["planError"] = None
+        self._invalidate_prepared(m)
         self.notify()
         self.motion_plan_suite()
 
@@ -528,6 +560,7 @@ class MotionMixin:
         m["supportMode"] = mode
         m["plan"] = None
         m["planError"] = None
+        self._invalidate_prepared(m)
         self.notify()
         self.motion_plan_suite()
 
@@ -542,6 +575,7 @@ class MotionMixin:
             current = set(int(x) for x in (m.get("selectedJoints") or []))
             current.add(n)
             m["selectedJoints"] = sorted(current)
+            self._invalidate_prepared(m)
             self.notify()
 
     @Slot(str, 'QVariant')
@@ -552,16 +586,7 @@ class MotionMixin:
             changed = nv != str(m.get(key) or "")
             m[key] = nv
             if key == "mode" and changed:
-                self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
-                m["preparing"] = False
-                m["prepared"] = None
-                m["prepareError"] = None
-                m["prepareAlternatives"] = []
-                m["approval"] = {
-                    "confirm": False, "motionApproved": False, "previewConfirmed": False,
-                    "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-                    "commissioningApproved": False, "stopPlan": "", "suspension": {},
-                }
+                self._invalidate_prepared(m)
         elif key in ("includeHead", "includeArms", "includeLegs", "saveToFleet", "debug"):
             m[key] = bool(value)
         elif key in ("paramAmplitude", "paramSpeed", "paramScale"):
@@ -569,14 +594,7 @@ class MotionMixin:
             pk = param_map[key]
             nv = str(value or "")
             if nv != str(m.get("params", {}).get(pk) or ""):
-                self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
-                m["preparing"] = False
-                m["prepared"] = None
-                m["approval"] = {
-                    "confirm": False, "motionApproved": False, "previewConfirmed": False,
-                    "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-                    "commissioningApproved": False, "stopPlan": "", "suspension": {},
-                }
+                self._invalidate_prepared(m)
             m.setdefault("params", {})[pk] = nv
         elif key.startswith("approval."):
             m.setdefault("approval", {})[key.split(".", 1)[1]] = bool(value) if not isinstance(value, str) else value
@@ -610,51 +628,144 @@ class MotionMixin:
         }
         return payload
 
+    def _session_robot_key(self, robot):
+        if not isinstance(robot, dict):
+            return ""
+        return f"{str(robot.get('robotId') or '').strip()}|{str(robot.get('host') or '').strip()}|{str(robot.get('port') or '').strip()}"
+
+    def _is_fault_op_current(self, local_sid, robot_key, op_gen):
+        if op_gen != getattr(self, "_motion_fault_op_gen", 0):
+            return False
+        if self.s.get("activeSessionID") != local_sid:
+            return False
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        cur_robot = (sess or {}).get("robot") if isinstance(sess, dict) else None
+        return self._session_robot_key(cur_robot) == robot_key
+
+    def _fleet_disabled_joints_strict(self, fleet_list, robot_snap):
+        if not isinstance(fleet_list, list):
+            raise APIError("设备台账响应格式异常")
+        for item in fleet_list:
+            if not isinstance(item, dict):
+                raise APIError("设备台账条目格式异常")
+        if not isinstance(robot_snap, dict):
+            return []
+        rid = str(robot_snap.get("robotId") or "").strip()
+        host = str(robot_snap.get("host") or "").strip()
+        by_id = [it for it in fleet_list if rid and str(it.get("id") or "").strip() == rid]
+        by_host = [it for it in fleet_list if host and str(it.get("host") or "").strip() == host]
+        if len(by_id) > 1 or len(by_host) > 1:
+            raise APIError("设备台账存在重复记录")
+        matched = None
+        if rid:
+            if not by_id:
+                raise APIError(f"台账中未找到已登记设备 {rid}")
+            matched = by_id[0]
+            if host:
+                matched_host = str(matched.get("host") or "").strip()
+                if matched_host != host or (by_host and by_host[0] is not matched):
+                    raise APIError("台账设备编号与当前连接地址不一致")
+        elif by_host:
+            matched = by_host[0]
+        if matched is None:
+            return []
+        raw = matched.get("disabledJointIds")
+        if not isinstance(raw, list):
+            raise APIError("设备台账故障关节字段缺失或格式异常")
+        out = []
+        for x in raw:
+            if isinstance(x, bool) or not isinstance(x, int) or not (1 <= x <= 22):
+                raise APIError("设备台账故障关节编号无效")
+            out.append(x)
+        return sorted(set(out))
+
     @Slot()
     def motion_confirm_faults(self):
         m = self._motion()
+        if m.get("confirming"):
+            return
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
+        robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
+        robot_key = self._session_robot_key(robot_snap)
+        draft = m.get("faultDraft") if isinstance(m.get("faultDraft"), dict) else {}
+        draft_id = draft.get("draftId")
+        joints = sorted(set(
+            int(x) for x in (m.get("selectedJoints") or [])
+            if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
+        ))
+        save_to_fleet = m.get("saveToFleet") is True
+        support_mode = m.get("supportMode") or "ground_then_suspended"
+        inc_head = m.get("includeHead", True) is not False
+        inc_arms = m.get("includeArms", True) is not False
+        inc_legs = m.get("includeLegs", True) is not False
+        self._motion_fault_op_gen = getattr(self, "_motion_fault_op_gen", 0) + 1
+        op_gen = self._motion_fault_op_gen
         m["confirming"] = True
         m["planError"] = None
         self.notify()
-        draft = m.get("faultDraft") if isinstance(m.get("faultDraft"), dict) else {}
-        joints = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
-        save_to_fleet = m.get("saveToFleet") is True
-        support_mode = m.get("supportMode") or "ground_then_suspended"
+
+        def finish_unlock():
+            if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                m["confirming"] = False
+                self.notify()
 
         def work():
             try:
-                sid = self._motion_session_id()
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
+                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
                 payload = {
                     "sessionId": sid,
                     "confirmedJointIds": joints,
                     "clarificationResolved": True,
                     "saveToFleet": save_to_fleet,
                 }
-                if draft.get("draftId"):
-                    payload["draftId"] = draft["draftId"]
+                if draft_id:
+                    payload["draftId"] = draft_id
                 confirmed = self.api.post("/api/motion/confirm-faults", payload, timeout=60)
+                refreshed_fleet = None
+                if save_to_fleet or (isinstance(confirmed, dict) and confirmed.get("savedToFleet")):
+                    try:
+                        fl = self.api.get("/api/fleet", timeout=10)
+                        if isinstance(fl, dict) and isinstance(fl.get("robots"), list) and all(isinstance(it, dict) for it in fl.get("robots")):
+                            refreshed_fleet = fl.get("robots")
+                    except Exception:
+                        pass
                 plan = None
                 plan_error = None
-                try:
-                    plan_payload = {
-                        "sessionId": sid,
-                        "disabledJointIds": sorted(set(int(x) for x in (confirmed.get("effectiveDisabledJointIds") or []))),
-                        "supportMode": support_mode,
-                        "includeHead": m.get("includeHead", True) is not False,
-                        "includeArms": m.get("includeArms", True) is not False,
-                        "includeLegs": m.get("includeLegs", True) is not False,
-                    }
-                    plan = self.api.post("/api/motion/plan-suite", plan_payload, timeout=60)
-                except Exception as pe:
-                    plan_error = pe.message if isinstance(pe, APIError) else str(pe)
+                if self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    try:
+                        plan_payload = {
+                            "sessionId": sid,
+                            "disabledJointIds": sorted(set(int(x) for x in (confirmed.get("effectiveDisabledJointIds") or []))),
+                            "supportMode": support_mode,
+                            "includeHead": inc_head,
+                            "includeArms": inc_arms,
+                            "includeLegs": inc_legs,
+                        }
+                        plan = self.api.post("/api/motion/plan-suite", plan_payload, timeout=60)
+                    except Exception as pe:
+                        plan_error = pe.message if isinstance(pe, APIError) else str(pe)
 
-                def apply():
-                    m["confirming"] = False
+                def apply(rf=refreshed_fleet):
+                    if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                        m["confirming"] = False
+                    if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                        self.notify()
+                        return
+                    if rf is not None:
+                        self.s["fleetRobots"] = rf
                     m["confirmation"] = confirmed
                     m["faultDraft"] = None
                     m["selectedJoints"] = sorted(set(int(x) for x in (confirmed.get("effectiveDisabledJointIds") or [])))
                     m["plan"] = plan
                     m["planError"] = plan_error
+                    self._invalidate_prepared(m)
                     self.notify()
                     names = "、".join(f"J{i}" for i in m["selectedJoints"]) or "无"
                     self.toast("故障关节确认完成", f"临时隔离：{names}{'（已写入台账）' if confirmed.get('savedToFleet') else ''}", "ok")
@@ -664,7 +775,11 @@ class MotionMixin:
                 msg = e.message
 
                 def fail(err=msg):
-                    m["confirming"] = False
+                    if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                        m["confirming"] = False
+                    if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                        self.notify()
+                        return
                     m["planError"] = err
                     self.notify()
                     self.toast("确认故障关节失败", err, "fail")
@@ -674,52 +789,155 @@ class MotionMixin:
                 msg = str(e)
 
                 def fail2(err=msg):
-                    m["confirming"] = False
+                    if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                        m["confirming"] = False
+                    if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                        self.notify()
+                        return
                     m["planError"] = err
                     self.notify()
                     self.toast("确认故障关节失败", err, "fail")
 
                 self.ui(fail2)
 
-        self.bg(work)
+        try:
+            self.bg(work)
+        except Exception as e:
+            finish_unlock()
+            self.toast("确认故障关节失败", str(e), "fail")
 
     @Slot()
     def motion_clear_confirmation(self):
         m = self._motion()
+        if m.get("confirming"):
+            return
         conf = m.get("confirmation") if isinstance(m.get("confirmation"), dict) else {}
-        clearing = sorted(set(int(x) for x in (conf.get("effectiveDisabledJointIds") or []) + (m.get("selectedJoints") or [])))
-        if not clearing:
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
+        robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
+        robot_key = self._session_robot_key(robot_snap)
+        connected_robot = robot_snap is not None
+        all_current = sorted(set(
+            int(x) for x in (conf.get("effectiveDisabledJointIds") or []) + (m.get("selectedJoints") or [])
+            if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
+        ))
+        if not connected_robot and not all_current:
             m["confirmation"] = None
             m["selectedJoints"] = []
             m["plan"] = None
+            self._invalidate_prepared(m)
             self.notify()
             return
+        self._motion_fault_op_gen = getattr(self, "_motion_fault_op_gen", 0) + 1
+        op_gen = self._motion_fault_op_gen
+        m["confirming"] = True
+        self.notify()
+
+        def finish_unlock():
+            if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                m["confirming"] = False
+                self.notify()
 
         def work():
             try:
-                sid = self._motion_session_id()
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
+                refreshed_robots = None
+                fleet_fixed = set()
+                if connected_robot:
+                    try:
+                        fl = self.api.get("/api/fleet", timeout=10)
+                        if not isinstance(fl, dict) or not isinstance(fl.get("robots"), list):
+                            raise APIError("设备台账响应格式异常")
+                        refreshed_robots = fl.get("robots")
+                        fleet_fixed = set(self._fleet_disabled_joints_strict(refreshed_robots, robot_snap))
+                    except Exception as fe:
+                        err = fe.message if isinstance(fe, APIError) else str(fe)
+                        def fail_fleet(msg=err):
+                            if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                                m["confirming"] = False
+                            self.notify()
+                            if self._is_fault_op_current(local_sid, robot_key, op_gen):
+                                self.toast("清除临时隔离已阻断", "无法获取最新设备台账，未执行清除：" + msg, "fail")
+                        self.ui(fail_fleet)
+                        return
+
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
+
+                clearing = sorted(set(all_current) - fleet_fixed)
+                if not clearing:
+                    def apply_keep(fixed=sorted(fleet_fixed), robots=refreshed_robots):
+                        if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                            m["confirming"] = False
+                        if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                            self.notify()
+                            return
+                        if robots is not None:
+                            self.s["fleetRobots"] = robots
+                        m["confirmation"] = None
+                        m["selectedJoints"] = fixed
+                        m["plan"] = None
+                        self._invalidate_prepared(m)
+                        self.notify()
+                        if fixed:
+                            self.toast("已保留台账固有故障关节", "未解除：" + ", ".join(f"J{j}" for j in fixed), "info")
+                    self.ui(apply_keep)
+                    return
+
+                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
                 res = self.api.post("/api/motion/confirm-faults", {
                     "sessionId": sid,
-                    "confirmedJointIds": [],
+                    "confirmedJointIds": sorted(fleet_fixed),
                     "clearJointIds": clearing,
                     "clarificationResolved": True,
                     "saveToFleet": False,
                 }, timeout=60)
+                eff = sorted(set(
+                    int(x) for x in ((res.get("effectiveDisabledJointIds") if isinstance(res, dict) else None) or [])
+                    if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
+                ))
 
-                def apply():
-                    m["confirmation"] = res
-                    m["selectedJoints"] = []
+                def apply(resp=res, kept=eff, robots=refreshed_robots):
+                    if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                        m["confirming"] = False
+                    if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                        self.notify()
+                        return
+                    if robots is not None:
+                        self.s["fleetRobots"] = robots
+                    m["confirmation"] = resp
+                    m["selectedJoints"] = kept
                     m["faultDraft"] = None
                     m["plan"] = None
+                    self._invalidate_prepared(m)
                     self.notify()
-                    self.toast("已清除本次会话的临时隔离关节", "", "info")
+                    if kept:
+                        self.toast("已清除临时隔离，保留台账故障关节", ", ".join(f"J{j}" for j in kept), "info")
+                    else:
+                        self.toast("已清除本次会话的临时隔离关节", "", "info")
 
                 self.ui(apply)
             except Exception as e:
                 msg = e.message if isinstance(e, APIError) else str(e)
-                self.ui(lambda err=msg: self.toast("清除临时隔离失败", err, "fail"))
+                def fail_clear(err=msg):
+                    if op_gen == getattr(self, "_motion_fault_op_gen", 0):
+                        m["confirming"] = False
+                    self.notify()
+                    if self._is_fault_op_current(local_sid, robot_key, op_gen):
+                        self.toast("清除临时隔离失败", err, "fail")
+                self.ui(fail_clear)
 
-        self.bg(work)
+        try:
+            self.bg(work)
+        except Exception as e:
+            finish_unlock()
+            self.toast("清除临时隔离失败", str(e), "fail")
 
     @Slot()
     def motion_plan_suite(self):
@@ -973,7 +1191,8 @@ class MotionMixin:
         for key in susp_keys:
             if (a.get("suspension") or {}).get(key) is True:
                 suspension[key] = True
-        joints = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
+        raw_snap = prepared.get("disabledJointIds")
+        joints = sorted(set(int(x) for x in (raw_snap if isinstance(raw_snap, list) else (m.get("selectedJoints") or []))))
 
         def work():
             try:
@@ -1242,6 +1461,7 @@ class MotionMixin:
                 def apply():
                     m["faultDraft"] = res
                     m["selectedJoints"] = self._fault_known(res)
+                    self._invalidate_prepared(m)
                     self.notify()
                     self.toast("已载入故障申报草稿", "请核对隔离关节并确认", "info")
 

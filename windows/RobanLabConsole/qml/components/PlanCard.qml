@@ -38,10 +38,10 @@ ResultCard {
 
     function disabledReason() {
         if (canExecute) return "";
-        if (demo) return "演示模式不会执行真实修复";
+        if (demo) return "演示模式仅预览诊断与计划流程";
         if (safetyBlocked) return "安全审查未通过";
         if (!hasRobot) return "先连接机器人并在 20 分钟内运行一次只读计划";
-        if (!planFresh) return "计划已消费或超过 20 分钟，需要重新运行只读计划";
+        if (!planFresh) return "该方案已执行或超过 20 分钟，请重新生成";
         return "当前计划没有可自动执行的单元";
     }
     function lookupOf(plan) {
@@ -266,7 +266,7 @@ ResultCard {
                 delegate: Text {
                     required property var modelData
                     Layout.fillWidth: true
-                    text: modelData.reason || "安全前置条件不满足或处于冷却期。"
+                    text: modelData.reason || "安全条件未满足或需等待后重试。"
                     color: pal.muted
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -278,14 +278,14 @@ ResultCard {
             visible: root.recurrences.length > 0
             Layout.fillWidth: true
             tone: "fail"
-            text: "检测到冷却期复发。相同故障在修复后短时间复发，本次不会自动重启，请先检查线缆/供电/接口。"
+            text: "该故障在修复后短时间内再次出现，请先检查线缆、供电或硬件接口。"
             symbol: "exclamationmark.triangle"
         }
         Callout {
             visible: root.demo
             Layout.fillWidth: true
             tone: "info"
-            text: "演示模式。以上是真实规则与知识库对合成证据的结果；不会执行修复，也不能点“确认执行”。"
+            text: "当前为本地演示模式，展示规则与知识库匹配流程。"
             symbol: "sparkle"
         }
         Callout {
@@ -304,7 +304,7 @@ ResultCard {
 
     Text {
         Layout.fillWidth: true
-        text: "知识库只提供“故障签名 → 修复剧本”，动作必须命中白名单；任何真实执行都会先在服务端复核计划与安全审查。"
+        text: "知识库按故障特征匹配对应修复剧本，确认执行后会同步完成复检。"
         color: pal.faint
         font.pixelSize: 12
         wrapMode: Text.Wrap

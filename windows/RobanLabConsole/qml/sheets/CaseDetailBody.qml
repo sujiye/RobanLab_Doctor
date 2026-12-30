@@ -28,13 +28,14 @@ ScrollView {
             visible: scroll.item !== null
             Layout.fillWidth: true
             spacing: 6
-            Pill { text: scroll.item ? (scroll.item.component || "unknown") : "unknown"; tone: "muted" }
-            Pill { visible: scroll.item && scroll.item.degraded === true; text: "已降级"; tone: "fail" }
+            Pill { text: scroll.item ? (scroll.item.component || "通用") : "通用"; tone: "muted" }
+            Pill { visible: scroll.item && scroll.item.degraded === true; text: "暂停自动采用"; tone: "fail" }
             Pill {
-                text: scroll.item && scroll.item.autoRepairable === true ? "可自动" : "人工"
+                visible: !(scroll.item && scroll.item.degraded === true)
+                text: scroll.item && scroll.item.autoRepairable === true ? "可自动" : "人工处理"
                 tone: scroll.item && scroll.item.autoRepairable === true ? "accent" : "blue"
             }
-            Pill { text: scroll.item && scroll.item.source === "seed" ? "预置种子" : "现场习得"; tone: "muted" }
+            Pill { text: scroll.item && scroll.item.source === "seed" ? "预置案例" : "现场习得"; tone: "muted" }
             Item { Layout.fillWidth: true }
         }
 
@@ -65,7 +66,7 @@ ScrollView {
             }
             Text {
                 visible: !!(scroll.item && scroll.item.cooldownMs)
-                text: scroll.item && scroll.item.cooldownMs ? ("· 冷却 " + Math.floor(Number(scroll.item.cooldownMs) / 60000) + " 分钟") : ""
+                text: scroll.item && scroll.item.cooldownMs ? ("· 再次自动尝试前需等待 " + Math.floor(Number(scroll.item.cooldownMs) / 60000) + " 分钟") : ""
                 color: pal.muted
                 font.pixelSize: 12
             }
@@ -81,9 +82,9 @@ ScrollView {
         Callout {
             visible: !!(scroll.item && scroll.item.containsIp === true)
             Layout.fillWidth: true
-            tone: "fail"
-            symbol: "exclamationmark.triangle"
-            text: "该案例文本包含 IP，已做展示脱敏。连接地址不会被采用，也不应用于任何运行。"
+            tone: "warn"
+            symbol: "info.circle"
+            text: "该案例记录中的历史地址已脱敏处理。"
         }
 
         SectionTitle { visible: scroll.item !== null; symbol: "bolt"; text: "修复剧本" }

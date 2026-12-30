@@ -20,7 +20,7 @@ Item {
         symbol: "bolt"
         tone: "orange"
         title: "修复执行"
-        sub: (parallel.mode === "apply" ? "本次为真实执行模式，已通过确认门禁。" : "本次为安全演练：只做前置检查与计划，没有接触机器人。")
+        sub: (parallel.mode === "apply" ? "已按确认方案执行" : "本次为演练预览")
              + " · 并发上限 " + (parallel.concurrency !== undefined && parallel.concurrency !== null ? parallel.concurrency : 1)
              + " · 耗时 " + fmt.duration(parallel.durationMs || 0)
         pills: {
@@ -136,13 +136,13 @@ Item {
         symbol: "bolt"
         tone: "orange"
         title: "修复动作"
-        sub: (single.action || "白名单动作") + " · " + (single.status || "未知状态")
+        sub: (single.action || "修复动作") + " · " + (single.status || "未知状态")
         bodySpacing: 7
         Callout {
             Layout.fillWidth: true
             tone: singleCard.single.status === "success" ? "ok" : "info"
             text: singleCard.single.status === "dry_run"
-                  ? "本次为安全演练，没有接触机器人。"
+                  ? "本次为演练预览。"
                   : (singleCard.single.status === "success" ? "动作成功，需复检确认整体效果。" : "动作未执行或失败；请查看报告。")
         }
     }

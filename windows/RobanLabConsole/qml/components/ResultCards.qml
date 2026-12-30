@@ -35,7 +35,7 @@ ColumnLayout {
         visible: root.isDemo
         Layout.fillWidth: true
         tone: "warn"
-        text: "演示运行。证据是合成的，规则与知识库是真实的；没有连接机器人，也不会写报告或知识库。"
+        text: "当前为合成演示数据，用于预览诊断流程。"
         symbol: "sparkle"
     }
 

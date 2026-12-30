@@ -8,6 +8,7 @@ from unittest.mock import patch
 os.environ.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1")
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QFontDatabase, QFont
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -36,6 +37,7 @@ class OfflineState(AppState):
 
 
 def main():
+    QQuickStyle.setStyle("Basic")
     app = QApplication([])
     app.setStyle("Fusion")
     font = Path(os.environ.get("WINDIR", "")) / "Fonts/msyh.ttc"
@@ -68,7 +70,7 @@ def main():
             assert not image.isNull(), (theme, route)
             frames.add(hashlib.sha256(image.constBits()).hexdigest())
     assert len(frames) == 14, "Expected seven distinct pages in each theme"
-    errors = [w for w in warnings if any(k in w for k in ("ReferenceError", "TypeError", "is not a type"))]
+    errors = [w for w in warnings if any(k in w for k in ("ReferenceError", "TypeError", "is not a type", "Binding loop", "Detected anchors"))]
     assert not errors, errors
     if os.environ.get("SHELL_OFFLINE_WARNINGS"):
         for w in warnings:

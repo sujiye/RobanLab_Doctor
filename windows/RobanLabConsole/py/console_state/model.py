@@ -342,6 +342,7 @@ class ModelMixin:
                     if 1 <= n <= 22:
                         ids.add(n)
                 m["selectedJoints"] = sorted(ids)
+            self._invalidate_prepared(m)
             draft_id = params.get("draftId") or proposal.get("draftId")
             self.navigate("motion")
             if draft_id:

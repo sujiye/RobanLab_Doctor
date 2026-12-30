@@ -4,32 +4,32 @@ import re
 
 QUICK_ACTIONS = [
     {
-        "id": "selfcheck", "label": "只读自检", "detail": "关节 · BodyHub · 相机 · 电源",
+        "id": "selfcheck", "label": "只读自检", "detail": "检测关节、BodyHub、相机与电源状态",
         "symbol": "stethoscope", "slash": "/selfcheck",
         "intent": {"kind": "workflow", "mode": "selfcheck", "requiresRobot": True},
     },
     {
-        "id": "plan", "label": "修复计划", "detail": "故障分组 + 知识库检索",
+        "id": "plan", "label": "修复计划", "detail": "归类异常并检索知识库生成修复建议",
         "symbol": "book", "slash": "/plan",
         "intent": {"kind": "workflow", "mode": "plan", "requiresRobot": True},
     },
     {
-        "id": "auto", "label": "自动修复", "detail": "完整安全演练，不接触机器人",
+        "id": "auto", "label": "自动修复", "detail": "先预演修复方案，确认后执行并复检",
         "symbol": "checkmark.shield", "slash": "/auto",
         "intent": {"kind": "workflow", "mode": "auto", "requiresRobot": True},
     },
     {
-        "id": "calibrate", "label": "零位标定", "detail": "人工测量，生成候选补丁",
+        "id": "calibrate", "label": "零位标定", "detail": "测量关节偏差并生成零位偏移补丁",
         "symbol": "slider.horizontal.3", "slash": "/calibrate",
         "intent": {"kind": "navigate", "page": "calibration", "tab": "calibrate"},
     },
     {
-        "id": "diagnosis", "label": "视觉诊断", "detail": "描述 + 图片 + 只读证据",
+        "id": "diagnosis", "label": "视觉诊断", "detail": "结合照片与现场描述定位软硬件故障",
         "symbol": "camera", "slash": "/diagnose",
         "intent": {"kind": "navigate", "page": "diagnosis"},
     },
     {
-        "id": "code", "label": "代码修复与修改", "detail": "静态检查 · 故障修复 · 按需求改代码",
+        "id": "code", "label": "代码修复与修改", "detail": "静态检查脚本、修复参数或按需求改代码",
         "symbol": "terminal", "slash": "/code",
         "intent": {"kind": "code_repair"},
     },
@@ -37,19 +37,19 @@ QUICK_ACTIONS = [
 
 SLASH_COMMANDS = [
     {"name": "selfcheck", "detail": "只读自检与归因", "symbol": "stethoscope", "run": "selfcheck"},
-    {"name": "plan", "detail": "故障分组 + 知识库修复计划", "symbol": "book", "run": "plan"},
-    {"name": "auto", "detail": "完整流程安全演练，不动机器人", "symbol": "checkmark.shield", "run": "auto"},
-    {"name": "repair", "detail": "请求执行修复（需要二次确认）", "symbol": "bolt", "run": "approval"},
-    {"name": "calibrate", "detail": "零位标定（人工在环）", "symbol": "slider.horizontal.3", "run": "calibrate"},
+    {"name": "plan", "detail": "故障分组与知识库修复建议", "symbol": "book", "run": "plan"},
+    {"name": "auto", "detail": "先预演修复方案，确认后执行并复检", "symbol": "checkmark.shield", "run": "auto"},
+    {"name": "repair", "detail": "确认并执行已生成的修复计划", "symbol": "bolt", "run": "approval"},
+    {"name": "calibrate", "detail": "零位标定与偏移补丁生成", "symbol": "slider.horizontal.3", "run": "calibrate"},
     {"name": "identify", "detail": "手动转动识别关节 ID", "symbol": "cpu", "run": "identify"},
-    {"name": "diagnose", "detail": "视觉 + 自然语言泛用诊断", "symbol": "camera", "run": "diagnosis"},
+    {"name": "diagnose", "detail": "视觉与现场描述联合诊断", "symbol": "camera", "run": "diagnosis"},
     {"name": "code", "detail": "学生代码静态检查、修复与按需求修改", "symbol": "terminal", "run": "code"},
     {"name": "motion", "detail": "22 关节标准运动测试与降级验机", "symbol": "activity", "run": "motion"},
-    {"name": "report", "detail": "打开历史报告", "symbol": "doc.text", "run": "reports"},
-    {"name": "kb", "detail": "浏览知识库经验", "symbol": "book", "run": "kb"},
-    {"name": "safety", "detail": "查看 ATTENTION 安全规则", "symbol": "shield", "run": "safety"},
-    {"name": "connect", "detail": "登记机器人地址", "symbol": "wifi", "run": "connect"},
-    {"name": "demo", "detail": "用合成证据运行一次演示", "symbol": "sparkle", "run": "demo"},
+    {"name": "report", "detail": "打开历史报告与多机对比", "symbol": "doc.text", "run": "reports"},
+    {"name": "kb", "detail": "浏览四层知识库与调用热力图", "symbol": "book", "run": "kb"},
+    {"name": "safety", "detail": "查看操作安全须知", "symbol": "shield", "run": "safety"},
+    {"name": "connect", "detail": "连接机器人或从台账选择设备", "symbol": "wifi", "run": "connect"},
+    {"name": "demo", "detail": "运行一次本地演示流程", "symbol": "sparkle", "run": "demo"},
     {"name": "model", "detail": "模型与 API Key 设置", "symbol": "slider.horizontal.3", "run": "model"},
 ]
 
@@ -71,10 +71,20 @@ def slash_matches(query):
     return [c for c in SLASH_COMMANDS if c["name"].lower().startswith(lowered) or text in c["detail"]]
 
 
+SLASH_ALIASES = {
+    "apply": "repair",
+    "visual": "diagnose",
+    "code-repair": "code",
+    "modify": "code",
+    "reports": "report",
+}
+
+
 def command_named(name):
-    text = (name or "").lstrip("/")
+    text = (name or "").lstrip("/").strip().lower()
+    canonical = SLASH_ALIASES.get(text, text)
     for c in SLASH_COMMANDS:
-        if c["name"] == text:
+        if c["name"] == canonical:
             return c
     return None
 
@@ -180,8 +190,8 @@ def label(intent_obj):
         return "代码修改"
     if kind == "navigate":
         page = intent_obj.get("page")
-        return {"calibration": "人工在环", "diagnosis": "多证据诊断", "motion": "运动测试",
-                "kb": "知识库", "reports": "报告", "safety": "安全规则"}.get(page, "页面")
+        return {"calibration": "零位标定", "diagnosis": "视觉诊断", "motion": "运动测试",
+                "kb": "知识库", "reports": "报告", "safety": "安全须知"}.get(page, "页面")
     if kind == "demo":
         return "演示"
     if kind == "connect":

@@ -128,7 +128,7 @@ ScrollView {
                 Layout.fillWidth: true
                 text: scroll.msConfigured
                       ? ((scroll.ms && scroll.ms.provider ? scroll.ms.provider : "模型") + " · " + (scroll.ms && scroll.ms.model ? scroll.ms.model : ""))
-                      : "未配置（自由文本使用本地规则）"
+                      : "未配置（使用本机解析）"
                 color: pal.text
                 font.pixelSize: 13
                 elide: Text.ElideRight
@@ -136,19 +136,10 @@ ScrollView {
             Btn { text: "模型与 API Key"; kind: "secondary"; small: true; onClicked: app.open_sheet("model") }
         }
 
-        Callout {
-            Layout.fillWidth: true
-            tone: "info"
-            symbol: "shield"
-            text: "这里不会保存机器人 IP。地址只保存在当前会话内存；SSH 用户与端口只作为输入默认值。"
-        }
-
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 3
-            KVRow { Layout.fillWidth: true; key: "知识库"; value: "kb/"; mono: true }
-            KVRow { Layout.fillWidth: true; key: "报告"; value: "reports/ · diagnosis/reports/ · calibration/reports/"; mono: true }
-            KVRow { Layout.fillWidth: true; key: "存储"; value: "会话不落盘；偏好只存主题、SSH 用户/端口、并发、服务地址" }
+            KVRow { Layout.fillWidth: true; key: "本地偏好"; value: "保存外观主题、默认 SSH 用户与端口、并发上限及服务地址" }
         }
     }
 }

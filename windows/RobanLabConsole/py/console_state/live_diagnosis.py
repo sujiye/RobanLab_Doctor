@@ -47,8 +47,7 @@ class LiveDiagnosisMixin:
             return
         self._live_connecting = True
         self.append_note(
-            "已从当前消息识别机器人地址，正在验证 SSH 连接；验证通过后会按你的描述自动发出"
-            "针对性的只读实测指令（不运动、不改扭矩、不重启节点）。"
+            "已识别机器人地址，正在验证 SSH 连接；验证通过后将自动采集相关运行状态。"
         )
         self.notify()
         user = self.settings.get("sshUser", "lemon") or "lemon"
@@ -126,12 +125,12 @@ class LiveDiagnosisMixin:
             return
         att = self.s.get("attention") or {}
         if att.get("ok") is not True:
-            self.append_note("ATTENTION 不可读取，已阻止现场实测。")
+            self.append_note("安全配置读取失败，请刷新状态或联系管理员。")
             self.notify()
             return
         self.s["diagnosis"]["description"] = clean
         self.s["route"] = "chat"
         self.s["activeSessionID"] = sid
-        self.append_note("开始现场实测：" + clean[:120] + "（只发只读指令；运动/重启/卸力不会自动执行）")
+        self.append_note("正在采集机器人运行状态：" + clean[:120])
         self.notify()
         self.start_action_run("visual", params={"description": clean})

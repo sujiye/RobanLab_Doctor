@@ -26,7 +26,7 @@ Item {
         text: root.value
         color: pal.text
         font.pixelSize: 14
-        font.family: root.mono ? "Consolas" : ""
+        font.family: root.mono ? "Consolas" : Qt.application.font.family
         wrapMode: Text.Wrap
     }
 }

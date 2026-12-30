@@ -39,29 +39,51 @@ class VisualMixin:
 
     @Slot('QVariantList')
     def add_pending_images(self, paths):
+        existing = self.s["pendingImages"]
+        remain = max(0, 6 - len(existing))
+        if remain <= 0:
+            self.toast("最多上传 6 张图片", "请先移除已有图片后再添加", "warn")
+            return
         added = []
+        skipped_limit = 0
         for p in paths or []:
+            if len(added) >= remain:
+                skipped_limit += 1
+                continue
             item = self._image_from_path(p)
             if item:
                 added.append(item)
             else:
                 self.toast("读取图片失败", str(p), "fail")
         if added:
-            self.s["pendingImages"].extend(added)
+            existing.extend(added)
             self.notify()
+        if skipped_limit > 0:
+            self.toast("最多上传 6 张图片", f"已保留前 6 张，其余 {skipped_limit} 张未添加", "warn")
 
     @Slot('QVariantList')
     def add_diagnosis_images(self, paths):
+        existing = self.s["diagnosis"]["images"]
+        remain = max(0, 6 - len(existing))
+        if remain <= 0:
+            self.toast("最多上传 6 张图片", "请先移除已有图片后再添加", "warn")
+            return
         added = []
+        skipped_limit = 0
         for p in paths or []:
+            if len(added) >= remain:
+                skipped_limit += 1
+                continue
             item = self._image_from_path(p)
             if item:
                 added.append(item)
             else:
                 self.toast("不支持的图片格式", "只支持 PNG / JPEG / WebP", "warn")
         if added:
-            self.s["diagnosis"]["images"].extend(added)
+            existing.extend(added)
             self.notify()
+        if skipped_limit > 0:
+            self.toast("最多上传 6 张图片", f"已保留前 6 张，其余 {skipped_limit} 张未添加", "warn")
 
     @Slot(str)
     def remove_pending_image(self, image_id):

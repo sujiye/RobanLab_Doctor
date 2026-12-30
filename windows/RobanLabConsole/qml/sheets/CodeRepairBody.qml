@@ -126,7 +126,7 @@ ScrollView {
                     Text { Layout.fillWidth: true; text: "目标脚本与任务模式"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
                     Text {
                         Layout.fillWidth: true
-                        text: scroll.robotAlias.length > 0 ? ("目标设备：" + scroll.robotAlias) : "支持本地白名单脚本与已连接机器人远端脚本"
+                        text: scroll.robotAlias.length > 0 ? ("目标设备：" + scroll.robotAlias) : "支持本地脚本与已连接机器人远端脚本"
                         color: pal.faint
                         font.pixelSize: 11
                     }
@@ -216,7 +216,7 @@ ScrollView {
                 Text {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignRight
-                    text: "预览只在服务端内存中生成，不写文件；写入前自动备份到 .roban-doctor-backups/。"
+                    text: "先预览代码差异与动作安全检查，确认写入前自动备份并执行静态复测。"
                     color: pal.faint
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
@@ -320,14 +320,6 @@ ScrollView {
                     value: scroll.preview ? String(scroll.preview.targetPath || scroll.targetPath) : scroll.targetPath
                 }
                 KVRow {
-                    Layout.fillWidth: true; key: "Base 哈希"; mono: true
-                    value: scroll.preview ? String(scroll.preview.baseHash || "").slice(0, 16) : ""
-                }
-                KVRow {
-                    Layout.fillWidth: true; key: "补丁哈希"; mono: true
-                    value: scroll.preview ? String(scroll.preview.proposedHash || "").slice(0, 16) : ""
-                }
-                KVRow {
                     Layout.fillWidth: true; key: "改动"
                     value: {
                         if (!scroll.preview) return "";
@@ -399,7 +391,7 @@ ScrollView {
                     y: 31
                     width: parent.width
                     height: Math.max(52, Math.min(diffCol.implicitHeight + 10, 280))
-                    contentWidth: Math.max(width, diffCol.implicitWidth)
+                    contentWidth: Math.max(width, diffCol.implicitWidth + 20)
                     contentHeight: diffCol.implicitHeight + 10
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
@@ -436,14 +428,6 @@ ScrollView {
                     onClicked: app.apply_code_repair()
                 }
                 Item { Layout.fillWidth: true }
-                Text {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignRight
-                    text: "写入后只做静态复测，不会自动运行脚本或让机器人运动。"
-                    color: pal.faint
-                    font.pixelSize: 11
-                    wrapMode: Text.Wrap
-                }
             }
         }
 
@@ -474,10 +458,6 @@ ScrollView {
             KVRow {
                 Layout.fillWidth: true; key: "文件"; mono: true
                 value: scroll.applyData ? String(scroll.applyData.targetPath || scroll.targetPath) : scroll.targetPath
-            }
-            KVRow {
-                Layout.fillWidth: true; key: "新哈希"; mono: true
-                value: scroll.applyData ? String(scroll.applyData.newHash || "").slice(0, 16) : ""
             }
             KVRow {
                 Layout.fillWidth: true; key: "备份"; mono: true
@@ -585,12 +565,6 @@ ScrollView {
                     text: String(modelData)
                 }
             }
-            Callout {
-                Layout.fillWidth: true
-                tone: "info"
-                symbol: "info.circle"
-                text: "写入后只做静态复测，不会自动运行脚本或让机器人运动；请现场人工验证后再运行。"
-            }
         }
 
         // ---------------------------------------------- 回滚结果
@@ -609,10 +583,6 @@ ScrollView {
             KVRow {
                 Layout.fillWidth: true; key: "文件"; mono: true
                 value: scroll.rollback ? String(scroll.rollback.targetPath || scroll.targetPath) : scroll.targetPath
-            }
-            KVRow {
-                Layout.fillWidth: true; key: "恢复哈希"; mono: true
-                value: scroll.rollback ? String(scroll.rollback.restoredHash || "").slice(0, 16) : ""
             }
             KVRow {
                 Layout.fillWidth: true; key: "来源备份"; mono: true
@@ -701,7 +671,7 @@ ScrollView {
                     tone: "warn"
                     symbol: "exclamationmark.triangle"
                     text: "确认回滚？将用备份 " + (scroll.pending ? scroll.baseName(scroll.pending.backupPath) : "")
-                          + " 覆盖目标文件，并立即做静态复检；不会自动运行脚本。"
+                          + " 恢复目标文件并执行静态复检。"
                 }
                 RowLayout {
                     Layout.fillWidth: true

@@ -346,7 +346,7 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: "不能仅凭图片断言电机/编码器损坏；视觉诊断只读，白名单动作仍需用户确认。"
+            text: "结合照片、现场描述与运行数据交叉定位可能原因；遇冒烟、焦味或过热请先断电。"
             color: pal.faint
             font.pixelSize: 12
             wrapMode: Text.Wrap

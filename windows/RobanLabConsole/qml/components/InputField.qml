@@ -15,7 +15,7 @@ Rectangle {
     radius: 8
     color: pal.panel
     border.width: 1
-    border.color: input.activeFocus ? pal.lineStrong : pal.line
+    border.color: input.activeFocus ? pal.accentFg : pal.lineStrong
 
     TextField {
         id: input
@@ -28,7 +28,7 @@ Rectangle {
         selectionColor: pal.accent
         selectedTextColor: pal.accentInk
         font.pixelSize: root.fontSize
-        font.family: root.mono ? "Consolas" : ""
+        font.family: root.mono ? "Consolas" : Qt.application.font.family
         echoMode: root.password ? TextInput.Password : TextInput.Normal
         readOnly: root.readOnly
         selectByMouse: true

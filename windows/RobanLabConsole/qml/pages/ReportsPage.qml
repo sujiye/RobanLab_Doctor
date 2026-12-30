@@ -31,7 +31,7 @@ Item {
         root.filtered = out;
     }
 
-    Component.onCompleted: { app.load_route_data(); root.refreshFiltered(); }
+    Component.onCompleted: { root.refreshFiltered(); Qt.callLater(function() { app.load_route_data(); }); }
     Connections {
         target: app
         function onStateChanged() { root.refreshFiltered(); }
@@ -46,10 +46,10 @@ Item {
             Layout.fillWidth: true
             kicker: "REPORTS"
             title: "报告"
-            desc: "自检、自动修复、视觉诊断和零位标定的 Markdown 产物。报告可能包含历史 IP，仅作证据记录，不会用于连接。"
+            desc: "查看、检索与导出单机体检、多机对比、视觉诊断与零位标定报告。"
             Row {
                 spacing: 6
-                Btn { text: "多机对比"; small: true; onClicked: fleet.open() }
+                Btn { text: "多机对比与台账"; small: true; onClicked: fleet.open() }
                 Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.load_reports(true) }
             }
         }
@@ -220,10 +220,18 @@ Item {
                                 Layout.fillWidth: true
                                 symbol: "doc.text"
                                 title: "选择一份报告"
-                                detail: "左侧列表来自 reports/、diagnosis/reports/ 和 calibration/reports/。"
+                                detail: "点击左侧任意报告即可在此查看详细内容与导出结果。"
+                            }
+                            Callout {
+                                visible: (root.st.reportError || "").length > 0
+                                Layout.fillWidth: true
+                                Layout.topMargin: 8
+                                tone: "fail"
+                                symbol: "exclamationmark.triangle"
+                                text: "报告读取失败：" + (root.st.reportError || "")
                             }
                             RowLayout {
-                                visible: root.st.reportID !== null && root.st.reportID !== undefined && (root.st.reportContent === null || root.st.reportContent === undefined)
+                                visible: root.st.reportID !== null && root.st.reportID !== undefined && (root.st.reportContent === null || root.st.reportContent === undefined) && (root.st.reportError || "").length === 0
                                 Layout.fillWidth: true
                                 Layout.topMargin: 10
                                 spacing: 6

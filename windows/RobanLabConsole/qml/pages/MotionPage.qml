@@ -21,6 +21,7 @@ Item {
     readonly property var confirmation: m.confirmation || null
     readonly property var prepareAlternatives: m.prepareAlternatives || []
     property bool showSuspension: false
+    property bool showParseAdvanced: false
     property string caseCategory: "primary"
     readonly property var suspensionLabels: ({
         "dynamicLoadApproved": "动态载荷已评估批准",
@@ -41,9 +42,9 @@ Item {
         { key: "suspended", label: "全程悬空" }
     ]
     readonly property var llmOptions: [
-        { key: "auto", label: "自动（规则优先，必要时 DeepSeek）" },
-        { key: "always", label: "总是使用 DeepSeek 复核" },
-        { key: "off", label: "仅本地规则" }
+        { key: "auto", label: "自动判断" },
+        { key: "always", label: "总是复核" },
+        { key: "off", label: "仅本机解析" }
     ]
     readonly property var modeOptions: [
         { key: "simulate", label: "仿真（不动机器人）" },
@@ -54,6 +55,21 @@ Item {
         { key: "true", label: "是 / 符合" },
         { key: "false", label: "否 / 不符合" }
     ]
+
+    function scrollToPreview() {
+        var targetY = previewPanel ? Math.max(0, previewPanel.y - 12) : 0;
+        if (scroll && scroll.contentItem && scroll.contentItem.contentY !== undefined) {
+            previewScrollAnim.to = targetY;
+            previewScrollAnim.restart();
+        }
+    }
+    NumberAnimation {
+        id: previewScrollAnim
+        target: scroll.contentItem
+        property: "contentY"
+        duration: 240
+        easing.type: Easing.OutCubic
+    }
 
     function jointList(ids, limit) {
         var list = (ids || []).slice(0, limit || 22);
@@ -76,9 +92,9 @@ Item {
     }
     function sourceLabel(src) {
         if (src === "llm") return "DeepSeek 语义复核";
-        if (src === "hybrid") return "规则与语义联合";
-        if (src === "rules") return "本地规则";
-        return src || "本地规则";
+        if (src === "hybrid") return "联合语义复核";
+        if (src === "rules") return "本机解析";
+        return src || "本机解析";
     }
     function supportModeLabel(sm) {
         if (sm === "standing") return "仅平地";
@@ -261,6 +277,8 @@ Item {
             width: Math.min(1120, scroll.availableWidth - 36)
             spacing: 14
 
+            InspectSubNav { Layout.fillWidth: true }
+
             PageHeader {
                 Layout.fillWidth: true
                 kicker: "MOTION TEST"
@@ -338,6 +356,7 @@ Item {
 
             // 内置 3D 运动预演
             PanelBox {
+                id: previewPanel
                 visible: root.reg !== null
                 Layout.fillWidth: true
                 spacing: 6
@@ -351,7 +370,7 @@ Item {
                 MotionPreview {
                     Layout.fillWidth: true
                     preview: root.m.preview || null
-                    disabledJoints: root.selectedJoints
+                    disabledJoints: (root.prepared && Array.isArray(root.prepared.disabledJointIds)) ? root.prepared.disabledJointIds : root.selectedJoints
                 }
                 Text {
                     Layout.fillWidth: true
@@ -362,14 +381,14 @@ Item {
                 }
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 5
+                    spacing: 6
                     Repeater {
                         model: OverviewData.QUICK_IDS
                         delegate: Btn {
                             required property var modelData
                             readonly property var quickMeta: root.metaFor(modelData)
                             text: OverviewData.caseShortTitle(modelData) + (OverviewData.hwShort(quickMeta.hwStatus) === "实测✓" ? " ✓" : "")
-                            kind: root.m.selectedCaseId === modelData ? "primary" : "ghost"
+                            kind: root.m.selectedCaseId === modelData ? "primary" : "secondary"
                             small: true
                             onClicked: app.motion_select_case(modelData)
                         }
@@ -407,10 +426,10 @@ Item {
                 Layout.fillWidth: true
                 spacing: 8
 
-                SectionTitle { symbol: "message"; text: "自然语言故障申报（本地规则 + DeepSeek 按需复核）" }
+                SectionTitle { symbol: "message"; text: "自然语言故障申报" }
                 Text {
                     Layout.fillWidth: true
-                    text: "用口语描述异常部位（自动识别正常排除与歧义追问），或点击下方关节芯片切换；不用记编号"
+                    text: "用口语描述异常部位，系统自动识别关节与排除正常部位；也可直接点选下方常用症状或关节芯片。"
                     color: pal.muted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
@@ -418,34 +437,44 @@ Item {
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 5
+                    spacing: 6
                     visible: root.reg !== null && (root.reg.symptomCatalog || []).length > 0
                     Repeater {
                         model: root.reg ? (root.reg.symptomCatalog || []) : []
                         delegate: Btn {
                             required property var modelData
                             small: true
-                            kind: "ghost"
+                            kind: "secondary"
                             text: modelData.label || modelData.text || ""
                             onClicked: app.set_motion_ui("faultText", modelData.text || modelData.label || "")
                         }
                     }
                 }
 
-                Flow {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 5
-                    Text { text: "口语示例："; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                    Repeater {
-                        model: OverviewData.EXAMPLES
-                        delegate: Btn {
-                            required property var modelData
-                            small: true
-                            kind: "ghost"
-                            text: modelData
-                            onClicked: {
-                                app.set_motion_ui("faultText", modelData);
-                                app.motion_parse_faults();
+                    spacing: 4
+                    Text {
+                        Layout.fillWidth: true
+                        text: "口语示例（点击直接解析）"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: OverviewData.EXAMPLES
+                            delegate: Btn {
+                                required property var modelData
+                                small: true
+                                kind: "secondary"
+                                text: modelData
+                                onClicked: {
+                                    app.set_motion_ui("faultText", modelData);
+                                    app.motion_parse_faults();
+                                }
                             }
                         }
                     }
@@ -461,15 +490,8 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    SelectField {
-                        Layout.preferredWidth: 260
-                        width: 260
-                        options: root.llmOptions
-                        currentKey: root.m.faultLlmMode || "auto"
-                        onPicked: function(key) { app.set_motion_ui("faultLlmMode", key); }
-                    }
                     Row {
-                        spacing: 4
+                        spacing: 5
                         Text {
                             text: "工况"
                             color: pal.muted
@@ -481,7 +503,7 @@ Item {
                             delegate: Btn {
                                 required property var modelData
                                 small: true
-                                kind: (root.m.supportMode || "ground_then_suspended") === modelData.key ? "primary" : "ghost"
+                                kind: (root.m.supportMode || "ground_then_suspended") === modelData.key ? "primary" : "secondary"
                                 text: modelData.label
                                 onClicked: app.motion_apply_support_mode(modelData.key)
                             }
@@ -502,6 +524,31 @@ Item {
                         enabled: root.m.confirming !== true
                         onClicked: app.motion_confirm_faults()
                     }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Btn {
+                        text: root.showParseAdvanced ? "收起解析选项" : "高级解析选项"
+                        iconName: root.showParseAdvanced ? "chevron.down" : "chevron.right"
+                        kind: "ghost"
+                        small: true
+                        onClicked: root.showParseAdvanced = !root.showParseAdvanced
+                    }
+                    SelectField {
+                        visible: root.showParseAdvanced
+                        Layout.preferredWidth: 160
+                        options: root.llmOptions
+                        currentKey: root.m.faultLlmMode || "auto"
+                        onPicked: function(key) { app.set_motion_ui("faultLlmMode", key); }
+                    }
+                    Text {
+                        visible: root.showParseAdvanced
+                        text: "离线或无 API Key 时可切为「仅本机解析」"
+                        color: pal.faint
+                        font.pixelSize: 11
+                    }
+                    Item { Layout.fillWidth: true }
                 }
                 Text {
                     visible: (root.m.faultError || "").length > 0
@@ -624,20 +671,33 @@ Item {
                     }
                 }
 
-                Flow {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 5
-                    Text { text: "快捷预设："; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                    Repeater {
-                        model: OverviewData.PRESETS
-                        delegate: Btn {
-                            required property var modelData
-                            small: true
-                            kind: "ghost"
-                            text: modelData.label
-                            onClicked: {
-                                app.motion_apply_preset(modelData.csv || "");
-                                if (modelData.caseId) app.motion_select_case(modelData.caseId);
+                    spacing: 4
+                    Text {
+                        Layout.fillWidth: true
+                        text: "快捷预设"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: OverviewData.PRESETS
+                            delegate: Btn {
+                                required property var modelData
+                                small: true
+                                kind: "secondary"
+                                text: modelData.label
+                                onClicked: {
+                                    app.motion_apply_preset(modelData.csv || "");
+                                    if (modelData.caseId) {
+                                        app.motion_select_case(modelData.caseId);
+                                        root.scrollToPreview();
+                                    }
+                                }
                             }
                         }
                     }
@@ -691,6 +751,7 @@ Item {
                         text: "清除临时隔离"
                         kind: "ghost"
                         small: true
+                        enabled: root.m.confirming !== true
                         onClicked: app.motion_clear_confirmation()
                     }
                     Item { Layout.fillWidth: true }
@@ -767,7 +828,10 @@ Item {
                                         text: "预演"
                                         kind: "secondary"
                                         small: true
-                                        onClicked: app.motion_select_case(modelData.testId)
+                                        onClicked: {
+                                            app.motion_select_case(modelData.testId);
+                                            root.scrollToPreview();
+                                        }
                                     }
                                 }
                                 Text {
@@ -831,7 +895,7 @@ Item {
                 SectionTitle { symbol: "activity"; text: "核心与降级用例时长对比" }
                 Text {
                     Layout.fillWidth: true
-                    text: "悬空组合动作单次手提均控制在 21 秒内，覆及大屈膝、分腿偏航与踝滚转 · 点击任一行即可在上方 3D 预演"
+                    text: "悬空组合动作单次时长均控制在 21 秒内，覆盖大屈膝、分腿偏航与踝滚转 · 点击任一行即可在上方 3D 预演"
                     color: pal.muted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
@@ -893,7 +957,10 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: app.motion_select_case(modelData)
+                                onClicked: {
+                                    app.motion_select_case(modelData);
+                                    root.scrollToPreview();
+                                }
                             }
                         }
                     }
@@ -1047,7 +1114,10 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: app.motion_select_case(tableRow.modelData.testId)
+                                    onClicked: {
+                                        app.motion_select_case(tableRow.modelData.testId);
+                                        root.scrollToPreview();
+                                    }
                                 }
                             }
                         }
@@ -1116,7 +1186,10 @@ Item {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: app.motion_select_case(modelData.testId)
+                                        onClicked: {
+                                            app.motion_select_case(modelData.testId);
+                                            root.scrollToPreview();
+                                        }
                                     }
                                 }
                             }
@@ -1130,19 +1203,19 @@ Item {
                         RowLayout {
                             spacing: 6
                             Text {
-                                text: root.casePreview ? (root.casePreview.testCase.testId || "") : (root.m.selectedCaseId || "")
+                                text: (root.casePreview && root.casePreview.testCase && root.casePreview.testCase.testId) ? root.casePreview.testCase.testId : (root.m.selectedCaseId || "")
                                 color: pal.text
                                 font.pixelSize: 16
                                 font.family: "Consolas"
                                 font.weight: Font.Bold
                             }
                             Pill {
-                                visible: root.casePreview !== null
-                                text: root.casePreview ? root.lifecycleLabel(root.casePreview.testCase.lifecycle) : ""
-                                tone: root.casePreview ? root.lifecycleTone(root.casePreview.testCase.lifecycle) : "muted"
+                                visible: !!(root.casePreview && root.casePreview.testCase)
+                                text: (root.casePreview && root.casePreview.testCase) ? root.lifecycleLabel(root.casePreview.testCase.lifecycle) : ""
+                                tone: (root.casePreview && root.casePreview.testCase) ? root.lifecycleTone(root.casePreview.testCase.lifecycle) : "muted"
                             }
                             Pill {
-                                visible: root.casePreview !== null && root.casePreview.testCase.requiresSuspension === true
+                                visible: !!(root.casePreview && root.casePreview.testCase && root.casePreview.testCase.requiresSuspension === true)
                                 text: "需要悬吊/吊挂"
                                 tone: "warn"
                             }
@@ -1151,11 +1224,12 @@ Item {
                             Layout.fillWidth: true
                             text: {
                                 var p = root.casePreview;
-                                if (!p) return root.m.caseLoading === true ? "正在加载用例预演轨迹…" : "选择左侧用例查看预演参数、轨迹帧与观察清单。";
+                                if (!p || !p.testCase) return root.m.caseLoading === true ? "正在加载用例预演轨迹…" : "选择左侧用例查看预演参数、轨迹帧与观察清单。";
                                 var tc = p.testCase || ({});
+                                var meta = root.metaFor(tc.testId);
                                 var parts = [];
                                 parts.push("目标关节：" + root.jointList(tc.jointIds || p.testedJointIds || []) + (p.supportJointIds && p.supportJointIds.length ? " · 支撑/关联 " + root.jointList(p.supportJointIds) : ""));
-                                parts.push("支撑条件：" + root.supportModeLabel(tc.supportProfile) + " · 轨迹帧 " + (p.schematicFrameCount || 0) + " · 采样 " + (p.sampleCount || 0) + " · 超时 " + (p.timeoutSec || "—") + "s");
+                                parts.push("支撑条件：" + root.supportModeLabel(tc.supportProfile) + (meta.durationSec ? " · 预计时长约 " + meta.durationSec + " 秒" : "") + " · 超时 " + (p.timeoutSec || "—") + " 秒");
                                 if (tc.trajectorySpec) parts.push("默认幅度 " + (tc.trajectorySpec.amplitudeDeg !== undefined ? tc.trajectorySpec.amplitudeDeg + "°" : "—") + " · 最高速度 " + (tc.trajectorySpec.maxSpeedDegPerSec !== undefined ? tc.trajectorySpec.maxSpeedDegPerSec + "°/s" : "—"));
                                 if ((p.stopInstructions || []).length) parts.push("立即停止方式：" + p.stopInstructions.join("；"));
                                 return parts.join("\n");
@@ -1174,9 +1248,9 @@ Item {
                             wrapMode: Text.Wrap
                         }
                         Text {
-                            visible: root.casePreview !== null && (root.casePreview.testCase.observationChecklist || []).length > 0
+                            visible: !!(root.casePreview && root.casePreview.testCase && (root.casePreview.testCase.observationChecklist || []).length > 0)
                             Layout.fillWidth: true
-                            text: root.casePreview ? "现场观察清单：" + (root.casePreview.testCase.observationChecklist || []).join("；") : ""
+                            text: (root.casePreview && root.casePreview.testCase) ? "现场观察清单：" + (root.casePreview.testCase.observationChecklist || []).join("；") : ""
                             color: pal.faint
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -1349,7 +1423,10 @@ Item {
                                     text: "切换此用例"
                                     kind: "primary"
                                     small: true
-                                    onClicked: app.motion_switch_alternative(modelData.testId)
+                                    onClicked: {
+                                        app.motion_switch_alternative(modelData.testId);
+                                        root.scrollToPreview();
+                                    }
                                 }
                             }
                         }
@@ -1382,10 +1459,18 @@ Item {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: root.prepared ? ("计划 ID " + root.prepared.motionPlanId + "\n轨迹哈希 " + root.prepared.trajectoryHash + "\n隔离 " + root.jointList(root.selectedJoints) + " · 轨迹帧 " + (root.prepared.schematicFrameCount || 0) + " · 采样 " + (root.prepared.sampleCount || 0)) : ""
+                            text: {
+                                if (!root.prepared) return "";
+                                var tc = root.prepared.testCase || ({});
+                                var meta = root.metaFor(tc.testId);
+                                var parts = [];
+                                parts.push("隔离关节：" + root.jointList(root.prepared.disabledJointIds || []));
+                                parts.push("支撑要求：" + (tc.requiresSuspension === true ? "需全程悬空" : "平地支撑"));
+                                if (meta && meta.durationSec) parts.push("预计时长：约 " + meta.durationSec + " 秒");
+                                return parts.join(" · ");
+                            }
                             color: pal.muted
                             font.pixelSize: 12
-                            font.family: "Consolas"
                             wrapMode: Text.Wrap
                         }
                         Callout {

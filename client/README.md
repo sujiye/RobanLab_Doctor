@@ -208,7 +208,7 @@ client/server.js（零依赖 HTTP）
 | POST | `/api/connect` | 登记地址前立即执行只读 SSH 验证（`hostname`，支持密钥或内存临时密码 `password`；可选 `installKey` 安装公钥），成功才写入会话内存，响应不回显密码 |
 | POST | `/api/runs` | 白名单运行：workflow / calibration / joint-identify / visual / demo |
 | GET | `/api/runs/:id/events` | SSE 事件流（支持重连回放） |
-| POST | `/api/runs/:id/cancel` | 终止本地进程（不保证停止机器人） |
+| POST | `/api/runs/:id/cancel` | 终止本地进程（物理停止请使用现场急停或断电） |
 | GET | `/api/kb` | 案例 + 审计日志（IP 脱敏） |
 | GET | `/api/reports` · `/api/report` | 报告列表 / Markdown |
 | GET | `/api/calibration` | 标定产物索引 |

@@ -5,6 +5,8 @@ Rectangle {
     property string text: ""
     property string tone: "muted"
     property string symbol: ""
+    property bool uppercase: false
+    property real maxTextWidth: 0
 
     function toneColor(name) {
         switch (name) {
@@ -44,11 +46,13 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
-            text: root.text.toUpperCase()
+            text: root.uppercase ? root.text.toUpperCase() : root.text
             color: root.fg
             font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 0.3
+            width: root.maxTextWidth > 0 ? Math.min(implicitWidth, root.maxTextWidth) : implicitWidth
+            elide: root.maxTextWidth > 0 ? Text.ElideRight : Text.ElideNone
             anchors.verticalCenter: parent.verticalCenter
         }
     }

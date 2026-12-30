@@ -7,8 +7,9 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, QTimer, Qt
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication, QWheelEvent
+from PySide6.QtGui import QAction, QFont, QIcon, QKeySequence, QGuiApplication, QWheelEvent
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtQuickWidgets import QQuickWidget
 
 HERE = Path(__file__).resolve().parent
@@ -100,7 +101,7 @@ class MainWindow(QMainWindow):
         m_ops.addAction(act_refresh)
 
         m_help = bar.addMenu("帮助")
-        act_safety = QAction("安全规则", self)
+        act_safety = QAction("操作安全须知", self)
         act_safety.triggered.connect(lambda: self.app.navigate("safety"))
         m_help.addAction(act_safety)
         act_about = QAction("关于 RobanLab Console", self)
@@ -117,14 +118,15 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event):
-        if self.app.s.get("hasRunningRun") or self.app.s.get("fleetBusy"):
+        motion_exec = bool((self.app.s.get("motion") or {}).get("executing"))
+        if self.app.s.get("hasRunningRun") or self.app.s.get("fleetBusy") or motion_exec:
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle("仍有机器人任务在运行")
-            box.setText("当前有任务在本地运行，确定退出客户端？")
+            box.setText("当前有运动或检测任务正在运行，确定退出客户端？" if motion_exec else "当前有任务在本地运行，确定退出客户端？")
             box.setInformativeText(
-                "退出客户端只会终止本地进程，不等于机器人停止。\n"
-                "机器人端已经排队的指令可能继续执行；如涉及运动，请先使用现场硬件急停或断电。"
+                "退出客户端将尝试中止本地任务并结束控制台进程。\n"
+                "如需立即停止机器人动作，请直接使用现场硬件急停或断电。"
             )
             btn_cancel = box.addButton("取消", QMessageBox.RejectRole)
             btn_quit = box.addButton("仍然退出", QMessageBox.AcceptRole)
@@ -133,6 +135,8 @@ class MainWindow(QMainWindow):
             if box.clickedButton() != btn_quit:
                 event.ignore()
                 return
+            if motion_exec:
+                self.app.motion_cancel()
             self.app.cancel_active_run()
             time.sleep(0.35)
         try:
@@ -150,10 +154,12 @@ class MainWindow(QMainWindow):
 
 def main():
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    QQuickStyle.setStyle("Basic")
     app = QApplication(sys.argv)
     app.setApplicationName("RobanLab Console")
     app.setOrganizationName("RobanLab")
     app.setStyle("Fusion")
+    app.setFont(QFont("Microsoft YaHei UI", 10))
 
     palette = Palette("light")
     app_state = AppState(palette)

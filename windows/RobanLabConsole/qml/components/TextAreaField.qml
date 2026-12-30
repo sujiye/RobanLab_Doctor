@@ -14,7 +14,7 @@ Rectangle {
     radius: 8
     color: pal.panel
     border.width: 1
-    border.color: area.activeFocus ? pal.lineStrong : pal.line
+    border.color: area.activeFocus ? pal.accentFg : pal.lineStrong
 
     ScrollView {
         anchors.fill: parent
@@ -28,7 +28,7 @@ Rectangle {
             selectionColor: pal.accent
             selectedTextColor: pal.accentInk
             font.pixelSize: root.fontSize
-            font.family: root.mono ? "Consolas" : ""
+            font.family: root.mono ? "Consolas" : Qt.application.font.family
             wrapMode: TextArea.Wrap
             background: null
             padding: 0

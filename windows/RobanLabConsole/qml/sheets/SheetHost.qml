@@ -7,7 +7,9 @@ import "../labels.js" as L
 Item {
     id: host
     property string kind: ""
+    property real bannerH: 0
     readonly property var st: app.stateStore.data
+    readonly property bool motionExecuting: !!(st.motion && st.motion.executing === true)
     readonly property string k: kind || (st.sheet || "")
     readonly property var robot: (st.activeSession && st.activeSession.robot) ? st.activeSession.robot : null
     readonly property var ms: st.modelStatus || null
@@ -60,8 +62,8 @@ Item {
         : k === "codeRepair" ? 700
         : k === "execConfirm" ? 580
         : k === "caseDetail" ? 600 : 320
-    width: sheetW
-    height: sheetH
+    width: parent && parent.parent ? Math.min(sheetW, Math.max(320, parent.parent.width - 24)) : sheetW
+    height: parent && parent.parent ? Math.min(sheetH, Math.max(260, parent.parent.height - (bannerH + 24))) : sheetH
 
     onKChanged: host.initForKind()
     Component.onCompleted: host.initForKind()
@@ -152,7 +154,7 @@ Item {
     }
     function confirmLabel() {
         switch (host.k) {
-        case "confirmStop": return "停止本地进程";
+        case "confirmStop": return host.motionExecuting ? "停止当前任务" : "停止本地进程";
         case "confirmDisconnect": return "断开";
         case "confirmClearKey": return "清除";
         case "confirmResetSettings": return "恢复默认";
@@ -166,7 +168,7 @@ Item {
         case "model": return "模型与 API Key";
         case "approval": return "确认执行修复？";
         case "control": return host.controlTitle();
-        case "confirmStop": return "停止运行？";
+        case "confirmStop": return host.motionExecuting ? "停止当前任务？" : "停止运行？";
         case "confirmDisconnect": return "断开机器人？";
         case "confirmClearKey": return "清除内存密钥？";
         case "confirmResetSettings": return "恢复默认设置？";
@@ -184,14 +186,14 @@ Item {
         case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
         case "approval": return "真实执行 · 非安全演练";
         case "control": return "逐次批准 · 仅本次有效";
-        case "confirmStop": return "只停止本地进程";
+        case "confirmStop": return host.motionExecuting ? "将中止运动并停止本地任务" : "只停止本地进程";
         case "confirmDisconnect": return "清除本次会话的机器人地址";
         case "confirmClearKey": return "API Key 只保存在进程内存";
         case "confirmResetSettings": return "主题、SSH 默认与并发";
         case "artifact": return String(host.st.artifactPath || "");
         case "caseDetail": return host.st.selectedCase ? String(host.st.selectedCase.id || "") : "";
         case "codeRepair": return "静态检查与动作帧分析 · 故障修复 / 按需求修改 · 备份写入";
-        case "execConfirm": return "ATTENTION 规则 2/4 · 逐次批准 · 仅执行这一次";
+        case "execConfirm": return "高风险命令 · 需现场确认后执行";
         default: return "";
         }
     }

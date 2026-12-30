@@ -18,7 +18,7 @@ class ApprovalMixin:
     def request_approval(self):
         att = self.s.get("attention") or {}
         if att.get("ok") is not True:
-            self.toast("ATTENTION 不可读取", "所有机器人操作已被阻止", "fail")
+            self.toast("安全配置读取失败", "请刷新状态或联系管理员", "fail")
             return
         session = self.active_session()
         if not session or not session.get("robot"):
@@ -74,7 +74,7 @@ class ApprovalMixin:
     def request_control(self, phase, joint_id=None):
         att = self.s.get("attention") or {}
         if att.get("ok") is not True:
-            self.toast("ATTENTION 不可读取", "所有机器人操作已被阻止", "fail")
+            self.toast("安全配置读取失败", "请刷新状态或联系管理员", "fail")
             return
         session = self.active_session()
         if not session or not session.get("robot"):
@@ -108,14 +108,18 @@ class ApprovalMixin:
 
     @Slot()
     def cancel_active_run(self):
-        run = next((r for r in self.s["runs"].values() if r.get("status") == "running"), None)
-        if not run:
-            return
         self.s["sheet"] = None
+        motion_exec = bool((self.s.get("motion") or {}).get("executing"))
+        run = next((r for r in self.s["runs"].values() if r.get("status") == "running"), None)
+        if motion_exec:
+            self.motion_cancel()
+        if not run:
+            self.notify()
+            return
         cancel = self._run_cancels.get(run["id"])
         if cancel:
             cancel.set()
-        self.toast("已停止本地进程", "机器人端已排队的指令可能继续执行，请现场确认", "warn")
+        self.toast("已停止本地任务", "如涉及机器人动作，请现场确认状态", "warn")
         self.notify()
         self.bg(lambda rid=run["id"]: self._safe_post(f"/api/runs/{rid}/cancel", {}))
 

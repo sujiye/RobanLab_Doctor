@@ -81,46 +81,59 @@ class ConnectionMixin:
             raise APIError("本地会话不存在")
         session = self.s["sessions"][idx]
         existing = session.get("serverId")
+        title = session.get("title")
+        robot_snap = dict(session.get("robot")) if isinstance(session.get("robot"), dict) else None
         if existing:
             try:
                 payload = self.api.get(f"/api/sessions/{existing}", timeout=10)
                 srv = payload.get("session") if isinstance(payload, dict) else None
+                cur_idx = self.session_index(sid)
                 if srv:
-                    robot = session.get("robot")
                     srobot = srv.get("robot")
-                    if robot and (not srobot or srobot.get("host") != robot.get("host")
-                                  or srobot.get("port") != robot.get("port")):
-                        session["serverConnectKey"] = None
+                    if robot_snap and (not srobot or srobot.get("host") != robot_snap.get("host")
+                                       or srobot.get("port") != robot_snap.get("port")):
+                        if cur_idx is not None:
+                            self.s["sessions"][cur_idx]["serverConnectKey"] = None
                 else:
-                    session["serverId"] = None
-                    session["serverConnectKey"] = None
+                    if cur_idx is not None:
+                        self.s["sessions"][cur_idx]["serverId"] = None
+                        self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
             except APIError as e:
                 if e.status == 404:
-                    session["serverId"] = None
-                    session["serverConnectKey"] = None
+                    cur_idx = self.session_index(sid)
+                    if cur_idx is not None:
+                        self.s["sessions"][cur_idx]["serverId"] = None
+                        self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
                 # 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
             except Exception:
                 pass
         if not existing:
-            created = self.api.post("/api/sessions", {"title": session.get("title")})
+            created = self.api.post("/api/sessions", {"title": title})
             server = created.get("session") if isinstance(created, dict) else None
             if not server:
                 raise APIError("服务端未返回会话")
-            session["serverId"] = server.get("id")
-            session["serverConnectKey"] = None
-            self.s["sessions"][idx] = session
-        return self.s["sessions"][idx].get("serverId") or ""
+            new_id = server.get("id") or ""
+            cur_idx = self.session_index(sid)
+            if cur_idx is not None:
+                self.s["sessions"][cur_idx]["serverId"] = new_id
+                self.s["sessions"][cur_idx]["serverConnectKey"] = None
+            return new_id
+        return existing or ""
 
     def _ensure_server_session_ready(self, sid):
         server_id = self._ensure_server_session_id(sid)
         idx = self.session_index(sid)
+        if idx is None:
+            return server_id or ""
         session = self.s["sessions"][idx]
-        robot = session.get("robot")
+        robot = dict(session.get("robot")) if isinstance(session.get("robot"), dict) else None
+        cur_connect_key = session.get("serverConnectKey")
+        mem_pwd = session.get("sshPasswordMem") or ""
         if robot and server_id:
             key = f"{robot.get('host')}|{robot.get('user')}|{robot.get('port')}|{robot.get('proxy') or ''}|{robot.get('robotId') or ''}"
-            if session.get("serverConnectKey") != key:
+            if cur_connect_key != key:
                 body = {
                     "sessionId": server_id, "host": robot.get("host"),
                     "user": robot.get("user"), "port": robot.get("port"),
@@ -129,15 +142,15 @@ class ConnectionMixin:
                 if robot.get("robotId"):
                     body["robotId"] = robot.get("robotId")
                 # 密码认证的会话：服务端会话过期重建时，用本客户端进程内存中的临时密码重连（不落盘）。
-                mem_pwd = session.get("sshPasswordMem") or ""
                 if mem_pwd:
                     body["password"] = mem_pwd
                 payload = self.api.post("/api/connect", body)
                 srobot = (payload.get("session") or {}).get("robot") if isinstance(payload, dict) else None
-                if srobot:
-                    session["robot"] = srobot
-                session["serverConnectKey"] = key
-        self.s["sessions"][idx] = session
+                cur_idx = self.session_index(sid)
+                if cur_idx is not None:
+                    if srobot:
+                        self.s["sessions"][cur_idx]["robot"] = srobot
+                    self.s["sessions"][cur_idx]["serverConnectKey"] = key
         return server_id or ""
 
     @Slot()
@@ -391,7 +404,7 @@ class ConnectionMixin:
                             self.s["sessions"][idx]["lastPlan"] = None
                             self.s["sessions"][idx]["serverConnectKey"] = None
                             self.s["sessions"][idx]["sshPasswordMem"] = None
-                        self.toast("已断开", "服务端会话已重置，本地连接已清除", "ok")
+                        self.toast("已断开", "已断开机器人连接", "ok")
                         self.notify()
 
                     self.ui(done_gone)

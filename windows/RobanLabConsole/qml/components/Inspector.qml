@@ -27,11 +27,11 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
                 Repeater {
-                    model: ["运行", "机器人", "规则"]
+                    model: ["运行", "机器人"]
                     delegate: Rectangle {
                         required property var modelData
                         required property int index
-                        width: parent.width / 3
+                        width: parent.width / 2
                         height: parent.height
                         radius: 5
                         color: root.tab === index ? pal.panel : "transparent"
@@ -110,8 +110,7 @@ Rectangle {
                             Row {
                                 spacing: 5
                                 Pill { visible: !!(root.run && root.run.demo === true); text: "演示"; tone: "violet" }
-                                Pill { visible: !!(root.run && (root.run.command || "").length > 0); text: root.run ? (root.run.command || "") : ""; tone: "muted" }
-                                Pill { visible: !!(root.run && root.run.rules && root.run.rules.sha256); text: root.run && root.run.rules && root.run.rules.sha256 ? ("rules " + String(root.run.rules.sha256).slice(0, 6)) : ""; tone: "muted" }
+                                Pill { visible: !!(root.run && (root.run.command || "").length > 0); text: root.run ? (root.run.command || "") : ""; tone: "muted"; maxTextWidth: 120 }
                             }
                             Repeater {
                                 model: root.run ? (root.run.phases || []).length : 0
@@ -251,7 +250,6 @@ Rectangle {
                     KVRow { Layout.fillWidth: true; key: "SSH 用户"; value: root.active && root.active.robot ? root.active.robot.user : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "端口"; value: root.active && root.active.robot ? String(root.active.robot.port) : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "代理"; value: root.active && root.active.robot && root.active.robot.proxy ? root.active.robot.proxy : "—"; mono: true }
-                    KVRow { Layout.fillWidth: true; key: "服务端会话"; value: root.active && root.active.serverId ? (String(root.active.serverId).slice(0, 8) + "…") : "未创建"; mono: true }
                     KVRow {
                         Layout.fillWidth: true
                         key: "会话状态"
@@ -265,13 +263,6 @@ Rectangle {
                         }
                     }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
-                    Text {
-                        Layout.fillWidth: true
-                        text: "机器人地址只保存在本次客户端进程内存，不写磁盘、不进知识库。"
-                        color: pal.faint
-                        font.pixelSize: 12
-                        wrapMode: Text.Wrap
-                    }
                     Row {
                         spacing: 6
                         Btn {
@@ -288,40 +279,6 @@ Rectangle {
                             onClicked: app.request_disconnect()
                         }
                     }
-                }
-
-                // ---------------- rules tab ----------------
-                ColumnLayout {
-                    visible: root.tab === 2
-                    Layout.fillWidth: true
-                    spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Pill {
-                            text: root.attention && root.attention.ok === true ? "已生效" : "已阻断"
-                            tone: root.attention && root.attention.ok === true ? "accent" : "fail"
-                            symbol: "shield"
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                    KVRow { Layout.fillWidth: true; key: "规则文件"; value: root.attention && root.attention.path ? root.attention.path : "ATTENTION/ATTENTION.md"; mono: true }
-                    KVRow { Layout.fillWidth: true; key: "SHA-256"; value: String((root.attention && root.attention.sha256) || "—").slice(0, 16); mono: true }
-                    KVRow { Layout.fillWidth: true; key: "读取时间"; value: root.attention && root.attention.loadedAt ? fmt.dateTimeIso(root.attention.loadedAt) : "—" }
-                    Callout {
-                        visible: root.attention && (root.attention.error || "").length > 0
-                        Layout.fillWidth: true
-                        tone: "fail"
-                        text: root.attention ? (root.attention.error || "") : ""
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: "ATTENTION 每次运行前都会由代码重新读取；文件缺失或为空时拒绝执行。"
-                        color: pal.faint
-                        font.pixelSize: 12
-                        wrapMode: Text.Wrap
-                    }
-                    Btn { text: "查看完整安全规则"; kind: "secondary"; small: true; onClicked: app.navigate("safety") }
-                    Btn { text: "重新读取"; kind: "ghost"; small: true; onClicked: app.load_attention() }
                 }
             }
         }

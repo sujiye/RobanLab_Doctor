@@ -90,14 +90,14 @@ ResultCard {
         spacing: 8
         Text {
             Layout.fillWidth: true
-            text: "还可以批准一次「控制读」实测：只执行 StateJump setStatus → reset 刷新缓存并读取 22 个关节角（不运动、不改扭矩；每次单独批准）。"
+            text: "如需读取实时 22 个关节角，可点击右侧按钮确认刷新一次实时关节读数。"
             color: pal.muted
             font.pixelSize: 12
             lineHeight: 1.18
             wrapMode: Text.Wrap
         }
         Btn {
-            text: "批准控制读 · 实测关节角"
+            text: "刷新实时关节角"
             kind: "amber"
             small: true
             onClicked: app.request_control("baseline", null)
@@ -106,7 +106,7 @@ ResultCard {
 
     Text {
         Layout.fillWidth: true
-        text: "以上自动步骤均为只读查询指令：不运动、不改扭矩、不调用 StateJump、不重启节点、不写机器人文件。需要运动或控制读的测试仍按 ATTENTION 逐次批准，不会自动绕过。"
+        text: "以上步骤为只读运行状态采样；涉及关节控制读或运动测试的项目需单独确认后执行。"
         color: pal.faint
         font.pixelSize: 12
         lineHeight: 1.18

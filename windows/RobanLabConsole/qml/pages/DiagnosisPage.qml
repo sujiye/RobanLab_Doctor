@@ -106,12 +106,13 @@ Item {
             width: Math.min(1180, scroll.availableWidth - 36)
             spacing: 12
 
+            InspectSubNav { Layout.fillWidth: true }
+
             PageHeader {
                 Layout.fillWidth: true
                 kicker: "VISUAL DIAGNOSIS"
                 title: "视觉诊断"
-                desc: "结合现场文字主诉、实拍照片与只读软件数据交叉定位软硬件故障。"
-                Btn { text: "红旗与边界"; kind: "secondary"; small: true; onClicked: app.navigate("safety") }
+                desc: "结合现场文字主诉、实拍照片与运行数据交叉定位软硬件故障。"
             }
 
             RowLayout {
@@ -208,12 +209,15 @@ Item {
                             spacing: 6
 
                             Rectangle {
+                                readonly property int imgCount: (root.diag.images || []).length
+                                readonly property bool atLimit: imgCount >= 6
                                 Layout.fillWidth: true
                                 implicitHeight: pickRow.implicitHeight + 16
                                 radius: 8
                                 color: pal.panelAlt
                                 border.width: 1
                                 border.color: pal.line
+                                opacity: atLimit ? 0.55 : 1
                                 RowLayout {
                                     id: pickRow
                                     anchors.left: parent.left
@@ -226,7 +230,9 @@ Item {
                                     Icon { name: "square.and.arrow.up"; color: pal.muted; size: 12 }
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "选择 PNG / JPEG / WebP 图片，最多 6 张"
+                                        text: parent.parent.atLimit
+                                            ? "已选 6 / 6 张（已达上限，删除后可继续添加）"
+                                            : ("已选 " + parent.parent.imgCount + " / 6 张 · 选择 PNG / JPEG / WebP 图片")
                                         color: pal.muted
                                         font.pixelSize: 13
                                         elide: Text.ElideRight
@@ -235,7 +241,8 @@ Item {
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
+                                    enabled: !parent.atLimit
+                                    cursorShape: parent.atLimit ? Qt.ArrowCursor : Qt.PointingHandCursor
                                     onClicked: imgDialog.open()
                                 }
                             }
@@ -322,21 +329,28 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
-                        RowLayout {
+                        Item {
                             Layout.fillWidth: true
-                            spacing: 5
-                            Icon { name: "eye"; color: pal.muted; size: 10 }
-                            Text {
-                                text: "结构化画面可见观察"
-                                color: pal.muted
-                                font.pixelSize: 13
-                                font.weight: Font.DemiBold
-                            }
-                            Item { Layout.fillWidth: true }
-                            Icon {
-                                name: root.showObs ? "chevron.down" : "chevron.right"
-                                color: pal.muted
-                                size: 10
+                            implicitHeight: obsHeaderRow.implicitHeight + 4
+                            RowLayout {
+                                id: obsHeaderRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 5
+                                Icon { name: "eye"; color: pal.muted; size: 10 }
+                                Text {
+                                    text: "结构化画面可见观察"
+                                    color: pal.muted
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                Icon {
+                                    name: root.showObs ? "chevron.down" : "chevron.right"
+                                    color: pal.muted
+                                    size: 10
+                                }
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -351,7 +365,7 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "只写画面中确实可见的事实；看不清的放进“无法确认”。不能凭图片断言电机/编码器损坏。"
+                                text: "记录画面中可直接观察到的状态与待核实项，便于与运行数据交叉对照。"
                                 color: pal.faint
                                 font.pixelSize: 11
                                 wrapMode: Text.Wrap
@@ -413,7 +427,7 @@ Item {
                     Callout {
                         Layout.fillWidth: true
                         tone: "info"
-                        text: "机器人已连接时会自动追加只读探测与自检；未连接时也能结合描述与图片给出候选原因。若遇冒烟、焦味、过热或跌落请立即断电。"
+                        text: "结合照片、现场描述与运行数据交叉定位可能原因；遇冒烟、焦味或过热请先断电。"
                         symbol: "info.circle"
                     }
 
