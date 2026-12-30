@@ -1,15 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import "../labels.js" as L
 
 Item {
     id: root
     objectName: "chatRoot"
     readonly property var st: app.stateStore.data
-    readonly property var messages: st.activeMessages || []
+    readonly property var messages: L.list(st.activeMessages)
+    readonly property bool isEmpty: root.messages.length === 0
     readonly property int logsCount: {
         var n = 0;
-        var list = st.runList || [];
+        var list = L.list(st.runList);
         for (var i = 0; i < list.length; i++) {
             if (list[i] && list[i].status === "running") n += (list[i].logCount || 0);
         }
@@ -21,66 +23,125 @@ Item {
             var item = root.messages[i] || ({});
             if (item.type !== "model") continue;
             var msg = item.message || ({});
-            cards += (msg.widgets || []).length + (msg.proposal ? 1 : 0);
+            cards += L.list(msg.widgets).length + (msg.proposal ? 1 : 0);
         }
         return root.messages.length * 10000 + cards * 1000 + root.logsCount;
+    }
+
+    property bool stickToBottom: true
+    property int lastMsgCount: 0
+
+    function isNearBottom() {
+        if (flick.contentHeight <= flick.height + 16) return true;
+        return (flick.contentY + flick.height) >= (flick.contentHeight - 72);
+    }
+
+    function scrollToBottomNow() {
+        root.stickToBottom = true;
+        flick.contentY = Math.max(0, flick.contentHeight - flick.height);
     }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        Flickable {
-            id: flick
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
-            clip: true
-            contentWidth: width
-            contentHeight: col.implicitHeight + 36
-            boundsBehavior: Flickable.StopAtBounds
 
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Flickable {
+                id: flick
+                anchors.fill: parent
+                clip: true
+                contentWidth: width
+                contentHeight: col.implicitHeight + 44
+                boundsBehavior: Flickable.StopAtBounds
 
-            Column {
-                id: col
-                x: Math.max(18, (flick.width - width) / 2)
-                y: 18
-                width: Math.min(900, flick.width - 36)
-                spacing: 14
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                Loader {
-                    visible: root.messages.length === 0
-                    width: col.width
-                    sourceComponent: welcomeComp
+                onContentYChanged: {
+                    if (flick.moving || flick.dragging || !scrollTimer.running) {
+                        root.stickToBottom = root.isNearBottom();
+                    }
                 }
-                Repeater {
-                    // 用消息数量作为稳定模型：每次 state 刷新时只更新已有 delegate 的绑定，
-                    // 避免整个 Repeater 销毁重建所有消息气泡（长对话/流式输出时会冻结 UI）。
-                    model: root.messages.length
-                    delegate: Loader {
-                        id: msgLoader
-                        required property int index
-                        readonly property var cur: root.messages[index] || ({})
-                        readonly property string mtype: cur.type || ""
-                        width: col.width
-                        sourceComponent: mtype === "user" ? userComp
-                            : mtype === "notice" ? noticeComp
-                            : mtype === "run" ? runComp
-                            : mtype === "model" ? modelComp : null
-                        onLoaded: {
-                            if (!item) return;
-                            if (msgLoader.mtype === "model") {
-                                item.payload = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
-                            } else {
-                                item.msg = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
+                onContentHeightChanged: {
+                    if (root.stickToBottom) scrollTimer.restart();
+                }
+
+                Column {
+                    id: col
+                    // 分层宽度：空白首页居中 1080px；会话态外层放宽至 1380px，正文/气泡在 1080px 内左对齐，宽卡片向右舒展
+                    readonly property real outerW: root.isEmpty
+                        ? Math.min(1080, Math.max(320, flick.width - 48))
+                        : Math.min(1380, Math.max(320, flick.width - 48))
+                    readonly property real proseW: Math.min(1080, outerW)
+                    x: Math.max(24, (flick.width - width) / 2)
+                    y: 22
+                    width: outerW
+                    spacing: 16
+
+                    Loader {
+                        visible: root.isEmpty
+                        active: root.isEmpty
+                        width: col.proseW
+                        sourceComponent: welcomeComp
+                    }
+
+                    Repeater {
+                        // 用消息数量作为稳定模型：避免长对话/流式输出时反复重建所有气泡
+                        model: root.messages.length
+                        delegate: Loader {
+                            id: msgLoader
+                            required property int index
+                            readonly property var cur: root.messages[index] || ({})
+                            readonly property string mtype: cur.type || ""
+                            readonly property bool wideCard: mtype === "run" || mtype === "inspection"
+                            width: wideCard ? col.outerW : col.proseW
+                            sourceComponent: mtype === "user" ? userComp
+                                : mtype === "notice" ? noticeComp
+                                : mtype === "run" ? runComp
+                                : mtype === "model" ? modelComp : null
+                            onLoaded: {
+                                if (!item) return;
+                                if (msgLoader.mtype === "model") {
+                                    item.payload = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
+                                } else {
+                                    item.msg = Qt.binding(function() { return root.messages[msgLoader.index] || ({}); });
+                                }
                             }
                         }
                     }
                 }
             }
-            onContentHeightChanged: scrollTimer.restart()
+
+            // 用户向上翻阅历史时，不强制拉回底部，而是提供「回到最新消息」按钮
+            Rectangle {
+                visible: !root.isEmpty && !root.stickToBottom && flick.contentHeight > flick.height + 80
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 14
+                implicitWidth: jumpRow.implicitWidth + 24
+                implicitHeight: 36
+                radius: 18
+                color: pal.panel
+                border.width: 1
+                border.color: pal.lineStrong
+                z: 10
+                Row {
+                    id: jumpRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Icon { name: "arrow.down"; color: pal.text; size: 13; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: "回到最新消息"; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.scrollToBottomNow()
+                }
+            }
         }
 
         Composer {
@@ -92,16 +153,27 @@ Item {
         id: scrollTimer
         interval: 30
         onTriggered: {
-            flick.contentY = Math.max(0, flick.contentHeight - flick.height);
+            if (root.stickToBottom) {
+                flick.contentY = Math.max(0, flick.contentHeight - flick.height);
+            }
         }
     }
-    onScrollKeyChanged: scrollTimer.restart()
-    Connections {
-        target: root
-        function onMessagesChanged() { scrollTimer.restart(); }
+    onScrollKeyChanged: {
+        if (root.stickToBottom) scrollTimer.restart();
+    }
+    onMessagesChanged: {
+        var count = root.messages.length;
+        if (count > root.lastMsgCount) {
+            var last = root.messages[count - 1];
+            if (last && (last.type === "user" || last.type === "run" || last.type === "inspection")) {
+                root.stickToBottom = true;
+            }
+        }
+        root.lastMsgCount = count;
+        if (root.stickToBottom) scrollTimer.restart();
     }
 
-    Component { id: welcomeComp; Welcome { width: col.width } }
+    Component { id: welcomeComp; Welcome { width: col.proseW } }
     Component { id: userComp; UserBubble {} }
     Component { id: noticeComp; NoticeBubble {} }
     Component { id: runComp; RunMessage {} }

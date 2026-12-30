@@ -8,7 +8,7 @@ ColumnLayout {
     readonly property var run: app.stateStore.data.runs[runId] || null
     property int tick: 0
     width: parent ? parent.width : 0
-    spacing: 10
+    spacing: 12
     visible: run !== null
 
     Timer {
@@ -24,12 +24,12 @@ ColumnLayout {
         Icon {
             name: root.run && root.run.status === "running" ? "clock" : "waveform.path.ecg"
             color: root.run && root.run.status === "running" ? pal.accentFg : pal.muted
-            size: 11
+            size: 14
         }
         Text {
             text: root.run ? (root.run.label || "") : ""
             color: pal.text
-            font.pixelSize: 14
+            font.pixelSize: 15
             font.weight: Font.DemiBold
         }
         Pill { visible: root.run && root.run.demo === true; text: "演示"; tone: "violet"; symbol: "sparkle" }
@@ -41,22 +41,22 @@ ColumnLayout {
         Text {
             visible: root.run && root.run.status === "running"
             text: root.run ? fmt.elapsedSince(root.run.startedAt + 0 * root.tick) : ""
-            color: pal.faint
-            font.pixelSize: 12
+            color: pal.muted
+            font.pixelSize: 13
             font.family: "Consolas"
         }
         Btn {
             visible: !!(root.run && root.run.status === "running")
             text: "停止…"
-            kind: "ghost"
+            kind: "secondary"
             small: true
             onClicked: app.request_cancel_run()
         }
         Text {
             visible: !!(root.run && root.run.status !== "running" && root.run.endedAt)
             text: root.run && root.run.endedAt ? fmt.duration((root.run.endedAt || 0) - (root.run.startedAt || 0)) : ""
-            color: pal.faint
-            font.pixelSize: 12
+            color: pal.muted
+            font.pixelSize: 13
             font.family: "Consolas"
         }
     }
@@ -73,10 +73,6 @@ ColumnLayout {
                 item.result = Qt.binding(function() { return root.run ? root.run.result : null; });
                 item.run = Qt.binding(function() { return root.run; });
             }
-        }
-        Connections {
-            target: root
-            function onRunChanged() { /* loader binding re-evaluates */ }
         }
     }
 

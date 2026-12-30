@@ -16,13 +16,15 @@ Item {
         readonly property var parallel: L.obj(root.result.repairParallel)
         readonly property var summary: L.obj(parallel.summary)
         readonly property var outcomes: L.list(parallel.outcomes)
+        readonly property bool isDemo: root.result.demo === true
+        readonly property int durMs: Number(parallel.durationMs || 0)
         width: parent.width
         symbol: "bolt"
         tone: "orange"
-        title: "修复执行"
+        title: isDemo ? "修复演练" : "修复执行"
         sub: (parallel.mode === "apply" ? "已按确认方案执行" : "本次为演练预览")
              + " · 并发上限 " + (parallel.concurrency !== undefined && parallel.concurrency !== null ? parallel.concurrency : 1)
-             + " · 耗时 " + fmt.duration(parallel.durationMs || 0)
+             + (durMs > 0 ? (" · 耗时 " + fmt.duration(durMs)) : "")
         pills: {
             var arr = [];
             if ((summary.success || 0) > 0) arr.push({ text: "成功 " + summary.success, tone: "ok" });
@@ -32,12 +34,12 @@ Item {
             if ((summary.dry_run || 0) > 0) arr.push({ text: "演练 " + summary.dry_run, tone: "violet" });
             return arr;
         }
-        bodySpacing: 7
+        bodySpacing: 10
 
         Text {
             visible: parallelCard.outcomes.length === 0
             text: "没有进入执行队列的单元。"
-            color: pal.faint
+            color: pal.muted
             font.pixelSize: 13
         }
         Repeater {
@@ -48,50 +50,53 @@ Item {
                 readonly property var meta: L.outcomeMeta(modelData.status)
                 readonly property var attempts: L.list(modelData.attempts)
                 Layout.fillWidth: true
-                spacing: 7
+                spacing: 10
                 Icon {
                     Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 1
+                    Layout.topMargin: 3
                     name: outRow.meta.symbol
                     color: parallelCard.toneColor(outRow.meta.tone)
-                    size: 10
+                    size: 13
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 2
-                    RowLayout {
+                    spacing: 5
+                    Flow {
                         Layout.fillWidth: true
                         spacing: 6
                         Text {
                             text: outRow.modelData.unitId || outRow.modelData.component || "未命名单元"
                             color: pal.text
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                             font.weight: Font.Medium
                         }
                         Pill { text: outRow.meta.label; tone: outRow.meta.tone }
                         Pill {
                             visible: outRow.modelData.caseId !== undefined && outRow.modelData.caseId !== null
+                            maxTextWidth: 200
                             text: outRow.modelData.caseId || ""
                             tone: "blue"
                         }
                     }
-                    RowLayout {
-                        spacing: 8
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 10
                         Text {
                             text: "来源 " + L.sourceText(outRow.modelData.executedSource || outRow.modelData.planSource)
-                            color: pal.faint
+                            color: pal.muted
                             font.pixelSize: 12
                         }
                         Text {
                             visible: (outRow.modelData.durationMs || 0) > 0
                             text: fmt.duration(outRow.modelData.durationMs || 0)
-                            color: pal.faint
+                            color: pal.muted
                             font.pixelSize: 12
+                            font.family: "Consolas"
                         }
                         Text {
                             visible: L.list(outRow.modelData.targets).length > 0
                             text: "目标 " + L.list(outRow.modelData.targets).length + " 项"
-                            color: pal.faint
+                            color: pal.muted
                             font.pixelSize: 12
                         }
                     }
@@ -100,13 +105,13 @@ Item {
                         Layout.fillWidth: true
                         text: outRow.modelData.failureNote || ""
                         color: pal.red
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                     Flow {
                         visible: outRow.attempts.length > 0
                         Layout.fillWidth: true
-                        spacing: 4
+                        spacing: 6
                         Repeater {
                             model: outRow.attempts.slice(0, 6)
                             delegate: Pill {
@@ -123,7 +128,7 @@ Item {
             visible: root.result.demo === true
             Layout.fillWidth: true
             tone: "info"
-            text: "演示结果，不包含真实动作。"
+            text: "演示模式下仅展示修复演练过程，未对真实设备下发指令。"
             symbol: "sparkle"
         }
     }
@@ -137,13 +142,13 @@ Item {
         tone: "orange"
         title: "修复动作"
         sub: (single.action || "修复动作") + " · " + (single.status || "未知状态")
-        bodySpacing: 7
+        bodySpacing: 10
         Callout {
             Layout.fillWidth: true
             tone: singleCard.single.status === "success" ? "ok" : "info"
             text: singleCard.single.status === "dry_run"
                   ? "本次为演练预览。"
-                  : (singleCard.single.status === "success" ? "动作成功，需复检确认整体效果。" : "动作未执行或失败；请查看报告。")
+                  : (singleCard.single.status === "success" ? "动作成功，需复检确认整体效果。" : "动作未执行或失败，请查看报告。")
         }
     }
 }

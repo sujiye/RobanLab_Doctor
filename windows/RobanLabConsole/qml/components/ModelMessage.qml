@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "../labels.js" as L
 
 PanelBox {
     id: root
@@ -7,26 +8,23 @@ PanelBox {
     readonly property var msg: payload.message || ({})
     property bool thinkingOpen: false
 
-    // 缓存与展示相关的字段：state 每次刷新都会把 payload 变成新的 QVariantMap，
-    // 只有内容真正变化时才更新下面的属性，避免未变化的消息反复做 Markdown/文本重排。
     property string textValue: ""
     property string thinkingValue: ""
     property bool streamingNow: false
     property string errorValue: ""
     property var toolsList: []
-    property var toolsSig: ""
+    property string toolsSig: ""
     property var noticesList: []
-    property var noticesSig: ""
+    property string noticesSig: ""
     property var widgetsList: []
-    property var widgetsSig: ""
+    property string widgetsSig: ""
     property var proposalObj: null
-    property var proposalSig: ""
+    property string proposalSig: ""
     property var payloadRef: null
 
     function syncFromPayload() {
         var p = root.payload;
         var m = (p && p.message) || ({});
-        // 同一个 message 字典在 Python 侧原地修改；若引用未变且只是 state 刷新，直接跳过。
         if (p === root.payloadRef) return;
         root.payloadRef = p;
 
@@ -39,19 +37,19 @@ PanelBox {
         var er = String(m.error || "");
         if (er !== root.errorValue) root.errorValue = er;
 
-        var tools = m.tools || [];
+        var tools = L.list(m.tools);
         var toolSig = JSON.stringify(tools);
         if (toolSig !== root.toolsSig) {
             root.toolsSig = toolSig;
             root.toolsList = tools;
         }
-        var notices = m.notices || [];
+        var notices = L.list(m.notices);
         var noticeSig = JSON.stringify(notices);
         if (noticeSig !== root.noticesSig) {
             root.noticesSig = noticeSig;
             root.noticesList = notices;
         }
-        var widgets = m.widgets || [];
+        var widgets = L.list(m.widgets);
         var widgetSig = JSON.stringify(widgets);
         if (widgetSig !== root.widgetsSig) {
             root.widgetsSig = widgetSig;
@@ -69,48 +67,57 @@ PanelBox {
     Component.onCompleted: syncFromPayload()
 
     width: parent ? parent.width : 0
-    padding: 12
-    spacing: 8
+    padding: 16
+    spacing: 12
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 6
-        Icon { name: "sparkles"; color: pal.violet; size: 11 }
+        spacing: 8
+        Icon { name: "sparkles"; color: pal.violet; size: 14 }
         Text {
-            text: "模型"
+            text: "RobanLab 助手"
             color: pal.muted
-            font.pixelSize: 12
+            font.pixelSize: 13
             font.weight: Font.DemiBold
-            font.letterSpacing: 0.6
         }
-        Spinner { visible: root.streamingNow; size: 10; color: pal.violet }
+        Spinner { visible: root.streamingNow; size: 12; color: pal.violet }
         Item { Layout.fillWidth: true }
         Btn {
             visible: root.streamingNow
-            text: "停止"
-            kind: "ghost"
+            text: "停止回复"
+            kind: "secondary"
             small: true
             onClicked: app.stop_model_chat()
         }
     }
 
-    // thinking
+    // 思维过程
     ColumnLayout {
         visible: root.thinkingValue.length > 0
         Layout.fillWidth: true
-        spacing: 4
-        Item {
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 20
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "思维过程"
-                color: pal.faint
-                font.pixelSize: 12
-                font.weight: Font.Medium
+        spacing: 6
+        Rectangle {
+            implicitWidth: thinkRow.implicitWidth + 16
+            implicitHeight: 28
+            radius: 6
+            color: thinkMouse.containsMouse ? pal.panelAlt : "transparent"
+            Row {
+                id: thinkRow
+                anchors.centerIn: parent
+                spacing: 5
+                Icon { name: root.thinkingOpen ? "chevron.down" : "chevron.right"; color: pal.muted; size: 11; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    text: root.thinkingOpen ? "收起分析过程" : "查看分析过程"
+                    color: pal.muted
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
             MouseArea {
+                id: thinkMouse
                 anchors.fill: parent
+                hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.thinkingOpen = !root.thinkingOpen
             }
@@ -124,40 +131,47 @@ PanelBox {
         }
     }
 
-    // tools
+    // 工具调用过程
     Rectangle {
         visible: root.toolsList.length > 0
         Layout.fillWidth: true
-        implicitHeight: toolsCol.implicitHeight + 16
-        radius: 6
+        implicitHeight: toolsCol.implicitHeight + 20
+        radius: 8
         color: pal.panelAlt
+        border.width: 1
+        border.color: pal.line
         ColumnLayout {
             id: toolsCol
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            anchors.topMargin: 8
-            spacing: 3
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.topMargin: 10
+            spacing: 6
             Repeater {
                 model: root.toolsList
                 delegate: RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    spacing: 5
+                    spacing: 7
                     Icon {
                         name: modelData.ok === null || modelData.ok === undefined ? "circle.dotted" : (modelData.ok ? "checkmark.circle" : "xmark.circle")
-                        color: modelData.ok === null || modelData.ok === undefined ? pal.faint : (modelData.ok ? pal.ok : pal.red)
-                        size: 9
+                        color: modelData.ok === null || modelData.ok === undefined ? pal.muted : (modelData.ok ? pal.ok : pal.red)
+                        size: 13
                     }
-                    Text { text: modelData.label || modelData.name || ""; color: pal.muted; font.pixelSize: 12; font.family: "Consolas" }
+                    Text {
+                        text: modelData.label || modelData.name || ""
+                        color: pal.text
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                    }
                     Text {
                         visible: (modelData.summary || "").length > 0
                         Layout.fillWidth: true
                         text: modelData.summary ? ("· " + modelData.summary) : ""
-                        color: pal.faint
-                        font.pixelSize: 12
+                        color: pal.muted
+                        font.pixelSize: 13
                         elide: Text.ElideRight
                     }
                 }
@@ -165,10 +179,11 @@ PanelBox {
         }
     }
 
-    // text：流式输出期间按纯文本渲染（避免每个 token 都重新解析 Markdown），结束后再做 Markdown 排版。
+    // 正文（流式期间纯文本，完成后 Markdown 渲染；宽屏下限制正文行宽增强可读性）
     SelectableText {
         visible: root.textValue.length > 0
         Layout.fillWidth: true
+        Layout.maximumWidth: 940
         text: root.textValue
         markdown: !root.streamingNow
         color: pal.text
@@ -194,8 +209,8 @@ PanelBox {
             required property var modelData
             Layout.fillWidth: true
             text: modelData
-            color: pal.faint
-            font.pixelSize: 12
+            color: pal.muted
+            font.pixelSize: 13
         }
     }
 

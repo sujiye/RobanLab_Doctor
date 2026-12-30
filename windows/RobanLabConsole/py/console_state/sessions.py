@@ -20,12 +20,12 @@ class SessionsMixin:
 
     @Slot()
     @Slot(str)
-    def create_session(self, title=None):
+    def create_session(self, title=None, inherit_robot=True, is_demo=False):
         now = now_ms()
         prev = self.active_session()
-        prev_robots = self._session_robots(prev) if hasattr(self, "_session_robots") else []
+        prev_robots = self._session_robots(prev) if (inherit_robot and hasattr(self, "_session_robots")) else []
         inherited_robots = [dict(r) for r in prev_robots if isinstance(r, dict)]
-        prev_pwds = prev.get("sshPasswordsMem") if isinstance(prev, dict) and isinstance(prev.get("sshPasswordsMem"), dict) else {}
+        prev_pwds = prev.get("sshPasswordsMem") if (inherit_robot and isinstance(prev, dict) and isinstance(prev.get("sshPasswordsMem"), dict)) else {}
         inherited_pwds = dict(prev_pwds) if inherited_robots else {}
         primary_host = str((inherited_robots[0].get("host") if inherited_robots else "") or "")
         session = {
@@ -36,10 +36,22 @@ class SessionsMixin:
             "sshPasswordsMem": inherited_pwds,
             "sshPasswordMem": inherited_pwds.get(primary_host) or None,
             "status": "idle", "messages": [], "lastPlan": None,
+            "isDemo": bool(is_demo),
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]
         self.s["route"] = "chat"
+        self.notify()
+        return session
+
+    @Slot(bool)
+    def set_sidebar_collapsed(self, collapsed):
+        self.s["sidebarCollapsed"] = bool(collapsed)
+        self.notify()
+
+    @Slot()
+    def toggle_sidebar(self):
+        self.s["sidebarCollapsed"] = not bool(self.s.get("sidebarCollapsed"))
         self.notify()
 
     @Slot(str)

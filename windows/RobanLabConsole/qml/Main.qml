@@ -10,9 +10,16 @@ Rectangle {
     id: root
     color: pal.bg
     readonly property var st: app.stateStore.data
+    readonly property bool sidebarCollapsed: root.st.sidebarCollapsed === true
+    readonly property real sidebarWidth: root.sidebarCollapsed ? 0 : (root.width < 1120 ? 252 : 280)
+    readonly property bool showInspector: root.st.route === "chat" && root.st.inspectorVisible === true
+    readonly property bool inspectorOverlay: root.showInspector && (root.width - root.sidebarWidth) < 1220
     readonly property bool motionExecuting: !!(root.st.motion && root.st.motion.executing === true)
     readonly property bool motionIsDebugRun: !!(root.st.motion && root.st.motion.executionKind === "debug_remote")
-    readonly property real motionBannerHeight: root.motionExecuting ? Math.max(46, globalMotionRow.implicitHeight + 16) : 0
+    readonly property var activeInspectionMotion: (root.st.activeInspectionMotion && typeof root.st.activeInspectionMotion === "object") ? root.st.activeInspectionMotion : null
+    readonly property bool inspectionMotionExecuting: !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true)
+    readonly property bool anyMotionExecuting: root.motionExecuting || root.inspectionMotionExecuting
+    readonly property real motionBannerHeight: root.anyMotionExecuting ? Math.max(48, globalMotionRow.implicitHeight + 16) : 0
 
     BlueprintBackground { anchors.fill: parent; z: 0 }
 
@@ -21,7 +28,7 @@ Rectangle {
         id: globalMotionBanner
         objectName: "globalMotionBanner"
         parent: Overlay.overlay || root
-        visible: root.motionExecuting
+        visible: root.anyMotionExecuting
         modal: false
         focus: false
         dim: false
@@ -33,7 +40,7 @@ Rectangle {
         padding: 0
         z: 9999
         background: Rectangle {
-            color: root.motionIsDebugRun
+            color: (root.motionExecuting && root.motionIsDebugRun)
                 ? (pal.mode === "dark" ? "#261E38" : "#EFEAF8")
                 : (pal.mode === "dark" ? "#3A1816" : "#FCEAE8")
             Rectangle {
@@ -41,11 +48,11 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: root.motionIsDebugRun ? pal.violet : pal.red
+                color: (root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red
             }
         }
         contentItem: Item {
-            implicitHeight: globalMotionRow.implicitHeight + 14
+            implicitHeight: globalMotionRow.implicitHeight + 16
             RowLayout {
                 id: globalMotionRow
                 anchors.left: parent.left
@@ -54,36 +61,72 @@ Rectangle {
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
                 spacing: 10
-                Spinner { size: 12; color: root.motionIsDebugRun ? pal.violet : pal.red }
+                Spinner { size: 13; color: (root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red }
                 Text {
                     Layout.fillWidth: true
-                    text: (root.motionIsDebugRun ? "【Debug 模拟实机】" : "运动测试运行中：")
-                          + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前动作")
-                          + (root.motionIsDebugRun && root.st.motion.debugPhaseLabel ? (" · " + root.st.motion.debugPhaseLabel) : "")
-                          + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在取消，等待停止…" : "")
+                    text: {
+                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                            var am = root.activeInspectionMotion || ({});
+                            var prefix = am.mode === "simulate" ? "综合体检仿真运动中：" : "综合体检标准运动中：";
+                            var label = am.stepTitle || am.testId || "当前动作";
+                            var cancelTail = am.cancelState === "cancel_requested" ? " · 正在取消，等待停止…" : "";
+                            return prefix + label + cancelTail;
+                        }
+                        return (root.motionIsDebugRun ? "【Debug 模拟实机】" : "运动测试运行中：")
+                              + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前动作")
+                              + (root.motionIsDebugRun && root.st.motion.debugPhaseLabel ? (" · " + root.st.motion.debugPhaseLabel) : "")
+                              + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在取消，等待停止…" : "");
+                    }
                     color: pal.text
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
                 Btn {
-                    visible: root.st.route !== "motion"
+                    visible: root.motionExecuting && root.st.route !== "motion"
                     text: "查看运动页"
                     kind: "secondary"
-                    small: true
                     onClicked: {
                         if (root.st.sheet) app.close_sheet();
                         app.navigate("motion");
                     }
                 }
                 Btn {
+                    visible: root.inspectionMotionExecuting && !root.motionExecuting && (root.st.route !== "chat" || (root.activeInspectionMotion && root.activeInspectionMotion.localSessionId !== root.st.activeSessionID))
+                    text: "回到体检会话"
+                    kind: "secondary"
+                    onClicked: {
+                        if (root.st.sheet) app.close_sheet();
+                        if (root.activeInspectionMotion && root.activeInspectionMotion.localSessionId) {
+                            app.select_session(root.activeInspectionMotion.localSessionId);
+                        } else {
+                            app.navigate("chat");
+                        }
+                    }
+                }
+                Btn {
                     objectName: "globalMotionCancelBtn"
-                    text: (root.st.motion && root.st.motion.canceling === true) ? "正在中止…" : "立即取消运动"
+                    text: {
+                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                            return (root.activeInspectionMotion && root.activeInspectionMotion.canceling === true) ? "正在中止…" : "立即取消运动";
+                        }
+                        return (root.st.motion && root.st.motion.canceling === true) ? "正在中止…" : "立即取消运动";
+                    }
                     kind: "danger"
-                    small: true
                     iconName: "xmark.circle"
-                    enabled: !!(root.st.motion && root.st.motion.executing === true && root.st.motion.canceling !== true)
-                    onClicked: app.motion_cancel()
+                    enabled: {
+                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                            return !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true && root.activeInspectionMotion.canceling !== true);
+                        }
+                        return !!(root.st.motion && root.st.motion.executing === true && root.st.motion.canceling !== true);
+                    }
+                    onClicked: {
+                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                            if (typeof app.inspection_cancel_active === "function") app.inspection_cancel_active();
+                        } else {
+                            app.motion_cancel();
+                        }
+                    }
                 }
             }
         }
@@ -99,10 +142,16 @@ Rectangle {
         z: 1
 
         Sidebar {
-            Layout.preferredWidth: 246
+            visible: !root.sidebarCollapsed
+            Layout.preferredWidth: root.sidebarWidth
             Layout.fillHeight: true
         }
-        Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: pal.line }
+        Rectangle {
+            visible: !root.sidebarCollapsed
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+            color: pal.line
+        }
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -117,39 +166,38 @@ Rectangle {
             Rectangle {
                 visible: !root.st.connectedToServer
                 Layout.fillWidth: true
-                implicitHeight: bannerRow.implicitHeight + 14
+                implicitHeight: bannerRow.implicitHeight + 16
                 color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.08)
                 RowLayout {
                     id: bannerRow
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
                     spacing: 10
-                    Icon { name: "exclamationmark.triangle.fill"; color: pal.red; size: 12 }
+                    Icon { name: "exclamationmark.triangle.fill"; color: pal.red; size: 15 }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 1
-                        Text { Layout.fillWidth: true; text: "无法连接本地客户端服务"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold  }
+                        spacing: 2
+                        Text { Layout.fillWidth: true; text: "无法连接本地客户端服务"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold }
                         Text {
                             Layout.fillWidth: true
                             text: root.st.serverError || "请确认 node client/server.js 仍在运行（默认 127.0.0.1:8790）。"
                             color: pal.muted
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             elide: Text.ElideRight
                         }
                     }
-                    Btn { text: "重试"; kind: "secondary"; small: true; onClicked: app.refresh_all() }
+                    Btn { text: "重试"; kind: "secondary"; onClicked: app.refresh_all() }
                     Btn {
                         visible: (root.st.settings.repoPath || "").length > 0
                         text: root.st.serverLaunching ? "启动中…" : "启动本地服务"
                         kind: "primary"
-                        small: true
                         enabled: !root.st.serverLaunching
                         onClicked: app.launch_local_server()
                     }
-                    Btn { text: "设置"; kind: "ghost"; small: true; onClicked: app.open_sheet("settings") }
+                    Btn { text: "设置"; kind: "ghost"; onClicked: app.open_sheet("settings") }
                 }
             }
             Rectangle {
@@ -175,15 +223,44 @@ Rectangle {
         }
 
         Rectangle {
-            visible: root.st.route === "chat" && root.st.inspectorVisible
+            visible: root.showInspector && !root.inspectorOverlay
             Layout.preferredWidth: 1
             Layout.fillHeight: true
             color: pal.line
         }
         Inspector {
-            visible: root.st.route === "chat" && root.st.inspectorVisible
-            Layout.preferredWidth: 296
+            visible: root.showInspector && !root.inspectorOverlay
+            Layout.preferredWidth: 336
             Layout.fillHeight: true
+        }
+    }
+
+    // 窄屏下 Inspector 作为覆盖式右侧抽屉，不挤压主会话阅读区
+    Item {
+        visible: root.showInspector && root.inspectorOverlay
+        anchors.top: parent.top
+        anchors.topMargin: root.motionBannerHeight + 60
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        z: 30
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.22)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: app.set_inspector_visible(false)
+            }
+        }
+        Row {
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
+            Rectangle { width: 1; height: parent.height; color: pal.line }
+            Inspector {
+                width: Math.min(336, Math.max(280, root.width - 64))
+                height: parent.height
+            }
         }
     }
 
@@ -233,7 +310,7 @@ Rectangle {
                     : (modelData.tone === "error" || modelData.tone === "fail") ? pal.red
                     : modelData.tone === "warn" ? pal.warn : pal.muted
                 width: 380
-                height: toastInner.implicitHeight + 20
+                height: toastInner.implicitHeight + 22
                 radius: 10
                 color: pal.panel
                 border.width: 1
@@ -250,20 +327,20 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    anchors.topMargin: 10
-                    spacing: 8
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: 11
+                    spacing: 10
                     Icon {
                         Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 1
+                        Layout.topMargin: 2
                         name: toastRect.modelData.tone === "ok" ? "checkmark.circle" : (toastRect.modelData.tone === "error" || toastRect.modelData.tone === "fail") ? "xmark.circle" : toastRect.modelData.tone === "warn" ? "exclamationmark.triangle" : "info.circle"
                         color: toastRect.toneColor
-                        size: 12
+                        size: 14
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 2
+                        spacing: 3
                         Text {
                             Layout.fillWidth: true
                             text: toastRect.modelData.title || ""
@@ -277,7 +354,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: toastRect.modelData.message || ""
                             color: pal.muted
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                             maximumLineCount: 5
                             elide: Text.ElideRight
@@ -292,7 +369,6 @@ Rectangle {
         sequence: "Escape"
         onActivated: if (root.st.sheet) app.close_sheet()
     }
-
 
     Component { id: chatComp; ChatView {} }
     Component { id: kbComp; KBPage {} }

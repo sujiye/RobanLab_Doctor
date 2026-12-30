@@ -129,7 +129,10 @@ class ModelMixin:
 
     def _latest_completed_run(self):
         aid = self.s.get("activeSessionID")
-        vals = [r for r in self.s["runs"].values() if r.get("sessionLocalID") == aid and r.get("status") == "completed"]
+        vals = [
+            r for r in self.s["runs"].values()
+            if r.get("sessionLocalID") == aid and r.get("status") == "completed" and not r.get("demo")
+        ]
         if not vals:
             return None
         return max(vals, key=lambda r: r.get("startedAt") or 0)

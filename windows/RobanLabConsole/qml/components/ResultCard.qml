@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "../labels.js" as L
 
 PanelBox {
     id: root
@@ -8,10 +9,10 @@ PanelBox {
     property string title: ""
     property string sub: ""
     property var pills: []
-    property real bodySpacing: 8
+    property real bodySpacing: 12
     default property alias contentData: body.data
-    padding: 12
-    spacing: 10
+    padding: 16
+    spacing: 12
 
     function toneColor(name) {
         switch (name) {
@@ -29,21 +30,22 @@ PanelBox {
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 8
+        spacing: 10
         Rectangle {
-            width: 26; height: 26; radius: 7
+            Layout.alignment: Qt.AlignTop
+            width: 32; height: 32; radius: 8
             color: Qt.rgba(root.tc.r, root.tc.g, root.tc.b, 0.12)
-            Icon { anchors.centerIn: parent; name: root.symbol; color: root.tc; size: 12 }
+            Icon { anchors.centerIn: parent; name: root.symbol; color: root.tc; size: 15 }
         }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 1
+            spacing: 2
             Text {
                 Layout.fillWidth: true
                 text: root.title
                 color: pal.text
-                font.pixelSize: 14
-                font.weight: Font.Bold
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
             }
             Text {
@@ -51,15 +53,18 @@ PanelBox {
                 Layout.fillWidth: true
                 text: root.sub
                 color: pal.muted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
         }
-        Row {
+        Flow {
+            visible: L.list(root.pills).length > 0
             Layout.alignment: Qt.AlignTop
-            spacing: 4
+            Layout.maximumWidth: Math.min(340, Math.max(120, root.width * 0.42))
+            layoutDirection: Qt.RightToLeft
+            spacing: 6
             Repeater {
-                model: root.pills || []
+                model: L.list(root.pills)
                 delegate: Pill {
                     required property var modelData
                     text: modelData.text || ""

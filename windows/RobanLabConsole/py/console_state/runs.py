@@ -87,7 +87,7 @@ class RunsMixin:
                 overlay = {k: data.get(k) for k in RESULT_OVERLAY_KEYS if data.get(k) is not None}
                 merge_run_data(run["data"], overlay)
                 safety = data.get("safety")
-                if isinstance(safety, dict):
+                if isinstance(safety, dict) and not run.get("demo"):
                     self.update_plan_safety(session_id, safety)
         elif etype == "fatal":
             run["error"] = event.get("message") or "运行失败"
@@ -182,6 +182,16 @@ class RunsMixin:
         session = self.active_session()
         if not session:
             return
+        if action == "demo":
+            has_real_context = bool(session.get("robot") or session.get("messages"))
+            if not session.get("isDemo") and has_real_context:
+                label_title = "相机故障演示" if (scenario or "camera") == "camera" else "本地演示会话"
+                session = self.create_session(label_title, inherit_robot=False, is_demo=True)
+            else:
+                session["isDemo"] = True
+                if session.get("title") == "新的诊断会话":
+                    session["title"] = "相机故障演示" if (scenario or "camera") == "camera" else "本地演示会话"
+                self.s["route"] = "chat"
         needs_robot = action not in ("demo", "visual")
         if needs_robot and not session.get("robot"):
             self.toast("请先连接机器人", "登记地址后才能运行该任务", "warn")

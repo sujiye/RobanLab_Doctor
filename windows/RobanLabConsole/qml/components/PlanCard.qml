@@ -13,7 +13,7 @@ ResultCard {
     readonly property var blocked: plans.filter(function (p) { return p.status === "blocked"; })
     readonly property var lookups: L.list(planData.kbLookups)
     readonly property var recurrences: L.list(planData.recurrences)
-    readonly property bool demo: planData.demo === true || (run && run.demo === true)
+    readonly property bool demo: planData.demo === true || (run !== null && run.demo === true)
     readonly property bool safetyBlocked: !!(planData.safety && planData.safety.approved === false)
     readonly property var activeSession: app.stateStore.data.activeSession
     readonly property bool planFresh: !!(activeSession && activeSession.lastPlan && fmt.planFresh(activeSession.lastPlan.at))
@@ -22,6 +22,13 @@ ResultCard {
     readonly property bool canExecute: ready.length > 0 && !demo && hasRobot && !safetyBlocked && planFresh
     readonly property int kbHits: lookups.filter(function (x) { return x.matched === true; }).length
     readonly property int kbSummaryHits: (summary && summary.kbHits) || 0
+
+    // 共享列宽模型：表头与数据行严格共用，彻底杜绝列错位与来源/状态胶囊重叠
+    readonly property bool wideTable: tableBox.width >= 760
+    readonly property real colSev: 76
+    readonly property real colSource: 124
+    readonly property real colStatus: 86
+    readonly property real colKb: Math.max(200, Math.min(340, Math.floor((tableBox.width - 32) * 0.30)))
 
     symbol: "book"
     tone: "violet"
@@ -34,16 +41,8 @@ ResultCard {
             + kbHits + " 条知识库命中")
          : (plans.length + " 个单元")
     pills: kbSummaryHits > 0 ? [{ text: "知识库命中 " + kbSummaryHits, tone: "blue", symbol: "book" }] : []
-    bodySpacing: 9
+    bodySpacing: 12
 
-    function disabledReason() {
-        if (canExecute) return "";
-        if (demo) return "演示模式仅预览诊断与计划流程";
-        if (safetyBlocked) return "安全审查未通过";
-        if (!hasRobot) return "先连接机器人并在 20 分钟内运行一次只读计划";
-        if (!planFresh) return "该方案已执行或超过 20 分钟，请重新生成";
-        return "当前计划没有可自动执行的单元";
-    }
     function lookupOf(plan) {
         for (var i = 0; i < lookups.length; i++) if (lookups[i].unitId === plan.unitId) return lookups[i];
         return null;
@@ -53,12 +52,13 @@ ResultCard {
         return arr.join(", ");
     }
 
-    // 表格
+    // 计划列表（宽屏 5 列对齐表 / 窄屏自动切换两行摘要）
     Rectangle {
+        id: tableBox
         visible: root.plans.length > 0
         Layout.fillWidth: true
         implicitHeight: tableCol.implicitHeight
-        radius: 8
+        radius: 10
         color: pal.panel
         border.width: 1
         border.color: pal.line
@@ -71,21 +71,61 @@ ResultCard {
             anchors.top: parent.top
             spacing: 0
 
-            // header
+            // 宽屏表头
             Rectangle {
+                visible: root.wideTable
                 Layout.fillWidth: true
-                implicitHeight: 26
+                implicitHeight: 36
                 color: pal.panelAlt
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: 8
-                    Text { Layout.fillWidth: true; text: "组件 / 检查项"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 52; text: "严重度"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 132; text: "知识库匹配"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 62; text: "来源"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
-                    Text { Layout.preferredWidth: 56; text: "状态"; color: pal.faint; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4 }
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 160
+                        text: "组件 / 检查项"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.minimumWidth: root.colSev
+                        Layout.preferredWidth: root.colSev
+                        Layout.maximumWidth: root.colSev
+                        text: "严重度"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.minimumWidth: root.colKb
+                        Layout.preferredWidth: root.colKb
+                        Layout.maximumWidth: root.colKb
+                        text: "知识库匹配"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.minimumWidth: root.colSource
+                        Layout.preferredWidth: root.colSource
+                        Layout.maximumWidth: root.colSource
+                        text: "来源"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.minimumWidth: root.colStatus
+                        Layout.preferredWidth: root.colStatus
+                        Layout.maximumWidth: root.colStatus
+                        text: "状态"
+                        color: pal.muted
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
                 }
             }
 
@@ -101,21 +141,26 @@ ResultCard {
                     readonly property string checks: root.checksText(modelData)
                     Layout.fillWidth: true
                     spacing: 0
+
+                    // 宽屏 5 列行
                     RowLayout {
+                        visible: root.wideTable
                         Layout.fillWidth: true
-                        Layout.leftMargin: 8
-                        Layout.rightMargin: 8
-                        Layout.topMargin: 6
-                        Layout.bottomMargin: 6
-                        spacing: 8
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 10
+
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            Layout.minimumWidth: 160
+                            spacing: 2
                             Text {
                                 Layout.fillWidth: true
                                 text: planRow.modelData.title || planRow.modelData.unitId || ""
                                 color: pal.text
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 font.weight: Font.Medium
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
@@ -124,107 +169,176 @@ ResultCard {
                             Text {
                                 Layout.fillWidth: true
                                 text: planRow.checks.length > 0 ? planRow.checks : (planRow.modelData.unitId || "")
-                                color: pal.faint
-                                font.pixelSize: 11
+                                color: pal.muted
+                                font.pixelSize: 12
+                                font.family: "Consolas"
                                 elide: Text.ElideRight
                             }
                         }
+
                         Item {
-                            Layout.preferredWidth: 52
-                            Layout.preferredHeight: 20
+                            Layout.minimumWidth: root.colSev
+                            Layout.preferredWidth: root.colSev
+                            Layout.maximumWidth: root.colSev
+                            Layout.preferredHeight: sevPill.implicitHeight
                             Pill {
+                                id: sevPill
                                 anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: L.severityText(planRow.modelData.severity)
                                 tone: L.severityTone(planRow.modelData.severity)
                             }
                         }
+
                         ColumnLayout {
-                            Layout.preferredWidth: 132
-                            spacing: 1
+                            Layout.minimumWidth: root.colKb
+                            Layout.preferredWidth: root.colKb
+                            Layout.maximumWidth: root.colKb
+                            spacing: 2
                             Text {
                                 visible: planRow.caseId !== null && planRow.caseId !== undefined
                                 Layout.fillWidth: true
                                 text: planRow.caseTitle || planRow.caseId || ""
                                 color: pal.blue
-                                font.pixelSize: 12
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
                             Text {
                                 visible: planRow.caseId !== null && planRow.caseId !== undefined
                                 Layout.fillWidth: true
                                 text: "相关度 " + fmt.number(planRow.score, 2) + (planRow.modelData.recurrence === true ? " · 复发" : "")
-                                color: pal.faint
-                                font.pixelSize: 11
+                                color: pal.muted
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                                 elide: Text.ElideRight
                             }
                             Text {
                                 visible: planRow.caseId === null || planRow.caseId === undefined
+                                Layout.fillWidth: true
                                 text: "未命中"
-                                color: pal.faint
-                                font.pixelSize: 12
+                                color: pal.muted
+                                font.pixelSize: 13
                             }
                         }
+
                         Item {
-                            Layout.preferredWidth: 62
-                            Layout.preferredHeight: 20
+                            Layout.minimumWidth: root.colSource
+                            Layout.preferredWidth: root.colSource
+                            Layout.maximumWidth: root.colSource
+                            Layout.preferredHeight: srcPill.implicitHeight
+                            clip: true
                             Pill {
+                                id: srcPill
                                 anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
+                                maxTextWidth: root.colSource - 18
                                 text: L.sourceText(planRow.modelData.source)
                                 tone: "muted"
                             }
                         }
+
                         Item {
-                            Layout.preferredWidth: 56
-                            Layout.preferredHeight: 20
+                            Layout.minimumWidth: root.colStatus
+                            Layout.preferredWidth: root.colStatus
+                            Layout.maximumWidth: root.colStatus
+                            Layout.preferredHeight: stPill.implicitHeight
+                            clip: true
                             Pill {
+                                id: stPill
                                 anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
+                                maxTextWidth: root.colStatus - 16
                                 text: L.planStatusText(planRow.modelData.status)
                                 tone: planRow.modelData.status === "ready" ? "accent" : (planRow.modelData.status === "blocked" ? "fail" : "blue")
                             }
                         }
                     }
+
+                    // 窄屏两行紧凑摘要
+                    ColumnLayout {
+                        visible: !root.wideTable
+                        Layout.fillWidth: true
+                        Layout.margins: 12
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: planRow.modelData.title || planRow.modelData.unitId || ""
+                                color: pal.text
+                                font.pixelSize: 14
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                            }
+                            Pill {
+                                text: L.severityText(planRow.modelData.severity)
+                                tone: L.severityTone(planRow.modelData.severity)
+                            }
+                        }
+                        Text {
+                            visible: planRow.caseId !== null && planRow.caseId !== undefined
+                            Layout.fillWidth: true
+                            text: (planRow.caseTitle || planRow.caseId || "") + "（相关度 " + fmt.number(planRow.score, 2) + "）"
+                            color: pal.blue
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Pill { text: L.sourceText(planRow.modelData.source); tone: "muted" }
+                            Pill {
+                                text: L.planStatusText(planRow.modelData.status)
+                                tone: planRow.modelData.status === "ready" ? "accent" : (planRow.modelData.status === "blocked" ? "fail" : "blue")
+                            }
+                            Text {
+                                text: planRow.checks.length > 0 ? planRow.checks : (planRow.modelData.unitId || "")
+                                color: pal.muted
+                                font.pixelSize: 12
+                                font.family: "Consolas"
+                            }
+                        }
+                    }
+
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 0.5
-                        color: Qt.rgba(pal.line.r, pal.line.g, pal.line.b, 0.6)
+                        Layout.preferredHeight: 1
+                        color: Qt.rgba(pal.line.r, pal.line.g, pal.line.b, 0.7)
                     }
                 }
             }
         }
     }
 
-    // 操作区
+    // 操作区（Demo 模式下隐藏真实工作流执行按钮，避免误触发真实任务）
     ColumnLayout {
         Layout.fillWidth: true
-        spacing: 6
+        spacing: 10
 
         RowLayout {
-            visible: root.ready.length > 0
+            visible: root.ready.length > 0 && !root.demo
             Layout.fillWidth: true
-            spacing: 6
-            Pill { text: "真实执行需二次确认"; tone: "orange"; symbol: "bolt" }
+            spacing: 10
+            Pill { text: "执行需确认"; tone: "orange"; symbol: "bolt" }
             Text {
                 Layout.fillWidth: true
-                text: root.ready.length + " 个单元可自动执行；先运行安全演练，确认后再操作机器人。"
+                text: root.ready.length + " 个单元可自动执行，可先演练或直接确认修复。"
                 color: pal.muted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
             Btn {
                 text: "运行安全演练"
                 kind: "secondary"
-                small: true
                 enabled: !root.hasRunning
                 onClicked: app.start_action_run("workflow", "auto")
             }
             Btn {
                 text: "确认执行修复…"
                 kind: "amber"
-                small: true
                 enabled: root.canExecute
                 onClicked: app.request_approval()
             }
@@ -234,8 +348,8 @@ ResultCard {
         ColumnLayout {
             visible: root.manual.length > 0
             Layout.fillWidth: true
-            spacing: 4
-            Pill { text: root.manual.length + " 个单元只能人工处理"; tone: "blue" }
+            spacing: 6
+            Pill { text: root.manual.length + " 个单元建议人工处理"; tone: "blue" }
             Repeater {
                 model: root.manual.slice(0, 3)
                 delegate: Text {
@@ -243,15 +357,15 @@ ResultCard {
                     Layout.fillWidth: true
                     text: (modelData.title || modelData.unitId || "") + "：" + (modelData.reason || "需要人工检查。")
                     color: pal.muted
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
             }
             Text {
                 visible: root.manual.length > 3
-                text: "还有 " + (root.manual.length - 3) + " 个单元，详见计划或报告。"
-                color: pal.faint
-                font.pixelSize: 12
+                text: "其余 " + (root.manual.length - 3) + " 个单元详见上方计划表或完整报告。"
+                color: pal.muted
+                font.pixelSize: 13
             }
         }
 
@@ -259,16 +373,16 @@ ResultCard {
         ColumnLayout {
             visible: root.blocked.length > 0
             Layout.fillWidth: true
-            spacing: 4
-            Pill { text: root.blocked.length + " 个单元被阻止"; tone: "fail" }
+            spacing: 6
+            Pill { text: root.blocked.length + " 个单元已阻止"; tone: "fail" }
             Repeater {
                 model: root.blocked.slice(0, 3)
                 delegate: Text {
                     required property var modelData
                     Layout.fillWidth: true
-                    text: modelData.reason || "安全条件未满足或需等待后重试。"
+                    text: modelData.reason || "安全条件未满足或处于冷却期。"
                     color: pal.muted
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
             }
@@ -285,7 +399,7 @@ ResultCard {
             visible: root.demo
             Layout.fillWidth: true
             tone: "info"
-            text: "当前为本地演示模式，展示规则与知识库匹配流程。"
+            text: "演示模式下仅展示知识库匹配与修复规划，连接真实机器人后可直接执行并复检。"
             symbol: "sparkle"
         }
         Callout {
@@ -300,13 +414,5 @@ ResultCard {
                 return "安全审查未通过。" + (reasons.length > 0 ? reasons : "存在未授权或禁止动作。");
             }
         }
-    }
-
-    Text {
-        Layout.fillWidth: true
-        text: "知识库按故障特征匹配对应修复剧本，确认执行后会同步完成复检。"
-        color: pal.faint
-        font.pixelSize: 12
-        wrapMode: Text.Wrap
     }
 }

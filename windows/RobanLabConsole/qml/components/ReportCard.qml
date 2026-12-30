@@ -7,12 +7,12 @@ ResultCard {
     symbol: "doc.text"
     tone: "blue"
     title: "诊断报告"
-    sub: "Markdown 已写入本地报告目录"
-    bodySpacing: 8
+    sub: "报告已保存至本地报告目录"
+    bodySpacing: 10
 
     Rectangle {
         Layout.fillWidth: true
-        implicitHeight: fileRow.implicitHeight + 16
+        implicitHeight: fileRow.implicitHeight + 22
         radius: 8
         color: pal.panelAlt
         border.width: 1
@@ -22,32 +22,32 @@ ResultCard {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            anchors.topMargin: 8
-            spacing: 7
-            Icon { name: "doc.text"; color: pal.blue; size: 14 }
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.topMargin: 11
+            spacing: 10
+            Icon { name: "doc.text"; color: pal.blue; size: 16 }
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 1
+                spacing: 2
                 Text {
                     Layout.fillWidth: true
                     text: fmt.fileName(root.path)
                     color: pal.text
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                     elide: Text.ElideMiddle
                 }
                 Text {
                     Layout.fillWidth: true
                     text: root.path
-                    color: pal.faint
-                    font.pixelSize: 11
+                    color: pal.muted
+                    font.pixelSize: 12
                     font.family: "Consolas"
                     elide: Text.ElideMiddle
                 }
             }
-            Icon { name: "chevron.right"; color: pal.faint; size: 9 }
+            Icon { name: "chevron.right"; color: pal.muted; size: 12 }
         }
         MouseArea {
             anchors.fill: parent
@@ -58,11 +58,11 @@ ResultCard {
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 6
+        spacing: 8
         Btn {
-            text: "在报告中查看"
-            kind: "secondary"
-            small: true
+            text: "查看完整报告"
+            iconName: "doc.text"
+            kind: "primary"
             onClicked: {
                 app.navigate("reports");
                 app.load_reports();
@@ -71,18 +71,10 @@ ResultCard {
         }
         Btn {
             text: "复制路径"
-            kind: "ghost"
-            small: true
+            iconName: "doc.on.doc"
+            kind: "secondary"
             onClicked: app.copy_to_pasteboard(root.path)
         }
         Item { Layout.fillWidth: true }
-        Text {
-            Layout.maximumWidth: 220
-            text: root.path
-            color: pal.faint
-            font.pixelSize: 11
-            font.family: "Consolas"
-            elide: Text.ElideMiddle
-        }
     }
 }

@@ -174,7 +174,8 @@ class AppState(
             "pendingImages": [],
             "sheet": None,
             "toasts": [],
-            "inspectorVisible": True,
+            "inspectorVisible": False,
+            "sidebarCollapsed": False,
             "composerFocusToken": 0,
             "connectHost": "",
             "connectRobotId": "",
@@ -344,7 +345,7 @@ class AppState(
         if not isinstance(run, dict):
             return run
         out = {k: run.get(k) for k in (
-            "id", "label", "action", "command", "mode", "status", "demo", "confirmed",
+            "id", "sessionLocalID", "label", "action", "command", "mode", "status", "demo", "confirmed",
             "startedAt", "endedAt", "error", "exitCode",
         )}
         logs = run.get("logs")

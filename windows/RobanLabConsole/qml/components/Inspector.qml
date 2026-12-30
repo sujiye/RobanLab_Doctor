@@ -1,39 +1,83 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import "../labels.js" as L
 
 Rectangle {
     id: root
     color: pal.panel
     property int tab: 0
     readonly property var st: app.stateStore.data
-    readonly property var run: st.currentRun || null
     readonly property var active: st.activeSession || null
+    readonly property var run: {
+        var r = st.currentRun || null;
+        if (!r || !active) return null;
+        if (r.sessionLocalID && r.sessionLocalID !== active.id) return null;
+        return r;
+    }
     readonly property var plan: root.active ? root.active.lastPlan : null
-    readonly property var attention: st.attention || null
+    readonly property var robots: {
+        var list = root.active ? L.list(root.active.robots) : [];
+        if (!list.length && root.active && root.active.robot) list = [root.active.robot];
+        return list;
+    }
+    readonly property var matchedFleetRobot: {
+        if (!root.active || !root.active.robot) return null;
+        var host = String(root.active.robot.host || "");
+        var list = L.list(root.st.fleetRobots);
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].host || "") === host) return list[i];
+        }
+        return null;
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // segmented control
+        // 面板标题栏
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 12
+            Layout.topMargin: 12
+            Layout.bottomMargin: 8
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: "会话详情"
+                color: pal.text
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            Btn {
+                iconName: "xmark"
+                kind: "ghost"
+                small: true
+                onClicked: app.set_inspector_visible(false)
+            }
+        }
+
+        // 分段切换
         Rectangle {
             Layout.fillWidth: true
-            Layout.margins: 8
-            implicitHeight: 26
-            radius: 7
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.bottomMargin: 10
+            implicitHeight: 34
+            radius: 8
             color: pal.panelAlt
             Row {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: 3
                 Repeater {
-                    model: ["运行", "机器人"]
+                    model: ["运行记录", "当前设备"]
                     delegate: Rectangle {
                         required property var modelData
                         required property int index
                         width: parent.width / 2
                         height: parent.height
-                        radius: 5
+                        radius: 6
                         color: root.tab === index ? pal.panel : "transparent"
                         border.width: root.tab === index ? 1 : 0
                         border.color: pal.line
@@ -41,8 +85,8 @@ Rectangle {
                             anchors.centerIn: parent
                             text: modelData
                             color: root.tab === index ? pal.text : pal.muted
-                            font.pixelSize: 12
-                            font.weight: root.tab === index ? Font.DemiBold : Font.Normal
+                            font.pixelSize: 13
+                            font.weight: root.tab === index ? Font.DemiBold : Font.Medium
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -63,23 +107,23 @@ Rectangle {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ColumnLayout {
                 id: content
-                width: parent.width - 20
-                x: 10
-                y: 10
-                spacing: 10
+                width: Math.max(0, parent.width - 32)
+                x: 16
+                y: 16
+                spacing: 14
 
-                // ---------------- run tab ----------------
+                // ---------------- 运行记录 ----------------
                 ColumnLayout {
                     visible: root.tab === 0
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 14
 
                     Rectangle {
                         visible: root.run !== null
                         Layout.fillWidth: true
-                        implicitHeight: runCol.implicitHeight + 20
-                        radius: 8
-                        color: Qt.rgba(pal.panelAlt.r, pal.panelAlt.g, pal.panelAlt.b, 0.5)
+                        implicitHeight: runCol.implicitHeight + 28
+                        radius: 10
+                        color: Qt.rgba(pal.panelAlt.r, pal.panelAlt.g, pal.panelAlt.b, 0.6)
                         border.width: 1
                         border.color: pal.line
                         ColumnLayout {
@@ -87,13 +131,13 @@ Rectangle {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            anchors.topMargin: 10
-                            spacing: 6
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            anchors.topMargin: 14
+                            spacing: 8
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 5
+                                spacing: 8
                                 Text {
                                     Layout.fillWidth: true
                                     text: root.run ? (root.run.label || "") : ""
@@ -107,65 +151,64 @@ Rectangle {
                                     tone: root.run && root.run.status === "running" ? "accent" : ((root.run && root.run.status === "completed") ? "ok" : "fail")
                                 }
                             }
-                            Row {
-                                spacing: 5
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
                                 Pill { visible: !!(root.run && root.run.demo === true); text: "演示"; tone: "violet" }
-                                Pill { visible: !!(root.run && (root.run.command || "").length > 0); text: root.run ? (root.run.command || "") : ""; tone: "muted"; maxTextWidth: 120 }
+                                Pill { visible: !!(root.run && (root.run.command || "").length > 0); text: root.run ? (root.run.command || "") : ""; tone: "muted"; maxTextWidth: 160 }
                             }
                             Repeater {
-                                model: root.run ? (root.run.phases || []).length : 0
+                                model: root.run ? L.list(root.run.phases).length : 0
                                 delegate: RowLayout {
                                     id: phaseRow
                                     required property int index
-                                    readonly property var phase: {
-                                        var phases = (root.run && root.run.phases) || [];
-                                        return phases[phaseRow.index] || ({});
-                                    }
+                                    readonly property var phase: L.list(root.run ? root.run.phases : null)[phaseRow.index] || ({})
                                     Layout.fillWidth: true
-                                    spacing: 6
+                                    spacing: 8
                                     Icon {
                                         name: phaseRow.phase.status === "done" ? "checkmark" : phaseRow.phase.status === "skipped" ? "minus" : phaseRow.phase.status === "error" ? "xmark" : "circle.dotted"
-                                        color: phaseRow.phase.status === "error" ? pal.red : pal.muted
-                                        size: 8
+                                        color: phaseRow.phase.status === "error" ? pal.red : (phaseRow.phase.status === "done" ? pal.ok : pal.muted)
+                                        size: 12
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         text: phaseRow.phase.label || phaseRow.phase.id || ""
                                         color: pal.text
-                                        font.pixelSize: 12
+                                        font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
                                     Text {
                                         visible: phaseRow.phase.ms !== null && phaseRow.phase.ms !== undefined && phaseRow.phase.ms > 0
                                         text: fmt.duration(phaseRow.phase.ms || 0)
-                                        color: pal.faint
-                                        font.pixelSize: 11
+                                        color: pal.muted
+                                        font.pixelSize: 12
                                         font.family: "Consolas"
                                     }
                                 }
                             }
                         }
                     }
+
                     Text {
                         visible: root.run === null
                         Layout.fillWidth: true
-                        text: "还没有运行。发送 /selfcheck 或点快捷动作开始。"
-                        color: pal.faint
-                        font.pixelSize: 12
+                        text: "当前会话暂无运行记录。发起一键体检或排查任务后，这里会展示阶段进度与日志。"
+                        color: pal.muted
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
 
                     SectionTitle {
-                        visible: root.run !== null && (root.run.logs || []).length > 0
+                        visible: root.run !== null && L.list(root.run.logs).length > 0
                         Layout.fillWidth: true
                         symbol: "terminal"
-                        text: "日志尾部"
+                        text: "最近日志"
                     }
                     Rectangle {
-                        visible: root.run !== null && (root.run.logs || []).length > 0
+                        visible: root.run !== null && L.list(root.run.logs).length > 0
                         Layout.fillWidth: true
-                        implicitHeight: logTailText.implicitHeight + 16
-                        radius: 6
+                        implicitHeight: logTailText.implicitHeight + 20
+                        radius: 8
                         color: pal.terminalBg
                         border.width: 1
                         border.color: pal.line
@@ -174,16 +217,16 @@ Rectangle {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.margins: 8
+                            anchors.margins: 10
                             text: {
                                 if (!root.run) return "";
-                                var logs = root.run.logs || [];
+                                var logs = L.list(root.run.logs);
                                 var out = [];
                                 for (var i = Math.max(0, logs.length - 30); i < logs.length; i++) out.push(logs[i].text || "");
                                 return out.join("\n");
                             }
                             color: pal.terminalText
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             font.family: "Consolas"
                             wrapMode: Text.Wrap
                         }
@@ -199,14 +242,14 @@ Rectangle {
                         visible: root.plan !== null
                         Layout.fillWidth: true
                         symbol: "book"
-                        text: "最近计划"
+                        text: "最近修复计划"
                     }
                     Rectangle {
                         visible: root.plan !== null
                         Layout.fillWidth: true
-                        implicitHeight: planCol.implicitHeight + 16
-                        radius: 8
-                        color: Qt.rgba(pal.panelAlt.r, pal.panelAlt.g, pal.panelAlt.b, 0.5)
+                        implicitHeight: planCol.implicitHeight + 24
+                        radius: 10
+                        color: Qt.rgba(pal.panelAlt.r, pal.panelAlt.g, pal.panelAlt.b, 0.6)
                         border.width: 1
                         border.color: pal.line
                         ColumnLayout {
@@ -214,10 +257,10 @@ Rectangle {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            anchors.topMargin: 8
-                            spacing: 3
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            anchors.topMargin: 12
+                            spacing: 6
                             Text {
                                 Layout.fillWidth: true
                                 text: {
@@ -225,31 +268,33 @@ Rectangle {
                                     return (s.ready || 0) + " 可执行 · " + (s.manual || 0) + " 人工 · " + (s.blocked || 0) + " 阻止";
                                 }
                                 color: pal.text
-                                font.pixelSize: 12
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
                             }
                             Text {
                                 text: root.plan ? (fmt.relative(root.plan.at || 0) + " · " + (fmt.planFresh(root.plan.at || 0) ? "20 分钟内有效" : "已过期")) : ""
                                 color: root.plan && fmt.planFresh(root.plan.at || 0) ? pal.ok : pal.warn
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                             }
                             Pill {
-                                visible: !!(root.plan && ((root.plan.safety && root.plan.safety.motionActions) || []).length > 0)
-                                text: root.plan && root.plan.safety && root.plan.safety.motionActions ? ("含 " + root.plan.safety.motionActions.length + " 个运动动作") : ""
+                                visible: !!(root.plan && L.list(root.plan.safety && root.plan.safety.motionActions).length > 0)
+                                text: root.plan && root.plan.safety && root.plan.safety.motionActions ? ("含 " + L.list(root.plan.safety.motionActions).length + " 个运动动作") : ""
                                 tone: "orange"
                             }
                         }
                     }
                 }
 
-                // ---------------- robot tab ----------------
+                // ---------------- 当前设备 ----------------
                 ColumnLayout {
                     visible: root.tab === 1
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 12
                     KVRow { Layout.fillWidth: true; key: "机器人"; value: root.active && root.active.robot ? root.active.robot.host : "未连接"; mono: true }
+                    KVRow { Layout.fillWidth: true; key: "已连数量"; value: root.robots.length > 0 ? (root.robots.length + " 台") : "0 台" }
                     KVRow { Layout.fillWidth: true; key: "SSH 用户"; value: root.active && root.active.robot ? root.active.robot.user : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "端口"; value: root.active && root.active.robot ? String(root.active.robot.port) : "—"; mono: true }
-                    KVRow { Layout.fillWidth: true; key: "代理"; value: root.active && root.active.robot && root.active.robot.proxy ? root.active.robot.proxy : "—"; mono: true }
+                    KVRow { Layout.fillWidth: true; key: "台账登记"; value: root.matchedFleetRobot ? (String(root.matchedFleetRobot.id || "") + (root.matchedFleetRobot.name ? " · " + root.matchedFleetRobot.name : "")) : (root.active && root.active.robot ? "未登记" : "—") }
                     KVRow {
                         Layout.fillWidth: true
                         key: "会话状态"
@@ -263,19 +308,24 @@ Rectangle {
                         }
                     }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
-                    Row {
-                        spacing: 6
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
                         Btn {
                             text: root.active && root.active.robot ? "更换地址" : "连接机器人"
                             kind: "secondary"
-                            small: true
                             onClicked: app.open_connect()
                         }
                         Btn {
-                            visible: root.active && root.active.robot !== null && root.active !== null && root.active.robot !== undefined
+                            visible: root.matchedFleetRobot !== null
+                            text: "查看台账"
+                            kind: "ghost"
+                            onClicked: app.chat_widget_open_fleet(String(root.matchedFleetRobot.id || ""))
+                        }
+                        Btn {
+                            visible: !!(root.active && root.active.robot)
                             text: "断开"
                             kind: "ghost"
-                            small: true
                             onClicked: app.request_disconnect()
                         }
                     }
