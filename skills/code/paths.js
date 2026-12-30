@@ -83,8 +83,42 @@ function getDefaultRemoteAllowlist(user = 'lemon') {
   return base;
 }
 
+/// 读取 gitignored 本地配置（.env.local / .env，位于数据目录或仓库根）中的单个键，
+/// 作为进程环境变量的补充来源，使桌面端从 Finder 启动服务时也能沿用本机白名单配置。
+function readLocalConfigValue(key) {
+  if (process.env.ROBAN_SKIP_DOTENV === '1') return '';
+  const dirs = [process.env.ROBAN_DATA_DIR, REPO_ROOT].filter(Boolean).map((dir) => path.resolve(dir));
+  const seen = new Set();
+  for (const dir of dirs) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    for (const name of ['.env.local', '.env']) {
+      const file = path.join(dir, name);
+      if (!fs.existsSync(file)) continue;
+      let raw = '';
+      try { raw = fs.readFileSync(file, 'utf8'); } catch (_) { continue; }
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const idx = trimmed.indexOf('=');
+        if (idx <= 0) continue;
+        const k = trimmed.slice(0, idx).trim().replace(/^export\s+/, '');
+        if (k !== key) continue;
+        let v = trimmed.slice(idx + 1).trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+          v = v.slice(1, -1);
+        }
+        return v;
+      }
+    }
+  }
+  return '';
+}
+
 function getDefaultLocalAllowlist() {
-  const envRoots = parseAllowlistEnv(process.env.ROBAN_LOCAL_CODE_ROOTS || process.env.CLIENT_CODE_LOCAL_ROOTS);
+  const envValue = process.env.ROBAN_LOCAL_CODE_ROOTS || process.env.CLIENT_CODE_LOCAL_ROOTS
+    || readLocalConfigValue('ROBAN_LOCAL_CODE_ROOTS') || readLocalConfigValue('CLIENT_CODE_LOCAL_ROOTS');
+  const envRoots = parseAllowlistEnv(envValue);
   const roots = [...DEFAULT_LOCAL_ALLOWLIST, ...envRoots];
   return [...new Set(roots.map((r) => path.resolve(r)))];
 }

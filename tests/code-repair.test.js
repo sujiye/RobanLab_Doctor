@@ -880,3 +880,45 @@ test('Python 执行器拒绝符号链接写入/回滚与 symlink 日志读取', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('本地白名单支持从 .env.local 的 ROBAN_LOCAL_CODE_ROOTS 追加允许目录', () => {
+  const dataDir = makeTempDir();
+  const codeDir = path.join(dataDir, 'student_download');
+  fs.mkdirSync(codeDir, { recursive: true });
+  const scriptPath = path.join(codeDir, 'wave.py');
+  fs.writeFileSync(scriptPath, 'print(1)\n', 'utf8');
+  fs.writeFileSync(path.join(dataDir, '.env.local'), `# 本机配置\nROBAN_LOCAL_CODE_ROOTS=${codeDir}\n`, 'utf8');
+  const saved = {
+    data: process.env.ROBAN_DATA_DIR,
+    roots: process.env.ROBAN_LOCAL_CODE_ROOTS,
+    clientRoots: process.env.CLIENT_CODE_LOCAL_ROOTS,
+    skip: process.env.ROBAN_SKIP_DOTENV
+  };
+  process.env.ROBAN_DATA_DIR = dataDir;
+  delete process.env.ROBAN_LOCAL_CODE_ROOTS;
+  delete process.env.CLIENT_CODE_LOCAL_ROOTS;
+  delete process.env.ROBAN_SKIP_DOTENV;
+  try {
+    const roots = codeCommon.getDefaultLocalAllowlist();
+    assert.ok(roots.includes(path.resolve(codeDir)), '应从 .env.local 追加本地白名单目录');
+    const ok = codeCommon.validateTargetPath(scriptPath, { mode: 'local', purpose: 'inspect' });
+    assert.equal(ok.normalized, scriptPath);
+
+    // ROBAN_SKIP_DOTENV=1 时忽略本地配置文件。
+    process.env.ROBAN_SKIP_DOTENV = '1';
+    assert.equal(codeCommon.getDefaultLocalAllowlist().includes(path.resolve(codeDir)), false);
+    delete process.env.ROBAN_SKIP_DOTENV;
+
+    // 进程环境变量优先于 .env.local。
+    process.env.ROBAN_LOCAL_CODE_ROOTS = path.join(dataDir, 'other_root');
+    const fromEnv = codeCommon.getDefaultLocalAllowlist();
+    assert.equal(fromEnv.includes(path.resolve(codeDir)), false);
+    assert.ok(fromEnv.includes(path.resolve(dataDir, 'other_root')));
+  } finally {
+    if (saved.data === undefined) delete process.env.ROBAN_DATA_DIR; else process.env.ROBAN_DATA_DIR = saved.data;
+    if (saved.roots === undefined) delete process.env.ROBAN_LOCAL_CODE_ROOTS; else process.env.ROBAN_LOCAL_CODE_ROOTS = saved.roots;
+    if (saved.clientRoots === undefined) delete process.env.CLIENT_CODE_LOCAL_ROOTS; else process.env.CLIENT_CODE_LOCAL_ROOTS = saved.clientRoots;
+    if (saved.skip === undefined) delete process.env.ROBAN_SKIP_DOTENV; else process.env.ROBAN_SKIP_DOTENV = saved.skip;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
