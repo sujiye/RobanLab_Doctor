@@ -98,6 +98,8 @@ function validateRobotEntry(input = {}, { existing = null } = {}) {
   const name = input.name !== undefined ? String(input.name || id).trim().slice(0, 80) : (existing?.name || id);
   const model = input.model !== undefined ? String(input.model || '').trim().slice(0, 40) : (existing?.model || '');
   const notes = input.notes !== undefined ? String(input.notes || '').trim().slice(0, 500) : (existing?.notes || '');
+  const rawSource = input.source !== undefined ? String(input.source || '').trim() : (existing?.source || 'ledger');
+  const source = rawSource === 'connected' ? 'connected' : 'ledger';
   return {
     id,
     name,
@@ -107,7 +109,8 @@ function validateRobotEntry(input = {}, { existing = null } = {}) {
     proxy,
     model,
     disabledJointIds,
-    notes
+    notes,
+    source
   };
 }
 
@@ -256,6 +259,76 @@ function recordVerification(dataRoot, id, info = {}) {
   return { robot: merged, hostChanged, previousHost: hostChanged ? existing.host : null };
 }
 
+function nextAutoRobotId(robots) {
+  const used = new Set((robots || []).map((r) => String((r && r.id) || '').toUpperCase()));
+  for (let n = 1; n <= 999; n += 1) {
+    const candidate = n < 10 ? `R0${n}` : `R${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `R${Date.now().toString().slice(-6)}`;
+}
+
+function rememberConnected(dataRoot, info = {}, options = {}) {
+  const host = String(info.host || '').trim();
+  if (!host) return null;
+  const requestedId = String(info.id || '').trim();
+  const createOnly = Boolean(options && options.createOnly === true);
+  const nextFp = info.hostKeyFingerprint ? String(info.hostKeyFingerprint).trim().slice(0, 128) : null;
+  const data = readRaw(dataRoot);
+  if (requestedId) {
+    const byId = data.robots.find((r) => r.id === requestedId);
+    if (byId) {
+      if (createOnly && byId.host !== host) {
+        throw Object.assign(
+          new Error(`编号 ${requestedId} 已被地址 ${byId.host} 占用，请刷新台账或核对设备身份后重试`),
+          { statusCode: 409, code: 'DUPLICATE_ROBOT_ID', extra: { robotId: requestedId, host: byId.host } }
+        );
+      }
+      if (createOnly && byId.hostKeyFingerprint && (!nextFp || byId.hostKeyFingerprint !== nextFp)) {
+        throw Object.assign(
+          new Error(`目标主机指纹与台账 ${requestedId} 记录不一致，请重新核对指纹`),
+          { statusCode: 409, code: 'SSH_HOST_KEY_CHANGED', extra: { robotId: requestedId, host } }
+        );
+      }
+      return recordVerification(dataRoot, byId.id, info);
+    }
+  }
+  const byHost = data.robots.find((r) => r.host === host);
+  if (byHost) {
+    if (createOnly && byHost.hostKeyFingerprint && (!nextFp || byHost.hostKeyFingerprint !== nextFp)) {
+      throw Object.assign(
+        new Error(`目标主机指纹与台账 ${byHost.id} 记录不一致，请重新核对指纹`),
+        { statusCode: 409, code: 'SSH_HOST_KEY_CHANGED', extra: { robotId: byHost.id, host } }
+      );
+    }
+    return recordVerification(dataRoot, byHost.id, info);
+  }
+  const newId = requestedId || nextAutoRobotId(data.robots);
+  const now = info.verifiedAt || new Date().toISOString();
+  const entry = validateRobotEntry({
+    id: newId,
+    name: info.name || info.hostname || newId,
+    host,
+    user: info.user || 'lemon',
+    port: info.port || 22,
+    proxy: info.proxy || null,
+    source: 'connected'
+  });
+  const created = {
+    ...entry,
+    hostname: info.hostname || null,
+    hostKeyFingerprint: nextFp,
+    lastVerifiedAt: now,
+    hostHistory: [],
+    lastSelfcheck: null,
+    lastMotion: null,
+    updatedAt: now
+  };
+  data.robots.push(created);
+  writeRaw(dataRoot, data);
+  return { robot: created, hostChanged: false, previousHost: null, created: true };
+}
+
 function remove(dataRoot, id) {
   const key = String(id || '').trim();
   const data = readRaw(dataRoot);
@@ -396,6 +469,7 @@ module.exports = {
   findByHost,
   upsert,
   recordVerification,
+  rememberConnected,
   remove,
   updateSelfcheck,
   updateMotion,

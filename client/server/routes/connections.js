@@ -48,6 +48,8 @@ async function handleConnections(req, res, url) {
     syncSessionRobots(session);
     // 只有严格 append === true 才是多机追加模式；单机器人客户端不传该字段，保持替换语义。
     const append = body.append === true;
+    const keyOnly = body.authPolicy === 'key_only';
+    const rememberDevice = body.rememberDevice === true && !keyOnly;
     if (reservedRunForHosts(session.robots.map((r) => r && r.host))) {
       throw Object.assign(new Error('有机器人对比任务正在运行，不能切换连接地址'), {
         statusCode: 409,
@@ -108,11 +110,33 @@ async function handleConnections(req, res, url) {
       }
       const targetFleet = requestedFleet || hostFleet;
       const syncId = requestedFleet ? requestedFleet.id : (hostFleet ? hostFleet.id : null);
+      if (keyOnly) {
+        if (!CONNECT_CHECK) {
+          throw Object.assign(new Error('离线模式下不执行自动重连'), {
+            statusCode: 409,
+            code: 'KEY_ONLY_REQUIRES_LIVE_CHECK'
+          });
+        }
+        if (!targetFleet || !targetFleet.lastVerifiedAt) {
+          throw Object.assign(new Error('仅已验证过的本机设备支持免密自动重连'), {
+            statusCode: 409,
+            code: 'DEVICE_NOT_VERIFIED'
+          });
+        }
+        if (targetFleet.host !== robot.host) {
+          throw Object.assign(new Error('自动重连地址与本机已验证设备记录不一致'), {
+            statusCode: 409,
+            code: 'DEVICE_IDENTITY_MISMATCH'
+          });
+        }
+        robot._password = null;
+        robot._keyOnly = true;
+      }
       const executeConnectAndSync = async (ownLockIds = null) => {
         const tempPinnedFiles = [];
         try {
           if (CONNECT_CHECK) {
-            const resetHostKey = body.resetHostKey === true;
+            const resetHostKey = !keyOnly && body.resetHostKey === true;
             const expectedFingerprint = body.expectedFingerprint ? String(body.expectedFingerprint).trim() : null;
             // 前置核实台账主机指纹：未确认刷新时，无法获取指纹或指纹不符均在任何密码尝试与公钥写入前拦截。
             const identityCheck = assertFleetHostIdentity(robot, targetFleet, { resetHostKey });
@@ -133,15 +157,18 @@ async function handleConnections(req, res, url) {
               }
             }
             let checked = null;
-            if (body.installKey === true) {
+            if (keyOnly) {
+              checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false, _keyOnly: true });
+              robot._password = null;
+            } else if (body.installKey === true) {
               try {
-                checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false });
+                checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false, _keyOnly: true });
                 robot._password = null;
                 keyInstallResult = { ok: true, alreadyInstalled: true, hostname: checked.hostname };
               } catch (keyErr) {
                 if (!isSshAuthFailure(keyErr)) throw keyErr;
                 const probeTarget = { ...robot };
-                await verifyRobotConnectionWithDefaults(probeTarget);
+                const pwdChecked = await verifyRobotConnectionWithDefaults(probeTarget);
                 const bootstrapPwd = probeTarget._password;
                 probeTarget._password = null;
                 const bootCtx = {
@@ -156,12 +183,31 @@ async function handleConnections(req, res, url) {
                     ...(robot._knownHostsFile ? { knownHostsFile: robot._knownHostsFile } : {})
                   }
                 };
-                keyInstallResult = await sshRun.bootstrapKey(bootCtx, {
-                  password: bootstrapPwd,
-                  resetHostKey: false
-                });
-                robot._password = null;
-                checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false });
+                try {
+                  keyInstallResult = await sshRun.bootstrapKey(bootCtx, {
+                    password: bootstrapPwd,
+                    resetHostKey: false
+                  });
+                  robot._password = null;
+                  checked = await verifyRobotConnection({ ...robot, _password: null, _forcePassword: false, _keyOnly: true });
+                } catch (bootErr) {
+                  const isHostKeyErr = ['SSH_HOST_KEY_CHANGED', 'SSH_HOST_KEY_MISMATCH', 'SSH_HOST_KEY_UNVERIFIED', 'EXPECTED_FINGERPRINT_REQUIRED'].includes(bootErr && bootErr.code)
+                    || sshRun.isHostKeyChangedError(bootErr && bootErr.message);
+                  const canDegrade = !isHostKeyErr && (
+                    (bootErr && bootErr.degradable === true)
+                    || isSshAuthFailure(bootErr)
+                  );
+                  if (!canDegrade) {
+                    throw bootErr;
+                  }
+                  robot._password = bootstrapPwd || null;
+                  checked = { ...pwdChecked, authMode: robot._password ? 'password_memory' : 'key' };
+                  keyInstallResult = {
+                    ok: false,
+                    degraded: true,
+                    error: (bootErr && bootErr.message) ? bootErr.message : '公钥写入或免密复核失败'
+                  };
+                }
               }
             } else {
               checked = await verifyRobotConnectionWithDefaults(robot);
@@ -236,11 +282,26 @@ async function handleConnections(req, res, url) {
               hostKeyFingerprint: robot.hostKeyFingerprint,
               verifiedAt: robot.sshCheckedAt
             });
+          } else if (CONNECT_CHECK && rememberDevice) {
+            fleetSync = fleetRegistry.rememberConnected(DATA_ROOT, {
+              id: robot.id || null,
+              host: robot.host,
+              user: robot.user,
+              port: robot.port,
+              proxy: robot.proxy,
+              hostname: robot.hostname,
+              hostKeyFingerprint: robot.hostKeyFingerprint,
+              verifiedAt: robot.sshCheckedAt
+            }, { createOnly: true });
+            if (fleetSync && fleetSync.robot && fleetSync.robot.id) {
+              robot.id = fleetSync.robot.id;
+            }
           }
         } finally {
           delete robot._knownHostsFile;
           delete robot._strictHostKey;
           delete robot._pinnedFingerprint;
+          delete robot._keyOnly;
           for (const pf of tempPinnedFiles) pf.cleanup();
         }
       };
@@ -334,8 +395,10 @@ async function handleConnections(req, res, url) {
         fleetSync: fleetSync ? {
           robotId: fleetSync.robot.id,
           hostChanged: fleetSync.hostChanged,
-          previousHost: fleetSync.previousHost
-        } : null
+          previousHost: fleetSync.previousHost,
+          created: Boolean(fleetSync.created)
+        } : null,
+        ...(fleetSync ? { fleet: fleetRegistry.list(DATA_ROOT) } : {})
       });
     } finally {
       if (!committed) robot._password = null;

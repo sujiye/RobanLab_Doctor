@@ -10,6 +10,7 @@ Rectangle {
     property bool password: false
     property bool readOnly: false
     signal edited(string text)
+    signal accepted()
 
     implicitHeight: input.implicitHeight + 12
     radius: 8
@@ -39,6 +40,7 @@ Rectangle {
         bottomPadding: 0
         verticalAlignment: TextInput.AlignVCenter
         onTextEdited: root.edited(text)
+        onAccepted: root.accepted()
     }
     Connections {
         target: root

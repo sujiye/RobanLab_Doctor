@@ -104,7 +104,15 @@ class ServiceMixin:
                     self.ui(lambda: self.s.__setitem__("serverStale", False))
                 self._refresh_all_sync()
                 self.ui(self.load_route_data)
+                if res.get("connected"):
+                    self._on_server_ready(allow_auto_reconnect=not stale)
         self.bg(work)
+
+    def _on_server_ready(self, allow_auto_reconnect=True):
+        if hasattr(self, "_fleet_load_sync"):
+            self._fleet_load_sync()
+        if allow_auto_reconnect and hasattr(self, "_maybe_auto_reconnect"):
+            self._maybe_auto_reconnect()
 
     def _resolve_repo(self):
         if self._repo and (Path(self._repo) / "client" / "server.js").is_file():
@@ -153,6 +161,7 @@ class ServiceMixin:
                     self.ui(self.load_route_data)
                     if self.s.get("route") == "motion":
                         self._load_motion_sync(True)
+                self._on_server_ready()
             else:
                 self.ui(lambda: self.toast("本地服务未响应", "请检查 node 与仓库路径，或在设置里手动启动", "fail"))
         self.bg(work)

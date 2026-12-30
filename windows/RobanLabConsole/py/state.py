@@ -88,6 +88,9 @@ class AppState(
         self._code_repair_gen = 0
         self._exec_confirm_gen = 0
         self._connect_gen = 0
+        self._auto_reconnect_gen = 0
+        self._auto_reconnect_attempted = False
+        self._connect_password = ""
         self._kb_source_gen = 0
         self._motion_exec_gen = 0
         self._motion_case_gen = 0
@@ -163,11 +166,15 @@ class AppState(
             "connectUser": "",
             "connectPort": "",
             "connectProxy": "",
-            "connectPassword": "",
-            "connectInstallKey": False,
-            "connectAck": False,
+            "connectPasswordClearToken": 0,
+            "connectInstallKey": True,
+            "connectShowPassword": False,
+            "connectAuthHint": "",
+            "connectMultiMode": False,
+            "connectAck": True,
             "connectBusy": False,
             "connectHostKeyChallenge": None,
+            "autoReconnecting": False,
             "approvalForm": {"checked": False, "motionAck": False, "stopPlan": ""},
             "pendingApproval": False,
             "controlRequest": None,
@@ -320,8 +327,9 @@ class AppState(
         return out
 
     def _view_state(self, s, active, runs, running):
-        # 给 QML 的精简快照：不再把 messages/logs 重复挂在多个派生字段上，且绝不向 QML 暴露 sshPasswordMem。
+        # 给 QML 的精简快照：不再把 messages/logs 重复挂在多个派生字段上，且绝不向 QML 暴露密码字段。
         view = dict(s)
+        view.pop("connectPassword", None)
         view["sessions"] = [
             {k: v for k, v in sess.items() if k not in ("messages", "sshPasswordMem", "sshPasswordsMem")}
             for sess in (s.get("sessions") or []) if isinstance(sess, dict)

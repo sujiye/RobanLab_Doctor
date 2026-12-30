@@ -118,9 +118,13 @@ Rectangle {
             implicitHeight: robotPill.implicitHeight
             Pill {
                 id: robotPill
-                maxTextWidth: 140
-                text: root.robots.length > 1 ? (root.robots.length + " 台已连接") : (root.robot ? root.robot.host : "未连接")
-                tone: root.robots.length > 0 ? "ok" : "muted"
+                maxTextWidth: 160
+                text: root.robots.length > 1
+                      ? (root.robots.length + " 台已连接")
+                      : (root.robot
+                         ? ((root.robot.id || root.robot.robotId) ? ((root.robot.id || root.robot.robotId) + " · " + root.robot.host) : root.robot.host)
+                         : (root.st.autoReconnecting === true ? "正在重连…" : "未连接"))
+                tone: root.robots.length > 0 ? "ok" : (root.st.autoReconnecting === true ? "accent" : "muted")
                 symbol: "wifi"
             }
             MouseArea {

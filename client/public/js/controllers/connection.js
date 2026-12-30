@@ -88,8 +88,9 @@ async function connectRobot(session, data) {
     ? connected.session.robot
     : data;
   session.serverRobotKey = robotKeyOf(applied);
-  // 临时密码只留在本次页面/客户端内存中，用于服务端会话重建；安装公钥后不再需要。
-  session.sshPasswordMem = password && !installKey ? password : null;
+  const keyOk = Boolean(connected && connected.keyInstallResult && connected.keyInstallResult.ok === true);
+  // 临时密码只留在本次页面/客户端内存中，用于服务端会话重建；安装公钥成功后不再需要。
+  session.sshPasswordMem = password && applied.authMode === 'password_memory' && !keyOk ? password : null;
   setRobot(session, applied);
   return applied;
 }

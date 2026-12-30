@@ -22,10 +22,20 @@ class SessionsMixin:
     @Slot(str)
     def create_session(self, title=None):
         now = now_ms()
+        prev = self.active_session()
+        prev_robots = self._session_robots(prev) if hasattr(self, "_session_robots") else []
+        inherited_robots = [dict(r) for r in prev_robots if isinstance(r, dict)]
+        prev_pwds = prev.get("sshPasswordsMem") if isinstance(prev, dict) and isinstance(prev.get("sshPasswordsMem"), dict) else {}
+        inherited_pwds = dict(prev_pwds) if inherited_robots else {}
+        primary_host = str((inherited_robots[0].get("host") if inherited_robots else "") or "")
         session = {
             "id": new_id("session"), "serverId": None, "serverConnectKey": None,
             "title": title or "新的诊断会话", "createdAt": now, "updatedAt": now,
-            "robot": None, "robots": [], "status": "idle", "messages": [], "lastPlan": None,
+            "robot": inherited_robots[0] if inherited_robots else None,
+            "robots": inherited_robots,
+            "sshPasswordsMem": inherited_pwds,
+            "sshPasswordMem": inherited_pwds.get(primary_host) or None,
+            "status": "idle", "messages": [], "lastPlan": None,
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
+import "../labels.js" as L
 
 Item {
     id: root
@@ -17,9 +18,9 @@ Item {
     readonly property var hmCols: hm ? ((hm.axes && hm.axes.cols) || []) : []
     readonly property var searchResult: st.kbSearchResult || null
 
-    readonly property var k1Profiles: (catalog && catalog.K1 && Array.isArray(catalog.K1.robotProfiles)) ? catalog.K1.robotProfiles : []
-    readonly property var k2Experiments: (catalog && catalog.K2 && Array.isArray(catalog.K2.experiments)) ? catalog.K2.experiments : []
-    readonly property var k3Documents: (catalog && catalog.K3 && Array.isArray(catalog.K3.documents)) ? catalog.K3.documents : []
+    readonly property var k1Profiles: L.list(catalog && catalog.K1 ? catalog.K1.robotProfiles : null)
+    readonly property var k2Experiments: L.list(catalog && catalog.K2 ? catalog.K2.experiments : null)
+    readonly property var k3Documents: L.list(catalog && catalog.K3 ? catalog.K3.documents : null)
     readonly property int k4Count: (catalog && catalog.K4 && catalog.K4.casesCount !== undefined && catalog.K4.casesCount !== null) ? Number(catalog.K4.casesCount) : root.cases.length
 
     property string activeLayerTab: "k1"
@@ -59,8 +60,9 @@ Item {
     }
     function formatPages(item) {
         if (!item) return "";
-        if (Array.isArray(item.pages) && item.pages.length > 0) {
-            return "p." + item.pages.slice(0, 5).join(", ");
+        var pages = L.list(item.pages);
+        if (pages.length > 0) {
+            return "p." + pages.slice(0, 5).join(", ");
         }
         if (item.page !== undefined && item.page !== null && String(item.page) !== "") {
             return "p." + item.page;
@@ -479,7 +481,7 @@ Item {
                     spacing: 6
                     Repeater {
                         model: [
-                            { id: "k1", label: "K1 设备档案", count: root.k1Profiles.length },
+                            { id: "k1", label: "K1 机型与系统档案", count: root.k1Profiles.length },
                             { id: "k2", label: "K2 课程实验", count: root.k2Experiments.length },
                             { id: "k3", label: "K3 官方手册与源码", count: root.k3Documents.length },
                             { id: "k4", label: "K4 故障案例", count: root.k4Count }
@@ -512,7 +514,7 @@ Item {
                         visible: root.k1Profiles.length === 0 && root.st.kbCatalogLoading !== true && (root.st.kbCatalogError || "").length === 0
                         Layout.fillWidth: true
                         symbol: "cpu"
-                        title: "暂无设备档案数据"
+                        title: "暂无机型档案数据"
                         detail: "连接本地服务后将自动加载 Roban 各代机型规格档案。"
                     }
                     Repeater {
@@ -618,8 +620,8 @@ Item {
                                         wrapMode: Text.Wrap
                                     }
                                     Pill {
-                                        visible: Array.isArray(k2Row.modelData.courseWeeks) && k2Row.modelData.courseWeeks.length > 0
-                                        text: Array.isArray(k2Row.modelData.courseWeeks) ? k2Row.modelData.courseWeeks.join(" / ") : ""
+                                        visible: L.list(k2Row.modelData.courseWeeks).length > 0
+                                        text: L.list(k2Row.modelData.courseWeeks).join(" / ")
                                         tone: "muted"
                                     }
                                     Pill {
@@ -636,9 +638,9 @@ Item {
                                     wrapMode: Text.Wrap
                                 }
                                 Text {
-                                    visible: Array.isArray(k2Row.modelData.relatedPackages) && k2Row.modelData.relatedPackages.length > 0
+                                    visible: L.list(k2Row.modelData.relatedPackages).length > 0
                                     Layout.fillWidth: true
-                                    text: "关联包：" + (Array.isArray(k2Row.modelData.relatedPackages) ? k2Row.modelData.relatedPackages.join("、") : "")
+                                    text: "关联包：" + L.list(k2Row.modelData.relatedPackages).join("、")
                                     color: pal.faint
                                     font.pixelSize: 11
                                     elide: Text.ElideRight

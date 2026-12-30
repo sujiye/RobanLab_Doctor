@@ -1,6 +1,7 @@
 import os
 from PySide6.QtCore import Slot
 from api import APIError
+from .shared import to_py
 
 
 class CodeRepairMixin:
@@ -96,6 +97,7 @@ class CodeRepairMixin:
 
     @Slot('QVariant')
     def open_code_repair(self, proposal):
+        proposal = to_py(proposal)
         if not isinstance(proposal, dict):
             return
         params = proposal.get("params") if isinstance(proposal.get("params"), dict) else {}
@@ -489,6 +491,7 @@ class CodeRepairMixin:
 
     @Slot('QVariant')
     def request_code_rollback(self, backup):
+        backup = to_py(backup)
         if not isinstance(backup, dict):
             return
         cr = self._code_state()

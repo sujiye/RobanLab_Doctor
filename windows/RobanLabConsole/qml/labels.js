@@ -63,8 +63,8 @@ function toneColor(name) {
 function compact(v) {
     if (v === null || v === undefined) return "";
     if (typeof v === "string") return v;
-    if (Array.isArray(v)) {
-        return v.map(function (item) { return compact(item); }).filter(function (s) { return s.length > 0; }).join("；");
+    if (Array.isArray(v) || (typeof v === "object" && typeof v.length === "number")) {
+        return list(v).map(function (item) { return compact(item); }).filter(function (s) { return s.length > 0; }).join("；");
     }
     if (typeof v === "object") {
         var keyMap = {

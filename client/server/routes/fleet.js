@@ -90,6 +90,18 @@ async function handleFleet(req, res, url) {
       sendError(res, 409, '运动测试或任务进行中，不能删除该设备', { code: 'RUN_IN_PROGRESS' });
       return true;
     }
+    if (url.searchParams.get('onlyUntouchedConnected') === '1' && existingRobot) {
+      const untouchedConnected = existingRobot.source === 'connected'
+        && !existingRobot.lastSelfcheck
+        && !existingRobot.lastMotion
+        && !existingRobot.notes
+        && !existingRobot.model
+        && !(Array.isArray(existingRobot.disabledJointIds) && existingRobot.disabledJointIds.length > 0);
+      if (!untouchedConnected) {
+        sendJson(res, 200, { ok: true, skipped: true, fleet: fleetRegistry.list(DATA_ROOT) });
+        return true;
+      }
+    }
     const removed = fleetRegistry.remove(DATA_ROOT, id);
     if (!removed) {
       sendError(res, 404, '台账中不存在该机器人编号');

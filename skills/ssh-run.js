@@ -187,6 +187,9 @@ function sshArgs(remote, command) {
     }
   } else {
     args.push('-o', 'BatchMode=yes');
+    if (remote.keyOnly === true) {
+      args.push('-o', 'PreferredAuthentications=publickey');
+    }
   }
   args.push(
     '-o', 'ConnectTimeout=8',
@@ -533,16 +536,39 @@ async function bootstrapKey(ctx, { password, resetHostKey = false, expectedFinge
         );
       }
       const hint = failureHint(installRes.stderr);
-      throw new Error(`安装 SSH 公钥失败${hint ? `（${hint}）` : ''}：${installRes.stderr.trim().slice(-300)}`);
+      throw Object.assign(
+        new Error(`安装 SSH 公钥失败${hint ? `（${hint}）` : ''}：${installRes.stderr.trim().slice(-300)}`),
+        { code: 'SSH_KEY_INSTALL_FAILED', degradable: true }
+      );
     }
 
     // 立即用纯免密模式复核，确保后续不再依赖密码。
     const verifyRes = await run(
-      { ...ctx, remote: { ...baseRemote, password: null } },
+      { ...ctx, remote: { ...baseRemote, password: null, keyOnly: true } },
       { command: 'hostname', timeoutMs: 12000 }
     );
     if (verifyRes.code !== 0) {
-      throw new Error(`公钥已写入但免密复核失败：${verifyRes.stderr.trim().slice(-300)}`);
+      if (isHostKeyChangedError(verifyRes.stderr)) {
+        throw Object.assign(
+          new Error('主机密钥已变化（可能是动态 IP 更换或系统重装），请核对指纹确认后再刷新主机密钥'),
+          {
+            statusCode: 409,
+            code: 'SSH_HOST_KEY_CHANGED',
+            extra: {
+              host: ctx.remote.host,
+              port,
+              oldFingerprints: getKnownHostFingerprints(ctx.remote.host, port),
+              newFingerprints: ctx.remote.proxy
+                ? []
+                : scanRemoteHostFingerprints(ctx.remote.host, port).map(({ publicKeyLine: _p, ...rest }) => rest)
+            }
+          }
+        );
+      }
+      throw Object.assign(
+        new Error(`公钥已写入但免密复核失败：${verifyRes.stderr.trim().slice(-300)}`),
+        { code: 'SSH_KEY_VERIFY_FAILED', degradable: true }
+      );
     }
     const fps = getKnownHostFingerprints(ctx.remote.host, port);
     return {

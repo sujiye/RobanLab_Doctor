@@ -156,6 +156,7 @@ async function verifyRobotConnection(robot) {
       proxy: robot.proxy,
       password: robot._password || undefined,
       forcePassword: robot._forcePassword === true,
+      keyOnly: robot._keyOnly === true,
       strictHostKey: robot._strictHostKey === true,
       ...(robot._knownHostsFile ? { knownHostsFile: robot._knownHostsFile } : {})
     }
@@ -196,6 +197,7 @@ async function verifyRobotConnection(robot) {
       );
     }
     const hint = sshRun.failureHint(stderr);
+    const authFailed = /permission denied|认证失败|no supported authentication|authentication fail|too many authentication failures|publickey/i.test(stderr);
     throw Object.assign(
       new Error(`SSH 连接失败${hint ? `：${hint}` : ''}`),
       {
@@ -203,6 +205,7 @@ async function verifyRobotConnection(robot) {
         code: 'SSH_CONNECT_FAILED',
         expected: true,
         extra: {
+          authFailed,
           sshExitCode: result.code,
           stderrTail: stderr.split(/\r?\n/).filter(Boolean).slice(-5)
         }

@@ -29,7 +29,7 @@ ScrollView {
     readonly property string robotAlias: cr ? String(cr.robot || "") : ""
     readonly property var inspectResult: (cr && cr.inspectResult) ? cr.inspectResult : null
     readonly property var actionAnalysis: (cr && cr.actionAnalysis) ? cr.actionAnalysis : ((preview && preview.actionAnalysis) ? preview.actionAnalysis : ((inspectResult && inspectResult.actionAnalysis) ? inspectResult.actionAnalysis : null))
-    readonly property var actionFindings: (actionAnalysis && Array.isArray(actionAnalysis.findings)) ? actionAnalysis.findings : []
+    readonly property var actionFindings: L.list(actionAnalysis ? actionAnalysis.findings : null)
     readonly property string errorText: cr ? String(cr.error || "") : ""
     readonly property string reason: cr ? String(cr.reason || "") : ""
     readonly property bool canApply: !!(preview && preview.canApply === true)
@@ -41,8 +41,8 @@ ScrollView {
     }
     readonly property var diffLines: diffUnified ? diffUnified.split("\n") : []
     readonly property var delta: (applyData && applyData.delta && typeof applyData.delta === "object") ? applyData.delta : null
-    readonly property var warningsList: (preview && Array.isArray(preview.warnings)) ? preview.warnings : []
-    readonly property var applyWarnings: (applyData && Array.isArray(applyData.warnings)) ? applyData.warnings : []
+    readonly property var warningsList: L.list(preview ? preview.warnings : null)
+    readonly property var applyWarnings: L.list(applyData ? applyData.warnings : null)
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -95,8 +95,7 @@ ScrollView {
     }
     function findingsOf(key) {
         if (!delta) return [];
-        var v = delta[key];
-        return Array.isArray(v) ? v : [];
+        return L.list(delta[key]);
     }
 
     ColumnLayout {

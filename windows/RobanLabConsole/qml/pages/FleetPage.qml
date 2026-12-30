@@ -50,7 +50,6 @@ Item {
     property string newHostText: ""
     property string newNameText: ""
     property string newModelText: ""
-    property string newPassword: ""
     property var newJoints: []
 
     property string editingId: ""
@@ -176,7 +175,6 @@ Item {
         root.newHostText = "";
         root.newNameText = "";
         root.newModelText = "";
-        root.newPassword = "";
         root.newJoints = [];
     }
     function submitRegister() {
@@ -185,10 +183,8 @@ Item {
             host: String(root.newHostText || "").trim(),
             name: String(root.newNameText || "").trim(),
             model: String(root.newModelText || "").trim(),
-            password: String(root.newPassword || ""),
             disabledJointIds: (root.newJoints || []).slice()
         };
-        root.newPassword = "";
         app.fleet_register(payload);
     }
     function submitEdit() {
@@ -413,24 +409,14 @@ Item {
                     }
                     ColumnLayout {
                         spacing: 3
-                        Text { text: "临时 SSH 密码（可选，仅本页内存）"; color: pal.muted; font.pixelSize: 12 }
-                        InputField {
-                            Layout.preferredWidth: 190
-                            Layout.minimumWidth: 190
-                            text: root.newPassword
-                            placeholder: "不保存到磁盘或日志"
-                            password: true
-                            mono: true
-                            onEdited: function(t) { root.newPassword = t; }
+                        Text { text: " "; color: "transparent"; font.pixelSize: 12 }
+                        Btn {
+                            text: root.busy ? "登记中…" : "登记设备"
+                            kind: "primary"
+                            small: true
+                            enabled: !root.busy && String(root.newIdText || "").trim().length > 0 && String(root.newHostText || "").trim().length > 0
+                            onClicked: root.submitRegister()
                         }
-                    }
-                    Item { width: 1; height: 48 }
-                    Btn {
-                        text: root.busy ? "登记中…" : "登记设备"
-                        kind: "primary"
-                        small: true
-                        enabled: !root.busy && String(root.newIdText || "").trim().length > 0 && String(root.newHostText || "").trim().length > 0
-                        onClicked: root.submitRegister()
                     }
                 }
                 Flow {
@@ -508,8 +494,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     InputField {
-                        Layout.preferredWidth: 190
-                        Layout.minimumWidth: 190
+                        width: 210
                         text: root.secretText
                         placeholder: "临时 SSH 密码（对比/体检用）"
                         password: true
@@ -599,14 +584,23 @@ Item {
                                 ColumnLayout {
                                     Layout.preferredWidth: 150
                                     spacing: 1
-                                    Text {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: deviceRow.rid
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.family: "Consolas"
-                                        font.weight: Font.DemiBold
-                                        elide: Text.ElideRight
+                                        spacing: 4
+                                        Text {
+                                            text: deviceRow.rid
+                                            color: pal.text
+                                            font.pixelSize: 13
+                                            font.family: "Consolas"
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                        }
+                                        Pill {
+                                            visible: deviceRow.modelData.source === "connected"
+                                            text: "自动记住"
+                                            tone: "muted"
+                                            uppercase: false
+                                        }
                                     }
                                     Text {
                                         Layout.fillWidth: true
@@ -685,8 +679,15 @@ Item {
                                     }
                                 }
                                 Flow {
-                                    Layout.preferredWidth: 244
+                                    Layout.preferredWidth: 280
                                     spacing: 4
+                                    Btn {
+                                        text: "连接"
+                                        kind: "primary"
+                                        small: true
+                                        enabled: !root.busy && !root.st.connectBusy
+                                        onClicked: app.connect_saved_robot(deviceRow.rid)
+                                    }
                                     Btn {
                                         text: "生成报告"
                                         kind: "secondary"

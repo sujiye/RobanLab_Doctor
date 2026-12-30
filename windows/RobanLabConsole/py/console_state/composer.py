@@ -2,7 +2,7 @@ import re
 from PySide6.QtCore import Slot
 from intents import infer as infer_intent, label as intent_label, intent_tone, slash_matches, command_named, extract_ipv4, strip_ipv4, looks_like_problem, is_question_like
 from markdown_util import parse_markdown
-from .shared import SUGGESTION_TEXT
+from .shared import SUGGESTION_TEXT, to_py
 
 
 class ComposerMixin:
@@ -17,10 +17,17 @@ class ComposerMixin:
 
     @Slot(str, 'QVariant')
     def set_ui(self, key, value):
+        if key == "connectPassword":
+            if hasattr(self, "set_connect_password"):
+                self.set_connect_password(str(value or ""))
+            else:
+                self._connect_password = str(value or "")
+            return
         if key in ("kbQuery", "kbSegment", "reportFilter", "reportQuery", "calVerifyJoint",
                    "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost",
                    "connectRobotId", "connectUser", "connectPort", "connectProxy",
-                   "connectPassword", "connectInstallKey", "connectAck", "inspectorVisible",
+                   "connectInstallKey", "connectShowPassword",
+                   "connectAuthHint", "connectMultiMode", "connectAck", "inspectorVisible",
                    "calTab", "kbSearchQuery"):
             self.s[key] = value
             if key in ("connectHost", "connectRobotId", "connectPort"):
@@ -28,9 +35,16 @@ class ComposerMixin:
                 self.s["connectBusy"] = False
                 self.s["connectHostKeyChallenge"] = None
                 if key in ("connectHost", "connectRobotId"):
-                    self.s["connectPassword"] = ""
-                    self.s["connectAck"] = False
-                    self.s["connectInstallKey"] = False
+                    self.s["connectAuthHint"] = ""
+                    if hasattr(self, "_clear_connect_password"):
+                        self._clear_connect_password()
+                    else:
+                        self._connect_password = ""
+            elif key == "connectShowPassword" and not value:
+                if hasattr(self, "_clear_connect_password"):
+                    self._clear_connect_password()
+                else:
+                    self._connect_password = ""
             self.notify()
 
     @Slot(str, str, 'QVariant')
@@ -190,6 +204,7 @@ class ComposerMixin:
 
     @Slot('QVariant')
     def handle_intent(self, intent_obj):
+        intent_obj = to_py(intent_obj)
         if not isinstance(intent_obj, dict):
             return
         kind = intent_obj.get("kind")

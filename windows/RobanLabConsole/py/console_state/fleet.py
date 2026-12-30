@@ -3,6 +3,7 @@ import os
 import time
 from pathlib import Path
 from PySide6.QtCore import Slot
+from .shared import to_py
 
 
 def _fleet_joints(raw):
@@ -182,7 +183,11 @@ class FleetMixin:
         def task():
             try:
                 data = self.api.delete("/api/fleet/robot", {"id": robot_id})
-                self.ui(lambda: finish("已删除设备 " + robot_id, (data.get("fleet") or {}).get("robots") or []))
+                def apply_del(robots=(data.get("fleet") or {}).get("robots") or []):
+                    if hasattr(self, "_forget_recent_robot_id"):
+                        self._forget_recent_robot_id(robot_id)
+                    finish("已删除设备 " + robot_id, robots)
+                self.ui(apply_del)
             except Exception as exc:
                 self.ui(lambda msg=str(exc): finish(msg))
 
@@ -367,9 +372,10 @@ class FleetMixin:
     def fleet_load_list(self):
         self.bg(self._fleet_load_sync)
 
-    @Slot('QVariant')
+    @Slot('QVariantMap')
     def fleet_register(self, payload):
-        """登记新设备（实验室台账页）：id/host 必填，可带名称、机型、预设隔离关节与临时 SSH 密码。"""
+        """登记新设备（实验室台账页）：id/host 必填，可带名称、机型与预设隔离关节。"""
+        payload = to_py(payload)
         if self.s.get("fleetBusy") or not isinstance(payload, dict):
             return
         rid = str(payload.get("id") or "").strip()
@@ -377,7 +383,7 @@ class FleetMixin:
         if not rid or not host:
             self.toast("请填写编号与地址", "", "warn")
             return
-        body = {"id": rid, "host": host, "createOnly": True}
+        body = {"id": rid, "host": host, "createOnly": True, "source": "ledger"}
         for key in ("name", "model"):
             val = str(payload.get(key) or "").strip()
             if val:
@@ -385,9 +391,6 @@ class FleetMixin:
         joints = _fleet_joints(payload.get("disabledJointIds"))
         if joints:
             body["disabledJointIds"] = joints
-        password = str(payload.get("password") or "")
-        if password:
-            body["password"] = password
         self.s.update(fleetBusy=True, fleetMessage="", fleetResult={})
         self.notify()
 
@@ -421,9 +424,10 @@ class FleetMixin:
 
         self.bg(task)
 
-    @Slot('QVariant')
+    @Slot('QVariantMap')
     def fleet_save_robot(self, payload):
         """保存台账编辑（地址、名称、机型、SSH 参数、代理、备注与隔离关节）。"""
+        payload = to_py(payload)
         if self.s.get("fleetBusy") or not isinstance(payload, dict):
             return
         rid = str(payload.get("id") or "").strip()
@@ -431,7 +435,7 @@ class FleetMixin:
         if not rid or not host:
             self.toast("请填写编号与地址", "", "warn")
             return
-        body = {"id": rid, "host": host, "disabledJointIds": _fleet_joints(payload.get("disabledJointIds"))}
+        body = {"id": rid, "host": host, "source": "ledger", "disabledJointIds": _fleet_joints(payload.get("disabledJointIds"))}
         for key in ("name", "model", "user", "proxy", "notes"):
             if key in payload and payload.get(key) is not None:
                 body[key] = str(payload.get(key) or "").strip()

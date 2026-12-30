@@ -1906,22 +1906,21 @@ def main():
     st._defer_bg = True
     st.connect_robot()
     st.set_ui("connectHost", "192.0.2.99")
-    assert st.s["connectHostKeyChallenge"] is None and st.s["connectAck"] is False
+    assert st.s["connectHostKeyChallenge"] is None
     st.flush_bg()
     assert st.s["connectHostKeyChallenge"] is None, "切走地址后迟到的旧 409 不得写回挑战"
     st._defer_bg = False
 
-    # 切换台账设备必须清空旧密码、确认勾选和安装公钥勾选，防止 R01 凭据漏给 R02
+    # 切换台账设备必须清空旧密码并重置密码展开态，防止 R01 凭据漏给 R02
     st.select_connect_fleet_robot("R01")
     st.set_ui("connectPassword", "r01-secret-temp")
     st.set_ui("connectInstallKey", True)
-    st.set_ui("connectAck", True)
     st.connect_robot()
     assert st.s["connectHostKeyChallenge"] is not None
     st.set_ui("connectPort", "2222")
     assert st.s["connectHostKeyChallenge"] is None, "修改端口必须清除旧指纹挑战"
     st.select_connect_fleet_robot("R02")
-    assert st.s["connectPassword"] == "" and st.s["connectAck"] is False and st.s["connectInstallKey"] is False, "切换台账设备必须隔离旧凭据与授权"
+    assert st._connect_password == "" and "connectPassword" not in st.stateStore.value("data") and st.s["connectShowPassword"] is False and st.s["connectInstallKey"] is True, "切换台账设备必须隔离旧密码且密码严禁进入 QML 快照"
 
     # 正常确认指纹更新并检查 sshPasswordMem 不泄露到 stateStore.data
     st.select_connect_fleet_robot("R01")

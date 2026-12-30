@@ -1,5 +1,6 @@
 from PySide6.QtCore import Slot
 from api import APIError
+from .shared import to_py
 
 
 class CommandsMixin:
@@ -12,6 +13,7 @@ class CommandsMixin:
 
     @Slot('QVariant')
     def open_exec_confirm(self, proposal):
+        proposal = to_py(proposal)
         if not isinstance(proposal, dict):
             return
         command = str(proposal.get("command") or "").strip()

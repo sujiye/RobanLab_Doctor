@@ -51,7 +51,7 @@ Item {
     property bool showAdvVal: false
     property bool showConnectPwd: false
 
-    readonly property real sheetW: k === "connect" ? 580
+    readonly property real sheetW: k === "connect" ? 468
         : k === "settings" ? 600
         : k === "model" ? 640
         : k === "approval" ? 660
@@ -60,7 +60,8 @@ Item {
         : k === "codeRepair" ? 780
         : k === "execConfirm" ? 680
         : k === "caseDetail" ? 640 : 500
-    readonly property real sheetH: k === "connect" ? 610
+    readonly property real sheetH: k === "connect"
+        ? Math.min(560, Math.max(250, ((bodyLoader.item && bodyLoader.item.preferredBodyHeight) ? bodyLoader.item.preferredBodyHeight : 300) + 114))
         : k === "settings" ? 600
         : k === "model" ? 600
         : k === "approval" ? 640
@@ -170,7 +171,7 @@ Item {
     }
     function headTitle() {
         switch (host.k) {
-        case "connect": return host.robotCount > 1 ? ("已连接 " + host.robotCount + " 台机器人") : (host.robot ? "机器人已连接" : "连接 Roban");
+        case "connect": return host.robotCount > 1 ? ("已连接 " + host.robotCount + " 台机器人") : "连接机器人";
         case "settings": return "设置";
         case "model": return "模型与 API Key";
         case "approval": return "确认执行修复？";
@@ -188,7 +189,7 @@ Item {
     }
     function headSub() {
         switch (host.k) {
-        case "connect": return "支持同时连接多台（最多 8 台）· 地址与凭据仅本次会话";
+        case "connect": return "";
         case "settings": return "偏好与本地服务信息";
         case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
         case "approval": return "真实执行 · 非安全演练";
@@ -304,6 +305,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
+                            visible: text.length > 0
                             Layout.fillWidth: true
                             text: host.headSub()
                             color: pal.muted
@@ -464,7 +466,9 @@ Item {
                         // primary actions
                         Btn {
                             visible: host.k === "connect"
-                            text: host.st.connectBusy ? "连接中…" : (host.robotCount > 0 ? "连接 / 更新" : "连接")
+                            text: host.st.connectBusy ? "连接中…"
+                                  : (host.st.connectMultiMode === true ? "添加设备"
+                                  : (host.robotCount > 0 ? "切换 / 连接" : "连接"))
                             kind: "primary"
                             enabled: !host.st.connectBusy
                             onClicked: app.connect_robot()

@@ -4,6 +4,11 @@ from PySide6.QtCore import Slot
 from api import APIError
 from formatting import now_ms
 
+_AUTH_ERR_RE = re.compile(
+    r"permission denied|认证失败|no supported authentication|authentication fail|too many authentication failures|publickey",
+    re.I,
+)
+
 
 def parse_connect_hosts(text):
     """解析连接输入框：支持空格、逗号、分号与换行分隔的多个 IP/主机名。"""
@@ -31,7 +36,30 @@ def _extract_fingerprints(raw_list, fallback_single=""):
     return out
 
 
+def _is_auth_failure(err, data):
+    if isinstance(data, dict) and data.get("authFailed") is True:
+        return True
+    if getattr(err, "code", None) in (
+        "SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_MISMATCH",
+        "SSH_HOST_KEY_UNVERIFIED", "EXPECTED_FINGERPRINT_REQUIRED",
+    ):
+        return False
+    tail = " ".join(str(x) for x in (data.get("stderrTail") or [])) if isinstance(data, dict) else ""
+    text = "%s %s" % (getattr(err, "message", "") or "", tail)
+    return bool(_AUTH_ERR_RE.search(text))
+
+
 class ConnectionMixin:
+    # ------------------------------------------------------------------ 密码隔离
+    @Slot(str)
+    def set_connect_password(self, value):
+        """临时 SSH 密码仅保存在 Python 私有属性中，严禁进入 stateStore.data 快照。"""
+        self._connect_password = str(value or "")
+
+    def _clear_connect_password(self):
+        self._connect_password = ""
+        self.s["connectPasswordClearToken"] = int(self.s.get("connectPasswordClearToken") or 0) + 1
+
     # ------------------------------------------------------------------ 多机辅助
     @staticmethod
     def _session_robots(session):
@@ -91,21 +119,118 @@ class ConnectionMixin:
             out.append(robot)
         return out
 
+    # ------------------------------------------------------------------ 最近设备记录
+    def _remember_recent_robot_ids(self, robot_ids):
+        ids = [str(x or "").strip() for x in (robot_ids or []) if str(x or "").strip()]
+        if not ids:
+            return
+        cur = [str(x or "").strip() for x in (self.settings.get("recentRobotIds") or []) if str(x or "").strip()]
+        merged = []
+        for rid in ids + cur:
+            if rid and rid not in merged:
+                merged.append(rid[:40])
+            if len(merged) >= 12:
+                break
+        self.settings["recentRobotIds"] = merged
+        hidden = [str(x or "").strip() for x in (self.settings.get("hiddenRecentIds") or []) if str(x or "").strip()]
+        self.settings["hiddenRecentIds"] = [x for x in hidden if x not in ids]
+        self.settings["lastRobotId"] = ids[0][:40]
+        self.settings["lastDisconnectedByUser"] = False
+        if hasattr(self, "_save_settings"):
+            self._save_settings()
+
+    def _forget_recent_robot_id(self, robot_id):
+        rid = str(robot_id or "").strip()
+        if not rid:
+            return
+        cur = [str(x or "").strip() for x in (self.settings.get("recentRobotIds") or []) if str(x or "").strip()]
+        next_ids = [x for x in cur if x != rid]
+        self.settings["recentRobotIds"] = next_ids
+        if self.settings.get("lastRobotId") == rid:
+            self.settings["lastRobotId"] = next_ids[0] if next_ids else ""
+        if hasattr(self, "_save_settings"):
+            self._save_settings()
+
+    def _sync_last_robot_after_disconnect(self, remaining_robots):
+        if not remaining_robots:
+            self.settings["lastDisconnectedByUser"] = True
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+            return
+        rem_ids = [
+            str(r.get("id") or r.get("robotId") or "").strip()
+            for r in remaining_robots if isinstance(r, dict)
+        ]
+        rem_ids = [x for x in rem_ids if x]
+        last_id = str(self.settings.get("lastRobotId") or "").strip()
+        if last_id and last_id not in rem_ids:
+            self.settings["lastRobotId"] = rem_ids[0] if rem_ids else ""
+            if not rem_ids:
+                self.settings["lastDisconnectedByUser"] = True
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+
+    @Slot(str)
+    def remove_recent_device(self, robot_id):
+        """从最近使用移除设备；仅当自动记住且未经编辑或检测时同步从本机台账清理。"""
+        rid = str(robot_id or "").strip()
+        if not rid:
+            return
+        self._forget_recent_robot_id(rid)
+        hidden = [str(x or "").strip() for x in (self.settings.get("hiddenRecentIds") or []) if str(x or "").strip()]
+        if rid not in hidden:
+            hidden.insert(0, rid[:40])
+            self.settings["hiddenRecentIds"] = hidden[:50]
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+        robots = self.s.get("fleetRobots") or []
+        target = next((r for r in robots if isinstance(r, dict) and str(r.get("id") or "") == rid), None)
+        still_connected = any(
+            str(r.get("id") or r.get("robotId") or "") == rid
+            for sess in (self.s.get("sessions") or [])
+            for r in self._session_robots(sess)
+        )
+        should_delete = bool(
+            target
+            and not still_connected
+            and target.get("source") == "connected"
+            and not target.get("lastSelfcheck")
+            and not target.get("lastMotion")
+            and not target.get("notes")
+            and not target.get("model")
+            and not (target.get("disabledJointIds") or [])
+        )
+        self.notify()
+        if should_delete:
+            def work():
+                try:
+                    data = self.api.delete("/api/fleet/robot", {"id": rid, "onlyUntouchedConnected": "1"}, timeout=15)
+                    updated = (data.get("fleet") or {}).get("robots") if isinstance(data, dict) else None
+                    if isinstance(updated, list):
+                        self.ui(lambda r=updated: (self.s.__setitem__("fleetRobots", r), self.notify()))
+                except Exception as exc:
+                    msg = str(exc)
+                    self.ui(lambda m=msg: self.toast("设备移除未同步到台账", m, "warn"))
+            self.bg(work)
+
+    # ------------------------------------------------------------------ 弹窗入口
     @Slot()
     @Slot(str)
     def open_connect(self, host=None, pending_intent=None):
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
-        if host:
-            self.s["connectHost"] = str(host).strip()
+        self.s["connectHost"] = str(host).strip() if host else ""
+        self.s["connectRobotId"] = ""
         self._connect_intent = pending_intent
         if not self.s.get("connectUser"):
             self.s["connectUser"] = self.settings.get("sshUser", "lemon")
         if not self.s.get("connectPort"):
             self.s["connectPort"] = str(self.settings.get("sshPort", 22))
-        # 临时密码只用于本次连接尝试：每次打开弹窗都清空；不写设置/磁盘。
-        self.s["connectPassword"] = ""
-        self.s["connectInstallKey"] = False
-        self.s["connectAck"] = False
+        self._clear_connect_password()
+        self.s["connectInstallKey"] = True
+        self.s["connectShowPassword"] = False
+        self.s["connectAuthHint"] = ""
+        self.s["connectMultiMode"] = False
+        self.s["connectAck"] = True
         self.s["connectBusy"] = False
         self.s["connectHostKeyChallenge"] = None
         self.s["sheet"] = "connect"
@@ -128,10 +253,10 @@ class ConnectionMixin:
         rid = str(robot_id or "").strip()
         self.s["connectBusy"] = False
         self.s["connectHostKeyChallenge"] = None
-        # 切换目标设备时清除旧临时密码、确认勾选和安装公钥勾选，防止跨设备误用凭据与授权
-        self.s["connectPassword"] = ""
-        self.s["connectAck"] = False
-        self.s["connectInstallKey"] = False
+        self._clear_connect_password()
+        self.s["connectShowPassword"] = False
+        self.s["connectAuthHint"] = ""
+        self.s["connectInstallKey"] = True
         if not rid:
             self.s["connectRobotId"] = ""
             self.notify()
@@ -151,6 +276,33 @@ class ConnectionMixin:
             self.s["connectRobotId"] = rid
         self.notify()
 
+    @Slot(str)
+    @Slot(str, bool)
+    def connect_saved_robot(self, robot_id, allow_multi=False):
+        """一键连接或切换已保存设备；allow_multi=False 时固定走单机切换。"""
+        if self.s.get("connectBusy"):
+            return
+        rid = str(robot_id or "").strip()
+        robots = self.s.get("fleetRobots") or []
+        found = next((r for r in robots if isinstance(r, dict) and str(r.get("id") or "") == rid), None)
+        if not found or not found.get("host"):
+            self.toast("未找到设备信息", rid, "warn")
+            return
+        self.s["connectRobotId"] = rid
+        self.s["connectHost"] = str(found.get("host") or "").strip()
+        self.s["connectUser"] = str(found.get("user") or self.settings.get("sshUser", "lemon")).strip()
+        self.s["connectPort"] = str(found.get("port") or self.settings.get("sshPort", 22)).strip()
+        self.s["connectProxy"] = str(found.get("proxy") or "").strip()
+        self._clear_connect_password()
+        self.s["connectInstallKey"] = True
+        self.s["connectShowPassword"] = False
+        self.s["connectAuthHint"] = ""
+        self.s["connectHostKeyChallenge"] = None
+        if not allow_multi:
+            self.s["connectMultiMode"] = False
+        self.notify()
+        self._connect_robot_impl(reset_host_key=False, add_mode=bool(allow_multi))
+
     @Slot()
     def dismiss_host_key_challenge(self):
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
@@ -159,9 +311,114 @@ class ConnectionMixin:
 
     @Slot()
     def confirm_reset_host_key(self):
-        self._connect_robot_impl(reset_host_key=True)
+        self._connect_robot_impl(reset_host_key=True, add_mode=bool(self.s.get("connectMultiMode")))
 
-    def _ensure_server_session_id(self, sid):
+    # ------------------------------------------------------------------ 启动静默免密重连
+    def _maybe_auto_reconnect(self):
+        if getattr(self, "_auto_reconnect_attempted", False):
+            return
+        self._auto_reconnect_attempted = True
+        if self.s.get("serverStale") is True:
+            return
+        if not self.settings.get("autoReconnect", True):
+            return
+        if self.settings.get("lastDisconnectedByUser", False):
+            return
+        last_id = str(self.settings.get("lastRobotId") or "").strip()
+        if not last_id:
+            return
+        session = self.active_session()
+        if not session or self._session_robots(session):
+            return
+        sid = session["id"]
+        base_url = self.api.base_url
+        self._auto_reconnect_gen = getattr(self, "_auto_reconnect_gen", 0) + 1
+        gen = self._auto_reconnect_gen
+
+        def work():
+            try:
+                data = self.api.get("/api/fleet", timeout=10)
+                robots = data.get("robots") if isinstance(data, dict) else []
+                if isinstance(robots, list):
+                    self.ui(lambda r=robots: (self.s.__setitem__("fleetRobots", r), self.notify()))
+                target = next(
+                    (r for r in (robots or []) if isinstance(r, dict) and str(r.get("id") or "") == last_id),
+                    None,
+                )
+                if not target or not target.get("host") or not target.get("lastVerifiedAt"):
+                    return
+                if gen != getattr(self, "_auto_reconnect_gen", 0) or self.api.base_url != base_url:
+                    return
+                cur_idx = self.session_index(sid)
+                cur_sess = self.s["sessions"][cur_idx] if cur_idx is not None else None
+                if not cur_sess or self._session_robots(cur_sess):
+                    return
+                self.ui(lambda: (self.s.__setitem__("autoReconnecting", True), self.notify()))
+                server_id = self._ensure_server_session_id(
+                    sid,
+                    guard=lambda: gen == getattr(self, "_auto_reconnect_gen", 0) and self.api.base_url == base_url,
+                )
+                if not server_id or gen != getattr(self, "_auto_reconnect_gen", 0) or self.api.base_url != base_url:
+                    self.ui(lambda: (self.s.__setitem__("autoReconnecting", False), self.notify()))
+                    return
+                body = {
+                    "sessionId": server_id,
+                    "host": str(target["host"]).strip(),
+                    "user": str(target.get("user") or self.settings.get("sshUser", "lemon")).strip(),
+                    "port": int(target.get("port") or self.settings.get("sshPort", 22)),
+                    "proxy": target.get("proxy") or None,
+                    "robotId": str(target["id"]),
+                    "authPolicy": "key_only",
+                    "append": False,
+                }
+                payload = self.api.post("/api/connect", body, timeout=20)
+                psess = payload.get("session") if isinstance(payload, dict) else None
+                srobots = psess.get("robots") if isinstance(psess, dict) and isinstance(psess.get("robots"), list) else None
+                if not srobots and isinstance(psess, dict) and isinstance(psess.get("robot"), dict):
+                    srobots = [psess["robot"]]
+                fleet_data = payload.get("fleet") if isinstance(payload, dict) and isinstance(payload.get("fleet"), dict) else None
+
+                def apply_ok():
+                    self.s["autoReconnecting"] = False
+                    if gen != getattr(self, "_auto_reconnect_gen", 0) or self.api.base_url != base_url:
+                        self.notify()
+                        return
+                    idx = self.session_index(sid)
+                    if idx is None:
+                        self.notify()
+                        return
+                    sess = self.s["sessions"][idx]
+                    if self._session_robots(sess):
+                        self.notify()
+                        return
+                    if srobots:
+                        clean_robots = [dict(r) for r in srobots if isinstance(r, dict)]
+                        sess["robots"] = clean_robots
+                        sess["robot"] = clean_robots[0] if clean_robots else None
+                        sess["serverConnectKey"] = self._robots_key(clean_robots)
+                        sess["lastPlan"] = None
+                        self.s["sessions"][idx] = sess
+                    if fleet_data and isinstance(fleet_data.get("robots"), list):
+                        self.s["fleetRobots"] = fleet_data["robots"]
+                    self.notify()
+                    self.refresh_status()
+
+                self.ui(apply_ok)
+            except APIError as e:
+                def on_api_err(err=e):
+                    self.s["autoReconnecting"] = False
+                    if gen == getattr(self, "_auto_reconnect_gen", 0) and err.status == 409 and err.code in ("SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_UNVERIFIED"):
+                        self.toast("上次设备主机指纹已变化", "请打开连接窗口核对后再连接", "warn")
+                    self.notify()
+
+                self.ui(on_api_err)
+            except Exception:
+                self.ui(lambda: (self.s.__setitem__("autoReconnecting", False), self.notify()))
+
+        self.bg(work)
+
+    # ------------------------------------------------------------------ 服务端会话同步
+    def _ensure_server_session_id(self, sid, guard=None):
         """创建或校验服务端会话：服务端重启/空闲过期后内存会话清空，旧 id 会让后续请求失败。"""
         idx = self.session_index(sid)
         if idx is None:
@@ -169,7 +426,6 @@ class ConnectionMixin:
         session = self.s["sessions"][idx]
         existing = session.get("serverId")
         title = session.get("title")
-        robot_snap = dict(session.get("robot")) if isinstance(session.get("robot"), dict) else None
         if existing:
             try:
                 payload = self.api.get(f"/api/sessions/{existing}", timeout=10)
@@ -188,37 +444,49 @@ class ConnectionMixin:
                         (str(r.get("host") or ""), str(r.get("port") or "")) for r in server_robots if isinstance(r, dict)
                     )
                     if local_ids and local_ids != server_ids and cur_idx is not None:
+                        if callable(guard) and not guard():
+                            return ""
                         self.s["sessions"][cur_idx]["serverConnectKey"] = None
                 else:
+                    if callable(guard) and not guard():
+                        return ""
                     if cur_idx is not None:
                         self.s["sessions"][cur_idx]["serverId"] = None
                         self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
             except APIError as e:
                 if e.status == 404:
+                    if callable(guard) and not guard():
+                        return ""
                     cur_idx = self.session_index(sid)
                     if cur_idx is not None:
                         self.s["sessions"][cur_idx]["serverId"] = None
                         self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
-                # 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
             except Exception:
                 pass
         if not existing:
+            if callable(guard) and not guard():
+                return ""
             created = self.api.post("/api/sessions", {"title": title})
             server = created.get("session") if isinstance(created, dict) else None
             if not server:
                 raise APIError("服务端未返回会话")
             new_id = server.get("id") or ""
+            if callable(guard) and not guard():
+                return ""
             cur_idx = self.session_index(sid)
-            if cur_idx is not None:
+            if cur_idx is not None and not self.s["sessions"][cur_idx].get("serverId"):
                 self.s["sessions"][cur_idx]["serverId"] = new_id
                 self.s["sessions"][cur_idx]["serverConnectKey"] = None
-            return new_id
+                return new_id
+            return (self.s["sessions"][cur_idx].get("serverId") if cur_idx is not None else new_id) or new_id
         return existing or ""
 
-    def _ensure_server_session_ready(self, sid):
-        server_id = self._ensure_server_session_id(sid)
+    def _ensure_server_session_ready(self, sid, guard=None):
+        server_id = self._ensure_server_session_id(sid, guard=guard)
+        if not server_id or (callable(guard) and not guard()):
+            return ""
         idx = self.session_index(sid)
         if idx is None:
             return server_id or ""
@@ -231,6 +499,8 @@ class ConnectionMixin:
                 mem_pwd = session.get("sshPasswordMem") or ""
                 last_session = None
                 for pos, robot in enumerate(robots):
+                    if callable(guard) and not guard():
+                        return ""
                     body = {
                         "sessionId": server_id,
                         "host": robot.get("host"),
@@ -240,7 +510,6 @@ class ConnectionMixin:
                     }
                     if robot.get("robotId") or robot.get("id"):
                         body["robotId"] = robot.get("robotId") or robot.get("id")
-                    # 第一台使用替换语义清掉服务端可能残留的旧会话列表，后续追加。
                     if pos > 0:
                         body["append"] = True
                     host_key = str(robot.get("host") or "")
@@ -252,6 +521,8 @@ class ConnectionMixin:
                     payload = self.api.post("/api/connect", body)
                     if isinstance(payload, dict) and isinstance(payload.get("session"), dict):
                         last_session = payload.get("session")
+                if callable(guard) and not guard():
+                    return ""
                 cur_idx = self.session_index(sid)
                 if cur_idx is not None:
                     cur_session = self.s["sessions"][cur_idx]
@@ -267,13 +538,15 @@ class ConnectionMixin:
                     cur_session["serverConnectKey"] = key
         return server_id or ""
 
+    # ------------------------------------------------------------------ 连接与切换
     @Slot()
     def connect_robot(self):
-        self._connect_robot_impl(reset_host_key=False)
+        self._connect_robot_impl(reset_host_key=False, add_mode=bool(self.s.get("connectMultiMode")))
 
-    def _connect_robot_impl(self, reset_host_key=False):
+    def _connect_robot_impl(self, reset_host_key=False, add_mode=False):
         if self.s.get("connectBusy"):
             return
+        self._auto_reconnect_gen = getattr(self, "_auto_reconnect_gen", 0) + 1
         challenge = self.s.get("connectHostKeyChallenge") if isinstance(self.s.get("connectHostKeyChallenge"), dict) else None
         hosts = parse_connect_hosts(self.s.get("connectHost"))
         expected_fp = ""
@@ -284,17 +557,11 @@ class ConnectionMixin:
             elif hosts:
                 hosts = [hosts[0]]
             expected_fp = str((challenge or {}).get("newFingerprint") or "").strip()
-            if not hosts:
-                self.toast("缺少新指纹信息", "请重新发起连接获取主机指纹", "warn")
-                return
-            if not expected_fp:
+            if not hosts or not expected_fp:
                 self.toast("缺少新指纹信息", "请重新发起连接获取主机指纹", "warn")
                 return
         if not hosts:
-            self.toast("请填写机器人 IP", "", "warn")
-            return
-        if not self.s.get("connectAck"):
-            self.toast("请先勾选确认", "需要确认 IP 是机器人当前地址", "warn")
+            self.toast("请输入机器人 IP 或主机名", "", "warn")
             return
         user = str(self.s.get("connectUser") or "").strip() or self.settings.get("sshUser", "lemon")
         try:
@@ -305,38 +572,62 @@ class ConnectionMixin:
             self.toast("SSH 端口不合法", "", "warn")
             return
         proxy = str(self.s.get("connectProxy") or "").strip()
-        # 多台主机批量连接时不套用单台台账编号；换机重试使用挑战里记录的编号。
         robot_id = str(self.s.get("connectRobotId") or "").strip() if len(hosts) == 1 else ""
         if reset_host_key and challenge and challenge.get("robotId"):
             robot_id = str(challenge.get("robotId"))
-        password = str(self.s.get("connectPassword") or "")
-        install_key = bool(self.s.get("connectInstallKey"))
+        password = str(getattr(self, "_connect_password", "") or "")
+        install_key = bool(self.s.get("connectInstallKey", True))
+        pwd_was_visible = bool(self.s.get("connectShowPassword"))
+        is_multi = bool(add_mode or len(hosts) > 1)
         session = self.active_session()
         if not session:
             return
         sid = session["id"]
+        base_url = self.api.base_url
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
         gen = self._connect_gen
         self.s["connectBusy"] = True
+        self.s["connectAuthHint"] = ""
         self.notify()
 
         def work():
+            conn_guard = lambda: gen == getattr(self, "_connect_gen", 0) and self.api.base_url == base_url
             try:
-                server_id = self._ensure_server_session_id(sid)
-                session_robots = self._session_robots(session)
-                pwd_map = dict(session.get("sshPasswordsMem") or {}) if isinstance(session.get("sshPasswordsMem"), dict) else {}
-                if not pwd_map and session.get("sshPasswordMem") and session_robots:
+                if not conn_guard():
+                    return
+                if is_multi:
+                    server_id = self._ensure_server_session_ready(sid, guard=conn_guard)
+                else:
+                    server_id = self._ensure_server_session_id(sid, guard=conn_guard)
+                if not server_id or not conn_guard():
+                    return
+                cur_idx_pre = self.session_index(sid)
+                cur_sess_pre = self.s["sessions"][cur_idx_pre] if cur_idx_pre is not None else session
+                session_robots = self._session_robots(cur_sess_pre) if is_multi else []
+                pwd_map = dict(cur_sess_pre.get("sshPasswordsMem") or {}) if (is_multi and isinstance(cur_sess_pre.get("sshPasswordsMem"), dict)) else {}
+                if is_multi and not pwd_map and cur_sess_pre.get("sshPasswordMem") and session_robots:
                     legacy_host = str(session_robots[0].get("host") or "")
                     if legacy_host:
-                        pwd_map[legacy_host] = session.get("sshPasswordMem")
+                        pwd_map[legacy_host] = cur_sess_pre.get("sshPasswordMem")
                 successes = []
                 errors = []
                 challenge_hit = None
+                auth_failed_host = None
+                latest_fleet_robots = None
+                connected_ids = []
                 retried_session = False
-                for host in hosts:
+                for pos, host in enumerate(hosts):
+                    if gen != getattr(self, "_connect_gen", 0) or self.api.base_url != base_url:
+                        return
+                    use_append = True if (add_mode or pos > 0) else False
                     body = {
-                        "sessionId": server_id, "host": host, "user": user,
-                        "port": port, "proxy": proxy or None, "append": True,
+                        "sessionId": server_id,
+                        "host": host,
+                        "user": user,
+                        "port": port,
+                        "proxy": proxy or None,
+                        "append": use_append,
+                        "rememberDevice": True,
                     }
                     if robot_id:
                         body["robotId"] = robot_id
@@ -352,12 +643,19 @@ class ConnectionMixin:
                             payload = self.api.post("/api/connect", body)
                         except APIError as e:
                             if e.status == 404 and not e.code and not retried_session:
+                                if not conn_guard():
+                                    return
                                 retried_session = True
                                 idx = self.session_index(sid)
                                 if idx is not None:
                                     self.s["sessions"][idx]["serverId"] = None
                                     self.s["sessions"][idx]["serverConnectKey"] = None
-                                server_id = self._ensure_server_session_id(sid)
+                                if is_multi:
+                                    server_id = self._ensure_server_session_ready(sid, guard=conn_guard)
+                                else:
+                                    server_id = self._ensure_server_session_id(sid, guard=conn_guard)
+                                if not server_id or not conn_guard():
+                                    return
                                 body["sessionId"] = server_id
                                 payload = self.api.post("/api/connect", body)
                             else:
@@ -388,6 +686,8 @@ class ConnectionMixin:
                                 "canReset": bool(primary_new),
                             }
                             break
+                        if _is_auth_failure(e, data):
+                            auth_failed_host = host
                         tail = ""
                         if data.get("stderrTail"):
                             tail = "（" + " / ".join(str(x) for x in data["stderrTail"]) + "）"
@@ -411,8 +711,8 @@ class ConnectionMixin:
                         robot_obj = dict(robot_obj)
                         if robot_id and not robot_obj.get("robotId"):
                             robot_obj["robotId"] = robot_id
-                        session_robots = self._merge_robot_list(session_robots, robot_obj)
-                    # 定位该 host 的最终对象，用于更新仅驻留内存的临时密码映射
+                        session_robots = self._merge_robot_list(session_robots, robot_obj) if use_append else [robot_obj]
+
                     rob_for_host = None
                     for rr in session_robots:
                         if isinstance(rr, dict) and rr.get("host") == host:
@@ -420,22 +720,29 @@ class ConnectionMixin:
                             break
                     if rob_for_host is None and isinstance(psess.get("robot"), dict):
                         rob_for_host = psess.get("robot")
-                    key_installed = bool(payload.get("keyInstalled")) if isinstance(payload, dict) else False
+
+                    fleet_sync = payload.get("fleetSync") if isinstance(payload, dict) and isinstance(payload.get("fleetSync"), dict) else None
+                    synced_id = str((fleet_sync or {}).get("robotId") or (rob_for_host or {}).get("id") or (rob_for_host or {}).get("robotId") or robot_id or "").strip()
+                    if synced_id and synced_id not in connected_ids:
+                        connected_ids.append(synced_id)
+                    if isinstance(payload, dict) and isinstance(payload.get("fleet"), dict) and isinstance(payload["fleet"].get("robots"), list):
+                        latest_fleet_robots = payload["fleet"]["robots"]
+
                     key_res = payload.get("keyInstallResult") if isinstance(payload, dict) else None
-                    auth_mode = (rob_for_host or {}).get("authMode") or ("password_memory" if (password and not install_key) else "key")
-                    keep_password = bool(password and auth_mode == "password_memory" and not key_installed
-                                         and not (isinstance(key_res, dict) and key_res.get("ok") is True))
+                    key_installed = bool(payload.get("keyInstalled")) or (isinstance(key_res, dict) and key_res.get("ok") is True)
+                    auth_mode = (rob_for_host or {}).get("authMode") or ("password_memory" if (password and not key_installed) else "key")
+                    keep_password = bool(password and auth_mode == "password_memory" and not key_installed)
                     if keep_password:
                         pwd_map[host] = password
                     else:
                         pwd_map.pop(host, None)
                     successes.append({
-                        "host": host, "keyInstalled": key_installed,
+                        "host": host, "robotId": synced_id, "keyInstalled": key_installed,
                         "keyInstallResult": key_res, "authMode": auth_mode,
                     })
 
                 def done():
-                    if gen != getattr(self, "_connect_gen", 0):
+                    if gen != getattr(self, "_connect_gen", 0) or self.api.base_url != base_url:
                         return
                     idx = self.session_index(sid)
                     if idx is None:
@@ -448,41 +755,57 @@ class ConnectionMixin:
                         sess["robot"] = session_robots[0] if session_robots else None
                         sess["serverConnectKey"] = self._robots_key(session_robots)
                         sess["lastPlan"] = None
-                        sess["sshPasswordsMem"] = pwd_map
+                        active_hosts = set(str(r.get("host") or "") for r in session_robots if isinstance(r, dict))
+                        clean_pwds = {k: v for k, v in pwd_map.items() if k in active_hosts}
+                        sess["sshPasswordsMem"] = clean_pwds
                         primary_host = str((session_robots[0].get("host") if session_robots else "") or "")
-                        sess["sshPasswordMem"] = pwd_map.get(primary_host) or None
+                        sess["sshPasswordMem"] = clean_pwds.get(primary_host) or None
                         self.s["sessions"][idx] = sess
+                    if latest_fleet_robots is not None:
+                        self.s["fleetRobots"] = latest_fleet_robots
+                    if connected_ids:
+                        self._remember_recent_robot_ids(connected_ids)
                     self.s["connectBusy"] = False
                     self.s["connectHostKeyChallenge"] = None
                     if challenge_hit is not None:
                         hosts_now = parse_connect_hosts(self.s.get("connectHost"))
                         if challenge_hit.get("host") in hosts_now:
                             self.s["connectHostKeyChallenge"] = challenge_hit
+                            self.s["sheet"] = "connect"
                             self.notify()
-                            self.toast("主机密钥需核对", challenge_hit.get("message") or "", "warn")
+                            self.toast("主机指纹需核对", challenge_hit.get("message") or "", "warn")
                             return
                     if not errors and challenge_hit is None:
-                        self.s["connectPassword"] = ""
-                        self.s["connectInstallKey"] = False
+                        self._clear_connect_password()
+                        self.s["connectShowPassword"] = False
+                        self.s["connectAuthHint"] = ""
+                        self.s["connectInstallKey"] = True
+                        self.s["connectMultiMode"] = False
                         self.s["sheet"] = None
                         if len(successes) == 1:
                             info = successes[0]
-                            host_done = info["host"]
-                            key_installed = info["keyInstalled"]
+                            label = (info["robotId"] + " · " + info["host"]) if info.get("robotId") else info["host"]
                             key_res = info["keyInstallResult"]
-                            auth_mode = info["authMode"]
-                            if key_installed or (isinstance(key_res, dict) and key_res.get("ok") is True):
+                            if isinstance(key_res, dict) and key_res.get("ok") is False:
+                                self.toast("已连接（免密配置失败）", "%s · %s" % (label, key_res.get("error") or "本次仍可正常使用"), "warn")
+                            elif info["keyInstalled"]:
                                 already = isinstance(key_res, dict) and key_res.get("alreadyInstalled") is True
-                                self.toast("SSH 已验证", host_done + (" · 公钥已存在，免密可用" if already else " · 已安装本机公钥，后续可免密连接"), "ok")
-                            elif auth_mode == "password_memory":
-                                self.toast("SSH 已验证", host_done + " · 临时密码仅驻留进程内存，断开即清除", "ok")
-                            elif isinstance(key_res, dict) and key_res.get("error"):
-                                self.toast("SSH 已验证（公钥未写入）", f"{host_done} · {key_res.get('error')}", "warn")
+                                self.toast("已连接", label + ("" if already else " · 已配置免密"), "ok")
                             else:
-                                self.toast("SSH 已验证", host_done + " · 免密公钥认证", "ok")
+                                self.toast("已连接", label, "ok")
                         else:
-                            self.toast("SSH 已验证", "已连接 %d 台机器人：%s" % (
-                                len(successes), "、".join(x["host"] for x in successes)), "ok")
+                            degraded = [
+                                x["host"] for x in successes
+                                if isinstance(x.get("keyInstallResult"), dict) and x["keyInstallResult"].get("ok") is False
+                            ]
+                            if degraded:
+                                self.toast(
+                                    "已连接 %d 台机器人（部分免密配置失败）" % len(successes),
+                                    "免密未写入：%s，本次会话仍可使用" % "、".join(degraded),
+                                    "warn",
+                                )
+                            else:
+                                self.toast("已连接 %d 台机器人" % len(successes), "、".join(x["host"] for x in successes), "ok")
                         self.notify()
                         self.refresh_status()
                         live = self._pending_live_text
@@ -494,6 +817,23 @@ class ConnectionMixin:
                         self._connect_intent = None
                         if intent:
                             self.handle_intent(intent)
+                        return
+                    if auth_failed_host:
+                        if not pwd_was_visible:
+                            self.s["connectInstallKey"] = True
+                        self.s["connectShowPassword"] = True
+                        self.s["connectAuthHint"] = (
+                            "SSH 密码不正确，请重新输入"
+                            if password
+                            else "免密登录未通过，请输入一次 SSH 密码（成功后自动记住免密）"
+                        )
+                        self.s["sheet"] = "connect"
+                        self.notify()
+                        self.toast(
+                            "SSH 密码不正确" if password else "需要 SSH 密码",
+                            auth_failed_host + (" · 请核对密码后重试" if password else " · 输一次密码后即可免密重连"),
+                            "warn",
+                        )
                         return
                     if errors:
                         title = "部分连接失败" if successes else "连接失败"
@@ -511,20 +851,31 @@ class ConnectionMixin:
                 if isinstance(data, dict) and data.get("stderrTail"):
                     tail = "（" + " / ".join(str(x) for x in data["stderrTail"]) + "）"
                 msg = e.message + tail
+                is_auth = _is_auth_failure(e, data)
 
-                def fail(m=msg):
-                    if gen != getattr(self, "_connect_gen", 0):
+                def fail(m=msg, auth=is_auth):
+                    if gen != getattr(self, "_connect_gen", 0) or self.api.base_url != base_url:
                         return
                     self.s["connectBusy"] = False
+                    if auth:
+                        if not pwd_was_visible:
+                            self.s["connectInstallKey"] = True
+                        self.s["connectShowPassword"] = True
+                        self.s["connectAuthHint"] = (
+                            "SSH 密码不正确，请重新输入"
+                            if password
+                            else "免密登录未通过，请输入一次 SSH 密码（成功后自动记住免密）"
+                        )
+                        self.s["sheet"] = "connect"
                     self.notify()
-                    self.toast("连接失败", m, "fail")
+                    self.toast("SSH 密码不正确" if (auth and password) else ("需要 SSH 密码" if auth else "连接失败"), m, "warn" if auth else "fail")
 
                 self.ui(fail)
             except Exception as e:
                 err_str = str(e)
 
                 def fail_exc(err=err_str):
-                    if gen != getattr(self, "_connect_gen", 0):
+                    if gen != getattr(self, "_connect_gen", 0) or self.api.base_url != base_url:
                         return
                     self.s["connectBusy"] = False
                     self.notify()
@@ -534,6 +885,7 @@ class ConnectionMixin:
 
         self.bg(work)
 
+    # ------------------------------------------------------------------ 断开连接
     @Slot()
     def request_disconnect(self):
         self.s["sheet"] = "confirmDisconnect"
@@ -569,12 +921,14 @@ class ConnectionMixin:
         sess["sshPasswordMem"] = pwd_map.get(primary_host) or None
         sess["serverConnectKey"] = self._robots_key(robots) if robots else None
         self.s["sessions"][idx] = sess
+        self._sync_last_robot_after_disconnect(robots)
         return robots
 
     def _disconnect_robot_impl(self, host):
         session = self.active_session()
         if not session:
             return
+        self._auto_reconnect_gen = getattr(self, "_auto_reconnect_gen", 0) + 1
         sid = session["id"]
         server_id = session.get("serverId")
         self.s["sheet"] = None
@@ -582,7 +936,7 @@ class ConnectionMixin:
             idx = self.session_index(sid)
             if idx is not None:
                 self._disconnect_local(idx, sid, host)
-                self.toast("已断开 " + (host if host else "全部机器人"), "机器人地址与临时密码已从会话内存清除", "ok")
+                self.toast("已断开 " + (host if host else "全部机器人"), "", "ok")
             self.notify()
             return
 
@@ -612,10 +966,10 @@ class ConnectionMixin:
                             sess["sshPasswordMem"] = pwd_map.get(primary_host) or None
                             sess["serverConnectKey"] = self._robots_key(robots) if robots else None
                             self.s["sessions"][idx] = sess
+                            self._sync_last_robot_after_disconnect(robots)
                         else:
                             self._disconnect_local(idx, sid, host)
-                    msg_tail = "机器人地址与临时密码已从会话内存清除"
-                    self.toast("已断开 " + (host if host else "全部机器人"), msg_tail, "ok")
+                    self.toast("已断开 " + (host if host else "全部机器人"), "", "ok")
                     self.notify()
                     self.refresh_status()
 
@@ -626,7 +980,7 @@ class ConnectionMixin:
                         idx = self.session_index(sid)
                         if idx is not None:
                             self._disconnect_local(idx, sid, host)
-                        self.toast("已断开 " + (host if host else "全部机器人"), "服务端会话已重置，本地连接已清除", "ok")
+                        self.toast("已断开 " + (host if host else "全部机器人"), "", "ok")
                         self.notify()
 
                     self.ui(done_gone)
