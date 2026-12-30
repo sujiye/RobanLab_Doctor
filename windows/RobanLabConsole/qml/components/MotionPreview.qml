@@ -359,7 +359,7 @@ Rectangle {
         ctx.font = "12px sans-serif";
         ctx.fillStyle = "rgba(226,232,240,0.78)";
         ctx.fillText("阶段：" + (phase || "—") + "    " + root.simTime.toFixed(1) + "s / " + root.durationSec.toFixed(1) + "s", 16, 44);
-        ctx.fillText("双脚距：" + footDist.toFixed(1) + " cm · " + (suspension ? "悬空吊挂" : "平地站立") + " · 拖动旋转视角", 16, 62);
+        ctx.fillText("双脚距：" + footDist.toFixed(1) + " cm · " + (suspension ? "悬空吊挂" : "平地站立"), 16, 62);
     }
 
     Timer {
@@ -444,7 +444,7 @@ Rectangle {
             Text {
                 visible: root.preview === null
                 anchors.centerIn: parent
-                text: "正在加载轨迹帧… 选择用例后在此显示 3D 运动预演"
+                text: "选择用例后在此显示 3D 运动预演"
                 color: pal.terminalText
                 opacity: 0.7
                 font.pixelSize: 13

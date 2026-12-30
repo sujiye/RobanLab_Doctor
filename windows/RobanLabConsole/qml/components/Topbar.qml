@@ -31,6 +31,7 @@ Rectangle {
         ColumnLayout {
             spacing: 1
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             Text {
                 Layout.fillWidth: true
                 text: root.st.route === "chat" ? ((root.active && root.active.title) || "会话") : ({
@@ -40,20 +41,6 @@ Rectangle {
                 color: pal.text
                 font.pixelSize: 16
                 font.weight: Font.Bold
-                elide: Text.ElideRight
-            }
-            Text {
-                text: ({
-                    "chat": "对话诊断 · 工具取证与受控操作",
-                    "kb": "K1–K4 分层领域知识与检索统计",
-                    "reports": "单机体检、多机对比与标定报告",
-                    "calibration": "零位测量、偏移补丁生成与复检",
-                    "motion": "22 关节标准动作与降级验机",
-                    "diagnosis": "现场主诉、实拍照片与运行数据交叉分析",
-                    "safety": "实验室操作安全须知与风险确认分级"
-                }[root.st.route] || "Roban 机器人桌面诊断控制台")
-                color: pal.muted
-                font.pixelSize: 12
                 elide: Text.ElideRight
             }
         }

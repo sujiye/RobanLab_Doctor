@@ -291,21 +291,20 @@ Item {
             && lc !== "enabled" && tc.allowCommissioning === true;
     }
     function paramHelpText() {
-        if (!root.casePreview) return "选择用例后，这里会显示当前用例的参数规范与默认值。";
+        if (!root.casePreview) return "";
         var mx = root.paramMaxSpeed();
-        var mxText = mx !== null ? ("2–" + mx + " °/s") : "2–上限 °/s";
+        var mxText = mx !== null ? (mx + "°/s") : "—";
         if (root.paramUsesScale()) {
-            var t = "当前用例使用新轨迹：填写「缩放倍率」（0.25–1，留空默认 1）与「速度」（" + mxText + "，留空默认 " + (mx !== null ? mx : "上限") + "）；幅度参数不适用，已隐藏。";
-            if (root.paramIsRemoteTrial()) t += " 实机试运行建议缩放从 0.5 起步。";
+            var t = "范围：缩放 0.25–1（默认 1）· 速度 2–" + mxText + "（默认 " + mxText + "）";
+            if (root.paramIsRemoteTrial()) t += " · 实机试运行建议缩放 0.5";
             return t;
         }
         var amp = root.paramDefaultAmp();
-        var t2 = "当前用例使用幅度轨迹：填写「幅度」（≥2°，留空默认 " + (amp !== null ? amp + "°" : "用例默认值") + "）与「速度」（" + mxText + "，留空默认 " + (mx !== null ? mx : "上限") + "）；缩放参数不适用，已隐藏。";
+        var t2 = "范围：幅度 ≥2°（默认 " + (amp !== null ? amp + "°" : "用例默认值") + "）· 速度 2–" + mxText + "（默认 " + mxText + "）";
         if (root.paramIsRemoteTrial()) {
-            t2 += " 实机试运行上限：幅度 ≤20°、速度 ≤20 °/s";
-            if (amp !== null && amp > 20) t2 += "（默认幅度 " + amp + "° 超限，请填写如 10，或点击「填入安全参数」）";
-            if (mx !== null && mx > 20) t2 += "（默认速度 " + mx + "°/s 超限，请填写 ≤20，或点击「填入安全参数」）";
-            t2 += "。";
+            t2 += " · 实机试运行上限：幅度 ≤20°、速度 ≤20°/s";
+            if (amp !== null && amp > 20) t2 += "（默认幅度 " + amp + "° 超限，请填写或点「填入安全参数」）";
+            if (mx !== null && mx > 20) t2 += "（默认速度 " + mx + "°/s 超限，请填写或点「填入安全参数」）";
         }
         return t2;
     }
@@ -397,7 +396,6 @@ Item {
             Layout.fillWidth: true
             kicker: "MOTION TEST"
             title: "运动测试"
-            desc: "左侧常驻 3D 预演；右侧按步骤展开：连接机器人 → 选择用例 → 生成预演并逐项审批 → 执行与观察。"
             Row {
                 spacing: 6
                 Btn { text: "刷新目录"; kind: "secondary"; small: true; onClicked: app.load_motion() }
@@ -465,36 +463,12 @@ Item {
                             spacing: 5
                             visible: !!(root.m.selectedCaseId || "").length
                             Pill { text: root.selectedTitle(); tone: "accent" }
-                            Pill {
-                                visible: !root.m.preview || root.m.preview.caseId !== root.m.selectedCaseId
-                                text: "点击 ① 用例或生成计划后更新预演"
-                                tone: "muted"
-                            }
                         }
                         MotionPreview {
                             Layout.fillWidth: true
                             preview: root.m.preview || null
                             disabledJoints: (root.prepared && root.prepared.disabledJointIds) ? root.prepared.disabledJointIds : root.selectedJoints
                             stageHeight: root.previewStageHeight()
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            visible: (root.previewNote() || "").length > 0
-                            text: root.previewNote()
-                            color: pal.muted
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.m.executing === true
-                                ? ("正在执行：" + (root.m.executingTestId || "当前计划") + " — 可在右侧顶部「实机运行」立即取消。")
-                                : (root.prepared !== null
-                                    ? "预演计划已就绪 — 请在右侧 ② 完成逐项审批后执行。"
-                                    : "点击右侧 ① 的任意用例即可在此联动预演；滚动右侧内容时左侧画面保持静止。")
-                            color: pal.faint
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -570,15 +544,6 @@ Item {
                                 }
                             }
 
-                            Text {
-                                Layout.fillWidth: true
-                                text: "使用步骤：① 连接机器人（实机固定使用主机器人 robot-1）；② 在 ① 选择用例；③ 在 ② 填写参数并生成预演计划，逐项勾选审批并填写立即停止方式；④ 执行完成后在 ④ 回填现场观察。"
-                                color: pal.muted
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.25
-                            }
-
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 6
@@ -604,22 +569,6 @@ Item {
                                     kind: root.modeKey === "remote" ? "amber" : "secondary"
                                     onClicked: root.chooseMode("remote")
                                 }
-                            }
-                            Callout {
-                                visible: root.modeKey === "remote" && !root.robotConnected
-                                Layout.fillWidth: true
-                                tone: "warn"
-                                symbol: "exclamationmark.triangle"
-                                text: "已选择实机运行，但当前会话尚未连接机器人。请点击右上角「连接机器人」完成 SSH 验证后再生成预演计划。"
-                            }
-                            Callout {
-                                visible: root.modeKey === "remote" && root.robotConnected
-                                Layout.fillWidth: true
-                                tone: "warn"
-                                symbol: "exclamationmark.triangle"
-                                text: "实机运行目标：主机器人 " + root.robotDisplay(root.primaryRobot, 0)
-                                    + (root.primaryRobot && root.primaryRobot.host ? ("（" + root.primaryRobot.host + "）") : "")
-                                    + "。执行前请确认现场支撑、净空、监护人与立即停止方式。"
                             }
 
                             // 四步流程进度
@@ -719,7 +668,6 @@ Item {
                     // ---------- ① 选择用例 ----------
                     MotionSection {
                         title: "① 选择用例"
-                        subtitle: "全量 78 项标准/降级用例；点击任意行或「选择」即可联动左侧 3D 预演。当前：" + (root.selectedTitle() || "未选择")
                         symbol: "list.bullet"
                         expanded: true
                         badge: root.caseCategory === "all" ? "全 " + root.cases.length + " 项" : "筛选 " + root.filteredCases().length + " 项"
@@ -850,90 +798,11 @@ Item {
                                 }
                             }
                         }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 4
-                            Text {
-                                Layout.fillWidth: true
-                                text: "当前用例说明"
-                                color: pal.muted
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                        // case preview
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 5
-                            RowLayout {
-                                spacing: 6
-                                Text {
-                                    text: (root.casePreview && root.casePreview.testCase && root.casePreview.testCase.testId) ? root.casePreview.testCase.testId : (root.m.selectedCaseId || "")
-                                    color: pal.text
-                                    font.pixelSize: 16
-                                    font.family: "Consolas"
-                                    font.weight: Font.Bold
-                                }
-                                Pill {
-                                    visible: !!(root.casePreview && root.casePreview.testCase)
-                                    text: (root.casePreview && root.casePreview.testCase) ? root.lifecycleLabel(root.casePreview.testCase.lifecycle) : ""
-                                    tone: (root.casePreview && root.casePreview.testCase) ? root.lifecycleTone(root.casePreview.testCase.lifecycle) : "muted"
-                                }
-                                Pill {
-                                    visible: !!(root.casePreview && root.casePreview.testCase && root.casePreview.testCase.requiresSuspension === true)
-                                    text: "需要悬吊/吊挂"
-                                    tone: "warn"
-                                }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: {
-                                    var p = root.casePreview;
-                                    if (!p || !p.testCase) return root.m.caseLoading === true ? "正在加载用例预演轨迹…" : "选择左侧用例查看预演参数、轨迹帧与观察清单。";
-                                    var tc = p.testCase || ({});
-                                    var meta = root.metaFor(tc.testId);
-                                    var parts = [];
-                                    parts.push("目标关节：" + root.jointList(tc.jointIds || p.testedJointIds || []) + (p.supportJointIds && p.supportJointIds.length ? " · 支撑/关联 " + root.jointList(p.supportJointIds) : ""));
-                                    parts.push("支撑条件：" + root.supportModeLabel(tc.supportProfile) + (meta.durationSec ? " · 预计时长约 " + meta.durationSec + " 秒" : "") + " · 超时 " + (p.timeoutSec || "—") + " 秒");
-                                    if (tc.trajectorySpec) {
-                                        var ts = tc.trajectorySpec;
-                                        if (ts.targetWaypoints && ts.targetWaypoints.length > 0) {
-                                            parts.push("轨迹类型：新轨迹（缩放倍率 0.25–1） · 最高速度 " + (ts.maxSpeedDegPerSec !== undefined ? ts.maxSpeedDegPerSec + "°/s" : "—"));
-                                        } else {
-                                            parts.push("轨迹类型：幅度轨迹（默认幅度 " + (ts.amplitudeDeg !== undefined ? ts.amplitudeDeg + "°" : "—") + "） · 最高速度 " + (ts.maxSpeedDegPerSec !== undefined ? ts.maxSpeedDegPerSec + "°/s" : "—"));
-                                        }
-                                    }
-                                    if ((p.stopInstructions || []).length) parts.push("立即停止方式：" + p.stopInstructions.join("；"));
-                                    return parts.join("\n");
-                                }
-                                color: pal.muted
-                                font.pixelSize: 13
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.35
-                            }
-                            Text {
-                                visible: !!(root.casePreview && root.casePreview.warning)
-                                Layout.fillWidth: true
-                                text: (root.casePreview && root.casePreview.warning) ? root.casePreview.warning : ""
-                                color: pal.amber
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                            }
-                            Text {
-                                visible: !!(root.casePreview && root.casePreview.testCase && (root.casePreview.testCase.observationChecklist || []).length > 0)
-                                Layout.fillWidth: true
-                                text: (root.casePreview && root.casePreview.testCase) ? "现场观察清单：" + (root.casePreview.testCase.observationChecklist || []).join("；") : ""
-                                color: pal.faint
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                            }
-                        }
-                        }
                     }
 
                     // ---------- ② 预演与执行 ----------
                     MotionSection {
                         title: "② 预演与执行"
-                        subtitle: "选择参数 → 生成一次性预演计划 → 逐项勾选审批并填写立即停止方式 → 执行；模式在上方「实机运行」中切换"
                         symbol: "play.circle"
                         expanded: true
                         badge: root.m.executing === true ? "执行中" : (root.prepared !== null ? "计划就绪" : (root.m.preparing === true ? "生成中" : ""))
@@ -1179,7 +1048,7 @@ Item {
                                     visible: root.prepared !== null && (root.prepared.stopInstructions || []).length > 0
                                     Layout.fillWidth: true
                                     tone: "info"
-                                    text: root.prepared ? ("立即停止方式：" + (root.prepared.stopInstructions || []).join("；")) : ""
+                                    text: root.prepared ? ("立即停止方式：\n" + (root.prepared.stopInstructions || []).join("\n")) : ""
                                 }
                                 Flow {
                                     Layout.fillWidth: true
@@ -1296,15 +1165,6 @@ Item {
                                         enabled: root.m.executing === true && root.m.canceling !== true
                                         onClicked: app.motion_cancel()
                                     }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: root.m.executing === true
-                                            ? "运动执行中，可随时点击「立即取消运动」中止并释放控制权。"
-                                            : (root.readyToExecute() ? "审批项已齐全，可以执行。" : "请完成上方全部必需审批勾选（含吊挂清单/试运行项）并填写立即停止方式。")
-                                        color: pal.faint
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                    }
                                 }
                                 Text {
                                     visible: (root.m.executeError || "").length > 0
@@ -1321,19 +1181,11 @@ Item {
                     // ---------- ③ 故障申报与隔离 ----------
                     MotionSection {
                         title: "③ 故障申报、关节隔离与降级验机队列"
-                        subtitle: "口语描述故障或点选关节芯片；确认隔离后生成标准/降级验机队列（默认收起，减少执行干扰）"
                         symbol: "slider.horizontal.3"
                         expanded: false
                         badge: root.selectedJoints.length > 0 ? ("隔离 " + root.selectedJoints.length + " 关节") : (root.plan !== null ? ((root.plan.steps || []).length + " 步队列") : "")
                         badgeTone: root.selectedJoints.length > 0 ? "warn" : "muted"
                         SectionTitle { symbol: "message"; text: "自然语言故障申报" }
-                        Text {
-                            Layout.fillWidth: true
-                            text: "用口语描述异常部位，系统自动识别关节与排除正常部位；也可直接点选下方常用症状或关节芯片。"
-                            color: pal.muted
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
-                        }
 
                         Flow {
                             Layout.fillWidth: true
@@ -1351,30 +1203,19 @@ Item {
                             }
                         }
 
-                        ColumnLayout {
+                        Flow {
                             Layout.fillWidth: true
-                            spacing: 4
-                            Text {
-                                Layout.fillWidth: true
-                                text: "口语示例（点击直接解析）"
-                                color: pal.muted
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Repeater {
-                                    model: OverviewData.EXAMPLES
-                                    delegate: Btn {
-                                        required property var modelData
-                                        small: true
-                                        kind: "secondary"
-                                        text: modelData
-                                        onClicked: {
-                                            app.set_motion_ui("faultText", modelData);
-                                            app.motion_parse_faults();
-                                        }
+                            spacing: 6
+                            Repeater {
+                                model: OverviewData.EXAMPLES
+                                delegate: Btn {
+                                    required property var modelData
+                                    small: true
+                                    kind: "secondary"
+                                    text: modelData
+                                    onClicked: {
+                                        app.set_motion_ui("faultText", modelData);
+                                        app.motion_parse_faults();
                                     }
                                 }
                             }
@@ -1451,13 +1292,6 @@ Item {
                                 options: root.llmOptions
                                 currentKey: root.m.faultLlmMode || "auto"
                                 onPicked: function(key) { app.set_motion_ui("faultLlmMode", key); }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "离线或无 API Key 时可切为「仅本机解析」"
-                                color: pal.faint
-                                font.pixelSize: 11
-                                wrapMode: Text.Wrap
                             }
                         }
                         Text {
@@ -1793,7 +1627,6 @@ Item {
                     MotionSection {
                         visible: root.record !== null || root.historyTotal > 0
                         title: "④ 结果、现场观察与历史"
-                        subtitle: "执行完成后回填肉眼观察并重新评估；保存本会话运动记录"
                         symbol: "eye"
                         expanded: root.record !== null
                         badge: root.record !== null ? root.verdictLabel(root.record.evaluation && root.record.evaluation.verdict) : (root.historyTotal + " 条记录")
@@ -1858,7 +1691,7 @@ Item {
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
                             Text {
                                 Layout.fillWidth: true
-                                text: "现场肉眼观察回填（结合软件反馈与现场所见共同完成软硬件归因）"
+                                text: "现场肉眼观察回填"
                                 color: pal.muted
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -1992,7 +1825,6 @@ Item {
                     // ---------- ⑤ 参考总览 ----------
                     MotionSection {
                         title: "⑤ 参考：降级决策树、时长对比与总览指标"
-                        subtitle: "中间关节损坏降级规则、核心/降级用例时长与 78 项统计（默认收起）"
                         symbol: "book"
                         expanded: false
                         badge: "参考"

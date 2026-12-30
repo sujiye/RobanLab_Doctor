@@ -372,7 +372,6 @@ Item {
                     ColumnLayout {
                         spacing: 1
                         Text { text: "跨层知识检索"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                        Text { text: "一次检索覆盖 K1 设备档案、K2 课程实验、K3 官方手册与源码、K4 历史案例"; color: pal.faint; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
                 }

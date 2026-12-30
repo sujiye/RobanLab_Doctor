@@ -36,21 +36,8 @@ ColumnLayout {
                     font.weight: Font.Black
                     font.letterSpacing: 0.3
                 }
-                Text {
-                    text: "Roban 机器人桌面诊断与实验辅助控制台"
-                    color: pal.muted
-                    font.pixelSize: 14
-                }
             }
             Item { Layout.fillWidth: true }
-        }
-        Text {
-            Layout.fillWidth: true
-            text: "支持硬件只读体检、22 关节运动测试、分层知识检索、视觉故障分析与学生脚本受控修改。"
-            color: pal.muted
-            font.pixelSize: 14
-            lineHeight: 1.18
-            wrapMode: Text.Wrap
         }
     }
 
@@ -99,13 +86,6 @@ ColumnLayout {
                     onClicked: app.start_action_run("demo", null, null, null, "camera")
                 }
             }
-        Text {
-            Layout.fillWidth: true
-            text: "输入机器人当前 IP，或点「连接…」从实验室台账快速选择设备。"
-            color: pal.faint
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
-        }
     }
 
     // quick actions
@@ -186,11 +166,6 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 1
                 Text { Layout.fillWidth: true; text: "接入模型（可选）"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold  }
-                Text {
-                    Layout.fillWidth: true
-                    text: "接入模型后可辅助调用只读探测、代码诊断与知识检索工具，密钥仅保存在当前运行的服务进程内存。"
-                    color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-                }
             }
             Btn { text: "模型与 API Key"; kind: "secondary"; small: true; onClicked: app.open_sheet("model") }
         }

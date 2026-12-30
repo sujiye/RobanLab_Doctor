@@ -116,7 +116,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "连接地址与临时密码仅保存在当前会话内存中，断开连接或关闭客户端后清除。支持同时连接最多 8 台机器人：保留已连接设备，继续填写新 IP 即可追加；同一 IP / 编号会原地更新。"
+            text: "地址与临时密码仅保存在当前会话内存中，断开连接或关闭客户端后清除。"
         }
 
         // 台账快捷选择与机器人编号（支持动态 IP 换址同步）
@@ -157,15 +157,6 @@ ScrollView {
                 onEdited: function (t) { app.set_ui("connectHost", t) }
             }
         }
-        Text {
-            visible: String(scroll.st.connectRobotId || "").length > 0
-            Layout.fillWidth: true
-            text: "台账编号仅在单台地址时绑定；多台请逐台连接/更新，或分别选择台账设备。"
-            color: pal.faint
-            font.pixelSize: 11
-            wrapMode: Text.Wrap
-        }
-
         RowLayout {
             Layout.fillWidth: true
             spacing: 10

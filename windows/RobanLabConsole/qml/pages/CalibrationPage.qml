@@ -561,15 +561,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text { Layout.fillWidth: true; text: "手机测量辅助"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "固定手机并包含基座参考线，便于读取参考角度"; color: pal.faint; font.pixelSize: 12  }
                             }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: "在仓库根目录运行 node tools/phone-camera/server.js，手机与电脑连同一 Wi-Fi，用页面标出基座参考线和连杆方向。"
-                            color: pal.muted
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
                         }
                         RowLayout {
                             spacing: 6

@@ -35,15 +35,6 @@ RowLayout {
             font.pixelSize: 26
             font.weight: Font.Black
         }
-        Text {
-            Layout.maximumWidth: 640
-            Layout.fillWidth: true
-            text: root.desc
-            color: pal.muted
-            font.pixelSize: 13
-            lineHeight: 1.18
-            wrapMode: Text.Wrap
-        }
     }
     Item {
         id: trailing
