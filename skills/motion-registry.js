@@ -188,6 +188,7 @@ function buildDegradedCases() {
     jointIds: [13, 19],
     testedJointIds: [19],
     clearanceJointIds: [13],
+    avoidsJointIds: [20],
     trajectorySpec: {
       maxSpeedDegPerSec: 15,
       holdMs: 500,
@@ -210,6 +211,7 @@ function buildDegradedCases() {
     testId: 'CP-LEG-LEFT-PITCH-SUSPENDED',
     version: 2,
     jointIds: [3, 4, 5],
+    avoidsJointIds: [9, 10, 11],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 22,
@@ -245,6 +247,7 @@ function buildDegradedCases() {
     testId: 'CP-LEG-LEFT-NO-HIP-PITCH',
     version: 2,
     jointIds: [4, 5],
+    avoidsJointIds: [3],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 22,
@@ -263,6 +266,7 @@ function buildDegradedCases() {
     testId: 'CP-LEG-LEFT-NO-KNEE',
     version: 2,
     jointIds: [3, 5],
+    avoidsJointIds: [4],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 20,
@@ -283,6 +287,7 @@ function buildDegradedCases() {
     testId: 'CP-LEG-LEFT-NO-ANKLE-PITCH',
     version: 2,
     jointIds: [3, 4],
+    avoidsJointIds: [5],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 20,
@@ -328,6 +333,7 @@ function buildDegradedCases() {
     jointIds: [2, 6, 7, 8, 12],
     testedJointIds: [2, 6, 7, 8, 12],
     clearanceJointIds: [],
+    avoidsJointIds: [1],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 17,
@@ -351,6 +357,7 @@ function buildDegradedCases() {
     jointIds: [1, 2, 7, 8, 12],
     testedJointIds: [1, 2, 7, 8, 12],
     clearanceJointIds: [],
+    avoidsJointIds: [6],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 17,
@@ -374,6 +381,7 @@ function buildDegradedCases() {
     jointIds: [1, 6, 7, 8, 12],
     testedJointIds: [1, 6, 7, 12],
     clearanceJointIds: [8],
+    avoidsJointIds: [2],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 14,
@@ -436,6 +444,7 @@ function buildDegradedCases() {
     jointIds: [1, 2, 8],
     testedJointIds: [1],
     clearanceJointIds: [2, 8],
+    avoidsJointIds: [7],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 16,
@@ -456,6 +465,7 @@ function buildDegradedCases() {
     jointIds: [2, 6, 8],
     testedJointIds: [2, 6],
     clearanceJointIds: [8],
+    avoidsJointIds: [12],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 16,
@@ -476,6 +486,7 @@ function buildDegradedCases() {
     jointIds: [1, 7, 8],
     testedJointIds: [1, 7],
     clearanceJointIds: [8],
+    avoidsJointIds: [2],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 14,
@@ -496,6 +507,7 @@ function buildDegradedCases() {
     jointIds: [6, 8, 12],
     testedJointIds: [6, 12],
     clearanceJointIds: [8],
+    avoidsJointIds: [2],
     requiresSuspension: true,
     trajectorySpec: {
       maxSpeedDegPerSec: 14,
@@ -600,55 +612,65 @@ const PRIMARY_ORDER = new Map([
 const CASE_CATALOG_META = {
   'CP-HEAD-SWEEP': {
     hwStatus: 'dual_hw',
-    note: '左右转头 ±45° 与上下俯仰，平地直接检测头部双轴',
+    note: '检测头部左右转动与上下点头',
     speedSummary: '20°/s'
   },
   'CP-ARMS-FULL': {
     hwStatus: 'sim',
-    note: '肩前后摆、屈伸肘、双爪张合与侧展一次测完双臂与双爪 8 轴',
+    note: '检测双臂摆动、屈肘、侧展与双爪开合',
     speedSummary: '臂 20°/s · 爪 18°/s'
   },
   'CP-LEGS-STAND-FULL': {
     hwStatus: 'sim',
-    note: '平地双脚贴地：伸膝起身、下蹲、回正停稳后低速左右侧摆，覆盖平地 10 轴',
+    note: '平地检测双腿起身、下蹲与左右侧摆',
     speedSummary: '深蹲 18°/s · 侧摆 6°/s'
   },
   'CP-LEGS-ROLL-YAW-SUSPENDED': {
     hwStatus: 'gen2_hw',
-    note: '悬空一次分腿 ±20° 连测双髋偏航 ±26° 与双踝滚转 ±16°（默认平地后只需跑此项即凑齐 22/22 轴）',
+    note: '悬空检测双脚左右拧转与脚踝侧翻',
     speedSummary: '17°/s'
   },
   'CP-LEGS-PITCH-SUSPENDED': {
     hwStatus: 'gen2_hw',
     isSuspendedSpecial: true,
-    note: '悬空双腿大行程矢状面（伸直→深屈曲→屈曲位踝反转）',
-    usageHint: '悬空专项（日常一般不用跑）：仅在机器人无法平地站立，或需要测平地蹲不到的伸直/大屈膝行程时运行。',
+    note: '悬空检测双腿大幅屈伸',
+    usageHint: '与平地双腿二选一，日常一般不用跑',
     speedSummary: '22°/s'
   },
-  'CP-ARM-RIGHT-FULL': { hwStatus: 'sim', note: '单侧右臂肩肘完整联动（13/14/15）', speedSummary: '22°/s' },
-  'CP-ARM-LEFT-FULL': { hwStatus: 'sim', note: '单侧左臂肩肘完整联动（16/17/18）', speedSummary: '22°/s' },
-  'CP-ARM-RIGHT-NO-ABD': { hwStatus: 'gen2_hw', note: '右肩外展 J14 隔离时，前举避躯干测右肩前举、右肘与右爪', speedSummary: '10°/s' },
-  'CP-ARM-LEFT-NO-ABD': { hwStatus: 'sim', note: '左肩外展 J17 隔离时，前举避躯干测左肩前举、左肘与左爪', speedSummary: '10°/s' },
-  'CP-ARM-RIGHT-NO-FLEX': { hwStatus: 'gen2_hw', note: '右肩前举 J13 隔离时，侧展避大腿测右肩外展、右肘与右爪', speedSummary: '10°/s' },
-  'CP-ARM-LEFT-NO-FLEX': { hwStatus: 'sim', note: '左肩前举 J16 隔离时，侧展避大腿测左肩外展、左肘与左爪', speedSummary: '10°/s' },
-  'CP-ARM-RIGHT-NO-ELBOW': { hwStatus: 'gen2_hw', note: '右肘 J15 隔离时，保持侧展测右肩摆动、外展与右爪', speedSummary: '10°/s' },
-  'CP-ARM-LEFT-NO-ELBOW': { hwStatus: 'sim', note: '左肘 J18 隔离时，保持侧展测左肩摆动、外展与左爪', speedSummary: '10°/s' },
-  'CP-GRIPPER-RIGHT-ONLY': { hwStatus: 'gen2_hw', note: '右臂前抬 25° 避腿后单测右手爪开合', speedSummary: '15°/s' },
-  'CP-GRIPPER-LEFT-ONLY': { hwStatus: 'sim', note: '左臂前抬 25° 避腿后单测左手爪开合', speedSummary: '15°/s' },
-  'CP-LEG-LEFT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '悬空单测左腿大行程矢状面（3/4/5）', speedSummary: '22°/s' },
-  'CP-LEG-RIGHT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '悬空单测右腿大行程矢状面（9/10/11）', speedSummary: '22°/s' },
-  'CP-LEG-LEFT-NO-HIP-PITCH': { hwStatus: 'sim', note: '左髋俯仰 J3 隔离时，悬空测左膝与左踝俯仰', speedSummary: '22°/s' },
-  'CP-LEG-RIGHT-NO-HIP-PITCH': { hwStatus: 'sim', note: '右髋俯仰 J9 隔离时，悬空测右膝与右踝俯仰', speedSummary: '22°/s' },
-  'CP-LEG-LEFT-NO-KNEE': { hwStatus: 'sim', note: '左膝 J4 隔离时，悬空定膝限幅测左髋与左踝俯仰', speedSummary: '20°/s' },
-  'CP-LEG-RIGHT-NO-KNEE': { hwStatus: 'sim', note: '右膝 J10 隔离时，悬空定膝限幅测右髋与右踝俯仰', speedSummary: '20°/s' },
-  'CP-LEG-LEFT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '左踝俯仰 J5 隔离时，悬空测左髋与左膝屈伸', speedSummary: '20°/s' },
-  'CP-LEG-RIGHT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '右踝俯仰 J11 隔离时，悬空测右髋与右膝屈伸', speedSummary: '20°/s' },
-  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': { hwStatus: 'sim', note: 'J1 隔离时，一次分腿合并测右髋偏航与双踝滚转', speedSummary: '17°/s' },
-  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': { hwStatus: 'sim', note: 'J7 隔离时，一次分腿合并测左髋偏航与双踝滚转', speedSummary: '17°/s' },
-  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': { hwStatus: 'sim', note: 'J6 隔离时，一次分腿合并测双髋偏航与右踝滚转', speedSummary: '17°/s' },
-  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': { hwStatus: 'sim', note: 'J12 隔离时，一次分腿合并测双髋偏航与左踝滚转', speedSummary: '17°/s' },
-  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': { hwStatus: 'gen2_hw', note: 'J2 隔离时，右腿外展让路 22° 连测双髋偏航与双踝滚转', speedSummary: '14°/s' },
-  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': { hwStatus: 'sim', note: 'J8 隔离时，左腿外展让路 22° 连测双髋偏航与双踝滚转', speedSummary: '14°/s' }
+  'CP-ARM-RIGHT-FULL': { hwStatus: 'sim', avoidsJointIds: [16, 17, 18], note: '左臂坏了，单独检测右臂', speedSummary: '22°/s' },
+  'CP-ARM-LEFT-FULL': { hwStatus: 'sim', avoidsJointIds: [13, 14, 15], note: '右臂坏了，单独检测左臂', speedSummary: '22°/s' },
+  'CP-ARM-RIGHT-NO-ABD': { hwStatus: 'gen2_hw', note: '右肩侧向平举坏了', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-ABD': { hwStatus: 'sim', note: '左肩侧向平举坏了', speedSummary: '10°/s' },
+  'CP-ARM-RIGHT-NO-FLEX': { hwStatus: 'gen2_hw', note: '右肩前后摆动坏了', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-FLEX': { hwStatus: 'sim', note: '左肩前后摆动坏了', speedSummary: '10°/s' },
+  'CP-ARM-RIGHT-NO-ELBOW': { hwStatus: 'gen2_hw', note: '右肘弯曲坏了', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-ELBOW': { hwStatus: 'sim', note: '左肘弯曲坏了', speedSummary: '10°/s' },
+  'CP-GRIPPER-RIGHT-ONLY': { hwStatus: 'gen2_hw', note: '左手爪坏了，单独检测右手爪', speedSummary: '15°/s' },
+  'CP-GRIPPER-LEFT-ONLY': { hwStatus: 'sim', note: '右手爪坏了，单独检测左手爪', speedSummary: '15°/s' },
+  'CP-LEG-LEFT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '右腿屈伸坏了，悬空单测左腿', speedSummary: '22°/s' },
+  'CP-LEG-RIGHT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '左腿屈伸坏了，悬空单测右腿', speedSummary: '22°/s' },
+  'CP-LEG-LEFT-NO-HIP-PITCH': { hwStatus: 'sim', note: '左大腿前后摆动坏了', speedSummary: '22°/s' },
+  'CP-LEG-RIGHT-NO-HIP-PITCH': { hwStatus: 'sim', note: '右大腿前后摆动坏了', speedSummary: '22°/s' },
+  'CP-LEG-LEFT-NO-KNEE': { hwStatus: 'sim', note: '左膝弯曲坏了', speedSummary: '20°/s' },
+  'CP-LEG-RIGHT-NO-KNEE': { hwStatus: 'sim', note: '右膝弯曲坏了', speedSummary: '20°/s' },
+  'CP-LEG-LEFT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '左脚踝上下勾压坏了', speedSummary: '20°/s' },
+  'CP-LEG-RIGHT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '右脚踝上下勾压坏了', speedSummary: '20°/s' },
+  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': { hwStatus: 'sim', note: '左脚左右拧转坏了', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': { hwStatus: 'sim', note: '右脚左右拧转坏了', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': { hwStatus: 'sim', note: '左脚踝左右侧翻坏了', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': { hwStatus: 'sim', note: '右脚踝左右侧翻坏了', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': { hwStatus: 'gen2_hw', note: '左大腿向外分开坏了', speedSummary: '14°/s' },
+  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': { hwStatus: 'sim', note: '右大腿向外分开坏了', speedSummary: '14°/s' },
+  'SJ-13': { hwStatus: 'sim', note: '单独检测右肩前后摆动', speedSummary: '15°/s' },
+  'SJ-14': { hwStatus: 'sim', note: '单独检测右肩侧向平举', speedSummary: '15°/s' },
+  'SJ-15': { hwStatus: 'sim', note: '单独检测右肘弯曲', speedSummary: '15°/s' },
+  'SJ-16': { hwStatus: 'sim', note: '单独检测左肩前后摆动', speedSummary: '15°/s' },
+  'SJ-17': { hwStatus: 'sim', note: '单独检测左肩侧向平举', speedSummary: '15°/s' },
+  'SJ-18': { hwStatus: 'sim', note: '单独检测左肘弯曲', speedSummary: '15°/s' },
+  'SJ-19': { hwStatus: 'sim', note: '单独检测右手爪开合', speedSummary: '15°/s' },
+  'SJ-20': { hwStatus: 'sim', note: '单独检测左手爪开合', speedSummary: '15°/s' },
+  'SJ-21': { hwStatus: 'sim', note: '单独检测头部左右转动', speedSummary: '15°/s' },
+  'SJ-22': { hwStatus: 'sim', note: '单独检测头部上下点头', speedSummary: '15°/s' }
 };
 
 function resolveCatalogGroup(c) {
@@ -785,10 +807,14 @@ function enrichCase(c, idx) {
     ? PRIMARY_ORDER.get(c.testId)
     : groupBaseOrder + (c.mode === 'single_axis' ? c.jointIds[0] : idx + 1);
   const meta = CASE_CATALOG_META[c.testId] || {};
+  const avoidsJointIds = Array.isArray(c.avoidsJointIds)
+    ? [...c.avoidsJointIds]
+    : (Array.isArray(meta.avoidsJointIds) ? [...meta.avoidsJointIds] : []);
   const durationSec = computeDefaultDurationSec(c);
   const defaultSpeed = c.trajectorySpec.maxSpeedDegPerSec;
+  const jointMeta = c.jointIds && c.jointIds.length ? joints[c.jointIds[0] - 1] : null;
   const note = meta.note || (c.mode === 'single_axis'
-    ? `${joints[c.jointIds[0] - 1].name}单轴点测（±${c.trajectorySpec.amplitudeDeg}°）`
+    ? `单独检测${(jointMeta && (jointMeta.label || jointMeta.name)) || ('J' + c.jointIds[0])}`
     : (CASE_TITLES[c.testId] || c.testId));
   return {
     ...c,
@@ -796,6 +822,7 @@ function enrichCase(c, idx) {
     testedJointIds,
     clearanceJointIds,
     supportJointIds,
+    ...(avoidsJointIds.length ? { avoidsJointIds } : {}),
     catalogGroup,
     catalogOrder,
     durationSec,

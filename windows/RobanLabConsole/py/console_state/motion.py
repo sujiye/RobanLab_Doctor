@@ -118,7 +118,7 @@ def slim_motion_registry(reg):
         }
     case_keys = (
         "testId", "title", "version", "jointIds", "testedJointIds", "clearanceJointIds",
-        "supportJointIds", "mode", "lifecycle", "requiresSuspension", "supportProfile",
+        "supportJointIds", "avoidsJointIds", "mode", "lifecycle", "requiresSuspension", "supportProfile",
         "kinematicConstraint", "allowCommissioning", "observationChecklist",
         "catalogGroup", "catalogOrder", "durationSec", "hwStatus", "note",
         "speedSummary", "isSuspendedSpecial", "usageHint",
@@ -158,7 +158,7 @@ def slim_motion_case(preview):
     slim_tc = {k: tc.get(k) for k in (
         "testId", "title", "version", "jointIds", "mode", "lifecycle", "requiresSuspension",
         "supportProfile", "kinematicConstraint", "allowCommissioning", "trajectorySpec", "thresholds",
-        "observationChecklist", "testedJointIds", "clearanceJointIds", "supportJointIds",
+        "observationChecklist", "testedJointIds", "clearanceJointIds", "supportJointIds", "avoidsJointIds",
         "catalogGroup", "durationSec", "hwStatus", "note", "speedSummary",
         "isSuspendedSpecial", "usageHint",
     )}

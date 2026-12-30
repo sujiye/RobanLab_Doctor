@@ -132,24 +132,22 @@ function renderCaseList(m, cases, catalogGroups) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
       ${groups.map((g) => `<button class="btn ${currentGroup === g.key ? 'btn-primary' : 'btn-outline'} btn-xs" data-action="motion-filter-group" data-group="${esc(g.key)}">${esc(g.label)} (${esc(g.count)})</button>`).join('')}
     </div>
-    ${!legacy && currentGroup === 'primary' ? '<div class="small faint" style="margin-bottom:6px">日常全检仅需前 4 项（约 115s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。</div>' : ''}
+    ${!legacy && currentGroup === 'primary' ? '<div class="small faint" style="margin-bottom:6px">日常全检跑前 4 项即可；第 5 项与平地双腿二选一，平时一般不用跑。</div>' : ''}
     <div class="motion-case-list" style="max-height:290px;overflow:auto;border:1px solid var(--line)">
       ${visibleCases.map((item) => {
         const active = item.testId === selected;
-        return `<button class="motion-case-row ${active ? 'is-active' : ''}" data-action="motion-select-case" data-case="${esc(item.testId)}" style="display:flex;width:100%;gap:8px;align-items:flex-start;text-align:left;padding:8px 9px;border:0;border-bottom:1px solid var(--line);background:${active ? 'var(--surface-2)' : 'transparent'};cursor:pointer">
-          <div style="min-width:170px">
-            <div class="mono" style="font-weight:700">${esc(item.testId)}</div>
+        return `<button class="motion-case-row ${active ? 'is-active' : ''}" data-action="motion-select-case" data-case="${esc(item.testId)}" style="display:flex;width:100%;gap:8px;align-items:center;text-align:left;padding:8px 9px;border:0;border-bottom:1px solid var(--line);background:${active ? 'var(--surface-2)' : 'transparent'};cursor:pointer">
+          <div style="width:176px;flex:0 0 176px;overflow:hidden">
+            <div class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.testId)}</div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">
               ${item.requiresSuspension ? pill('悬空', 'warn') : pill('平地', 'ok')}
-              ${item.isSuspendedSpecial ? pill('悬空专项', 'muted') : ''}
+              ${item.isSuspendedSpecial ? pill('二选一', 'muted') : ''}
             </div>
           </div>
           <div style="flex:1;min-width:0">
             <div class="small">${esc(item.note || item.title || '')}</div>
             ${item.usageHint ? `<div class="small" style="color:var(--amber, #b45309);margin-top:2px">${esc(item.usageHint)}</div>` : ''}
-            <div class="small faint mono" style="margin-top:2px">J${(item.testedJointIds || item.jointIds || []).join(', J')}${item.speedSummary ? ' · ' + esc(item.speedSummary) : ''}${item.durationSec != null ? ' · ' + esc(item.durationSec) + 's' : ''}</div>
           </div>
-          ${pill(LIFECYCLE_LABEL[item.lifecycle] || item.lifecycle || '未知', lifecycleTone(item.lifecycle))}
         </button>`;
       }).join('')}
     </div>

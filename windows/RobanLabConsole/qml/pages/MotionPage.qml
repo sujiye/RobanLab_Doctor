@@ -304,6 +304,25 @@ Item {
     function robotDisplay(r, idx) {
         return (r && r.alias) ? r.alias : ("robot-" + (idx + 1));
     }
+    function previewDisabledJoints() {
+        var base = (root.prepared && root.prepared.disabledJointIds) ? root.prepared.disabledJointIds : root.selectedJoints;
+        var out = [];
+        var i, id;
+        for (i = 0; i < (base || []).length; i++) {
+            id = Number(base[i]);
+            if (id >= 1 && id <= 22 && out.indexOf(id) < 0) out.push(id);
+        }
+        var cur = caseById(root.m.selectedCaseId);
+        var avoids = (cur && cur.avoidsJointIds) ? cur.avoidsJointIds : [];
+        if (!avoids.length && root.casePreview && root.casePreview.testCase && root.casePreview.testCase.avoidsJointIds) {
+            avoids = root.casePreview.testCase.avoidsJointIds;
+        }
+        for (i = 0; i < avoids.length; i++) {
+            id = Number(avoids[i]);
+            if (id >= 1 && id <= 22 && out.indexOf(id) < 0) out.push(id);
+        }
+        return out;
+    }
     function selectedTitle() {
         var c = caseById(root.m.selectedCaseId || "");
         if (c && c.title) return c.title;
@@ -489,11 +508,16 @@ Item {
                             spacing: 5
                             visible: !!(root.m.selectedCaseId || "").length
                             Pill { text: root.selectedTitle(); tone: "accent" }
+                            Pill {
+                                visible: root.previewDisabledJoints().length > 0
+                                text: "故障关节：" + root.previewDisabledJoints().map(function(id) { return "J" + id + " " + OverviewData.jointShort(id); }).join("、")
+                                tone: "fail"
+                            }
                         }
                         MotionPreview {
                             Layout.fillWidth: true
                             preview: root.m.preview || null
-                            disabledJoints: (root.prepared && root.prepared.disabledJointIds) ? root.prepared.disabledJointIds : root.selectedJoints
+                            disabledJoints: root.previewDisabledJoints()
                             stageHeight: root.previewStageHeight()
                         }
                     }
@@ -744,7 +768,7 @@ Item {
                         Text {
                             visible: !root.isLegacyRegistry() && root.caseCategory === "primary"
                             Layout.fillWidth: true
-                            text: "日常全检仅需前 4 项（约 115 s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。"
+                            text: "日常全检跑前 4 项即可；第 5 项与平地双腿二选一，平时一般不用跑。"
                             color: pal.muted
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -776,9 +800,11 @@ Item {
                                             anchors.right: parent.right
                                             anchors.top: parent.top
                                             anchors.margins: 6
-                                            spacing: 8
+                                            spacing: 10
                                             ColumnLayout {
-                                                Layout.preferredWidth: 158
+                                                Layout.preferredWidth: 168
+                                                Layout.maximumWidth: 168
+                                                clip: true
                                                 spacing: 3
                                                 Text {
                                                     Layout.fillWidth: true
@@ -789,20 +815,17 @@ Item {
                                                     font.weight: Font.DemiBold
                                                     elide: Text.ElideRight
                                                 }
-                                                RowLayout {
-                                                    spacing: 3
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
                                                     Pill {
                                                         text: modelData.requiresSuspension === true ? "悬空" : "平地"
                                                         tone: modelData.requiresSuspension === true ? "warn" : "ok"
                                                     }
                                                     Pill {
                                                         visible: modelData.isSuspendedSpecial === true
-                                                        text: "悬空专项"
+                                                        text: "二选一"
                                                         tone: "muted"
-                                                    }
-                                                    Pill {
-                                                        text: OverviewData.hwLabel(modelData.hwStatus)
-                                                        tone: OverviewData.hwTone(modelData.hwStatus)
                                                     }
                                                 }
                                             }
@@ -822,17 +845,6 @@ Item {
                                                     text: modelData.usageHint || ""
                                                     color: pal.warn
                                                     font.pixelSize: 11
-                                                    wrapMode: Text.Wrap
-                                                }
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: "检测轴 " + (modelData.testedJointIds || modelData.jointIds || []).map(function(j) { return "J" + j; }).join(",")
-                                                        + (((modelData.clearanceJointIds || []).length) ? " · 辅助轴 " + modelData.clearanceJointIds.map(function(j) { return "J" + j; }).join(",") : "")
-                                                        + " · " + (modelData.speedSummary || "—°/s")
-                                                        + " · " + (modelData.durationSec !== undefined && modelData.durationSec !== null ? modelData.durationSec + "s" : "—s")
-                                                    color: pal.faint
-                                                    font.pixelSize: 11
-                                                    font.family: "Consolas"
                                                     wrapMode: Text.Wrap
                                                 }
                                             }

@@ -2677,6 +2677,9 @@ QtObject {
     motion_qml = (ROOT / "qml/pages/MotionPage.qml").read_text(encoding="utf-8")
     assert "本地规则 + DeepSeek 按需复核" not in motion_qml and "本地规则" not in motion_qml
     assert "root.prepared.disabledJointIds" in motion_qml
+    assert "previewDisabledJoints()" in motion_qml
+    assert "OverviewData.hwLabel(" not in motion_qml
+    assert '"检测轴 "' not in motion_qml
     # 确保 Flow 直接子项中无 anchors.verticalCenter（口语示例/快捷预设已拆出 Flow）
     assert 'Text { text: "口语示例："' not in motion_qml and 'Text { text: "快捷预设："' not in motion_qml
     inspector_qml = (ROOT / "qml/components/Inspector.qml").read_text(encoding="utf-8")

@@ -22,6 +22,12 @@ test('22 joint identities, coverage and all trajectories through standalone Pyth
   ]);
   assert.equal(cases[0].testId,'CP-HEAD-SWEEP');
   assert.equal(new Set(cases.map(c => c.testId)).size,cases.length);
+  for (const c of cases) {
+    assert.ok(c.note && !String(c.note).includes('undefined'), `用例 ${c.testId} 描述缺失或含 undefined: ${c.note}`);
+    if (c.catalogGroup === 'degraded_arm' || c.catalogGroup === 'degraded_leg') {
+      assert.ok(Array.isArray(c.avoidsJointIds) && c.avoidsJointIds.length > 0, `降级用例 ${c.testId} 必须标出故障关节 avoidsJointIds`);
+    }
+  }
   const allExec = registry.allExecutableCases();
   assert.equal(allExec.length,49);
   assert.deepEqual(coverage,{

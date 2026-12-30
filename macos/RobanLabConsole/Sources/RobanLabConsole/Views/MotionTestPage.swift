@@ -855,15 +855,12 @@ struct MotionPageContent: View {
                     Text(item.testId)
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     Spacer()
-                    Pill(text: MotionTestOptions.lifecycleLabel(item.lifecycle), tone: MotionTestOptions.lifecycleTone(item.lifecycle))
                     if item.isSuspendedSpecial == true {
-                        Pill(text: "悬空专项", tone: "muted")
+                        Pill(text: "二选一", tone: "muted")
                     }
-                    if item.requiresSuspension == true {
-                        Pill(text: "悬吊", tone: "warn")
-                    }
+                    Pill(text: item.requiresSuspension == true ? "悬空" : "平地", tone: item.requiresSuspension == true ? "warn" : "ok")
                 }
-                Text(item.displayTitle)
+                Text(item.note ?? item.displayTitle)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(palette.text)
                     .lineLimit(2)
@@ -872,21 +869,9 @@ struct MotionPageContent: View {
                     Text(hint)
                         .font(.system(size: 9.5))
                         .foregroundStyle(palette.orange)
-                        .lineLimit(3)
+                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
-                HStack(spacing: 4) {
-                    Text(MotionTestOptions.jointList(item.effectiveJointIds))
-                    if let spd = item.speedSummary, !spd.isEmpty {
-                        Text("· \(spd)")
-                    }
-                    if let dur = item.durationSec {
-                        Text(String(format: "· %.1fs", dur))
-                    }
-                }
-                .font(.system(size: 8.5))
-                .foregroundStyle(palette.faint)
-                .lineLimit(1)
             }
             .padding(7)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -105,6 +105,7 @@ struct MotionCase: Decodable, Equatable, Identifiable {
     var testedJointIds: [Int]? = nil
     var clearanceJointIds: [Int]? = nil
     var supportJointIds: [Int]? = nil
+    var avoidsJointIds: [Int]? = nil
     var title: String? = nil
     var name: String? = nil
     var catalogGroup: String? = nil
@@ -245,6 +246,7 @@ struct MotionPrepared: Decodable, Equatable {
     var testedJointIds: [Int]? = nil
     var clearanceJointIds: [Int]? = nil
     var supportJointIds: [Int]? = nil
+    var avoidsJointIds: [Int]? = nil
     var mirrorPairs: [[Int]]? = nil
     var supportProfile: String? = nil
     var disabledJointIds: [Int]? = nil
@@ -396,6 +398,7 @@ struct MotionPlanStep: Decodable, Equatable, Identifiable {
     var testedJointIds: [Int]? = nil
     var clearanceJointIds: [Int]? = nil
     var supportJointIds: [Int]? = nil
+    var avoidsJointIds: [Int]? = nil
     var requiresSuspension: Bool? = nil
     var supportProfile: String? = nil
     var degraded: Bool? = nil
