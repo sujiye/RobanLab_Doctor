@@ -17,6 +17,8 @@ PanelBox {
     property var toolsSig: ""
     property var noticesList: []
     property var noticesSig: ""
+    property var widgetsList: []
+    property var widgetsSig: ""
     property var proposalObj: null
     property var proposalSig: ""
     property var payloadRef: null
@@ -48,6 +50,12 @@ PanelBox {
         if (noticeSig !== root.noticesSig) {
             root.noticesSig = noticeSig;
             root.noticesList = notices;
+        }
+        var widgets = m.widgets || [];
+        var widgetSig = JSON.stringify(widgets);
+        if (widgetSig !== root.widgetsSig) {
+            root.widgetsSig = widgetSig;
+            root.widgetsList = widgets;
         }
         var prop = m.proposal || null;
         var propSig = prop ? JSON.stringify(prop) : "";
@@ -165,6 +173,14 @@ PanelBox {
         markdown: !root.streamingNow
         color: pal.text
         font.pixelSize: 14
+    }
+
+    Repeater {
+        model: root.widgetsList
+        delegate: ChatWidget {
+            required property var modelData
+            widget: modelData
+        }
     }
 
     ProposalCard {

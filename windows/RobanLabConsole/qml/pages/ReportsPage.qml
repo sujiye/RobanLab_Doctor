@@ -14,6 +14,7 @@ Item {
         return null;
     }
     property var filtered: []
+    property int fleetOpenSeen: 0
 
     function refreshFiltered() {
         var q = String(root.st.reportQuery || "").trim().toLowerCase();
@@ -30,11 +31,24 @@ Item {
         }
         root.filtered = out;
     }
+    function handleFleetOpen() {
+        var req = Number(root.st.fleetOpenRequest || 0);
+        if (req <= 0) {
+            root.fleetOpenSeen = 0;
+            return;
+        }
+        if (req === root.fleetOpenSeen) return;
+        root.fleetOpenSeen = req;
+        var rid = String(root.st.fleetFocusRobotId || "");
+        if (rid.length > 0) fleet.openWithRobot(rid);
+        else fleet.open();
+        app.chat_widget_consume_fleet_open();
+    }
 
-    Component.onCompleted: { root.refreshFiltered(); Qt.callLater(function() { app.load_route_data(); }); }
+    Component.onCompleted: { root.refreshFiltered(); root.handleFleetOpen(); Qt.callLater(function() { app.load_route_data(); }); }
     Connections {
         target: app
-        function onStateChanged() { root.refreshFiltered(); }
+        function onStateChanged() { root.refreshFiltered(); root.handleFleetOpen(); }
     }
 
     ColumnLayout {

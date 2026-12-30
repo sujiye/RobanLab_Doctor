@@ -29,6 +29,7 @@ Popup {
     property string secretText: ""
     property string editHost: ""
     property string editLabel: ""
+    property string pendingFocusId: ""
     readonly property var batch: st.fleetBatch || null
     function batchStatusLabel(s) {
         if (s === "running") return "执行中";
@@ -85,9 +86,25 @@ Popup {
         changed = false
         app.fleet_action("list", "", "", "")
     }
+    function openWithRobot(id) {
+        box.pendingFocusId = String(id || "")
+        box.open()
+    }
+    onDevicesChanged: {
+        if (!box.pendingFocusId) return
+        for (var i = 0; i < box.devices.length; i++) {
+            var d = box.devices[i] || ({})
+            if (String(d.id || "") === box.pendingFocusId) {
+                box.selected = [box.pendingFocusId]
+                box.changed = true
+                box.pendingFocusId = ""
+                return
+            }
+        }
+    }
     onOpened: if (!busy) refresh()
     onClosed: {
-        secretText = ""; approval.checked = false; newIdText = ""; newHostText = ""
+        secretText = ""; approval.checked = false; newIdText = ""; newHostText = ""; pendingFocusId = ""
         app.load_reports(true)
     }
     background: Rectangle { color: pal.panel; radius: 14; border.color: pal.lineStrong }

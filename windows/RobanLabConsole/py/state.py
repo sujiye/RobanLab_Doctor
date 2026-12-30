@@ -27,6 +27,7 @@ from console_state.model import ModelMixin
 from console_state.commands import CommandsMixin
 from console_state.code_repair import CodeRepairMixin
 from console_state.motion import MotionMixin
+from console_state.chat_widgets import ChatWidgetsMixin
 
 
 class AppState(
@@ -47,6 +48,7 @@ class AppState(
     CommandsMixin,
     CodeRepairMixin,
     MotionMixin,
+    ChatWidgetsMixin,
 ):
     stateChanged = Signal()
     composerTextChanged = Signal()
@@ -120,6 +122,11 @@ class AppState(
             "kbSourceDetail": None,
             "kbSourceLoading": False,
             "motion": self._empty_motion(),
+            "chatWidgetStates": {},
+            "chatWidgetCatalog": {"registry": None, "loading": False, "error": ""},
+            "fleetSummary": {},
+            "fleetOpenRequest": 0,
+            "fleetFocusRobotId": "",
             "fleetRobots": [],
             "fleetBusy": False,
             "fleetMessage": "",

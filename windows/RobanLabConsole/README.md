@@ -11,7 +11,7 @@ windows/RobanLabConsole/
 ├─ py/
 │  ├─ main.py              QMainWindow + QQuickWidget，菜单、窗口状态、关闭警告
 │  ├─ state.py             AppState 组合入口、信号、共享状态、UI 线程派发
-│  ├─ console_state/       会话、运行 SSE、审批、模型、标定、诊断、知识库（含热力图/检索）、运动测试、报告和多机台账
+│  ├─ console_state/       会话、运行 SSE、审批、模型、标定、诊断、知识库（含热力图/检索）、运动测试、报告、多机台账与会话活动窗口
 │  ├─ api.py               APIClient：requests JSON + 字节级 SSE 解析
 │  ├─ server_launcher.py   本地 Node 服务启动与工作区播种（%APPDATA%\RobanLab Doctor\workspace）
 │  ├─ theme.py             Hypergryph 浅色/深色双主题调色板（QML 上下文属性 pal）
@@ -20,7 +20,7 @@ windows/RobanLabConsole/
 │  └─ markdown_util.py     SwiftUI Markdown.swift 的 Python 移植
 ├─ qml/
 │  ├─ Main.qml             三栏骨架：Sidebar 246 / 内容 / Inspector 296 + sheet + toast
-│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演与轨迹弧线）、MotionDecisionTree（降级决策树）、MotionRuleCard 等
+│  ├─ components/          Sidebar、Topbar、Welcome、ChatView、ModelMessage、ChatWidget（会话内联活动窗口）、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演与轨迹弧线）、MotionDecisionTree（降级决策树）、MotionRuleCard 等
 │  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、CalibrationPage、MotionPage（含总览数据 motionOverviewData.js）、DiagnosisPage、SafetyPage
 │  └─ sheets/              Connect / Settings / Model / Approval / Control / Confirm / Artifact / CaseDetail
 ├─ assets/icon.ico         应用图标
@@ -89,6 +89,13 @@ python package_native.py
 - 「学生代码受控修复」：模型提出 `code_repair` 动作卡（targetPath + edits）后，点击按钮打开修复弹窗，
   显示服务端内存生成的 Unified Diff 预览；点击“确认写入并静态复测”后走一次性 `planId`（20 分钟有效）写入，
   写入前自动备份到目标目录 `.roban-doctor-backups/`，写入后只做静态复测，不会运行脚本；可在“本会话备份”中回滚。
+- 「会话内联活动窗口」：客户端在 `/api/chat` 上下文中声明 `supportsWidgets=true`，模型可调用 `render_widget`
+  在回答下方嵌入可交互窗口，经 SSE `widget` 事件下发并即时渲染（每次回复最多 3 个）：
+  - `choices`：快捷回复选项，点击即作为下一条用户消息发送（模型未配置时按普通意图处理）；
+  - `motion_panel`：22 关节隔离点选、支撑工况切换、用例选择与只读降级验机队列（自动刷新 `/api/motion/plan-suite`），
+    「填入运动测试页」只填状态并重新生成方案，不确认故障、不生成预演、不执行运动；
+  - `fleet_panel`：实验室台账总览、设备状态/隔离关节、单机验收报告生成与全文预览，可跳转到台账弹窗并定位设备；
+  - 窗口只调用只读接口，修改台账/执行运动仍需用户在对应页面按流程确认，工具结果不含机器人 IP/用户名/端口。
 - 「描述问题 → 自主诊断 Agent」：已配置模型时，描述故障（消息带当前 IP 如 `192.0.2.10 右臂抬不起来`，
   或会话已连接）会先把地址做只读 SSH 验证自动连接，然后交给模型 Agent：它可多轮自主调用
   `robot_run_tests`（自选靶向实测项）、`robot_exec`（机器人 SSH 全权限执行：读/改/运行；高危命令经 `exec_confirm` 弹窗人工批准）、`run_diagnosis_workflow`

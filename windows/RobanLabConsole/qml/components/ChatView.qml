@@ -15,7 +15,16 @@ Item {
         }
         return n;
     }
-    readonly property int scrollKey: messages.length * 1000 + logsCount
+    readonly property int scrollKey: {
+        var cards = 0;
+        for (var i = 0; i < root.messages.length; i++) {
+            var item = root.messages[i] || ({});
+            if (item.type !== "model") continue;
+            var msg = item.message || ({});
+            cards += (msg.widgets || []).length + (msg.proposal ? 1 : 0);
+        }
+        return root.messages.length * 10000 + cards * 1000 + root.logsCount;
+    }
 
     ColumnLayout {
         anchors.fill: parent

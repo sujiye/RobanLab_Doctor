@@ -133,7 +133,7 @@ npm run client
   `run_diagnosis_workflow`（只读工作流）、`diagnose_student_code`（学生代码诊断+补丁草案）、
   `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script`、`render_widget` 等；工具循环默认不限制轮数，
   由模型自行收尾或用户点击“停止”中止（如需调试限制可显式设置 `ROBAN_AGENT_MAX_ROUNDS` 为正整数）。
-  对声明 `supportsWidgets` 的客户端（macOS Swift），`render_widget` 会在回答下方渲染只读活动窗口
+  对声明 `supportsWidgets` 的客户端（macOS Swift / Windows 原生客户端），`render_widget` 会在回答下方渲染只读活动窗口
   （`choices` 快捷回复 / `motion_panel` 运动测试规划 / `fleet_panel` 实验室台账总览，SSE `widget` 事件，每次回复最多 3 个）；
   窗口交互由客户端完成，不执行运动、不修改台账，工具结果不含机器人 IP。
 - **零位标定**：关节选择、期望/实测角、capture JSON、候选 offset、备份/补丁/apply 脚本、复检。

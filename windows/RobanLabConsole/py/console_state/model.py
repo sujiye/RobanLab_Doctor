@@ -102,6 +102,21 @@ class ModelMixin:
                 elif item.get("type") == "model":
                     msg = item.get("message") or {}
                     clean = str(msg.get("text") or "").strip()
+                    widgets = msg.get("widgets") if isinstance(msg.get("widgets"), list) else []
+                    if widgets:
+                        kinds = []
+                        for w in widgets:
+                            if isinstance(w, dict):
+                                label = {
+                                    "choices": "快捷回复选项",
+                                    "motion_panel": "运动测试规划窗口",
+                                    "fleet_panel": "实验室台账窗口",
+                                }.get(w.get("kind"), "活动窗口")
+                                if label not in kinds:
+                                    kinds.append(label)
+                        if kinds:
+                            note = "[已向用户展示活动窗口：" + "、".join(kinds) + "]"
+                            clean = (clean + "\n" + note) if clean else note
                     if clean and not msg.get("error"):
                         items.append({"role": "assistant", "content": clean[:6000]})
         if len(items) > 16:
@@ -129,6 +144,8 @@ class ModelMixin:
         ms = self.s.get("modelStatus") or {}
         if ms.get("model"):
             ctx["model"] = ms["model"]
+        # 本客户端支持模型在回答中嵌入交互活动窗口（render_widget）。
+        ctx["supportsWidgets"] = True
         run = self._latest_completed_run()
         if run:
             data = run.get("result") or run.get("data") or {}
@@ -154,8 +171,8 @@ class ModelMixin:
         if not session:
             return
         msg_id = str(uuid.uuid4())
-        message = {"id": msg_id, "text": "", "thinking": "", "tools": [], "proposal": None,
-                   "notices": [], "error": None, "streaming": True}
+        message = {"id": msg_id, "text": "", "thinking": "", "tools": [], "widgets": [],
+                   "proposal": None, "notices": [], "error": None, "streaming": True}
         self.append_to_session(session["id"], {"type": "model", "message": message})
         self.s["modelBusy"] = True
         self.notify()
@@ -246,6 +263,20 @@ class ModelMixin:
                         tools[i]["summary"] = event.get("summary")
                         break
             self._update_model_message(message_id, done)
+        elif etype == "widget":
+            widget = event.get("widget")
+            if isinstance(widget, dict) and str(widget.get("kind") or "") in ("choices", "motion_panel", "fleet_panel"):
+                wid = str(widget.get("id") or "").strip()
+                if wid:
+                    snapshot = dict(widget)
+                    def add_widget(m):
+                        lst = m.setdefault("widgets", [])
+                        if not any(isinstance(w, dict) and w.get("id") == wid for w in lst):
+                            lst.append(snapshot)
+                    self._update_model_message(message_id, add_widget)
+                    init = getattr(self, "_cw_init_widget", None)
+                    if callable(init):
+                        init(snapshot)
         elif etype == "proposal":
             params = event.get("params") or {}
             desc = params.get("description") if isinstance(params, dict) else None
@@ -358,3 +389,5 @@ class ModelMixin:
             self.navigate("reports")
         elif action == "open_safety":
             self.navigate("safety")
+        elif action == "fleet_manage":
+            self.chat_widget_open_fleet("")
