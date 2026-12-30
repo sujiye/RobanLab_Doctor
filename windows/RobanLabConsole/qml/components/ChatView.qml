@@ -102,6 +102,7 @@ Item {
                             sourceComponent: mtype === "user" ? userComp
                                 : mtype === "notice" ? noticeComp
                                 : mtype === "run" ? runComp
+                                : mtype === "inspection" ? inspectionComp
                                 : mtype === "model" ? modelComp : null
                             onLoaded: {
                                 if (!item) return;
@@ -177,5 +178,6 @@ Item {
     Component { id: userComp; UserBubble {} }
     Component { id: noticeComp; NoticeBubble {} }
     Component { id: runComp; RunMessage {} }
+    Component { id: inspectionComp; InspectionCard {} }
     Component { id: modelComp; ModelMessage {} }
 }

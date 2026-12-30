@@ -289,6 +289,11 @@ class ComposerMixin:
                 self.go_calibration(intent_obj.get("tab") or "calibrate")
             elif page:
                 self.navigate(page)
+        elif kind == "inspection":
+            if hasattr(self, "start_comprehensive_inspection"):
+                self.start_comprehensive_inspection()
+            else:
+                self.start_action_run("workflow", "selfcheck")
         elif kind == "focus_composer":
             self.focus_composer()
         elif kind == "connect":

@@ -156,6 +156,8 @@ class RunsMixin:
                 self.toast("计划不可执行", "没有可自动执行的安全计划", "warn")
         if run.get("demo") and run.get("status") == "completed":
             self.toast("演示完成", run.get("label") or "", "ok")
+        if hasattr(self, "_on_selfcheck_finished_for_inspection"):
+            self._on_selfcheck_finished_for_inspection(session_id, run)
         self.notify()
         self.refresh_status()
 

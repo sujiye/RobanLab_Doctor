@@ -28,6 +28,7 @@ from console_state.commands import CommandsMixin
 from console_state.code_repair import CodeRepairMixin
 from console_state.motion import MotionMixin
 from console_state.chat_widgets import ChatWidgetsMixin
+from console_state.inspection import InspectionMixin
 
 
 class AppState(
@@ -49,6 +50,7 @@ class AppState(
     CodeRepairMixin,
     MotionMixin,
     ChatWidgetsMixin,
+    InspectionMixin,
 ):
     stateChanged = Signal()
     composerTextChanged = Signal()
@@ -142,6 +144,8 @@ class AppState(
             "kbSourceDetail": None,
             "kbSourceLoading": False,
             "motion": self._empty_motion(),
+            "inspections": {},
+            "activeInspectionMotion": None,
             "chatWidgetStates": {},
             "chatWidgetCatalog": {"registry": None, "loading": False, "error": ""},
             "fleetSummary": {},
@@ -401,8 +405,9 @@ class AppState(
         runs = s.get("runs", {})
         running = next((r for r in runs.values() if r.get("status") == "running"), None)
         motion_exec = bool((s.get("motion") or {}).get("executing"))
+        insp_exec = bool((s.get("activeInspectionMotion") or {}).get("executing"))
         s["activeSession"] = active
-        s["hasRunningRun"] = (running is not None) or motion_exec
+        s["hasRunningRun"] = (running is not None) or motion_exec or insp_exec
         s["runningRun"] = running
         s["currentRun"] = runs.get(s.get("currentRunID"))
         s["approvalPlan"] = active.get("lastPlan") if active else None
