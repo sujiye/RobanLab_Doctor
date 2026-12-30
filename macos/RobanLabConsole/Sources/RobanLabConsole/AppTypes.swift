@@ -110,6 +110,8 @@ struct ModelMessage: Identifiable {
     var text: String = ""
     var thinking: String = ""
     var tools: [ToolTraceItem] = []
+    /// 服务端 render_widget 生成的内联活动窗口（按展示顺序）。
+    var widgets: [ChatWidget] = []
     var proposal: ProposalInfo?
     var notices: [String] = []
     var error: String?

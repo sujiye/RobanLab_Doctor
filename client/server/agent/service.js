@@ -15,7 +15,8 @@ const { clipAgentText, readRepoFileForAgent } = require('./repository.js');
 const { redactIps, dataRel } = require('../paths.js');
 const { sessions } = require('../runtime.js');
 const { loadRulesInfo, listKb, listReports, resolveReport } = require('../artifacts.js');
-const { KB_ROOT, PLAN_TTL_MS } = require('../config.js');
+const fleetRegistry = require('../../../skills/fleet-registry');
+const { DATA_ROOT, KB_ROOT, PLAN_TTL_MS } = require('../config.js');
 const {
   robotReadForAgent, robotTestsForAgent, runWorkflowForAgent, compareRobotsForAgent
 } = require('./tasks.js');
@@ -273,6 +274,7 @@ async function modifyStudentCodeForAgent(args, sessionId) {
 }
 
 const modelService = createModelService({
+  listFleet: () => fleetRegistry.list(DATA_ROOT),
   motionResult: (sessionId,id) => {
     const records = sessions.get(sessionId)?.motionExecutions;
     const record = id ? records?.get(id) : Array.from(records?.values() || []).at(-1);

@@ -131,8 +131,11 @@ npm run client
   提案卡明确标注“由客户端安全流程执行；模型不会自动运行”，真实修复/代码写入仍需用户在确认框批准。
   Agent 工具：`robot_exec`（机器人 SSH 全权限执行；高危需 `exec_confirm` 人工确认）、`robot_run_tests`（自选靶向实测项）、
   `run_diagnosis_workflow`（只读工作流）、`diagnose_student_code`（学生代码诊断+补丁草案）、
-  `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script` 等；工具循环默认不限制轮数，
+  `search_manuals`、`read_repo_file`、`search_kb`、`inspect_student_script`、`render_widget` 等；工具循环默认不限制轮数，
   由模型自行收尾或用户点击“停止”中止（如需调试限制可显式设置 `ROBAN_AGENT_MAX_ROUNDS` 为正整数）。
+  对声明 `supportsWidgets` 的客户端（macOS Swift），`render_widget` 会在回答下方渲染只读活动窗口
+  （`choices` 快捷回复 / `motion_panel` 运动测试规划 / `fleet_panel` 实验室台账总览，SSE `widget` 事件，每次回复最多 3 个）；
+  窗口交互由客户端完成，不执行运动、不修改台账，工具结果不含机器人 IP。
 - **零位标定**：关节选择、期望/实测角、capture JSON、候选 offset、备份/补丁/apply 脚本、复检。
 - **关节识别**：基线 → 手动转动 → 识别变化量 → 手动归零 → 生成 offset。
 - **视觉诊断**：描述 + 图片 + 结构化视觉观察 + 可选只读 probe/selfcheck。
@@ -169,6 +172,7 @@ client/server.js（零依赖 HTTP）
           ├── 只读机器人工具（仅当前会话已连接机器人，地址不进模型上下文）：
           │   robot_exec（读/改/运行全权限，高危经 exec_confirm 人工确认）/ robot_run_tests / run_diagnosis_workflow（永不带 --confirm）
           ├── diagnose_student_code → 多轮学生代码诊断 Agent + 补丁草案（不写文件）
+          ├── render_widget → 活动窗口（choices 快捷回复 / motion_panel 运动规划 / fleet_panel 台账总览，仅声明支持的客户端）
           └── propose_action → 动作卡 → 用户点击 → 上面同一套安全门禁
 ```
 
@@ -217,7 +221,7 @@ client/server.js（零依赖 HTTP）
 | POST | `/api/model/config` | 保存 Base URL/模型/可选的新 Key（只进进程内存） |
 | POST | `/api/model/test` | 用当前配置做一次真实连通性测试 |
 | POST | `/api/model/clear` | 清除内存 Key，回退到环境变量（如果有） |
-| POST | `/api/chat` | 模型流式对话（SSE：start/thinking/delta/tool/proposal/done） |
+| POST | `/api/chat` | 模型流式对话（SSE：start/thinking/delta/tool/widget/proposal/done；`widget` 仅在客户端上下文声明 `supportsWidgets=true` 时出现） |
 
 ## 测试
 
@@ -248,7 +252,7 @@ client/
 ├── server.js                  # HTTP 启停与桌面端调用入口
 ├── server/                    # 路由、会话、任务、设备互斥、Agent 服务与文件访问
 ├── model.js                   # 模型服务入口与配置
-├── model/                     # 协议、工具目录、调用分派、流式消息和动作卡
+├── model/                     # 协议、工具目录、调用分派、流式消息、动作卡与活动窗口（widgets.js）
 ├── public/
 │   ├── index.html             # 应用壳 + SVG 图标
 │   ├── styles.css             # 基础布局与组件

@@ -16,7 +16,8 @@ const ACTIONS = {
   connect_robot: { label: '连接机器人', button: '连接机器人', safe: true },
   open_kb: { label: '知识库', button: '打开知识库', safe: true },
   open_reports: { label: '报告', button: '打开报告', safe: true },
-  open_safety: { label: '安全规则', button: '打开安全规则', safe: true }
+  open_safety: { label: '安全规则', button: '打开安全规则', safe: true },
+  fleet_manage: { label: '实验室台账', button: '打开台账管理', safe: true }
 };
 
 const TOOL_LABELS = {
@@ -39,7 +40,8 @@ const TOOL_LABELS = {
   robot_ssh_read: 'SSH 执行',
   robot_run_tests: '机器人靶向实测',
   run_diagnosis_workflow: '运行只读工作流',
-  compare_robots: '多机状态对比'
+  compare_robots: '多机状态对比',
+  render_widget: '展示交互窗口'
 };
 
 const ROBOT_TOOLS = new Set([
@@ -282,6 +284,39 @@ const TOOLS = [
         robot: robotParam()
       },
       required: ['targetPath', 'instruction'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'render_widget',
+    description: '在回答下方嵌入一个可交互的小型活动窗口（仅当系统提示说明当前客户端支持时可用）。kind="choices"：追问澄清或让用户选下一步时提供 2–5 个可点击快捷回复（需要窗口时不要同时调用 propose_action，它会立即结束本轮）；kind="motion_panel"：只读生成运动测试规划/降级验机队列（隔离关节、支撑工况、用例），不执行运动；kind="fleet_panel"：只读展示实验室台账总览与设备状态，客户端内可刷新、查看验收报告。窗口只读；执行运动、修改台账、连接/体检必须由用户在对应页面按流程确认。一次回答最多 1–2 个窗口，先调用拿到工具结果再写最终回答。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['motion_panel', 'fleet_panel', 'choices'], description: '窗口类型' },
+        title: { type: 'string', description: '窗口标题（可选）' },
+        testId: { type: 'string', description: '仅 motion_panel：建议载入的运动用例编号（必须存在于运动目录，例如 SJ-01）' },
+        disabledJointIds: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: '仅 motion_panel：需要隔离的关节编号列表（1–22）'
+        },
+        supportMode: {
+          type: 'string',
+          enum: ['standing', 'suspended', 'ground_then_suspended'],
+          description: '仅 motion_panel：支撑工况，默认 ground_then_suspended'
+        },
+        faultText: { type: 'string', description: '仅 motion_panel：学生故障描述原话（可选）' },
+        robotId: { type: 'string', description: '仅 fleet_panel：默认聚焦的台账机器人编号（可选）' },
+        question: { type: 'string', description: '仅 choices：展示在选项上方的问题（可选）' },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '仅 choices：2–5 个可点击选项（每个不超过 80 字符，点击后作为用户消息发送）'
+        },
+        note: { type: 'string', description: '窗口底部提示语（可选）' }
+      },
+      required: ['kind'],
       additionalProperties: false
     }
   },

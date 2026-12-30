@@ -144,7 +144,12 @@ extension AppState {
                     items.append(ChatMessageIn(role: "user", content: Fmt.truncate(clean, 6000)))
                 }
             case .model(let message):
-                let clean = AppState.redactModelIps(message.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                var clean = AppState.redactModelIps(message.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                if !message.widgets.isEmpty {
+                    let kinds = message.widgets.map(\.kindLabel).joined(separator: "、")
+                    let note = "[已向用户展示活动窗口：\(kinds)]"
+                    clean = clean.isEmpty ? note : clean + "\n" + note
+                }
                 if !clean.isEmpty, message.error == nil {
                     items.append(ChatMessageIn(role: "assistant", content: Fmt.truncate(clean, 6000)))
                 }
@@ -186,6 +191,8 @@ extension AppState {
         if let model = modelStatus?.model {
             context["model"] = .string(model)
         }
+        // 本客户端支持模型在回答中嵌入可交互活动窗口（render_widget）。
+        context["supportsWidgets"] = .bool(true)
         if let run = latestCompletedRun {
             let data = run.result ?? run.data
             if let probe = data.probe {
@@ -250,6 +257,13 @@ extension AppState {
                 message.proposal = proposal
             }
             autoFollowProposal(proposal, messageID: messageID)
+        case "widget":
+            guard let widget = event.widget, widget.isSupported else { break }
+            updateModelMessage(id: messageID) { message in
+                if !message.widgets.contains(where: { $0.id == widget.id }) {
+                    message.widgets.append(widget)
+                }
+            }
         case "notice":
             updateModelMessage(id: messageID) { $0.notices.append(event.text ?? "") }
         case "error":
@@ -367,6 +381,8 @@ extension AppState {
             navigate(.reports)
         case "open_safety":
             navigate(.safety)
+        case "fleet_manage":
+            navigate(.fleet)
         default:
             break
         }

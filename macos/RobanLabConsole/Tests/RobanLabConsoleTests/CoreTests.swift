@@ -3,6 +3,79 @@ import XCTest
 @testable import RobanLabConsole
 
 final class CoreTests: XCTestCase {
+    @MainActor
+    func testChatWidgetDecodeAndApply() throws {
+        let motionJSON = """
+        {"type":"widget","widget":{"id":"w-abc123","kind":"motion_panel","title":"运动测试规划","testId":"SJ-01","disabledJointIds":[3,4,4,99],"supportMode":"suspended","faultText":"右腿抬不起来","note":"仅规划"}}
+        """
+        let event = try JSONDecoder().decode(ChatEvent.self, from: Data(motionJSON.utf8))
+        XCTAssertEqual(event.type, "widget")
+        let widget = try XCTUnwrap(event.widget)
+        XCTAssertEqual(widget.id, "w-abc123")
+        XCTAssertTrue(widget.isSupported)
+        XCTAssertEqual(widget.normalizedJoints, [3, 4])
+        XCTAssertEqual(widget.normalizedSupportMode, "suspended")
+        XCTAssertEqual(widget.trimmedFaultText, "右腿抬不起来")
+        XCTAssertEqual(widget.displayTitle, "运动测试规划")
+        XCTAssertEqual(widget.symbol, "figure.run")
+
+        let choicesJSON = """
+        {"type":"widget","widget":{"id":"w-c1","kind":"choices","title":"选择部位","question":"哪条腿？","options":[{"label":"右腿","value":"右腿抬不起来"},{"label":"左腿"}],"note":"点击选项发送"}}
+        """
+        let choices = try XCTUnwrap(try JSONDecoder().decode(ChatEvent.self, from: Data(choicesJSON.utf8)).widget)
+        XCTAssertEqual(choices.validOptions.count, 2)
+        XCTAssertEqual(choices.validOptions[0].sendText, "右腿抬不起来")
+        XCTAssertEqual(choices.validOptions[1].sendText, "左腿")
+        XCTAssertEqual(choices.displayTitle, "选择部位")
+
+        let fleetJSON = """
+        {"type":"widget","widget":{"id":"w-f1","kind":"fleet_panel","title":"实验室台账","robotId":null}}
+        """
+        let fleet = try XCTUnwrap(try JSONDecoder().decode(ChatEvent.self, from: Data(fleetJSON.utf8)).widget)
+        XCTAssertEqual(fleet.kind, "fleet_panel")
+        XCTAssertNil(fleet.robotId)
+        XCTAssertEqual(fleet.normalizedSupportMode, "ground_then_suspended")
+
+        let unknown = ChatWidget(id: "w-x", kind: "unknown_kind")
+        XCTAssertFalse(unknown.isSupported)
+
+        // applyChat：活动窗口追加到模型消息，重复 id 去重，未知类型忽略。
+        let app = AppState()
+        let sid = try XCTUnwrap(app.activeSessionID)
+        app.appendToSession(sid, .model(ModelMessage(id: "m-widget", streaming: true)))
+        app.applyChat(event, messageID: "m-widget")
+        app.applyChat(event, messageID: "m-widget")
+        let badEvent = try JSONDecoder().decode(ChatEvent.self, from: Data(#"{"type":"widget","widget":{"id":"w-bad","kind":"nope"}}"#.utf8))
+        app.applyChat(badEvent, messageID: "m-widget")
+        let message = try XCTUnwrap(app.activeSession?.messages.compactMap { item -> ModelMessage? in
+            if case .model(let message) = item.body { return message }
+            return nil
+        }.first { $0.id == "m-widget" })
+        XCTAssertEqual(message.widgets.map(\.id), ["w-abc123"])
+
+        // 客户端在模型上下文中声明支持活动窗口。
+        let context = app.buildModelContext()
+        XCTAssertEqual(context["supportsWidgets"]?.boolValue, true)
+    }
+
+    @MainActor
+    func testChatWidgetQuickReplyAppendsUserMessage() async throws {
+        let app = AppState()
+        app.chatWidgetSendQuickReply("打开知识库")
+        let userTexts = app.activeSession?.messages.compactMap { item -> String? in
+            if case .user(let text) = item.body { return text }
+            return nil
+        } ?? []
+        XCTAssertTrue(userTexts.contains("打开知识库"), "快捷回复应写入对话的用户消息")
+
+        // 未配置模型时回退本地意图路由（异步）。
+        for _ in 0..<20 {
+            if app.route == .kb { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(app.route, .kb)
+    }
+
     func testAllUISymbolsResolve() {
         let symbols = Set(
             Intents.quickActions.map(\.symbol)

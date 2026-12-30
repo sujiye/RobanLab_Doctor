@@ -6,6 +6,7 @@ const { TOOLS, TOOL_LABELS, ROBOT_TOOLS, contextRobots } = require('./catalog.js
 const { proposalFromTool, toolSummary } = require('./proposals.js');
 
 const MAX_TOOL_RESULT_CHARS = 9000;
+const MAX_WIDGETS_PER_REPLY = 3;
 // 默认不限制工具调用轮数：模型可自主持续多轮取证，直到自行给出结论/动作卡或用户点击停止。
 // 仅当显式设置正整数环境变量 ROBAN_AGENT_MAX_ROUNDS 时才启用调试用的轮数上限（如 10）。
 const CONFIGURED_ROUNDS = Number(process.env.ROBAN_AGENT_MAX_ROUNDS || 0);
@@ -25,6 +26,8 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
       : {};
     const robots = contextRobots(context);
     const multi = robots.length > 1;
+    const supportsWidgets = context.supportsWidgets === true;
+    const availableTools = supportsWidgets ? TOOLS : TOOLS.filter((tool) => tool.name !== 'render_widget');
     const primaryAlias = robots.length ? robots[0].alias : 'robot-1';
     const sessionId = body && body.sessionId ? String(body.sessionId).slice(0, 120) : '';
     const attention = getAttention();
@@ -33,6 +36,7 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
     let usage = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0 };
     let conversation = history;
     let stopReason = null;
+    let widgetCount = 0;
     // 最近一条用户消息：用于高风险信号门禁（冒烟/焦味等时禁止任何远程工具）。
     const userText = history.length ? String(history[history.length - 1].content || '') : '';
 
@@ -52,7 +56,7 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
           : system;
       const result = await requestStream({
         messages: conversation,
-        tools: finalRound ? undefined : TOOLS,
+        tools: finalRound ? undefined : availableTools,
         system: roundSystem,
         sessionId,
         signal,
@@ -104,7 +108,17 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
         const label = baseLabel + (robotTag ? ' · ' + robotTag : '');
         send({ type: 'tool_start', name: tool.name, label, robot: robotTag });
         try {
-          const data = await executeTool(tool.name, tool.input, sessionId, { signal, userText });
+          let data = await executeTool(tool.name, tool.input, sessionId, { signal, userText, supportsWidgets });
+          if (data && typeof data === 'object' && data.widget && data.result) {
+            const widget = data.widget;
+            data = { ...data.result };
+            if (widgetCount < MAX_WIDGETS_PER_REPLY) {
+              widgetCount += 1;
+              send({ type: 'widget', widget });
+            } else {
+              data.widgetOmitted = true;
+            }
+          }
           send({
             type: 'tool_done',
             name: tool.name,

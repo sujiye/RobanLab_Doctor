@@ -1,6 +1,7 @@
 'use strict';
 
 const { httpError, cleanText } = require('./protocol.js');
+const { buildWidget } = require('./widgets.js');
 
 const RED_FLAG_RE = require('../../skills/symptom-intake.js').RED_FLAGS;
 
@@ -38,6 +39,12 @@ function createToolExecutor(deps, getAttention, redactIps) {
       if (!sessionId) throw httpError(409, '缺少服务端会话：无法调用该工具', 'SESSION_REQUIRED');
       return sessionId;
     };
+    if (name === 'render_widget') {
+      if (!opts.supportsWidgets) {
+        throw httpError(400, '当前客户端不支持活动窗口', 'WIDGET_UNSUPPORTED');
+      }
+      return buildWidget(args, deps, sessionId, { redactIps });
+    }
     if (name === 'list_motion_tests') {
       const {coverage,cases} = require('../../skills/motion-registry').run({});
       const { SYMPTOM_CATALOG } = require('../../skills/motion-joint-parser');

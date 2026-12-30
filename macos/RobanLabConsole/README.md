@@ -117,6 +117,32 @@ node client/server.js        # 或 npm run client
   - 请求显式带 `protocol: anthropic`，与 `/api/chat` 使用同一套 Messages 接口，避免在只配置
     Anthropic 兼容端点时被误判成 OpenAI 协议；模型动作卡 `code_repair` 支持 `mode`/`taskMode`/`instruction`/`robot`。
 
+### 会话内活动窗口（render_widget）
+
+会话里模型可以在回答下方嵌入可交互的小型「活动窗口」（GPT 式问答选项 + 迷你应用面板），
+不再只是纯文本。客户端在 `/api/chat` 的 `context` 中声明 `supportsWidgets=true`；服务端仅对声明支持的客户端
+向模型提供 `render_widget` 工具，旧客户端（Web/Windows 未更新时）提示词与工具列表保持原样，不会收到未知事件。
+
+- 服务端 `render_widget` 校验并生成 `{ id, kind, title, ... }` 窗口，通过 SSE `widget` 事件随流下发（每次回复最多 3 个），
+  同时把只读摘要作为工具结果交回模型继续作答；窗口本身不进入模型上下文（模型只看到摘要）。
+- 三种窗口：
+  - `choices`（快捷回复）：2–5 个可点击选项（GPT 式追问/选择）；点击后选项文字作为下一条用户消息直接发送给模型
+    （回复期间禁用，避免并发）。
+  - `motion_panel`（运动测试规划）：模型给出建议隔离关节/支撑工况/用例与故障原话；卡片内可点选 22 关节、切换支撑工况、
+    更换 78 个标准用例（显示生命周期与实时用例摘要），实时调用只读 `/api/motion/plan-suite` 展示标准/降级验机队列
+    （步骤、需悬吊/降级标记、人工维修项）；「填入运动测试页」把隔离关节/工况/用例/故障描述填进运动页并刷新方案，
+    「打开运动测试页」直接跳转。**活动窗口只做只读规划，不确认故障、不生成预演、不执行运动、不驱动电机**；
+    真实执行仍必须在运动测试页完成预演、逐次审批、现场停止确认与立即停止保障。
+  - `fleet_panel`（实验室台账）：只读展示 `/api/fleet` 总览与设备列表（全部/正常/注意/异常/不可达/带隔离关节、状态灯、
+    隔离关节数、模型、SSH 验证），支持刷新、选择设备查看隔离关节与最近自检/运动摘要、「生成验收报告」
+    （调用 `/api/fleet/report` 并在卡片内展开报告全文/推荐/运动汇总，生成后刷新台账）、「在台账页管理」跳转并选中该设备。
+    台账修改、连接、批量体检、多机对比与修复仍需到台账页按流程确认；模型工具结果不含任何 IP/用户名/端口。
+- 模型动作卡新增 `fleet_manage`（只打开台账页，不修改台账/不连接机器人）。
+- 模型历史会带回 `[已向用户展示活动窗口：…]` 提示，便于后续追问引用；窗口内数据（运动目录/方案、台账）由客户端实时读取，
+  降低模型上下文与 IP 暴露面。
+- 新增 `client/model/widgets.js` 与 `tests/model-widgets.test.js`（options 校验、规划、台账脱敏、工具门控、3 个上限、
+  不支持客户端的 `WIDGET_UNSUPPORTED` 拒绝）。
+
 ### 运动测试与实验室台账（与 Web / Windows 同步）
 
 - **运动测试页**（侧栏「检测与标定」→ 子导航「运动测试」，或 `/motion`、自然语言「运动测试 / 动作测试 / 关节运动 / 3D 预演 / 降级验机」，
@@ -203,7 +229,7 @@ node client/server.js        # 或 npm run client
 ## 测试
 
 ```bash
-swift test   # 79 个测试
+swift test   # 83 个测试
 ```
 
 - 单元：意图解析（含 `/code`、`/motion`、`/fleet` 与相关自然语言）、Markdown 表格、JSONValue、RunData 增量合并、
@@ -228,9 +254,12 @@ swift test   # 79 个测试
   台账严格校验各错误分支、`invalidateMotionPrepared`、参数 setter、切实机模式自动打开连接弹窗、备注 2000 字截断）；
   同步对齐单测（斜杠别名与大小写、意图标签、`updateConnectRobotId` 清除凭据/递增代次、机器人 fallback 别名与合并、
   6 张图片上限、`hasRunningRun` 计入 `motion.executing`、KB 模型解码、`SafetyInfo.stopInstructions`）；
+  会话活动窗口（`widget` SSE 解码/去重/未知类型忽略、choices/运动/台账字段、`supportsWidgets` 上下文声明、
+  快捷回复写入用户消息并回退本地意图路由、真实服务下的活动窗口只读规划 → 填入运动页（不确认/不预演/不执行）→ 台账读取流程）；
 - 渲染冒烟：用 `ImageRenderer` 离屏渲染欢迎页、RootView、结果卡片、视觉/标定卡片、代码修复弹窗、
   高危命令确认弹窗、多机器人连接弹窗、运动测试页与实验室台账页、知识库页（含四层目录/检索/热力图）、
-  条目摘要弹窗、操作安全须知页与全局运动取消横幅，快照写到 `/tmp/robanlab-render-*.png` 便于人工检查；
+  条目摘要弹窗、操作安全须知页、全局运动取消横幅与会话活动窗口（快捷回复/运动规划/台账总览，浅色+深色），
+  快照写到 `/tmp/robanlab-render-*.png` 便于人工检查；
 - 生命周期：关窗即退出（`applicationShouldTerminateAfterLastWindowClosed`），退出时真正终止
   由 App 启动的 node 服务（测试会实际拉起并确认端口被释放）；SSH 不可达时连接被拒绝且保留弹窗，
   验证成功时登记地址、关闭弹窗且不再额外启动探测运行。

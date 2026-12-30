@@ -41,7 +41,12 @@ struct ChatView: View {
     private var scrollKey: Int {
         let messages = app.activeSession?.messages.count ?? 0
         let runningLogs = app.runs.values.filter { $0.isRunning }.reduce(0) { $0 + $1.logs.count }
-        return messages * 1000 + runningLogs
+        // 活动窗口/动作卡到达时也滚动到底部，避免模型追加的交互卡片停在可视区域外。
+        let cards = app.activeSession?.messages.reduce(0) { total, item in
+            guard case .model(let message) = item.body else { return total }
+            return total + message.widgets.count + (message.proposal == nil ? 0 : 1)
+        } ?? 0
+        return messages * 10000 + cards * 1000 + runningLogs
     }
 }
 
@@ -179,6 +184,9 @@ struct ModelMessageView: View {
                     .font(.system(size: 12.5))
                     .lineSpacing(3)
                     .textSelection(.enabled)
+            }
+            ForEach(message.widgets) { widget in
+                ChatWidgetView(widget: widget)
             }
             if let proposal = message.proposal {
                 ProposalCard(proposal: proposal)

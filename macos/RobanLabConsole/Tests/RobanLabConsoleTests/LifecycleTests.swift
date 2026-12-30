@@ -358,4 +358,61 @@ final class LifecycleTests: XCTestCase {
 
         ServerLauncher.stopLaunchedServer()
     }
+
+    /// 会话活动窗口的 Swift 状态层：只读规划/台账读取/填入运动页均走真实本地服务，
+    /// 且只做状态填充，不确认故障、不生成预演、不执行运动。
+    @MainActor
+    func testChatWidgetMotionAndFleetHelpers() async throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let port = 53000 + Int(ProcessInfo.processInfo.processIdentifier) % 3000
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        try ServerLauncher.launch(repoPath: repo.path, serverURL: baseURL.absoluteString)
+        var ready = false
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if await ServerLauncher.ping(baseURL: baseURL) { ready = true; break }
+        }
+        XCTAssertTrue(ready, "测试用本地服务未启动")
+
+        let app = AppState()
+        app.api.updateBaseURL(baseURL)
+
+        let plan = try await app.chatWidgetPlanMotion(joints: [3, 99, 3], supportMode: "ground_then_suspended")
+        XCTAssertTrue(plan.disabledJointIds?.contains(3) ?? false)
+        XCTAssertFalse(plan.allSteps.isEmpty)
+
+        let registry = try await app.chatWidgetLoadMotionRegistry()
+        XCTAssertFalse(registry.allCases.isEmpty)
+
+        let preview = try await app.chatWidgetLoadMotionCase("SJ-01")
+        XCTAssertEqual(preview.testCase?.testId, "SJ-01")
+
+        await app.chatWidgetLoadFleet(force: true)
+        XCTAssertNil(app.fleet.error)
+        XCTAssertTrue(app.fleet.loaded)
+
+        await app.chatWidgetApplyMotion(testId: "SJ-01", joints: [3], supportMode: "suspended", faultText: "左腿不适")
+        XCTAssertEqual(app.route, .motion)
+        XCTAssertEqual(app.lastInspectRoute, .motion)
+        XCTAssertEqual(app.motion.supportMode, "suspended")
+        XCTAssertEqual(app.motion.selectedJoints, [3])
+        XCTAssertEqual(app.motion.selectedCaseId, "SJ-01")
+        XCTAssertEqual(app.motion.faultText, "左腿不适")
+        XCTAssertEqual(app.motion.casePreview?.testCase?.testId, "SJ-01")
+        XCTAssertNotNil(app.motion.plan)
+        XCTAssertNil(app.motion.prepared, "填入活动窗口不得生成预演")
+        XCTAssertNil(app.motion.confirmation, "填入活动窗口不得自动确认故障关节")
+        XCTAssertNil(app.motion.faultDraft)
+        XCTAssertFalse(app.motion.executing)
+
+        app.chatWidgetOpenFleetPage(robotId: nil)
+        XCTAssertEqual(app.route, .fleet)
+
+        ServerLauncher.stopLaunchedServer()
+    }
 }

@@ -138,6 +138,8 @@ npm run client
   `robot_exec`（在机器人上执行任意 shell 命令，读/改/运行全权限；高危操作需人工批准）、`run_diagnosis_workflow`（只读工作流 probe/baseline/selfcheck/diagnose/plan/auto）、
   `diagnose_student_code`（多轮学生代码诊断 + 补丁草案）、`search_manuals`、`search_kb`、`read_repo_file`、`inspect_student_script` 等；
   写操作、控制读与真实修复仍只能通过 `propose_action` 动作卡，由用户点击并在原有计划/确认门禁中批准。
+  对声明 `context.supportsWidgets=true` 的客户端（macOS Swift），模型还可调用 `render_widget` 在回答下方嵌入只读活动窗口
+  （快捷回复选项、运动测试规划、实验室台账总览），由 SSE `widget` 事件下发并在客户端本地交互；窗口不执行运动、不改台账、不向模型暴露 IP。
 - **截图与设计**：`client/docs/screenshots/01–26`；设计说明书见
   [`client/docs/DESIGN.md`](client/docs/DESIGN.md)。
 

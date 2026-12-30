@@ -55,6 +55,13 @@ function toolSummary(name, data) {
     if (!data) return '完成';
     return (data.robots ? data.robots.length : 0) + ' 台 · 差异 ' + ((data.isolated && data.isolated.length) || 0) + ' / 共性 ' + ((data.common && data.common.length) || 0) + ' / 证据不足 ' + ((data.unknownIds && data.unknownIds.length) || 0);
   }
+  if (name === 'render_widget') {
+    const kind = data && data.kind;
+    if (kind === 'choices') return `已展示 ${(data.options || []).length} 个可点击选项`;
+    if (kind === 'motion_panel') return `已展示运动测试规划窗口（隔离 ${(data.disabledJointIds || []).length} 轴）`;
+    if (kind === 'fleet_panel') return '已展示台账总览窗口';
+    return '已展示活动窗口';
+  }
   return '完成';
 }
 

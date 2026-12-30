@@ -476,4 +476,70 @@ final class RenderSmokeTests: XCTestCase {
         app.motion.cancelState = nil
     }
 
+    func testChatWidgetsRender() throws {
+        let app = AppState()
+        let fleetJSON = """
+        [{"id":"R01","name":"A组机器人","host":"192.168.10.21","user":"lemon","port":22,"model":"Roban 2.0","disabledJointIds":[3],"notes":"左腿髋关节异常，已隔离","lastVerifiedAt":"2026-12-30T09:00:00Z","lastMotion":{"verdict":"abnormal","verdictLabel":"异常","testedCount":18,"healthyCount":16,"passedCount":16,"abnormalJointIds":[3]}},
+         {"id":"R02","name":"B组机器人","host":"192.168.10.22","model":"Roban 2.0","disabledJointIds":[]}]
+        """
+        app.fleetRobots = try JSONDecoder().decode([FleetRobot].self, from: Data(fleetJSON.utf8))
+        app.fleet.summary = FleetSummary(total: 2, checked: 1, healthy: 0, warn: 0, fail: 1, unreachable: 0, staleSelfcheck: 0, withDisabledJoints: 1)
+        app.fleet.loaded = true
+
+        let registryJSON = """
+        {"ok":true,"joints":[{"id":3,"label":"左腿髋俯仰","group":"left_leg"}],"cases":[{"testId":"SJ-01","jointIds":[1],"lifecycle":"draft","requiresSuspension":true},{"testId":"CP-HEAD-SWEEP","jointIds":[21,22],"lifecycle":"simulation_checked","requiresSuspension":false}]}
+        """
+        let registry = try JSONDecoder().decode(MotionRegistry.self, from: Data(registryJSON.utf8))
+        let planJSON = """
+        {"ok":true,"status":"confirmed","supportMode":"ground_then_suspended","disabledJointIds":[3],"steps":[{"stepNo":1,"group":"head","testId":"CP-HEAD-SWEEP","title":"头部左右+俯仰联动","jointIds":[21,22],"testedJointIds":[21,22],"requiresSuspension":false,"degraded":false,"decisionReason":"头部双轴正常"},{"stepNo":2,"group":"left_leg_pitch","testId":"CP-LEG-LEFT-NO-HIP-PITCH","title":"悬空左腿无髋俯仰降级（4/5）","jointIds":[4,5],"testedJointIds":[4,5],"requiresSuspension":true,"degraded":true,"decisionReason":"J3 已隔离，降级检测膝关节与踝关节"}],"manualOrRepair":[],"needsSuspension":true}
+        """
+        let plan = try JSONDecoder().decode(MotionPlanSuiteResponse.self, from: Data(planJSON.utf8))
+
+        let choices = ChatWidget(
+            id: "w-choices",
+            kind: "choices",
+            title: "确认故障部位",
+            question: "你描述的是哪一侧的腿？",
+            options: [
+                ChatWidgetOption(label: "右腿", value: "右腿"),
+                ChatWidgetOption(label: "左腿", value: "左腿"),
+                ChatWidgetOption(label: "双侧", value: "双侧")
+            ]
+        )
+        let motion = ChatWidget(
+            id: "w-motion",
+            kind: "motion_panel",
+            title: "运动测试规划",
+            testId: "SJ-01",
+            disabledJointIds: [3],
+            supportMode: "ground_then_suspended",
+            faultText: "左腿髋关节抬不起来"
+        )
+        let fleet = ChatWidget(id: "w-fleet", kind: "fleet_panel", title: "实验室台账", robotId: "R01")
+
+        let view = VStack(alignment: .leading, spacing: 10) {
+            ChoicesWidgetCard(widget: choices)
+            MotionWidgetCard(widget: motion, initialRegistry: registry, initialPlan: plan)
+            FleetWidgetCard(widget: fleet)
+        }
+        .environmentObject(app)
+        .environment(\.palette, .light)
+        .padding(14)
+        .background(Palette.light.bg)
+        let image = render(view, width: 780, height: 1500)
+        save(image, "robanlab-render-chat-widgets")
+        XCTAssertNotNil(image)
+
+        let dark = VStack(alignment: .leading, spacing: 10) {
+            ChoicesWidgetCard(widget: choices)
+        }
+        .environmentObject(app)
+        .environment(\.palette, .dark)
+        .padding(14)
+        .background(Palette.dark.bg)
+        let darkImage = render(dark, width: 780, height: 260)
+        save(darkImage, "robanlab-render-chat-widgets-dark")
+        XCTAssertNotNil(darkImage)
+    }
+
 }

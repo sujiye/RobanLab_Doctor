@@ -899,6 +899,8 @@ struct ChatEvent: Decodable {
     var stopReason: String?
     var usage: JSONValue?
     var durationMs: Double?
+    /// SSE type == "widget"：模型在回答中嵌入的交互活动窗口。
+    var widget: ChatWidget? = nil
 }
 
 // MARK: - 请求体
