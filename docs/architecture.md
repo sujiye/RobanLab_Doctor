@@ -14,7 +14,7 @@
 | 学生代码 | [代码路由](../client/server/routes/code.js)、[备份路由](../client/server/routes/backups.js) | [预览计划](../client/server/code/plans.js)、[路径、ROS、Diff、预检与写入](../skills/code/) |
 | 模型对话 | [模型入口](../client/model.js)、[对话路由](../client/server/routes/chat.js) | [协议、流式回复、工具目录与分派](../client/model/)、[后端 Agent 工具](../client/server/agent/) |
 | 指令与修复审批 | [安全规则](../ATTENTION/ATTENTION.md)、[安全审查](../skills/safety.js) | [指令解析和分级](../skills/commands/)、[远端命令入口](../skills/robot-read.js)、[修复单元及资源锁](../skills/repair/) |
-| 标准运动与替代用例 | [运动路由](../client/server/routes/motion.js) | [用例和规划](../skills/motion/)、[原始数据](../motion/)、[审批门禁](../skills/motion-gate.js) |
+| 标准运动与替代用例 | [运动路由](../client/server/routes/motion.js) | [注册表与轨迹](../skills/motion-registry.js)、[降级决策树](../skills/motion-degrade.js)、[原始数据](../motion/)、[审批门禁](../skills/motion-gate.js) |
 
 ## 客户端的分工
 
