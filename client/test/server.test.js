@@ -625,6 +625,13 @@ test('标准运动 HTTP 预演、一次性审批、观察与机器人切换', as
   assert.equal(registry.data.joints.length,22);
   assert.equal(registry.data.coverage.hardwareApprovedCoverage,0);
   assert.ok((await request('motion/case?id=SJ-21')).data.previewFrames.length > 1);
+  // 参数化只读预演：合法参数生效，非法/非有限/越界参数明确返回 400
+  const scaledCase = await request('motion/case?id=CP-ARMS-FULL&scale=0.5&speedDegPerSec=12');
+  assert.equal(scaledCase.status, 200);
+  assert.equal(scaledCase.data.plan.scale, 0.5);
+  assert.equal((await request('motion/case?id=SJ-21&amplitudeDeg=abc')).status, 400);
+  assert.equal((await request('motion/case?id=SJ-21&speedDegPerSec=Infinity')).status, 400);
+  assert.equal((await request('motion/case?id=SJ-21&amplitudeDeg=999')).status, 400);
   const approved = {confirm:true,motionApproved:true,stopPlan:'现场急停',operatorPresent:true,
     workspaceClear:true,supportConfirmed:true,mode:'simulate'};
   assert.equal((await post('prepare',{testId:'SJ-21',params:{amplitudeDeg:100}})).status,400);

@@ -11,13 +11,19 @@ Rectangle {
 
     readonly property color fg: kind === "primary" ? pal.accentInk
         : kind === "amber" ? (pal.mode === "dark" ? pal.accentInk : "#ffffff")
+        : kind === "blue" ? (pal.mode === "dark" ? pal.accentInk : "#ffffff")
+        : kind === "violet" ? (pal.mode === "dark" ? pal.accentInk : "#ffffff")
         : kind === "danger" ? "#ffffff" : pal.text
     readonly property color bgColor: kind === "primary" ? pal.accent
         : kind === "amber" ? pal.orange
+        : kind === "blue" ? pal.blue
+        : kind === "violet" ? pal.violet
         : kind === "danger" ? (pal.mode === "dark" ? "#B83226" : pal.red)
         : kind === "secondary" ? pal.panel : "transparent"
     readonly property color bdColor: kind === "primary" ? pal.accent
         : kind === "amber" ? pal.orange
+        : kind === "blue" ? pal.blue
+        : kind === "violet" ? pal.violet
         : kind === "danger" ? (pal.mode === "dark" ? "#B83226" : pal.red)
         : kind === "secondary" ? pal.lineStrong : "transparent"
     readonly property real hpad: small ? 10 : 14

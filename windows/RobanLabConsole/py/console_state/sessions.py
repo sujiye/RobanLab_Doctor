@@ -46,9 +46,12 @@ class SessionsMixin:
     def select_session(self, sid):
         if self.session_index(sid) is None:
             return
+        changed = self.s.get("activeSessionID") != sid
         if self.s.get("modelBusy"):
             self.stop_model_chat()
         self.s["activeSessionID"] = sid
+        if changed and hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
+            self._invalidate_prepared(self._motion())
         idx = self.session_index(sid)
         self.s["sessions"][idx]["updatedAt"] = now_ms()
         self.s["route"] = "chat"

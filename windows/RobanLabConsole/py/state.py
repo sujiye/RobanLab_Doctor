@@ -95,6 +95,11 @@ class AppState(
         self._motion_exec_gen = 0
         self._motion_case_gen = 0
         self._motion_prep_gen = 0
+        self._motion_debug_gen = 0
+        self._motion_debug_timer = None
+        self._motion_debug_cancel_timer = None
+        self._motion_debug_formal_snapshot = None
+        self._motion_param_timer = None
 
         now = now_ms()
         self.s = {
@@ -248,17 +253,27 @@ class AppState(
             "plan": None, "planning": False, "planError": None,
             "prepared": None, "preparing": False, "prepareError": None, "prepareAlternatives": [],
             "mode": "simulate", "debug": False, "params": {},
+            "paramsLoading": False, "paramAutoClamped": False, "previewStale": False,
+            "runConfirmed": False,
             "approval": {
                 "confirm": False, "motionApproved": False, "previewConfirmed": False,
                 "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
                 "commissioningApproved": False, "stopPlan": "", "suspension": {},
             },
             "executing": False, "canceling": False, "cancelState": None,
+            "executionKind": "",
             "executingPlanId": None, "executingSessionId": None, "executingTestId": None,
             "executeError": None, "record": None,
             "executions": [], "persistedExecutions": [],
             "observing": False, "observeError": None,
             "observation": {
+                "physicalMotionMatchesPreview": None, "directionCorrect": None,
+                "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
+                "inabilityToHold": None, "notes": "",
+            },
+            "debugProgress": 0.0, "debugPhaseLabel": "",
+            "debugRecord": None,
+            "debugObservation": {
                 "physicalMotionMatchesPreview": None, "directionCorrect": None,
                 "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
                 "inabilityToHold": None, "notes": "",

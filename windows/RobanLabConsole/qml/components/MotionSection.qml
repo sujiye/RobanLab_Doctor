@@ -28,7 +28,7 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: headRow.implicitHeight + 20
+            implicitHeight: headRow.implicitHeight + 26
             radius: 10
             color: "transparent"
             RowLayout {
@@ -36,18 +36,18 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 8
-                Icon { visible: root.symbol.length > 0; name: root.symbol; color: pal.muted; size: 12 }
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                spacing: 10
+                Icon { visible: root.symbol.length > 0; name: root.symbol; color: pal.muted; size: 14 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 1
+                    spacing: 3
                     Text {
                         Layout.fillWidth: true
                         text: root.title
                         color: pal.text
-                        font.pixelSize: 14
+                        font.pixelSize: 16
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                     }
@@ -55,8 +55,8 @@ Rectangle {
                         visible: root.subtitle.length > 0
                         Layout.fillWidth: true
                         text: root.subtitle
-                        color: pal.faint
-                        font.pixelSize: 12
+                        color: pal.muted
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                 }
@@ -64,7 +64,7 @@ Rectangle {
                 Icon {
                     name: root.expanded ? "chevron.down" : "chevron.right"
                     color: pal.muted
-                    size: 10
+                    size: 11
                 }
             }
             MouseArea {
@@ -80,11 +80,11 @@ Rectangle {
             opacity: root.expanded ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 120 } }
             Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
             Layout.topMargin: 2
-            Layout.bottomMargin: 12
-            spacing: 8
+            Layout.bottomMargin: 16
+            spacing: 12
         }
     }
 }

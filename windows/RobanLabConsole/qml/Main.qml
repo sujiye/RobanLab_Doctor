@@ -11,7 +11,8 @@ Rectangle {
     color: pal.bg
     readonly property var st: app.stateStore.data
     readonly property bool motionExecuting: !!(root.st.motion && root.st.motion.executing === true)
-    readonly property real motionBannerHeight: root.motionExecuting ? Math.max(44, globalMotionRow.implicitHeight + 15) : 0
+    readonly property bool motionIsDebugRun: !!(root.st.motion && root.st.motion.executionKind === "debug_remote")
+    readonly property real motionBannerHeight: root.motionExecuting ? Math.max(46, globalMotionRow.implicitHeight + 16) : 0
 
     BlueprintBackground { anchors.fill: parent; z: 0 }
 
@@ -32,13 +33,15 @@ Rectangle {
         padding: 0
         z: 9999
         background: Rectangle {
-            color: pal.mode === "dark" ? "#3A1816" : "#FCEAE8"
+            color: root.motionIsDebugRun
+                ? (pal.mode === "dark" ? "#261E38" : "#EFEAF8")
+                : (pal.mode === "dark" ? "#3A1816" : "#FCEAE8")
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: pal.red
+                color: root.motionIsDebugRun ? pal.violet : pal.red
             }
         }
         contentItem: Item {
@@ -48,17 +51,18 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
                 spacing: 10
-                Spinner { size: 12; color: pal.red }
+                Spinner { size: 12; color: root.motionIsDebugRun ? pal.violet : pal.red }
                 Text {
                     Layout.fillWidth: true
-                    text: "运动测试运行中："
-                          + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前计划")
-                          + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 已发出取消请求，等待停止…" : "")
+                    text: (root.motionIsDebugRun ? "【Debug 模拟实机】" : "运动测试运行中：")
+                          + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前动作")
+                          + (root.motionIsDebugRun && root.st.motion.debugPhaseLabel ? (" · " + root.st.motion.debugPhaseLabel) : "")
+                          + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在取消，等待停止…" : "")
                     color: pal.text
-                    font.pixelSize: 13
+                    font.pixelSize: 14
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }

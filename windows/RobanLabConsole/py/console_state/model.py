@@ -343,17 +343,28 @@ class ModelMixin:
         elif action == "motion_test":
             params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
             m = self._motion()
+            self.navigate("motion")
+            if m.get("executing") or m.get("preparing"):
+                self.toast("当前有运动测试运行中", "请先等待完成或取消后再应用提案", "warn")
+                return
             mode = params.get("mode") or proposal.get("mode")
             if mode in ("simulate", "remote"):
-                m["mode"] = mode
+                self.set_motion_ui("mode", mode)
+            elif m.get("mode") == "debug_remote":
+                self.set_motion_ui("mode", "simulate")
             test_id = params.get("testId") or proposal.get("testId")
-            self.navigate("motion")
             if test_id:
                 self.motion_select_case(str(test_id))
             self.notify()
         elif action == "motion_fault_review":
             params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
             m = self._motion()
+            self.navigate("motion")
+            if m.get("executing") or m.get("preparing"):
+                self.toast("当前有运动测试运行中", "请先等待完成或取消后再应用故障申报", "warn")
+                return
+            if m.get("mode") == "debug_remote":
+                self.set_motion_ui("mode", "simulate")
             support = params.get("supportMode") or proposal.get("supportMode")
             if support in ("standing", "suspended", "ground_then_suspended"):
                 m["supportMode"] = support
@@ -375,7 +386,6 @@ class ModelMixin:
                 m["selectedJoints"] = sorted(ids)
             self._invalidate_prepared(m)
             draft_id = params.get("draftId") or proposal.get("draftId")
-            self.navigate("motion")
             if draft_id:
                 self.motion_load_draft(str(draft_id))
             elif text:

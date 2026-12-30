@@ -286,17 +286,19 @@ class ChatWidgetsMixin:
 
     @Slot(str)
     def chat_widget_apply_motion(self, widget_id):
-        """把活动窗口选好的隔离关节 / 支撑工况 / 用例填入运动测试页（不确认、不预演、不执行）。"""
+        """把活动窗口选好的隔离关节 / 支撑工况 / 用例填入运动测试页（不确认、不执行）。"""
         rt = self._cw_state(widget_id)
         if rt is None or rt.get("kind") != "motion_panel":
             return
         m = self._motion()
-        if m.get("executing"):
-            self.toast("运动正在执行中", "请先等待完成或取消后再填入", "warn")
+        if m.get("executing") or m.get("preparing"):
+            self.toast("当前有运动测试进行中", "请先等待完成或取消后再填入", "warn")
             return
         if self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "请等待当前任务结束", "warn")
             return
+        if m.get("mode") == "debug_remote":
+            self.set_motion_ui("mode", "simulate")
         mode = rt.get("supportMode") if rt.get("supportMode") in SUPPORT_MODES else "ground_then_suspended"
         m["supportMode"] = mode
         fault_text = str(rt.get("faultText") or "").strip()
@@ -316,13 +318,20 @@ class ChatWidgetsMixin:
             self.motion_select_case(test_id)
         self.motion_plan_suite()
         self.notify()
-        self.toast("已填入运动测试页", "请核对后生成预演并逐次审批", "ok")
+        self.toast("已填入运动测试页", "请核对左侧 3D 预演后再运行", "ok")
 
     @Slot(str)
     def chat_widget_open_motion(self, widget_id):
         rt = self._cw_state(widget_id)
-        test_id = str((rt or {}).get("testId") or "").strip()
+        m = self._motion()
         self.navigate("motion")
+        if m.get("executing") or m.get("preparing"):
+            self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
+            self.notify()
+            return
+        if m.get("mode") == "debug_remote":
+            self.set_motion_ui("mode", "simulate")
+        test_id = str((rt or {}).get("testId") or "").strip()
         if test_id:
             self.motion_select_case(test_id)
         self.notify()

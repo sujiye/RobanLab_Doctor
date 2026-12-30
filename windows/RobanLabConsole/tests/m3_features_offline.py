@@ -90,8 +90,17 @@ class StubAPI:
         if path == "/api/code/backups":
             return {"backups": [{"backupPath": "/tmp/demo.bak", "targetPath": "/tmp/demo.py", "mode": "remote", "robotAlias": (query or {}).get("robot")}]}
         if path == "/api/motion/case":
-            return {"testCase": {"testId": (query or {}).get("id", "CP-HEAD-SWEEP"), "jointIds": [21, 22], "lifecycle": "hardware_approved"},
-                    "schematicFrames": [], "previewFrames": [], "phaseTimeline": []}
+            tid = (query or {}).get("id", "CP-HEAD-SWEEP")
+            return {
+                "testCase": {
+                    "testId": tid, "jointIds": [1, 2] if "LEG" in tid else [21, 22],
+                    "testedJointIds": [1, 2] if "LEG" in tid else [21, 22],
+                    "lifecycle": "simulation_checked", "allowCommissioning": True,
+                    "requiresSuspension": "SUSPENDED" in tid,
+                    "trajectorySpec": {"amplitudeDeg": 15, "maxSpeedDegPerSec": 15},
+                },
+                "schematicFrames": [], "previewFrames": [], "phaseTimeline": [{"label": "展开", "startSec": 0, "reachSec": 2, "holdEndSec": 3}],
+            }
         if path == "/api/motion/executions":
             return {"executions": [], "persistedExecutions": []}
         return {}
@@ -192,8 +201,11 @@ class StubAPI:
             return {"ok": True, "effectiveDisabledJointIds": eff, "clearJointIds": list(body.get("clearJointIds") or []), "savedToFleet": saved}
         if path == "/api/motion/clear-confirmation":
             return {"ok": True, "effectiveDisabledJointIds": []}
-        if path == "/api/motion/plan":
-            return {"steps": [], "summary": {}}
+        if path == "/api/motion/plan" or path == "/api/motion/plan-suite":
+            return {"steps": [{"stepNo": 1, "testId": "CP-HEAD-SWEEP", "title": "头部联动", "testedJointIds": [21, 22], "requiresSuspension": False}],
+                    "disabledJointIds": list(body.get("disabledJointIds") or []),
+                    "supportMode": body.get("supportMode") or "ground_then_suspended",
+                    "summary": {}}
         if path == "/api/fleet/robot":
             return {"ok": True, "fleet": {"robots": [{"id": body["id"], "name": body.get("name", body["id"]), "host": body["host"], "disabledJointIds": [14]}]}}
         if path == "/api/ssh/bootstrap":
@@ -1956,35 +1968,249 @@ def main():
     assert st.s["kbSourceDetail"] is None, "关闭详情后迟到的溯源响应不得重新打开"
     st._defer_bg = False
 
-    # 3. Motion: 真实对象 requiredApprovals（7 项吊挂逐项缺失均拦截）+ executor_stopped/controlReleased=False + 迟到 cancel_requested 防护 + 执行中切换用例保留取消状态
+    # 3. Motion: 单勾确认协议映射（未勾选拦截、单勾后完整映射协议/试运行/7 项吊挂清单、仿真零确认一键运行）+ executor_stopped/controlReleased=False + 迟到 cancel_requested 防护 + 执行中切换用例保留取消状态
     st.run_proposal({"action": "motion_test", "testId": "CP-ARMS-FULL", "mode": "remote"})
     st.motion_prepare()
     assert st.s["motion"]["prepareAlternatives"][0]["title"] == "右臂免外展降级测试"
     st.motion_switch_alternative("CP-ARM-RIGHT-NO-ABD")
+    assert st.s["motion"]["runConfirmed"] is False, "切换替代动作后必须保持未确认且不得自动运行"
     st.motion_prepare()
     req = st.s["motion"]["prepared"]["requiredApprovals"]
     assert isinstance(req, dict) and req["suspensionRequired"] is True and req["commissioningRequired"] is True
-    for k in ("confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed"):
-        st.set_motion_ui("approval." + k, True)
-    st.set_motion_ui("approval.stopPlan", "断电")
-    # 缺 commissioningApproved -> 拦
+    # 未勾选单次确认 -> 拦截，不得发起 /api/motion/execute
     st.motion_execute()
     assert not any(c[1] == "/api/motion/execute" for c in st.api.calls)
-    st.set_motion_ui("approval.commissioningApproved", True)
-    # 7 项吊挂逐项缺 1 项 -> 必须全部拦住
-    for omit in SUSP_KEYS:
-        for sk in SUSP_KEYS:
-            st.set_motion_ui("suspension." + sk, sk != omit)
-        st.motion_execute()
-        assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), f"缺失吊挂项 {omit} 未拦住"
-    # 7 项全部勾选 -> 允许执行，且返回 executor_stopped + controlReleased=False 时正确记录未释放
-    for sk in SUSP_KEYS:
-        st.set_motion_ui("suspension." + sk, True)
+    # 勾选唯一单次确认 -> 自动映射全部后端协议字段、commissioningApproved、7 项吊挂清单与默认 stopPlan
+    st.set_motion_ui("runConfirmed", True)
     st.motion_execute()
-    assert any(c[1] == "/api/motion/execute" for c in st.api.calls)
+    exec_calls_1 = [c for c in st.api.calls if c[1] == "/api/motion/execute"]
+    assert len(exec_calls_1) == 1
+    p_exec = exec_calls_1[-1][2]
+    assert all(p_exec.get(k) is True for k in ("confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed", "commissioningApproved"))
+    assert str(p_exec.get("stopPlan") or "").strip(), "后端协议默认 stopPlan 不得为空"
+    assert all((p_exec.get("suspensionChecklist") or {}).get(sk) is True for sk in SUSP_KEYS), "悬空动作必须映射全部 7 项吊挂清单"
+    assert p_exec.get("debug") is False, "普通执行不得默认开启调试轨迹落盘"
+    assert st.s["motion"]["runConfirmed"] is False, "执行后必须消费单次确认"
     assert st.s["motion"]["record"]["result"]["cancelState"] == "executor_stopped"
     assert st.s["motion"]["record"]["result"]["controlReleased"] is False
     assert any("控制权未释放" in t["title"] for t in st.s["toasts"]), st.s["toasts"]
+
+    # 一键 motion_run(): 仿真模式零确认直接完成 prepare + execute（恰好各 1 次）
+    st.set_motion_ui("mode", "simulate")
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st.api.calls.clear()
+    st.motion_run()
+    assert sum(1 for c in st.api.calls if c[1] == "/api/motion/prepare") == 1
+    assert sum(1 for c in st.api.calls if c[1] == "/api/motion/execute") == 1
+
+    # 一键 motion_run(): 实机模式未连机/未勾均拦截，连接且勾选后 1 次点击恰好 1 次 prepare + 1 次 execute，且连续点击不重复执行
+    st.set_motion_ui("mode", "remote")
+    st.motion_select_case("CP-ARM-RIGHT-NO-ABD")
+    st.s["motion"]["casePreview"] = {"testCase": {"testId": "CP-ARM-RIGHT-NO-ABD", "requiresSuspension": True, "lifecycle": "simulation_checked", "allowCommissioning": True}}
+    st.api.calls.clear()
+    # 未连接机器人 -> 拦截
+    st.set_motion_ui("runConfirmed", True)
+    st.motion_run()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "实机未连接机器人不得发起 prepare/execute"
+    # 连接机器人但未勾选确认 -> 拦截
+    st.active_session()["robot"] = {"id": "R01", "robotId": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22}
+    st.active_session()["serverConnectKey"] = "192.0.2.11|lemon|22||R01"
+    st.set_motion_ui("runConfirmed", False)
+    st.motion_run()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "实机未勾选确认不得发起 prepare/execute"
+    st.set_motion_ui("runConfirmed", True)
+    st._defer_bg = True
+    st.motion_run()
+    st.motion_run()  # 连续点击应被 preparing 互斥拦截
+    assert len(st._queued_bg) == 1, "连续点击 motion_run 不得派发重复后台任务"
+    st._defer_bg = False
+    st.flush_bg()
+    assert sum(1 for c in st.api.calls if c[1] == "/api/motion/prepare") == 1, st.api.calls
+    assert sum(1 for c in st.api.calls if c[1] == "/api/motion/execute") == 1, st.api.calls
+    st.active_session()["robot"] = None
+    st.active_session()["serverConnectKey"] = None
+
+    # Debug 实机预览模式全生命周期：快照正式故障 -> 未勾拦截 -> 模拟运行与阶段推进 -> 取消与观察评估 -> 零正式写接口 -> 退出恢复正式态
+    st.set_motion_ui("mode", "simulate")
+    st.s["motion"]["selectedJoints"] = [14]
+    st.s["motion"]["executions"] = [{"executionId": "formal-1", "testId": "CP-HEAD-SWEEP", "mode": "simulate", "evaluation": {"verdict": "pass"}}]
+    st._debug_duration_scale = 0.05
+    st.set_motion_ui("mode", "debug_remote")
+    st.api.calls.clear()
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st.motion_toggle_joint(4)  # 在 Debug 中临时标记 J4，不应污染退出后的正式态
+    st.motion_confirm_faults()
+    assert not any(c[1] == "/api/motion/confirm-faults" for c in st.api.calls), "Debug 模式严禁调用 /api/motion/confirm-faults"
+    plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
+    assert plan_calls and "sessionId" not in plan_calls[-1][2] and "robotId" not in plan_calls[-1][2], "Debug 规划不得携带 sessionId/robotId"
+    st.motion_clear_confirmation()
+    assert st.s["motion"]["selectedJoints"] == []
+    st.api.calls.clear()
+    # 未勾选确认拦截
+    st.motion_run()
+    assert st.s["motion"]["executing"] is False
+    # 勾选确认 -> 本地模拟运行 -> 中途取消 -> 零后端调用
+    st.set_motion_ui("runConfirmed", True)
+    st.motion_run()
+    assert st.s["motion"]["executing"] is True and st.s["motion"]["executionKind"] == "debug_remote"
+    assert st.s["hasRunningRun"] is True
+    st.motion_cancel()
+    QTest.qWait(80)
+    assert st.s["motion"]["executing"] is False and st.s["motion"]["debugRecord"] is not None
+    assert st.s["motion"]["debugRecord"]["result"]["cancelled"] is True
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute", "/api/motion/cancel", "/api/motion/observe", "/api/motion/confirm-faults") for c in st.api.calls), f"Debug 取消流程不得调正式接口：{st.api.calls}"
+    # 再次运行并自然完成 -> 提交本地观察评估 -> 零后端调用且不写入正式 executions
+    st.set_motion_ui("runConfirmed", True)
+    st.motion_run()
+    QTest.qWait(450)
+    if st.s["motion"]["executing"]:
+        st._debug_finish()
+    assert st.s["motion"]["executing"] is False and st.s["motion"]["debugRecord"] is not None
+    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "inconclusive"
+    st.set_motion_ui("obs.physicalMotionMatchesPreview", "true")
+    st.set_motion_ui("obs.directionCorrect", "true")
+    st.motion_submit_observation()
+    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "pass"
+    st.set_motion_ui("obs.unusualNoiseOrSlip", "true")
+    st.motion_submit_observation()
+    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "abnormal"
+    assert st.s["motion"]["debugRecord"]["evaluation"]["triage"] == "suspected_device"
+    assert len(st.s["motion"]["executions"]) == 1 and st.s["motion"]["executions"][0]["executionId"] == "formal-1", "Debug 记录不得混入正式 executions"
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute", "/api/motion/cancel", "/api/motion/observe", "/api/motion/confirm-faults") for c in st.api.calls), f"Debug 完整流程不得调正式接口：{st.api.calls}"
+    # 切出 Debug 模式：清空 debugRecord，恢复进入前的正式 selectedJoints=[14]
+    st.set_motion_ui("mode", "remote")
+    assert st.s["motion"]["debugRecord"] is None
+    assert st.s["motion"]["selectedJoints"] == [14], f"退出 Debug 后必须恢复正式隔离关节 [14]，实际为 {st.s['motion']['selectedJoints']}"
+    st.s["motion"]["selectedJoints"] = []
+    st._debug_duration_scale = 1.0
+
+    # 复核回归 1 (P0)：prepare 完成后、UI 线程进入执行前若插入隔离变更递增 prep_gen，严禁派发 /api/motion/execute
+    st.set_motion_ui("mode", "simulate")
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st.api.calls.clear()
+    orig_ui = st.ui
+    deferred_ui = []
+    st._defer_bg = True
+    st.motion_run()
+    prep_task = st._queued_bg.pop(0)
+    st._defer_bg = False
+    st.ui = lambda fn: deferred_ui.append(fn)
+    prep_task()
+    st.ui = orig_ui
+    st.motion_toggle_joint(14)  # 在 on_prepared 之前插入隔离变更，递增 _motion_prep_gen
+    for fn in deferred_ui:
+        fn()
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), f"prep_gen 失效后不得再派发 /execute：{st.api.calls}"
+    assert st.s["motion"]["executing"] is False and st.s["motion"]["preparing"] is False
+    st.s["motion"]["selectedJoints"] = []
+
+    # 复核回归 2 (P1)：参数预演请求在途时清空参数或输入非法值，迟到的旧参数响应不得覆盖当前预演
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st._default_motion_preview_by_case = {
+        "CP-HEAD-SWEEP": {"caseId": "CP-HEAD-SWEEP", "prepared": False, "durationSec": 20.0, "frames": [{"t": 20.0}]}
+    }
+    st.s["motion"]["preview"] = dict(st._default_motion_preview_by_case["CP-HEAD-SWEEP"])
+    st.s["motion"]["params"] = {"amplitudeDeg": "10"}
+    st._defer_bg = True
+    st._refresh_param_preview_now()
+    stale_param_cb = st._queued_bg.pop(0)
+    st._defer_bg = False
+    st.motion_clear_params()  # 清空参数应立即递增 _motion_case_gen
+    stale_param_cb()
+    assert st.s["motion"]["preview"]["durationSec"] == 20.0 and st.s["motion"]["paramsLoading"] is False, "清空参数后迟到预演不得覆盖默认轨迹"
+
+    # 复核回归 3 & 4 (P1/P2)：Debug 运行中拦截聊天提案、旧 Slot(prepare/execute) 拒绝 Debug、Debug 切用例清空 debugRecord、聊天提案退出 Debug 恢复正式隔离
+    st.s["motion"]["selectedJoints"] = [14]
+    st._debug_duration_scale = 0.05
+    st.set_motion_ui("mode", "debug_remote")
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st.motion_toggle_joint(4)
+    st.api.calls.clear()
+    st.motion_prepare()
+    st.motion_execute()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "Debug 模式下旧 prepare/execute 入口严禁调用正式接口"
+    st.motion_clear_confirmation()
+    st.set_motion_ui("runConfirmed", True)
+    st.motion_run()
+    assert st.s["motion"]["executing"] is True and st.s["motion"]["mode"] == "debug_remote"
+    st.run_proposal({"action": "motion_test", "testId": "CP-ARMS-FULL", "mode": "simulate"})
+    assert st.s["motion"]["mode"] == "debug_remote" and st.s["motion"]["executing"] is True, "Debug 运行中聊天提案不得切走模式"
+    st._debug_finish()
+    assert st.s["motion"]["debugRecord"] is not None
+    st.motion_select_case("CP-ARMS-FULL")
+    assert st.s["motion"]["debugRecord"] is None, "Debug 模式下切换用例必须清空旧模拟结果"
+    st.motion_toggle_joint(4)
+    st.run_proposal({"action": "motion_test", "testId": "CP-HEAD-SWEEP", "mode": "simulate"})
+    assert st.s["motion"]["mode"] == "simulate" and st.s["motion"]["selectedJoints"] == [14], f"聊天提案退出 Debug 必须恢复正式隔离 [14]，实际 {st.s['motion']['selectedJoints']}"
+    st.s["motion"]["selectedJoints"] = []
+    st._debug_duration_scale = 1.0
+
+    # 复核回归 5 (二轮 P0)：motion_run 准备期间切换会话/机器人，严禁向新机器人派发 /execute
+    orig_sessions_r2 = list(st.s["sessions"])
+    orig_active_r2 = st.s["activeSessionID"]
+    s_a = {"id": "sess-r2-a", "title": "A", "messages": [], "robot": {"id": "R01", "robotId": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22}, "serverId": "srv-1", "serverConnectKey": "192.0.2.11|lemon|22||R01"}
+    s_b = {"id": "sess-r2-b", "title": "B", "messages": [], "robot": {"id": "R02", "robotId": "R02", "host": "192.0.2.12", "user": "lemon", "port": 22}, "serverId": "srv-2", "serverConnectKey": "192.0.2.12|lemon|22||R02"}
+    st.s["sessions"] = [s_a, s_b]
+    st.s["activeSessionID"] = "sess-r2-a"
+    st.set_motion_ui("mode", "remote")
+    st.motion_select_case("CP-ARM-RIGHT-NO-ABD")
+    st.s["motion"]["casePreview"] = {"testCase": {"testId": "CP-ARM-RIGHT-NO-ABD", "requiresSuspension": True, "lifecycle": "simulation_checked", "allowCommissioning": True}}
+    st.set_motion_ui("runConfirmed", True)
+    st.api.calls.clear()
+    st._defer_bg = True
+    st.motion_run()
+    prep_r2 = st._queued_bg.pop(0)
+    st._defer_bg = False
+    st.select_session("sess-r2-b")  # 准备期间切到 B 机器人
+    prep_r2()
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), f"切换会话/机器人后严禁向新机器人派发 /execute：{st.api.calls}"
+    st.s["sessions"] = orig_sessions_r2
+    st.s["activeSessionID"] = orig_active_r2
+
+    # 复核回归 6 (二轮 P1)：修改参数 350ms 防抖期间锁定运行，且参数预演失败置 previewStale=True 禁止运行直到恢复
+    st.set_motion_ui("mode", "simulate")
+    st.motion_select_case("CP-HEAD-SWEEP")
+    st.api.calls.clear()
+    st.set_motion_ui("paramAmplitude", "12")
+    assert st.s["motion"]["paramsLoading"] is True, "修改参数防抖期间必须立即置 paramsLoading=True 锁定运行"
+    st.motion_run()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "防抖期间严禁触发 motion_run"
+    orig_get_r2 = st.api.get
+    def _fail_param_case(path, query=None, timeout=30):
+        if path == "/api/motion/case" and query and "amplitudeDeg" in query:
+            raise APIError("模拟参数预演失败", status=400)
+        return orig_get_r2(path, query, timeout)
+    st.api.get = _fail_param_case
+    st._refresh_param_preview_now()
+    st.api.get = orig_get_r2
+    assert st.s["motion"]["previewStale"] is True and st.s["motion"]["paramsLoading"] is False
+    st.motion_run()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "预演更新失败(previewStale)时严禁运行"
+    st.motion_clear_params()
+    assert st.s["motion"]["previewStale"] is False and st.s["motion"]["paramsLoading"] is False
+    # 复核回归 6b：存在自定义参数时 _invalidate_prepared 复原默认预演的同时必须重新触发参数预演并锁定运行
+    st.s["motion"]["params"] = {"amplitudeDeg": "12"}
+    st.s["motion"]["preview"] = {"caseId": "CP-HEAD-SWEEP", "prepared": True, "durationSec": 10.0, "frames": []}
+    st._invalidate_prepared(st.s["motion"])
+    assert st.s["motion"]["paramsLoading"] is True, "自定义参数下作废旧预演必须锁定运行并重新刷新参数预演"
+    st.motion_clear_params()
+
+    # 复核回归 7 (二轮 P1)：chat_widget_apply_motion 与 chat_widget_open_motion 互斥 preparing 且安全退出 Debug
+    st.s["chatWidgetStates"]["cw-m1"] = {"kind": "motion_panel", "testId": "CP-ARMS-FULL", "joints": [14], "supportMode": "standing"}
+    st.s["motion"]["selectedJoints"] = [14]
+    st.set_motion_ui("mode", "debug_remote")
+    st.motion_toggle_joint(4)
+    st.s["motion"]["preparing"] = True
+    st.chat_widget_open_motion("cw-m1")
+    assert st.s["motion"]["mode"] == "debug_remote", "preparing 期间 chat_widget_open_motion 不得切出模式"
+    st.chat_widget_apply_motion("cw-m1")
+    assert st.s["motion"]["mode"] == "debug_remote", "preparing 期间 chat_widget_apply_motion 不得切出模式"
+    st.s["motion"]["preparing"] = False
+    st.chat_widget_open_motion("cw-m1")
+    assert st.s["motion"]["mode"] == "simulate" and st.s["motion"]["selectedJoints"] == [14], "chat_widget_open_motion 必须安全退出 Debug 并恢复正式隔离"
+    st.s["motion"]["selectedJoints"] = []
+    st.set_motion_ui("mode", "remote")
+    st.motion_select_case("CP-ARM-RIGHT-NO-ABD")
 
     # P0-2 回归：cancelled=False 且 cancelState=stop_unconfirmed_check_on_site 不得误提示“运动测试已完成”
     st.s["toasts"] = []
@@ -1995,11 +2221,7 @@ def main():
                    "cancelState": "stop_unconfirmed_check_on_site", "controlReleased": None},
     }
     st.motion_prepare()
-    for k in ("confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed", "commissioningApproved"):
-        st.set_motion_ui("approval." + k, True)
-    for sk in SUSP_KEYS:
-        st.set_motion_ui("suspension." + sk, True)
-    st.set_motion_ui("approval.stopPlan", "断电")
+    st.set_motion_ui("runConfirmed", True)
     st.motion_execute()
     assert any("运动停止状态未知" in t["title"] and t["tone"] == "fail" for t in st.s["toasts"]), st.s["toasts"]
     assert not any("运动测试已完成" in t["title"] for t in st.s["toasts"]), st.s["toasts"]
@@ -2036,11 +2258,7 @@ def main():
     }
     st.motion_select_case("CP-ARM-RIGHT-NO-ABD")
     st.motion_prepare()
-    for k in ("confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed", "commissioningApproved"):
-        st.set_motion_ui("approval." + k, True)
-    for sk in SUSP_KEYS:
-        st.set_motion_ui("suspension." + sk, True)
-    st.set_motion_ui("approval.stopPlan", "断电")
+    st.set_motion_ui("runConfirmed", True)
     st.motion_execute()
     assert any("运动停止状态未知" in t["title"] and t["tone"] == "fail" for t in st.s["toasts"]), st.s["toasts"]
     st.api.next_exec_result = None
@@ -2357,16 +2575,13 @@ def main():
     _seed_prepared_with_custom_preview()
     st.run_proposal({"action": "motion_fault_review", "proposedJointIds": [14]})
     assert st.s["motion"]["prepared"] is None and st.s["motion"]["preview"]["prepared"] is False, "模型提案写关节必须作废旧 prepared"
-    # P0-2(5) motion_execute 必须锁定 prepared.disabledJointIds 快照而非当前 selectedJoints
+    # P0-2(5) motion_execute 必须锁定 prepared.disabledJointIds 快照而非当前 selectedJoints（仿真零确认直跑）
     st.s["motion"]["selectedJoints"] = [1, 2, 3]
     st.s["motion"]["prepared"] = {
         "motionPlanId": "snap-plan", "mode": "simulate", "disabledJointIds": [14],
         "testCase": {"testId": "CP-HEAD-SWEEP", "jointIds": [21, 22], "lifecycle": "hardware_approved", "requiresSuspension": False},
         "requiredApprovals": {"suspensionRequired": False, "commissioningRequired": False, "suspensionKeys": []},
     }
-    for k in ("confirm", "motionApproved", "previewConfirmed", "operatorPresent", "workspaceClear", "supportConfirmed"):
-        st.set_motion_ui("approval." + k, True)
-    st.set_motion_ui("approval.stopPlan", "断电")
     st.api.calls.clear()
     st.motion_execute()
     exec_calls = [c for c in st.api.calls if c[1] == "/api/motion/execute"]
@@ -2679,6 +2894,14 @@ QtObject {
     assert "previewDisabledJoints()" in motion_qml
     assert "OverviewData.hwLabel(" not in motion_qml
     assert '"检测轴 "' not in motion_qml
+    # 运动测试页交互重构防回归：已移除快捷预设、参考决策树、多勾与手输停机框、保存调试轨迹产物，具备 Debug 模式与 ≥12px 字号
+    assert "快捷预设" not in motion_qml and "MotionDecisionTree" not in motion_qml and "降级决策树" not in motion_qml
+    assert "保存调试轨迹产物" not in motion_qml and "立即停止方式（必填）" not in motion_qml
+    assert "生成仿真预演计划" not in motion_qml and "生成实机预演计划" not in motion_qml
+    assert "motionModeDebug" in motion_qml and "motionRunConfirmCheck" in motion_qml and "motionRunBtn" in motion_qml
+    import re
+    tiny_fonts = [int(x) for x in re.findall(r"font\.pixelSize:\s*(\d+)", motion_qml) if int(x) < 12]
+    assert not tiny_fonts, f"MotionPage.qml 不得存在小于 12px 的字号：{tiny_fonts}"
     # 确保 Flow 直接子项中无 anchors.verticalCenter（口语示例/快捷预设已拆出 Flow）
     assert 'Text { text: "口语示例："' not in motion_qml and 'Text { text: "快捷预设："' not in motion_qml
     inspector_qml = (ROOT / "qml/components/Inspector.qml").read_text(encoding="utf-8")

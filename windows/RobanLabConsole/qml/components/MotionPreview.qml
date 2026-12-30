@@ -421,7 +421,7 @@ Rectangle {
                 visible: tc.checked
                 text: "✓"
                 color: pal.accentFg
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.weight: Font.Bold
             }
             Text {
@@ -590,7 +590,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: root.phaseStatusText
                             color: root.playing ? pal.text : pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             font.weight: Font.DemiBold
                         }
                     }
@@ -685,7 +685,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: Math.round(root.camZoom * 100) + "%"
                     color: pal.text
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     font.family: "Consolas"
                     font.weight: Font.DemiBold
                 }
@@ -1038,7 +1038,7 @@ Rectangle {
                         Text {
                             text: angleCell.isolated ? "×" : (angleCell.role === "clearance" ? "○" : "●")
                             color: Preview3D.roleColor(angleCell.role, root.stagePalette)
-                            font.pixelSize: angleCell.isolated ? 13 : 11
+                            font.pixelSize: angleCell.isolated ? 13 : 12
                             font.weight: Font.Bold
                         }
                         Text {
@@ -1316,7 +1316,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 text: Math.round(root.camZoom * 100) + "%"
                                 color: pal.text
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                                 font.weight: Font.DemiBold
                             }

@@ -1,6 +1,104 @@
+import copy
 import math
-from PySide6.QtCore import Slot
+import time
+from PySide6.QtCore import QCoreApplication, QTimer, Slot
 from api import APIError
+from console_state.shared import new_id
+
+_DEFAULT_STOP_PLAN = "按下硬件急停、断开机器人电源，或点击页面「立即取消运动」"
+
+VERDICT_CN = {
+    "pass": "通过",
+    "fail": "异常",
+    "abnormal": "异常",
+    "warn": "注意",
+    "inconclusive": "待现场观察确认",
+    "aborted": "已中止",
+}
+
+TRIAGE_CN = {
+    "normal": "软硬件正常",
+    "student_software": "轨迹正常（可排查软件逻辑）",
+    "software_fault": "软件或参数问题",
+    "suspected_device": "疑似设备或舵机故障",
+    "hardware_fault": "疑似硬件故障",
+    "zero_offset_or_mapping": "零位偏移或关节映射异常",
+    "mixed_or_calibration": "零位偏移或软硬混合",
+    "insufficient_evidence": "等待现场观察补全",
+}
+
+
+def _empty_approval():
+    return {
+        "confirm": False, "motionApproved": False, "previewConfirmed": False,
+        "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
+        "commissioningApproved": False, "stopPlan": "", "suspension": {},
+    }
+
+
+def _empty_obs():
+    return {
+        "physicalMotionMatchesPreview": None, "directionCorrect": None,
+        "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
+        "inabilityToHold": None, "notes": "",
+    }
+
+
+def _normalize_alternatives(raw_alts):
+    norm_alts = []
+    for item in (raw_alts or [])[:6]:
+        if isinstance(item, dict) and item.get("testId"):
+            norm_alts.append({
+                "testId": str(item.get("testId")),
+                "title": str(item.get("title") or item.get("testId")),
+                "reason": str(item.get("reason") or ""),
+                "requiresSuspension": item.get("requiresSuspension") is True,
+            })
+        elif isinstance(item, str) and item.strip():
+            norm_alts.append({"testId": item.strip(), "title": item.strip(), "reason": "", "requiresSuspension": False})
+    return norm_alts
+
+
+def _build_execute_approval(prepared, confirmed=True):
+    req = prepared.get("requiredApprovals") if isinstance(prepared.get("requiredApprovals"), dict) else {}
+    tc = prepared.get("testCase") if isinstance(prepared.get("testCase"), dict) else {}
+    susp_keys = list(req.get("suspensionKeys") or prepared.get("suspensionKeys") or [])
+    susp_req = bool(req.get("suspensionRequired")) if "suspensionRequired" in req else bool(tc.get("requiresSuspension"))
+    comm_req = bool(req.get("commissioningRequired")) if "commissioningRequired" in req else bool(
+        prepared.get("mode") == "remote"
+        and tc.get("lifecycle") not in ("approved", "hardware_approved", "enabled")
+        and tc.get("allowCommissioning") is True
+    )
+    ok = bool(confirmed)
+    return {
+        "confirm": ok,
+        "motionApproved": ok,
+        "previewConfirmed": ok,
+        "operatorPresent": ok,
+        "workspaceClear": ok,
+        "supportConfirmed": ok,
+        "commissioningApproved": ok if comm_req else False,
+        "stopPlan": _DEFAULT_STOP_PLAN,
+        "suspensionChecklist": {k: True for k in susp_keys} if (ok and susp_req) else {},
+    }
+
+
+def _evaluate_debug_observation(obs, cancelled=False):
+    """本地 Debug 观察评估，与 skills/motion-evaluate.js 判定优先级完全对齐。"""
+    if cancelled:
+        return "aborted", "insufficient_evidence", ["Debug 模拟评估：本次模拟运动已主动中止"]
+    obs = obs if isinstance(obs, dict) else {}
+    if obs.get("unusualNoiseOrSlip") is True or obs.get("inabilityToHold") is True:
+        return "abnormal", "suspected_device", ["Debug 模拟评估：观察到异响、打滑或无法保持姿态，归因为疑似设备问题"]
+    if (
+        obs.get("physicalMotionMatchesPreview") is False
+        or obs.get("directionCorrect") is False
+        or obs.get("visiblePoseOffset") is True
+    ):
+        return "abnormal", "zero_offset_or_mapping", ["Debug 模拟评估：动作与预演不符、方向错误或存在偏移，建议核对零位或映射"]
+    if obs.get("physicalMotionMatchesPreview") is True and obs.get("directionCorrect") is True:
+        return "pass", "normal", ["Debug 模拟评估：实际动作与预演一致且方向正确，状态正常"]
+    return "inconclusive", "insufficient_evidence", ["Debug 模拟评估：请补充「实际运动符合预演」和「运动方向正确」观察项"]
 
 
 def _as_list(value):
@@ -405,10 +503,16 @@ class MotionMixin:
             "maxSpeedDegPerSec": tspec.get("maxSpeedDegPerSec"),
         }
 
-    def _load_motion_case_sync(self, test_id, silent=False, case_gen=None):
+    def _load_motion_case_sync(self, test_id, silent=False, case_gen=None, params=None):
         m = self._motion()
+        query = {"id": test_id}
+        has_custom_params = isinstance(params, dict) and len(params) > 0
+        if has_custom_params:
+            for pk in ("scale", "amplitudeDeg", "speedDegPerSec"):
+                if params.get(pk) is not None and str(params.get(pk)).strip() != "":
+                    query[pk] = params[pk]
         try:
-            raw = self.api.get("/api/motion/case", {"id": test_id}, timeout=30)
+            raw = self.api.get("/api/motion/case", query, timeout=30)
             data = slim_motion_case(raw)
             preview = self._build_motion_preview(raw, prepared=False)
         except Exception as e:
@@ -420,10 +524,15 @@ class MotionMixin:
                 if case_gen is not None and case_gen != getattr(self, "_motion_case_gen", 0):
                     return
                 m["caseLoading"] = False
-                m["casePreview"] = None
+                m["paramsLoading"] = False
+                if not has_custom_params:
+                    m["casePreview"] = None
                 cur_prev = m.get("preview")
-                if m.get("prepared") is None and not m.get("preparing") and not (isinstance(cur_prev, dict) and cur_prev.get("prepared") is True):
+                if not has_custom_params and m.get("prepared") is None and not m.get("preparing") and not (isinstance(cur_prev, dict) and cur_prev.get("prepared") is True):
                     m["preview"] = None
+                    m["prepareError"] = err
+                elif has_custom_params:
+                    m["previewStale"] = True
                     m["prepareError"] = err
                 self.notify()
 
@@ -435,27 +544,130 @@ class MotionMixin:
                 return
             if case_gen is not None and case_gen != getattr(self, "_motion_case_gen", 0):
                 return
-            cache = getattr(self, "_default_motion_preview_by_case", None)
-            if not isinstance(cache, dict):
-                cache = {}
-                self._default_motion_preview_by_case = cache
-            cache[test_id] = preview
-            m["casePreview"] = data
+            if not has_custom_params:
+                cache = getattr(self, "_default_motion_preview_by_case", None)
+                if not isinstance(cache, dict):
+                    cache = {}
+                    self._default_motion_preview_by_case = cache
+                cache[test_id] = preview
+                m["casePreview"] = data
             # 禁止迟到的默认 /case 回调覆盖已生成或正在生成的自定义预演轨迹
             cur_prev = m.get("preview")
             if m.get("prepared") is None and not m.get("preparing") and not (isinstance(cur_prev, dict) and cur_prev.get("prepared") is True):
-                m["preview"] = preview
+                if preview is not None:
+                    m["preview"] = preview
             m["caseLoading"] = False
+            m["paramsLoading"] = False
+            m["previewStale"] = False
             m["prepareError"] = None
+            if not has_custom_params:
+                self._maybe_auto_clamp_trial_params(m, refresh=True)
             self.notify()
 
         self.ui(apply)
+
+    def _stop_param_timer(self):
+        t = getattr(self, "_motion_param_timer", None)
+        if t is not None:
+            try:
+                t.stop()
+            except Exception:
+                pass
+
+    def _maybe_auto_clamp_trial_params(self, m, refresh=False):
+        """实机试运行 / Debug 模式下，旧轨迹默认幅度或速度超过 20 时自动收至允许范围。"""
+        mode = m.get("mode") or "simulate"
+        if mode not in ("remote", "debug_remote"):
+            return False
+        raw_params = m.get("params") if isinstance(m.get("params"), dict) else {}
+        if any(str(v or "").strip() for v in raw_params.values()):
+            return False
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
+        spec = tc.get("trajectorySpec") if isinstance(tc.get("trajectorySpec"), dict) else {}
+        if isinstance(spec.get("targetWaypoints"), list) and len(spec.get("targetWaypoints")) > 0:
+            return False
+        lc = tc.get("lifecycle")
+        if lc in ("approved", "hardware_approved", "enabled") or tc.get("allowCommissioning") is not True:
+            return False
+        clamped = {}
+        try:
+            amp = float(spec.get("amplitudeDeg")) if spec.get("amplitudeDeg") is not None else None
+        except Exception:
+            amp = None
+        try:
+            spd = float(spec.get("maxSpeedDegPerSec")) if spec.get("maxSpeedDegPerSec") is not None else None
+        except Exception:
+            spd = None
+        if amp is not None and amp > 20:
+            clamped["amplitudeDeg"] = "20"
+        if spd is not None and spd > 20:
+            clamped["speedDegPerSec"] = "20"
+        if not clamped:
+            return False
+        m["params"] = clamped
+        m["paramAutoClamped"] = True
+        if refresh and m.get("selectedCaseId"):
+            self._refresh_param_preview_now()
+        return True
+
+    def _schedule_param_preview_refresh(self):
+        m = self._motion()
+        if m.get("executing") or m.get("preparing") or not m.get("selectedCaseId"):
+            return
+        self._stop_param_timer()
+        if QCoreApplication.instance() is None:
+            self._refresh_param_preview_now()
+            return
+        # 防抖期间立即锁定运行按钮，避免在 350ms 窗口内用旧预演确认并运行新参数
+        m["paramsLoading"] = True
+        m["previewStale"] = False
+        t = getattr(self, "_motion_param_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(350)
+            t.timeout.connect(self._refresh_param_preview_now)
+            self._motion_param_timer = t
+        t.start()
+
+    def _refresh_param_preview_now(self):
+        m = self._motion()
+        tid = m.get("selectedCaseId")
+        if not tid or m.get("executing") or m.get("preparing"):
+            return
+        # 无论后续是报错、恢复默认还是发新请求，先递增 case_gen 使在途旧预演回调立即失效
+        self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
+        cgen = self._motion_case_gen
+        eff_mode = "remote" if m.get("mode") in ("remote", "debug_remote") else "simulate"
+        params, err = self._validate_motion_params(m, eff_mode)
+        if err:
+            m["paramsLoading"] = False
+            m["previewStale"] = True
+            m["prepareError"] = err
+            self.notify()
+            return
+        if not params:
+            m["paramsLoading"] = False
+            m["previewStale"] = False
+            cache = getattr(self, "_default_motion_preview_by_case", None)
+            cached = cache.get(tid) if isinstance(cache, dict) else None
+            if cached is not None:
+                m["preview"] = cached
+            self.notify()
+            return
+        m["paramsLoading"] = True
+        m["previewStale"] = False
+        m["prepareError"] = None
+        self.notify()
+        self.bg(lambda t=tid, g=cgen, p=dict(params): self._load_motion_case_sync(t, silent=True, case_gen=g, params=p))
 
     @Slot(str)
     def motion_select_case(self, test_id):
         if not test_id:
             return
         m = self._motion()
+        self._stop_param_timer()
         self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
         self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
         cgen = self._motion_case_gen
@@ -463,6 +675,9 @@ class MotionMixin:
         def start():
             m["selectedCaseId"] = test_id
             m["caseLoading"] = True
+            m["paramsLoading"] = False
+            m["paramAutoClamped"] = False
+            m["previewStale"] = False
             m["casePreview"] = None
             m["preview"] = None
             m["prepared"] = None
@@ -470,15 +685,16 @@ class MotionMixin:
             m["prepareError"] = None
             m["prepareAlternatives"] = []
             m["params"] = {}
+            m["runConfirmed"] = False
             if not m.get("executing"):
                 m["executeError"] = None
                 m["cancelState"] = None
+                m["debugRecord"] = None
+                m["debugObservation"] = _empty_obs()
+                m["debugProgress"] = 0.0
+                m["debugPhaseLabel"] = ""
             m["record"] = None
-            m["approval"] = {
-                "confirm": False, "motionApproved": False, "previewConfirmed": False,
-                "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-                "commissioningApproved": False, "stopPlan": "", "suspension": {},
-            }
+            m["approval"] = _empty_approval()
             self.notify()
 
         self.ui(start)
@@ -486,11 +702,11 @@ class MotionMixin:
 
     @Slot(str)
     def motion_switch_alternative(self, test_id):
-        """一键切换到 409 推荐的替代用例并清空旧预演与旧审批勾选。"""
+        """一键切换到 409 推荐的替代用例并清空旧确认、旧参数与旧计划。"""
         if not test_id:
             return
         self.motion_select_case(str(test_id))
-        self.toast("已切换替代用例", str(test_id) + " · 请核对预演后重新生成计划", "info")
+        self.toast("已切换替代动作", str(test_id) + " · 请核对左侧 3D 预演后再运行", "info")
 
     def _invalidate_prepared(self, m):
         self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
@@ -498,6 +714,7 @@ class MotionMixin:
         m["prepared"] = None
         m["prepareError"] = None
         m["prepareAlternatives"] = []
+        m["runConfirmed"] = False
         if isinstance(m.get("preview"), dict) and m["preview"].get("prepared"):
             tid = m.get("selectedCaseId")
             cache = getattr(self, "_default_motion_preview_by_case", None)
@@ -510,11 +727,10 @@ class MotionMixin:
                     self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
                     cgen = self._motion_case_gen
                     self.bg(lambda t=tid, g=cgen: self._load_motion_case_sync(t, silent=True, case_gen=g))
-        m["approval"] = {
-            "confirm": False, "motionApproved": False, "previewConfirmed": False,
-            "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-            "commissioningApproved": False, "stopPlan": "", "suspension": {},
-        }
+            raw_params = m.get("params") if isinstance(m.get("params"), dict) else {}
+            if tid and any(str(v or "").strip() for v in raw_params.values()):
+                self._schedule_param_preview_refresh()
+        m["approval"] = _empty_approval()
 
     # ------------------------------------------------------------------ fault parsing
     def _fault_known(self, res):
@@ -531,31 +747,90 @@ class MotionMixin:
                 out.add(n)
         return sorted(out)
 
+    def _stop_debug_timers(self):
+        for attr in ("_motion_debug_timer", "_motion_debug_cancel_timer"):
+            t = getattr(self, attr, None)
+            if t is not None:
+                try:
+                    t.stop()
+                except Exception:
+                    pass
+
+    def _enter_debug_mode(self, m):
+        if getattr(self, "_motion_debug_formal_snapshot", None) is None:
+            self._motion_debug_formal_snapshot = copy.deepcopy({
+                "selectedJoints": list(m.get("selectedJoints") or []),
+                "faultDraft": m.get("faultDraft"),
+                "faultText": m.get("faultText") or "",
+                "supportMode": m.get("supportMode") or "ground_then_suspended",
+                "plan": m.get("plan"),
+                "planError": m.get("planError"),
+                "confirmation": m.get("confirmation"),
+                "includeHead": m.get("includeHead", True),
+                "includeArms": m.get("includeArms", True),
+                "includeLegs": m.get("includeLegs", True),
+                "saveToFleet": m.get("saveToFleet", False),
+            })
+        m["saveToFleet"] = False
+        m["debugProgress"] = 0.0
+        m["debugPhaseLabel"] = ""
+        m["debugRecord"] = None
+        m["debugObservation"] = _empty_obs()
+        m["executeError"] = None
+        m["cancelState"] = None
+
+    def _leave_debug_mode(self, m):
+        self._stop_debug_timers()
+        self._motion_debug_gen = getattr(self, "_motion_debug_gen", 0) + 1
+        if m.get("executionKind") == "debug_remote":
+            m["executing"] = False
+            m["canceling"] = False
+            m["executionKind"] = ""
+            m["executingPlanId"] = None
+            m["executingTestId"] = None
+        m["debugProgress"] = 0.0
+        m["debugPhaseLabel"] = ""
+        m["debugRecord"] = None
+        m["debugObservation"] = _empty_obs()
+        m["executeError"] = None
+        m["cancelState"] = None
+        snap = getattr(self, "_motion_debug_formal_snapshot", None)
+        if isinstance(snap, dict):
+            for k, v in snap.items():
+                m[k] = copy.deepcopy(v)
+        self._motion_debug_formal_snapshot = None
+
     @Slot()
     def motion_parse_faults(self):
         m = self._motion()
         text = str(m.get("faultText") or "").strip()
         if not text:
-            self.toast("请先填写故障描述", "例如：右胳膊平举抬不起来，左膝盖弯不了", "warn")
+            self.toast("请先填写故障描述", "例如：左膝盖弯不了，右肩不能正常侧举", "warn")
             return
         m["faultParsing"] = True
         m["faultError"] = None
         self.notify()
         support_mode = m.get("supportMode") or "ground_then_suspended"
-        llm_mode = m.get("faultLlmMode") or "auto"
+        is_debug = (m.get("mode") == "debug_remote")
+        llm_mode = "off" if is_debug else (m.get("faultLlmMode") or "auto")
 
         def work():
             try:
-                sid = self._motion_session_id()
+                sid = None if is_debug else self._motion_session_id()
                 payload = {
-                    "sessionId": sid,
                     "text": text,
                     "supportMode": support_mode,
                     "llmMode": llm_mode,
                 }
+                if sid:
+                    payload["sessionId"] = sid
                 res = self.api.post("/api/motion/parse-faults", payload, timeout=90)
 
                 def apply():
+                    if is_debug and m.get("mode") != "debug_remote":
+                        m["faultParsing"] = False
+                        self.notify()
+                        return
                     m["faultParsing"] = False
                     m["faultError"] = None
                     m["faultDraft"] = res
@@ -563,11 +838,10 @@ class MotionMixin:
                     self._invalidate_prepared(m)
                     self.notify()
                     if res.get("needsClarification"):
-                        self.toast("需要人工核对", "解析存在歧义或未识别片段，请选择最终隔离关节后确认", "warn")
+                        self.toast("需要进一步确认关节", "请点选下方具体左右侧关节芯片", "warn")
                     else:
                         names = "、".join(f"J{i}" for i in m["selectedJoints"]) or "无"
-                        src_label = {"rules": "本机解析", "llm": "DeepSeek 语义复核", "hybrid": "联合语义复核"}.get(res.get("source"), "本机解析")
-                        self.toast("故障关节解析完成", f"已识别：{names}（来源：{src_label}）", "ok")
+                        self.toast("已识别故障关节", f"已标出：{names}", "ok")
 
                 self.ui(apply)
             except APIError as e:
@@ -577,7 +851,7 @@ class MotionMixin:
                     m["faultParsing"] = False
                     m["faultError"] = err
                     self.notify()
-                    self.toast("解析失败", err, "fail")
+                    self.toast("识别失败", err, "fail")
 
                 self.ui(fail)
             except Exception as e:
@@ -587,7 +861,7 @@ class MotionMixin:
                     m["faultParsing"] = False
                     m["faultError"] = err
                     self.notify()
-                    self.toast("解析失败", err, "fail")
+                    self.toast("识别失败", err, "fail")
 
                 self.ui(fail2)
 
@@ -664,37 +938,67 @@ class MotionMixin:
     @Slot(str, 'QVariant')
     def set_motion_ui(self, key, value):
         m = self._motion()
-        if key in ("faultText", "faultLlmMode", "supportMode", "mode"):
+        if key == "mode":
+            nv = str(value or "simulate")
+            if nv not in ("simulate", "remote", "debug_remote"):
+                return
+            if m.get("executing") or m.get("preparing"):
+                return
+            old_mode = str(m.get("mode") or "simulate")
+            if nv == old_mode:
+                return
+            if old_mode == "debug_remote":
+                self._leave_debug_mode(m)
+            elif nv == "debug_remote":
+                self._enter_debug_mode(m)
+            m["mode"] = nv
+            self._invalidate_prepared(m)
+            if nv == "simulate":
+                if m.get("paramAutoClamped"):
+                    m["params"] = {}
+                    m["paramAutoClamped"] = False
+                    self._refresh_param_preview_now()
+            else:
+                self._maybe_auto_clamp_trial_params(m, refresh=True)
+        elif key in ("faultText", "faultLlmMode", "supportMode"):
             nv = str(value or "")
-            changed = nv != str(m.get(key) or "")
             m[key] = nv
-            if key == "mode" and changed:
-                self._invalidate_prepared(m)
+        elif key == "runConfirmed":
+            m["runConfirmed"] = bool(value)
         elif key in ("includeHead", "includeArms", "includeLegs", "saveToFleet", "debug"):
-            m[key] = bool(value)
+            if key == "saveToFleet" and m.get("mode") == "debug_remote":
+                m["saveToFleet"] = False
+            else:
+                m[key] = bool(value)
         elif key in ("paramAmplitude", "paramSpeed", "paramScale"):
             param_map = {"paramAmplitude": "amplitudeDeg", "paramSpeed": "speedDegPerSec", "paramScale": "scale"}
             pk = param_map[key]
             nv = str(value or "")
             m["prepareError"] = None
-            if nv != str(m.get("params", {}).get(pk) or ""):
+            m["paramAutoClamped"] = False
+            changed = nv != str(m.get("params", {}).get(pk) or "")
+            if changed:
+                self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
                 self._invalidate_prepared(m)
             m.setdefault("params", {})[pk] = nv
+            if changed:
+                self._schedule_param_preview_refresh()
         elif key.startswith("approval."):
             m.setdefault("approval", {})[key.split(".", 1)[1]] = bool(value) if not isinstance(value, str) else value
         elif key.startswith("suspension."):
             m.setdefault("approval", {}).setdefault("suspension", {})[key.split(".", 1)[1]] = bool(value)
         elif key.startswith("obs."):
             name = key.split(".", 1)[1]
+            obs_bucket = "debugObservation" if m.get("mode") == "debug_remote" else "observation"
             if name == "notes":
-                m.setdefault("observation", {})["notes"] = str(value or "")
+                m.setdefault(obs_bucket, {})["notes"] = str(value or "")
             else:
                 if value is None or value == "" or value == "null":
-                    m.setdefault("observation", {})[name] = None
+                    m.setdefault(obs_bucket, {})[name] = None
                 elif isinstance(value, str):
-                    m.setdefault("observation", {})[name] = value.strip().lower() == "true"
+                    m.setdefault(obs_bucket, {})[name] = value.strip().lower() == "true"
                 else:
-                    m.setdefault("observation", {})[name] = bool(value)
+                    m.setdefault(obs_bucket, {})[name] = bool(value)
         else:
             return
         self.notify()
@@ -768,21 +1072,70 @@ class MotionMixin:
         m = self._motion()
         if m.get("confirming"):
             return
+        joints = sorted(set(
+            int(x) for x in (m.get("selectedJoints") or [])
+            if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
+        ))
+        support_mode = m.get("supportMode") or "ground_then_suspended"
+        inc_head = m.get("includeHead", True) is not False
+        inc_arms = m.get("includeArms", True) is not False
+        inc_legs = m.get("includeLegs", True) is not False
+        # Debug 预览模式：严禁调用 confirm-faults、严禁绑定 sessionId/robotId 或修改台账
+        if m.get("mode") == "debug_remote":
+            m["confirming"] = True
+            m["planError"] = None
+            self.notify()
+
+            def debug_work():
+                try:
+                    plan = self.api.post("/api/motion/plan-suite", {
+                        "disabledJointIds": joints,
+                        "supportMode": support_mode,
+                        "includeHead": inc_head,
+                        "includeArms": inc_arms,
+                        "includeLegs": inc_legs,
+                    }, timeout=60)
+
+                    def apply_dbg():
+                        m["confirming"] = False
+                        if m.get("mode") != "debug_remote":
+                            self.notify()
+                            return
+                        m["faultDraft"] = None
+                        m["selectedJoints"] = joints
+                        m["plan"] = plan
+                        m["planError"] = None
+                        self._invalidate_prepared(m)
+                        self.notify()
+                        self.toast("已生成模拟推荐动作", f"共 {len(plan.get('steps') or [])} 步（Debug 模式，不写入台账）", "ok")
+
+                    self.ui(apply_dbg)
+                except Exception as e:
+                    msg = e.message if isinstance(e, APIError) else str(e)
+
+                    def fail_dbg(err=msg):
+                        m["confirming"] = False
+                        m["planError"] = err
+                        self.notify()
+                        self.toast("生成推荐动作失败", err, "fail")
+
+                    self.ui(fail_dbg)
+
+            try:
+                self.bg(debug_work)
+            except Exception as e:
+                m["confirming"] = False
+                self.notify()
+                self.toast("生成推荐动作失败", str(e), "fail")
+            return
+
         sess = self.active_session() if hasattr(self, "active_session") else None
         local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
         robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
         robot_key = self._session_robot_key(robot_snap)
         draft = m.get("faultDraft") if isinstance(m.get("faultDraft"), dict) else {}
         draft_id = draft.get("draftId")
-        joints = sorted(set(
-            int(x) for x in (m.get("selectedJoints") or [])
-            if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
-        ))
         save_to_fleet = m.get("saveToFleet") is True
-        support_mode = m.get("supportMode") or "ground_then_suspended"
-        inc_head = m.get("includeHead", True) is not False
-        inc_arms = m.get("includeArms", True) is not False
-        inc_legs = m.get("includeLegs", True) is not False
         self._motion_fault_op_gen = getattr(self, "_motion_fault_op_gen", 0) + 1
         op_gen = self._motion_fault_op_gen
         m["confirming"] = True
@@ -894,6 +1247,15 @@ class MotionMixin:
     def motion_clear_confirmation(self):
         m = self._motion()
         if m.get("confirming"):
+            return
+        if m.get("mode") == "debug_remote":
+            m["selectedJoints"] = []
+            m["faultDraft"] = None
+            m["plan"] = None
+            m["planError"] = None
+            self._invalidate_prepared(m)
+            self.notify()
+            self.toast("已清除模拟隔离", "Debug 模式不改动正式设备台账", "info")
             return
         conf = m.get("confirmation") if isinstance(m.get("confirmation"), dict) else {}
         sess = self.active_session() if hasattr(self, "active_session") else None
@@ -1029,19 +1391,25 @@ class MotionMixin:
         m["planning"] = True
         m["planError"] = None
         self.notify()
+        is_debug = (m.get("mode") == "debug_remote")
 
         def work():
             try:
-                sid = self._motion_session_id()
+                sid = None if is_debug else self._motion_session_id()
                 payload = self._plan_suite_payload(sid)
+                if is_debug:
+                    payload.pop("sessionId", None)
                 plan = self.api.post("/api/motion/plan-suite", payload, timeout=60)
 
                 def apply():
                     m["planning"] = False
+                    if is_debug and m.get("mode") != "debug_remote":
+                        self.notify()
+                        return
                     m["plan"] = plan
                     m["planError"] = None
                     self.notify()
-                    self.toast("降级验机方案已更新", f"共 {len(plan.get('steps') or [])} 步，隔离 {len(plan.get('disabledJointIds') or [])} 关节", "ok")
+                    self.toast("推荐动作队列已更新", f"共 {len(plan.get('steps') or [])} 步，隔离 {len(plan.get('disabledJointIds') or [])} 关节", "ok")
 
                 self.ui(apply)
             except Exception as e:
@@ -1088,24 +1456,24 @@ class MotionMixin:
             max_speed = None
         speed_val = parse_num("speedDegPerSec", "速度")
         if waypoint:
-            scale_val = parse_num("scale", "缩放倍率")
+            scale_val = parse_num("scale", "幅度倍率")
             if scale_val is not None:
                 if scale_val < 0.25 or scale_val > 1:
-                    errors.append("缩放倍率 scale 需在 0.25 – 1 之间（例如 0.5）")
+                    errors.append("幅度倍率需在 0.25 – 1 之间（例如 0.5）")
                 else:
                     params["scale"] = scale_val
         else:
-            amp_val = parse_num("amplitudeDeg", "幅度")
+            amp_val = parse_num("amplitudeDeg", "运动幅度")
             if amp_val is not None:
                 if amp_val < 2:
-                    errors.append("幅度 amplitudeDeg 必须不小于 2°（例如 10）")
+                    errors.append("运动幅度必须不小于 2°（例如 10）")
                 else:
                     params["amplitudeDeg"] = amp_val
         if speed_val is not None:
             if speed_val < 2:
-                errors.append("速度 speedDegPerSec 必须不小于 2°/s（例如 10）")
+                errors.append("运动速度必须不小于 2°/s（例如 10）")
             elif max_speed is not None and speed_val > max_speed:
-                errors.append("速度 speedDegPerSec 不能超过当前用例上限 %.0f°/s（例如 %.0f）" % (max_speed, min(10.0, max_speed)))
+                errors.append("运动速度不能超过当前动作上限 %.0f°/s（例如 %.0f）" % (max_speed, min(10.0, max_speed)))
             else:
                 params["speedDegPerSec"] = speed_val
 
@@ -1116,29 +1484,33 @@ class MotionMixin:
             default_amp = spec.get("amplitudeDeg")
             eff_amp = params.get("amplitudeDeg") if "amplitudeDeg" in params else default_amp
             if eff_amp is not None and float(eff_amp) > 20:
-                detail = ("留空会沿用默认 %.0f°" % float(default_amp)) if "amplitudeDeg" not in params else ("当前填写 %.0f°" % float(eff_amp))
-                errors.append("实机试运行幅度上限为 20°（%s），请填写幅度（例如 10）或点击「填入安全参数」" % detail)
+                detail = ("默认 %.0f°" % float(default_amp)) if "amplitudeDeg" not in params else ("当前填写 %.0f°" % float(eff_amp))
+                errors.append("实机试运行幅度上限为 20°（%s），请调低或点击「调整至允许范围」" % detail)
             default_speed = spec.get("maxSpeedDegPerSec")
             eff_speed = params.get("speedDegPerSec") if "speedDegPerSec" in params else default_speed
             if eff_speed is not None and float(eff_speed) > 20:
-                detail = ("留空会沿用默认 %.0f°/s" % float(default_speed)) if "speedDegPerSec" not in params else ("当前填写 %.0f°/s" % float(eff_speed))
-                errors.append("实机试运行速度上限为 20°/s（%s），请填写速度（例如 10）" % detail)
+                detail = ("默认 %.0f°/s" % float(default_speed)) if "speedDegPerSec" not in params else ("当前填写 %.0f°/s" % float(eff_speed))
+                errors.append("实机试运行速度上限为 20°/s（%s），请调低或点击「调整至允许范围」" % detail)
 
         return params, ("；".join(errors) if errors else "")
 
     @Slot()
     def motion_clear_params(self):
         m = self._motion()
+        self._stop_param_timer()
         if m.get("params"):
             self._invalidate_prepared(m)
         m["params"] = {}
+        m["paramAutoClamped"] = False
         m["prepareError"] = None
         self.notify()
+        self._refresh_param_preview_now()
 
     @Slot()
     def motion_fill_safe_params(self):
-        """填入符合当前用例类型与实机试运行上限的保守参数。"""
+        """填入符合当前用例类型与实机试运行上限的保守参数，并刷新 3D 预演。"""
         m = self._motion()
+        self._stop_param_timer()
         cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
         tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
         spec = tc.get("trajectorySpec") if isinstance(tc.get("trajectorySpec"), dict) else {}
@@ -1165,19 +1537,625 @@ class MotionMixin:
         if params != (m.get("params") or {}):
             self._invalidate_prepared(m)
         m["params"] = params
+        m["paramAutoClamped"] = False
         m["prepareError"] = None
         self.notify()
-        self.toast("已填入安全参数", "已按当前用例类型与实机试运行上限填入，可手动修改", "info")
+        self._refresh_param_preview_now()
+        self.toast("已调整至允许范围", "已按当前动作上限填入参数并刷新 3D 预演", "info")
+
+    def _slim_prepared(self, result):
+        raw_req = result.get("requiredApprovals")
+        tc_res = result.get("testCase") if isinstance(result.get("testCase"), dict) else {}
+        susp_keys = result.get("suspensionKeys") or (raw_req.get("suspensionKeys") if isinstance(raw_req, dict) else None) or []
+        if isinstance(raw_req, dict):
+            req_approvals = {
+                "suspensionRequired": bool(raw_req.get("suspensionRequired")),
+                "commissioningRequired": bool(raw_req.get("commissioningRequired")),
+                "suspensionKeys": list(raw_req.get("suspensionKeys") or susp_keys),
+            }
+        else:
+            req_approvals = {
+                "suspensionRequired": bool(tc_res.get("requiresSuspension")),
+                "commissioningRequired": bool(
+                    result.get("mode") == "remote"
+                    and tc_res.get("lifecycle") not in ("approved", "hardware_approved", "enabled")
+                    and tc_res.get("allowCommissioning") is True
+                ),
+                "suspensionKeys": list(susp_keys),
+            }
+        return {
+            "motionPlanId": result.get("motionPlanId"),
+            "mode": result.get("mode"),
+            "trajectoryHash": result.get("trajectoryHash"),
+            "testCase": tc_res,
+            "params": result.get("params") or {},
+            "warning": result.get("warning"),
+            "stopInstructions": _as_list(result.get("stopInstructions")),
+            "recommendedAlternatives": result.get("recommendedAlternatives") or [],
+            "requiredApprovals": req_approvals,
+            "disabledJointIds": result.get("disabledJointIds") or [],
+            "suspensionKeys": list(req_approvals["suspensionKeys"]),
+            "phaseTimeline": result.get("phaseTimeline") or [],
+            "schematicFrameCount": len(result.get("schematicFrames") or []),
+            "sampleCount": len(((result.get("plan") or {}).get("samples")) or []),
+            "timeoutSec": (result.get("plan") or {}).get("timeoutSec"),
+            "jointIds": (result.get("plan") or {}).get("jointIds") or [],
+        }
+
+    def _apply_exec_result(self, m, slim, executions):
+        m["executing"] = False
+        m["canceling"] = False
+        m["executionKind"] = ""
+        m["executingPlanId"] = None
+        m["executingSessionId"] = None
+        m["executingTestId"] = None
+        m["executeError"] = None
+        m["record"] = slim
+        m["prepared"] = None
+        m["runConfirmed"] = False
+        if executions is not None:
+            m["executions"] = executions
+        res_block = (slim or {}).get("result") or {}
+        m["cancelState"] = res_block.get("cancelState")
+        m["observation"] = _empty_obs()
+        self.notify()
+        ev = (slim or {}).get("evaluation") or {}
+        cs = res_block.get("cancelState") or ""
+        ctrl_rel = res_block.get("controlReleased")
+        is_remote_rec = (slim or {}).get("mode") == "remote"
+        errs = [str(x) for x in (res_block.get("errors") or []) if str(x or "").strip()]
+        if cs == "stop_unconfirmed_check_on_site" or (is_remote_rec and ctrl_rel is None and not errs):
+            self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
+        elif ctrl_rel is False:
+            self.toast("执行器已停止（控制权未释放）", "机器人控制权尚未释放，请立即现场核对并按停止预案处置", "fail")
+        elif res_block.get("cancelled"):
+            if cs == "control_released" and ctrl_rel is True:
+                self.toast("运动已安全中止", "机器人控制权已确认释放", "warn")
+            elif cs == "executor_stopped" and ctrl_rel is True:
+                self.toast("运动已中止", "仿真执行器已安全停止", "warn")
+            else:
+                self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
+        elif errs:
+            hints = [motion_error_hint(x) for x in errs]
+            title = "实机运动测试中止" if is_remote_rec else "仿真运行中止"
+            self.toast(title, "；".join(hints), "fail")
+        else:
+            verdict_cn = VERDICT_CN.get(ev.get("verdict"), "待确认")
+            triage_cn = TRIAGE_CN.get(ev.get("triage"), "待归因")
+            tone = "ok" if ev.get("verdict") == "pass" else "warn"
+            done_title = "实机运动测试完成" if is_remote_rec else "仿真演练完成"
+            self.toast(done_title, f"判定：{verdict_cn} · 归因：{triage_cn}", tone)
+
+    # ------------------------------------------------------------------ Debug remote preview state machine
+    def _debug_check_joint_conflict(self, m, test_id):
+        """纯本地检查 Debug 模式下选中动作是否与当前已隔离关节冲突，并推荐替代动作。"""
+        disabled = sorted(set(int(x) for x in (m.get("selectedJoints") or []) if 1 <= int(x) <= 22))
+        if not disabled:
+            return None, []
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
+        if not tc:
+            reg = m.get("registry") if isinstance(m.get("registry"), dict) else {}
+            tc = next((c for c in (reg.get("cases") or []) if c.get("testId") == test_id), {})
+        related = set(int(x) for x in ((tc.get("jointIds") or []) + (tc.get("supportJointIds") or [])) if str(x).isdigit())
+        blocked = sorted(related.intersection(disabled))
+        if not blocked:
+            return None, []
+        reg = m.get("registry") if isinstance(m.get("registry"), dict) else {}
+        alts = []
+        dis_set = set(disabled)
+        for c in (reg.get("cases") or []):
+            cid = c.get("testId")
+            if not cid or cid == test_id:
+                continue
+            avoids = set(int(x) for x in (c.get("avoidsJointIds") or []) if str(x).isdigit())
+            c_rel = set(int(x) for x in ((c.get("jointIds") or []) + (c.get("supportJointIds") or [])) if str(x).isdigit())
+            if avoids.intersection(blocked) and not c_rel.intersection(dis_set):
+                alts.append({
+                    "testId": str(cid),
+                    "title": str(c.get("title") or cid),
+                    "reason": str(c.get("note") or ("避开已隔离关节 " + "、".join(f"J{j}" for j in blocked))),
+                    "requiresSuspension": c.get("requiresSuspension") is True,
+                })
+        err_msg = "当前动作涉及已隔离关节 " + "、".join(f"J{j}" for j in blocked) + "，请先切换为下方安全替代动作或解除隔离。"
+        return err_msg, alts[:5]
+
+    def _start_debug_remote_run(self, test_id, params):
+        m = self._motion()
+        self._stop_debug_timers()
+        self._motion_debug_gen = getattr(self, "_motion_debug_gen", 0) + 1
+        dgen = self._motion_debug_gen
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
+        raw_phases = cp.get("phaseTimeline") or (m.get("preview") or {}).get("phases") or []
+        phase_labels = [str(p.get("label") or p.get("phase") or "").strip() for p in raw_phases if isinstance(p, dict) and str(p.get("label") or p.get("phase") or "").strip()]
+        if not phase_labels:
+            phase_labels = ["关节按轨迹运行中"]
+        scale = float(getattr(self, "_debug_duration_scale", 1.0) or 1.0)
+        raw_dur = float((m.get("preview") or {}).get("durationSec") or tc.get("durationSec") or 12.0)
+        motion_sec = max(2.6, min(5.5, raw_dur * 0.25)) * scale
+        prep_sec = 0.6 * scale
+        ready_sec = 0.7 * scale
+        ret_sec = 1.0 * scale
+        total_sec = prep_sec + ready_sec + motion_sec + ret_sec
+        self._motion_debug_plan = {
+            "gen": dgen,
+            "testId": test_id,
+            "params": dict(params or {}),
+            "jointIds": list(tc.get("testedJointIds") or tc.get("jointIds") or [21, 22]),
+            "startedAt": time.monotonic(),
+            "prepEnd": prep_sec,
+            "readyEnd": prep_sec + ready_sec,
+            "motionEnd": prep_sec + ready_sec + motion_sec,
+            "totalSec": total_sec,
+            "phaseLabels": phase_labels,
+        }
+        m["executing"] = True
+        m["canceling"] = False
+        m["cancelState"] = None
+        m["executionKind"] = "debug_remote"
+        m["executingPlanId"] = "debug-" + new_id()
+        m["executingSessionId"] = None
+        m["executingTestId"] = test_id
+        m["executeError"] = None
+        m["prepareError"] = None
+        m["prepareAlternatives"] = []
+        m["runConfirmed"] = False
+        m["debugProgress"] = 0.02
+        m["debugPhaseLabel"] = "检查测试条件"
+        m["debugRecord"] = None
+        m["debugObservation"] = _empty_obs()
+        self.notify()
+
+        if QCoreApplication.instance() is not None:
+            t = getattr(self, "_motion_debug_timer", None)
+            if t is None:
+                t = QTimer(self)
+                t.setInterval(120)
+                t.timeout.connect(self._debug_tick)
+                self._motion_debug_timer = t
+            t.start()
+
+    def _debug_tick(self):
+        plan = getattr(self, "_motion_debug_plan", None)
+        if not isinstance(plan, dict) or plan.get("gen") != getattr(self, "_motion_debug_gen", 0):
+            self._stop_debug_timers()
+            return
+        m = self._motion()
+        if m.get("mode") != "debug_remote" or m.get("executionKind") != "debug_remote" or not m.get("executing"):
+            self._stop_debug_timers()
+            return
+        elapsed = max(0.0, time.monotonic() - float(plan["startedAt"]))
+        total = max(0.05, float(plan["totalSec"]))
+        if elapsed >= total:
+            self._debug_finish(plan["gen"])
+            return
+        prog = min(0.99, max(0.02, elapsed / total))
+        if elapsed < plan["prepEnd"]:
+            label = "检查测试条件"
+        elif elapsed < plan["readyEnd"]:
+            label = "准备进入运动"
+        elif elapsed < plan["motionEnd"]:
+            labels = plan["phaseLabels"]
+            span = max(0.01, plan["motionEnd"] - plan["readyEnd"])
+            idx = min(len(labels) - 1, int(((elapsed - plan["readyEnd"]) / span) * len(labels)))
+            label = labels[idx]
+        else:
+            label = "正在回到初始姿态"
+        m["debugProgress"] = round(prog, 3)
+        m["debugPhaseLabel"] = label
+        self.notify()
+
+    def _debug_finish(self, expected_gen=None):
+        plan = getattr(self, "_motion_debug_plan", None)
+        cur_gen = getattr(self, "_motion_debug_gen", 0)
+        if expected_gen is not None and expected_gen != cur_gen:
+            return
+        if not isinstance(plan, dict) or plan.get("gen") != cur_gen:
+            return
+        self._stop_debug_timers()
+        m = self._motion()
+        if m.get("mode") != "debug_remote" or m.get("executionKind") != "debug_remote":
+            return
+        test_id = plan["testId"]
+        jids = [int(x) for x in (plan.get("jointIds") or []) if str(x).isdigit()][:12]
+        joints_eval = []
+        for idx, jid in enumerate(jids):
+            base_err = round(0.28 + ((idx * 7 + jid) % 5) * 0.11, 2)
+            joints_eval.append({
+                "id": jid,
+                "dataQuality": "good",
+                "maxAbsErrorDeg": base_err,
+                "endpointErrorDeg": round(base_err * 0.55, 2),
+                "holdDriftDeg": round(0.06 + (idx % 3) * 0.04, 2),
+                "returnErrorDeg": round(base_err * 0.42, 2),
+                "withinThresholds": True,
+            })
+        m["executing"] = False
+        m["canceling"] = False
+        m["executionKind"] = ""
+        m["executingPlanId"] = None
+        m["executingTestId"] = None
+        m["cancelState"] = None
+        m["debugProgress"] = 1.0
+        m["debugPhaseLabel"] = "模拟执行完成"
+        m["debugObservation"] = _empty_obs()
+        m["debugRecord"] = {
+            "executionId": "debug-" + new_id(),
+            "testId": test_id,
+            "mode": "debug_remote",
+            "isDebug": True,
+            "verdict": "inconclusive",
+            "triage": "insufficient_evidence",
+            "observation": {},
+            "evaluation": {
+                "verdict": "inconclusive",
+                "triage": "insufficient_evidence",
+                "reasons": ["Debug 模拟运行已完成，可在下方体验现场肉眼观察回填（不写入台账或正式报告）"],
+                "joints": joints_eval,
+            },
+            "result": {
+                "errors": [],
+                "stoppedSafely": True,
+                "cancelled": False,
+                "cancelState": None,
+                "controlReleased": True,
+            },
+        }
+        self._motion_debug_plan = None
+        self.notify()
+        self.toast("Debug 模拟实机运行完成", f"{test_id} · 可继续体验下方观察回填", "ok")
+
+    def _debug_cancel(self):
+        m = self._motion()
+        plan = getattr(self, "_motion_debug_plan", None) or {}
+        dgen = getattr(self, "_motion_debug_gen", 0)
+        self._stop_debug_timers()
+        m["canceling"] = True
+        m["cancelState"] = "cancel_requested"
+        m["debugPhaseLabel"] = "正在中止模拟运动…"
+        self.notify()
+        test_id = m.get("executingTestId") or plan.get("testId") or m.get("selectedCaseId") or ""
+
+        def finish_cancel(gen=dgen, tid=test_id):
+            if gen != getattr(self, "_motion_debug_gen", 0):
+                return
+            if m.get("mode") != "debug_remote" or m.get("executionKind") != "debug_remote":
+                return
+            m["executing"] = False
+            m["canceling"] = False
+            m["executionKind"] = ""
+            m["executingPlanId"] = None
+            m["executingTestId"] = None
+            m["cancelState"] = "control_released"
+            m["debugPhaseLabel"] = "模拟运动已取消"
+            m["debugObservation"] = _empty_obs()
+            m["debugRecord"] = {
+                "executionId": "debug-cancel-" + new_id(),
+                "testId": tid,
+                "mode": "debug_remote",
+                "isDebug": True,
+                "verdict": "aborted",
+                "triage": "insufficient_evidence",
+                "observation": {},
+                "evaluation": {
+                    "verdict": "aborted",
+                    "triage": "insufficient_evidence",
+                    "reasons": ["Debug 模拟运动已主动中止，控制权已模拟释放"],
+                    "joints": [],
+                },
+                "result": {
+                    "errors": ["CANCELLED"],
+                    "stoppedSafely": True,
+                    "cancelled": True,
+                    "cancelState": "control_released",
+                    "controlReleased": True,
+                },
+            }
+            self._motion_debug_plan = None
+            self.notify()
+            self.toast("模拟运动已取消", "Debug 模拟控制权已释放（未连接真机）", "warn")
+
+        delay_ms = max(10, int(300 * float(getattr(self, "_debug_duration_scale", 1.0) or 1.0)))
+        if QCoreApplication.instance() is not None:
+            old_ct = getattr(self, "_motion_debug_cancel_timer", None)
+            if old_ct is not None:
+                try:
+                    old_ct.stop()
+                    old_ct.deleteLater()
+                except Exception:
+                    pass
+            ct = QTimer(self)
+            ct.setSingleShot(True)
+            ct.setInterval(delay_ms)
+            ct.timeout.connect(finish_cancel)
+            self._motion_debug_cancel_timer = ct
+            ct.start()
+        else:
+            finish_cancel()
+
+    @Slot()
+    def motion_run(self):
+        """统一的一键运行入口：仿真零确认直跑；实机单勾确认后自动 prepare+execute；Debug 本地模拟。"""
+        m = self._motion()
+        if m.get("executing") or m.get("preparing"):
+            self.toast("已有运动任务进行中", "请等待当前任务结束或点击立即取消", "warn")
+            return
+        if m.get("caseLoading") or m.get("paramsLoading"):
+            self.toast("正在更新 3D 预演", "请等预演刷新完成后再运行", "warn")
+            return
+        if m.get("previewStale"):
+            self.toast("预演未更新成功", "请修正参数或点击「恢复默认参数」刷新预演后再运行", "warn")
+            return
+        test_id = m.get("selectedCaseId")
+        if not test_id:
+            self.toast("请先选择动作", "", "warn")
+            return
+        mode = str(m.get("mode") or "simulate")
+        if mode not in ("simulate", "remote", "debug_remote"):
+            mode = "simulate"
+        eff_mode = "remote" if mode in ("remote", "debug_remote") else "simulate"
+        params, param_error = self._validate_motion_params(m, eff_mode)
+        if param_error:
+            m["prepareError"] = param_error
+            m["prepareAlternatives"] = []
+            self.notify()
+            self.toast("参数需要调整", param_error, "warn")
+            return
+
+        if mode == "debug_remote":
+            if m.get("runConfirmed") is not True:
+                self.toast("请先勾选安全确认", "模拟实机运行前请先勾选确认项", "warn")
+                return
+            conflict_err, alts = self._debug_check_joint_conflict(m, test_id)
+            if conflict_err:
+                m["prepareError"] = conflict_err
+                m["prepareAlternatives"] = alts
+                m["runConfirmed"] = False
+                self.notify()
+                self.toast("当前动作与已隔离关节冲突", "可一键切换下方推荐的替代动作", "warn")
+                return
+            self._start_debug_remote_run(test_id, params)
+            return
+
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
+        robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
+        robot_key = self._session_robot_key(robot_snap)
+        if mode == "remote":
+            has_robot = bool(sess and (sess.get("robot") or sess.get("robots")))
+            if not has_robot:
+                self.toast("尚未连接机器人", "请先点击「连接机器人」完成连接后再运行实机测试", "warn")
+                return
+            if m.get("runConfirmed") is not True:
+                self.toast("请先勾选运行前安全确认", "", "warn")
+                return
+
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        expected_susp = bool((cp.get("testCase") or {}).get("requiresSuspension"))
+        joints_snap = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
+        self._stop_param_timer()
+        self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
+        pgen = self._motion_prep_gen
+        self._motion_exec_gen = getattr(self, "_motion_exec_gen", 0) + 1
+        exec_gen = self._motion_exec_gen
+
+        m["preparing"] = True
+        m["prepared"] = None
+        m["prepareError"] = None
+        m["prepareAlternatives"] = []
+        m["executeError"] = None
+        m["cancelState"] = None
+        m["record"] = None
+        m["runConfirmed"] = False
+        m["approval"] = _empty_approval()
+        self.notify()
+
+        def work_prepare():
+            try:
+                # 固定点击瞬间的会话 ID，禁止在后台重新读取可能已切换的活动会话
+                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
+                prep_payload = {
+                    "sessionId": sid,
+                    "testId": test_id,
+                    "mode": mode,
+                    "disabledJointIds": joints_snap,
+                }
+                if params:
+                    prep_payload["params"] = params
+                result = self.api.post("/api/motion/prepare", prep_payload, timeout=60)
+                preview = self._build_motion_preview(result, prepared=True)
+                slim_prep = self._slim_prepared(result)
+                req_approvals = slim_prep.get("requiredApprovals") or {}
+
+                def on_prepared():
+                    # 所有状态校验（含代次、活动会话与机器人身份核验）与执行态提交统一在 UI 线程原子完成，通过后再派发 /execute
+                    if pgen != getattr(self, "_motion_prep_gen", 0) or exec_gen != getattr(self, "_motion_exec_gen", 0):
+                        return
+                    cur_sess = self.active_session() if hasattr(self, "active_session") else None
+                    cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
+                    if self.s.get("activeSessionID") != local_sid or self._session_robot_key(cur_robot) != robot_key:
+                        m["preparing"] = False
+                        m["runConfirmed"] = False
+                        self.notify()
+                        self.toast("会话或机器人连接已变更", "已取消本次运行，请核对当前设备后重新确认", "warn")
+                        return
+                    if m.get("executing"):
+                        m["preparing"] = False
+                        self.notify()
+                        return
+                    if mode == "remote" and req_approvals.get("suspensionRequired") and not expected_susp:
+                        m["preparing"] = False
+                        m["prepared"] = slim_prep
+                        if preview is not None:
+                            m["preview"] = preview
+                        m["runConfirmed"] = False
+                        self.notify()
+                        self.toast("该动作需全程悬空", "请核对悬空吊挂要求后重新勾选确认并运行", "warn")
+                        return
+
+                    exec_plan_id = slim_prep.get("motionPlanId")
+                    tc_res = slim_prep.get("testCase") or {}
+                    exec_test_id = tc_res.get("testId") or test_id
+                    exec_joints = sorted(set(int(x) for x in (slim_prep.get("disabledJointIds") if isinstance(slim_prep.get("disabledJointIds"), list) else joints_snap)))
+                    m["preparing"] = False
+                    m["prepared"] = slim_prep
+                    if preview is not None:
+                        m["preview"] = preview
+                    m["executing"] = True
+                    m["canceling"] = False
+                    m["cancelState"] = None
+                    m["executionKind"] = mode
+                    m["executingPlanId"] = exec_plan_id
+                    m["executingSessionId"] = sid
+                    m["executingTestId"] = exec_test_id
+                    m["executeError"] = None
+                    self.notify()
+
+                    appr = _build_execute_approval(slim_prep, confirmed=True)
+                    exec_payload = {
+                        "sessionId": sid,
+                        "motionPlanId": exec_plan_id,
+                        "mode": slim_prep.get("mode"),
+                        "testId": exec_test_id,
+                        "trajectoryHash": slim_prep.get("trajectoryHash"),
+                        "confirm": appr["confirm"],
+                        "motionApproved": appr["motionApproved"],
+                        "previewConfirmed": appr["previewConfirmed"],
+                        "operatorPresent": appr["operatorPresent"],
+                        "workspaceClear": appr["workspaceClear"],
+                        "supportConfirmed": appr["supportConfirmed"],
+                        "commissioningApproved": appr["commissioningApproved"],
+                        "stopPlan": appr["stopPlan"],
+                        "suspensionChecklist": appr["suspensionChecklist"],
+                        "debug": False,
+                        "disabledJointIds": exec_joints,
+                    }
+
+                    def work_execute():
+                        try:
+                            record = self.api.post("/api/motion/execute", exec_payload, timeout=240)
+                            slim_rec = slim_motion_record(record)
+                            executions = []
+                            try:
+                                ex = self.api.get("/api/motion/executions", {"sessionId": sid}, timeout=30)
+                                executions = slim_motion_execution_list(ex.get("executions") or [])
+                            except Exception:
+                                pass
+
+                            def done():
+                                if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                                    return
+                                self._apply_exec_result(m, slim_rec, executions)
+
+                            self.ui(done)
+                        except APIError as e2:
+                            msg2 = e2.message
+                            raw_alts2 = []
+                            try:
+                                raw_alts2 = (e2.data or {}).get("recommendedAlternatives") or []
+                            except Exception:
+                                raw_alts2 = []
+                            norm_alts2 = _normalize_alternatives(raw_alts2)
+
+                            def fail_exec_api(err=msg2, alternatives=norm_alts2):
+                                if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                                    return
+                                m["executing"] = False
+                                m["canceling"] = False
+                                m["executionKind"] = ""
+                                m["executingPlanId"] = None
+                                m["executingSessionId"] = None
+                                m["executingTestId"] = None
+                                m["runConfirmed"] = False
+                                m["executeError"] = err
+                                if alternatives:
+                                    m["prepareAlternatives"] = alternatives
+                                self.notify()
+                                self.toast("运动运行失败", err, "fail")
+
+                            self.ui(fail_exec_api)
+                        except Exception as e2:
+                            msg2 = str(e2)
+
+                            def fail_exec_other(err=msg2):
+                                if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                                    return
+                                m["executing"] = False
+                                m["canceling"] = False
+                                m["executionKind"] = ""
+                                m["executingPlanId"] = None
+                                m["executingSessionId"] = None
+                                m["executingTestId"] = None
+                                m["runConfirmed"] = False
+                                m["executeError"] = err
+                                self.notify()
+                                self.toast("运动运行失败", err, "fail")
+
+                            self.ui(fail_exec_other)
+
+                    try:
+                        self.bg(work_execute)
+                    except Exception as bg_err:
+                        m["executing"] = False
+                        m["canceling"] = False
+                        m["executionKind"] = ""
+                        m["executingPlanId"] = None
+                        m["executingSessionId"] = None
+                        m["executingTestId"] = None
+                        m["executeError"] = str(bg_err)
+                        self.notify()
+                        self.toast("运动运行失败", str(bg_err), "fail")
+
+                self.ui(on_prepared)
+            except APIError as e:
+                msg = e.message
+                raw_alts = []
+                try:
+                    raw_alts = (e.data or {}).get("recommendedAlternatives") or []
+                except Exception:
+                    raw_alts = []
+                norm_alts = _normalize_alternatives(raw_alts)
+
+                def fail_prep_api(err=msg, alternatives=norm_alts):
+                    if pgen != getattr(self, "_motion_prep_gen", 0):
+                        return
+                    m["preparing"] = False
+                    m["runConfirmed"] = False
+                    m["prepareError"] = err
+                    m["prepareAlternatives"] = alternatives
+                    self.notify()
+                    self.toast("无法运行该动作" if alternatives else "运动准备失败", err, "fail")
+
+                self.ui(fail_prep_api)
+            except Exception as e:
+                msg = str(e)
+
+                def fail_prep_other(err=msg):
+                    if pgen != getattr(self, "_motion_prep_gen", 0):
+                        return
+                    m["preparing"] = False
+                    m["runConfirmed"] = False
+                    m["prepareError"] = err
+                    self.notify()
+                    self.toast("运动准备失败", err, "fail")
+
+                self.ui(fail_prep_other)
+
+        self.bg(work_prepare)
 
     @Slot()
     def motion_prepare(self):
         m = self._motion()
-        if m.get("executing"):
-            self.toast("运动正在执行中", "请先等待完成或点击立即取消运动后再生成新计划", "warn")
+        if m.get("mode") == "debug_remote":
+            self.toast("Debug 模式不调用正式准备接口", "请直接点击「开始模拟实机运行」", "info")
+            return
+        if m.get("executing") or m.get("preparing"):
+            self.toast("已有运动任务进行中", "请先等待完成或点击立即取消运动后再生成新计划", "warn")
             return
         test_id = m.get("selectedCaseId")
         if not test_id:
-            self.toast("请先选择要预演的用例", "", "warn")
+            self.toast("请先选择动作", "", "warn")
             return
         mode = "remote" if m.get("mode") == "remote" else "simulate"
         params, param_error = self._validate_motion_params(m, mode)
@@ -1197,11 +2175,8 @@ class MotionMixin:
         m["executeError"] = None
         m["cancelState"] = None
         m["record"] = None
-        m["approval"] = {
-            "confirm": False, "motionApproved": False, "previewConfirmed": False,
-            "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-            "commissioningApproved": False, "stopPlan": "", "suspension": {},
-        }
+        m["runConfirmed"] = False
+        m["approval"] = _empty_approval()
         self.notify()
         joints = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
 
@@ -1217,46 +2192,8 @@ class MotionMixin:
                 if params:
                     payload["params"] = params
                 result = self.api.post("/api/motion/prepare", payload, timeout=60)
-                # prepared 对象包含完整轨迹帧/采样；发给 QML 前只保留页面展示与执行所需字段，
-                # 避免每次 notify 深拷贝大量轨迹数据。
                 preview = self._build_motion_preview(result, prepared=True)
-                raw_req = result.get("requiredApprovals")
-                tc_res = result.get("testCase") if isinstance(result.get("testCase"), dict) else {}
-                susp_keys = result.get("suspensionKeys") or (raw_req.get("suspensionKeys") if isinstance(raw_req, dict) else None) or []
-                if isinstance(raw_req, dict):
-                    req_approvals = {
-                        "suspensionRequired": bool(raw_req.get("suspensionRequired")),
-                        "commissioningRequired": bool(raw_req.get("commissioningRequired")),
-                        "suspensionKeys": list(raw_req.get("suspensionKeys") or susp_keys),
-                    }
-                else:
-                    req_approvals = {
-                        "suspensionRequired": bool(tc_res.get("requiresSuspension")),
-                        "commissioningRequired": bool(
-                            result.get("mode") == "remote"
-                            and tc_res.get("lifecycle") not in ("approved", "hardware_approved", "enabled")
-                            and tc_res.get("allowCommissioning") is True
-                        ),
-                        "suspensionKeys": list(susp_keys),
-                    }
-                slim = {
-                    "motionPlanId": result.get("motionPlanId"),
-                    "mode": result.get("mode"),
-                    "trajectoryHash": result.get("trajectoryHash"),
-                    "testCase": tc_res,
-                    "params": result.get("params") or {},
-                    "warning": result.get("warning"),
-                    "stopInstructions": _as_list(result.get("stopInstructions")),
-                    "recommendedAlternatives": result.get("recommendedAlternatives") or [],
-                    "requiredApprovals": req_approvals,
-                    "disabledJointIds": result.get("disabledJointIds") or [],
-                    "suspensionKeys": list(req_approvals["suspensionKeys"]),
-                    "phaseTimeline": result.get("phaseTimeline") or [],
-                    "schematicFrameCount": len(result.get("schematicFrames") or []),
-                    "sampleCount": len(((result.get("plan") or {}).get("samples")) or []),
-                    "timeoutSec": (result.get("plan") or {}).get("timeoutSec"),
-                    "jointIds": (result.get("plan") or {}).get("jointIds") or [],
-                }
+                slim = self._slim_prepared(result)
 
                 def apply():
                     if pgen != getattr(self, "_motion_prep_gen", 0):
@@ -1271,11 +2208,8 @@ class MotionMixin:
                         m["preview"] = preview
                     m["prepareError"] = None
                     m["prepareAlternatives"] = []
-                    m["approval"] = {
-                        "confirm": False, "motionApproved": False, "previewConfirmed": False,
-                        "operatorPresent": False, "workspaceClear": False, "supportConfirmed": False,
-                        "commissioningApproved": False, "stopPlan": "", "suspension": {},
-                    }
+                    m["runConfirmed"] = False
+                    m["approval"] = _empty_approval()
                     self.notify()
                     mode_cn = "远端真机" if slim.get("mode") == "remote" else "仿真预演"
                     self.toast("预演计划已生成", f"{test_id} · {mode_cn}", "ok")
@@ -1288,17 +2222,7 @@ class MotionMixin:
                     raw_alts = (e.data or {}).get("recommendedAlternatives") or []
                 except Exception:
                     raw_alts = []
-                norm_alts = []
-                for item in raw_alts[:6]:
-                    if isinstance(item, dict) and item.get("testId"):
-                        norm_alts.append({
-                            "testId": str(item.get("testId")),
-                            "title": str(item.get("title") or item.get("testId")),
-                            "reason": str(item.get("reason") or ""),
-                            "requiresSuspension": item.get("requiresSuspension") is True,
-                        })
-                    elif isinstance(item, str) and item.strip():
-                        norm_alts.append({"testId": item.strip(), "title": item.strip(), "reason": "", "requiresSuspension": False})
+                norm_alts = _normalize_alternatives(raw_alts)
 
                 def fail(err=msg, alternatives=norm_alts):
                     if pgen != getattr(self, "_motion_prep_gen", 0):
@@ -1328,66 +2252,43 @@ class MotionMixin:
     @Slot()
     def motion_execute(self):
         m = self._motion()
+        if m.get("mode") == "debug_remote":
+            self.toast("Debug 模式不会下发正式运动指令", "请直接点击「开始模拟实机运行」", "info")
+            return
         prepared = m.get("prepared")
         if not isinstance(prepared, dict):
             self.toast("请先生成预演计划", "", "warn")
             return
-        a = m.get("approval") if isinstance(m.get("approval"), dict) else {}
+        if prepared.get("mode") == "debug_remote":
+            return
         if m.get("executing"):
             self.toast("已有运动测试在执行", "请等待当前测试结束或点击立即取消", "warn")
             return
         if m.get("preparing"):
-            self.toast("正在生成新预演计划", "请等待新预演完成后重新核对审批", "warn")
+            self.toast("正在生成新预演计划", "请等待新预演完成后再执行", "warn")
             return
-        req_obj = prepared.get("requiredApprovals") if isinstance(prepared.get("requiredApprovals"), dict) else {}
         tc = prepared.get("testCase") if isinstance(prepared.get("testCase"), dict) else {}
-        base_labels = [
-            ("confirm", "确认执行"),
-            ("motionApproved", "批准运动"),
-            ("previewConfirmed", "已核对预演轨迹"),
-            ("operatorPresent", "现场操作员在场"),
-            ("workspaceClear", "工作区净空"),
-            ("supportConfirmed", "支撑/吊挂确认"),
-        ]
-        missing = [label for key, label in base_labels if a.get(key) is not True]
-        commissioning_req = bool(req_obj.get("commissioningRequired")) if "commissioningRequired" in req_obj else bool(
-            prepared.get("mode") == "remote"
-            and tc.get("lifecycle") not in ("approved", "hardware_approved", "enabled")
-            and tc.get("allowCommissioning") is True
-        )
-        if commissioning_req and a.get("commissioningApproved") is not True:
-            missing.append("调试试运行批准")
-        suspension_req = bool(req_obj.get("suspensionRequired")) if "suspensionRequired" in req_obj else bool(tc.get("requiresSuspension"))
-        susp_keys = list(req_obj.get("suspensionKeys") or prepared.get("suspensionKeys") or [])
-        if suspension_req:
-            susp_map = a.get("suspension") or {}
-            if not susp_keys or any(susp_map.get(sk) is not True for sk in susp_keys):
-                missing.append("吊挂安全清单全部勾选")
-        if missing:
-            self.toast("请先完成审批勾选", "缺少：" + "、".join(missing), "warn")
+        prep_mode = prepared.get("mode") or "simulate"
+        if prep_mode == "remote" and m.get("runConfirmed") is not True:
+            self.toast("请先勾选运行前安全确认", "", "warn")
             return
-        stop_plan = str(a.get("stopPlan") or "").strip()
-        if not stop_plan:
-            self.toast("请填写立即停止方式", "", "warn")
+        if m.get("selectedCaseId") and tc.get("testId") and tc.get("testId") != m.get("selectedCaseId"):
+            self.toast("当前选中动作与待执行计划不一致", "请重新运行当前选中的动作。", "warn")
             return
         self._motion_exec_gen = getattr(self, "_motion_exec_gen", 0) + 1
         exec_gen = self._motion_exec_gen
         exec_plan_id = prepared.get("motionPlanId")
         exec_test_id = tc.get("testId") or m.get("selectedCaseId") or ""
-        if m.get("selectedCaseId") and tc.get("testId") and tc.get("testId") != m.get("selectedCaseId"):
-            self.toast("当前选中用例与待执行计划不一致", "请重新生成当前用例的预演计划后再执行。", "warn")
-            return
         m["executing"] = True
         m["canceling"] = False
         m["cancelState"] = None
+        m["executionKind"] = prep_mode
         m["executingPlanId"] = exec_plan_id
         m["executingTestId"] = exec_test_id
         m["executeError"] = None
+        m["runConfirmed"] = False
         self.notify()
-        suspension = {}
-        for key in susp_keys:
-            if (a.get("suspension") or {}).get(key) is True:
-                suspension[key] = True
+        appr = _build_execute_approval(prepared, confirmed=True)
         raw_snap = prepared.get("disabledJointIds")
         joints = sorted(set(int(x) for x in (raw_snap if isinstance(raw_snap, list) else (m.get("selectedJoints") or []))))
 
@@ -1401,19 +2302,19 @@ class MotionMixin:
                 payload = {
                     "sessionId": sid,
                     "motionPlanId": exec_plan_id,
-                    "mode": prepared.get("mode"),
+                    "mode": prep_mode,
                     "testId": tc.get("testId"),
                     "trajectoryHash": prepared.get("trajectoryHash"),
-                    "confirm": a.get("confirm") is True,
-                    "motionApproved": a.get("motionApproved") is True,
-                    "previewConfirmed": a.get("previewConfirmed") is True,
-                    "operatorPresent": a.get("operatorPresent") is True,
-                    "workspaceClear": a.get("workspaceClear") is True,
-                    "supportConfirmed": a.get("supportConfirmed") is True,
-                    "commissioningApproved": a.get("commissioningApproved") is True,
-                    "stopPlan": stop_plan,
-                    "suspensionChecklist": suspension,
-                    "debug": m.get("debug") is True,
+                    "confirm": appr["confirm"],
+                    "motionApproved": appr["motionApproved"],
+                    "previewConfirmed": appr["previewConfirmed"],
+                    "operatorPresent": appr["operatorPresent"],
+                    "workspaceClear": appr["workspaceClear"],
+                    "supportConfirmed": appr["supportConfirmed"],
+                    "commissioningApproved": appr["commissioningApproved"],
+                    "stopPlan": appr["stopPlan"],
+                    "suspensionChecklist": appr["suspensionChecklist"],
+                    "debug": False,
                     "disabledJointIds": joints,
                 }
                 record = self.api.post("/api/motion/execute", payload, timeout=240)
@@ -1428,63 +2329,30 @@ class MotionMixin:
                 def apply():
                     if exec_gen != getattr(self, "_motion_exec_gen", 0):
                         return
-                    m["executing"] = False
-                    m["canceling"] = False
-                    m["executingPlanId"] = None
-                    m["executingSessionId"] = None
-                    m["executingTestId"] = None
-                    m["executeError"] = None
-                    m["record"] = slim
-                    m["prepared"] = None
-                    m["executions"] = executions
-                    res_block = (slim or {}).get("result") or {}
-                    m["cancelState"] = res_block.get("cancelState")
-                    m["observation"] = {
-                        "physicalMotionMatchesPreview": None, "directionCorrect": None,
-                        "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
-                        "inabilityToHold": None, "notes": "",
-                    }
-                    self.notify()
-                    ev = (slim or {}).get("evaluation") or {}
-                    cs = res_block.get("cancelState") or ""
-                    ctrl_rel = res_block.get("controlReleased")
-                    is_remote_rec = (slim or {}).get("mode") == "remote"
-                    errs = [str(x) for x in (res_block.get("errors") or []) if str(x or "").strip()]
-                    if cs == "stop_unconfirmed_check_on_site" or (is_remote_rec and ctrl_rel is None and not errs):
-                        self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
-                    elif ctrl_rel is False:
-                        self.toast("执行器已停止（控制权未释放）", "机器人控制权尚未释放，请立即现场核对并按停止预案处置", "fail")
-                    elif res_block.get("cancelled"):
-                        if cs == "control_released" and ctrl_rel is True:
-                            self.toast("运动已安全中止", "机器人控制权已确认释放", "warn")
-                        elif cs == "executor_stopped" and ctrl_rel is True:
-                            self.toast("运动已中止", "仿真执行器已安全停止", "warn")
-                        else:
-                            self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
-                    elif errs:
-                        hints = [motion_error_hint(x) for x in errs]
-                        title = "实机运动测试中止" if is_remote_rec else "仿真预演中止"
-                        self.toast(title, "；".join(hints), "fail")
-                    else:
-                        verdict_cn = {"pass": "通过", "fail": "异常", "warn": "注意", "inconclusive": "待现场观察确认"}.get(ev.get("verdict"), "待确认")
-                        triage_cn = {"normal": "软硬件正常", "software_fault": "软件或参数问题", "hardware_fault": "疑似硬件故障", "mixed_or_calibration": "零位偏移或软硬混合", "insufficient_evidence": "等待现场观察补全"}.get(ev.get("triage"), "待归因")
-                        tone = "ok" if ev.get("verdict") == "pass" else "warn"
-                        done_title = "实机运动测试完成" if is_remote_rec else "仿真演练完成"
-                        self.toast(done_title, f"判定：{verdict_cn} · 归因：{triage_cn}", tone)
+                    self._apply_exec_result(m, slim, executions)
 
                 self.ui(apply)
             except APIError as e:
                 msg = e.message
+                raw_alts = []
+                try:
+                    raw_alts = (e.data or {}).get("recommendedAlternatives") or []
+                except Exception:
+                    raw_alts = []
+                norm_alts = _normalize_alternatives(raw_alts)
 
-                def fail(err=msg):
+                def fail(err=msg, alternatives=norm_alts):
                     if exec_gen != getattr(self, "_motion_exec_gen", 0):
                         return
                     m["executing"] = False
                     m["canceling"] = False
+                    m["executionKind"] = ""
                     m["executingPlanId"] = None
                     m["executingSessionId"] = None
                     m["executingTestId"] = None
                     m["executeError"] = err
+                    if alternatives:
+                        m["prepareAlternatives"] = alternatives
                     self.notify()
                     self.toast("运动执行失败", err, "fail")
 
@@ -1497,6 +2365,7 @@ class MotionMixin:
                         return
                     m["executing"] = False
                     m["canceling"] = False
+                    m["executionKind"] = ""
                     m["executingPlanId"] = None
                     m["executingSessionId"] = None
                     m["executingTestId"] = None
@@ -1512,6 +2381,9 @@ class MotionMixin:
     def motion_cancel(self):
         m = self._motion()
         if not m.get("executing") or m.get("canceling"):
+            return
+        if m.get("executionKind") == "debug_remote":
+            self._debug_cancel()
             return
         plan_id = m.get("executingPlanId") or ((m.get("prepared") or {}).get("motionPlanId"))
         if not plan_id:
@@ -1567,6 +2439,36 @@ class MotionMixin:
     @Slot()
     def motion_submit_observation(self):
         m = self._motion()
+        if m.get("mode") == "debug_remote":
+            drec = m.get("debugRecord")
+            if not isinstance(drec, dict):
+                self.toast("请先完成一次模拟实机运行", "", "warn")
+                return
+            obs_state = m.get("debugObservation") if isinstance(m.get("debugObservation"), dict) else {}
+            observation = {}
+            for key in ("physicalMotionMatchesPreview", "directionCorrect", "visiblePoseOffset", "unusualNoiseOrSlip", "inabilityToHold"):
+                if obs_state.get(key) is True or obs_state.get(key) is False:
+                    observation[key] = bool(obs_state[key])
+            observation["notes"] = str(obs_state.get("notes") or "")
+            cancelled = bool(((drec.get("result") or {}).get("cancelled")))
+            verdict, triage, reasons = _evaluate_debug_observation(observation, cancelled=cancelled)
+            updated = copy.deepcopy(drec)
+            updated["observation"] = observation
+            updated["verdict"] = verdict
+            updated["triage"] = triage
+            ev = updated.setdefault("evaluation", {})
+            ev["verdict"] = verdict
+            ev["triage"] = triage
+            ev["reasons"] = reasons
+            m["debugRecord"] = updated
+            m["observeError"] = None
+            self.notify()
+            verdict_cn = VERDICT_CN.get(verdict, "待确认")
+            triage_cn = TRIAGE_CN.get(triage, "待归因")
+            tone = "ok" if verdict == "pass" else "warn"
+            self.toast("Debug 模拟评估已更新", f"判定：{verdict_cn} · 归因：{triage_cn}（不写入正式报告）", tone)
+            return
+
         rec = m.get("record")
         if not isinstance(rec, dict) or not rec.get("executionId"):
             self.toast("请先完成运动测试或选择一条记录", "", "warn")
@@ -1605,8 +2507,8 @@ class MotionMixin:
                     m["executions"] = executions
                     self.notify()
                     ev = (slim or {}).get("evaluation") or {}
-                    verdict_cn = {"pass": "通过", "fail": "异常", "warn": "注意", "inconclusive": "待现场观察确认"}.get(ev.get("verdict"), "待确认")
-                    triage_cn = {"normal": "软硬件正常", "software_fault": "软件或参数问题", "hardware_fault": "疑似硬件故障", "mixed_or_calibration": "零位偏移或软硬混合", "insufficient_evidence": "等待现场观察补全"}.get(ev.get("triage"), "待归因")
+                    verdict_cn = VERDICT_CN.get(ev.get("verdict"), "待确认")
+                    triage_cn = TRIAGE_CN.get(ev.get("triage"), "待归因")
                     tone = "ok" if ev.get("verdict") == "pass" else "warn"
                     self.toast("人工观察评估完成", f"判定：{verdict_cn} · 归因：{triage_cn}", tone)
 

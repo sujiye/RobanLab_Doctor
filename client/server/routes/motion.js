@@ -50,7 +50,24 @@ async function handleMotion(req, res, url) {
     if (action === 'registry') {
       return reply({ ...motion.list({}), symptomCatalog: motionJointParser.SYMPTOM_CATALOG });
     }
-    if (action === 'case') return reply(motion.prepare({}, { testId: url.searchParams.get('id') }));
+    if (action === 'case') {
+      const params = {};
+      for (const k of ['scale', 'amplitudeDeg', 'speedDegPerSec']) {
+        const raw = url.searchParams.get(k);
+        if (raw !== null && raw !== '') {
+          const num = Number(raw);
+          if (!Number.isFinite(num)) {
+            sendError(res, 400, `参数 ${k} 必须是有效数字`);
+            return true;
+          }
+          params[k] = num;
+        }
+      }
+      return reply(motion.prepare({}, {
+        testId: url.searchParams.get('id'),
+        ...(Object.keys(params).length ? { params } : {})
+      }));
+    }
     if (action === 'executions') {
       const session = getSession(url.searchParams.get('sessionId'));
       const fleetRobot = resolveMotionRobot(session, { robotId: url.searchParams.get('robotId') });
