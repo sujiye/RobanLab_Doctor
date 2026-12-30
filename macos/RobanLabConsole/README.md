@@ -229,7 +229,7 @@ node client/server.js        # 或 npm run client
 ## 测试
 
 ```bash
-swift test   # 83 个测试
+swift test   # 84 个测试
 ```
 
 - 单元：意图解析（含 `/code`、`/motion`、`/fleet` 与相关自然语言）、Markdown 表格、JSONValue、RunData 增量合并、
@@ -251,6 +251,7 @@ swift test   # 83 个测试
   台账 Swift 状态机（登记→编辑→报告→对比校验→删除确认）；
   知识库 API（`/api/knowledge/catalog` 四层目录、`/api/knowledge/heatmap` 全部与 7 天窗口、`/api/knowledge/search` 跨层/分层与非法 `layers` 400）；
   运动同步单测（参数校验与全部中文错误文案、实机试运行 20° 上限、安全参数、错误码提示顺序、轨迹 `targetWaypoints` 解码、
+  `stagingPoseDeg` 对象/空值兼容（修复 CP-* 等新轨迹用例预演页「响应格式错误」）、
   台账严格校验各错误分支、`invalidateMotionPrepared`、参数 setter、切实机模式自动打开连接弹窗、备注 2000 字截断）；
   同步对齐单测（斜杠别名与大小写、意图标签、`updateConnectRobotId` 清除凭据/递增代次、机器人 fallback 别名与合并、
   6 张图片上限、`hasRunningRun` 计入 `motion.executing`、KB 模型解码、`SafetyInfo.stopInstructions`）；
