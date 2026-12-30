@@ -158,10 +158,12 @@ node client/server.js        # 或 npm run client
     「清除临时隔离」先 `GET /api/fleet` 严格校验台账（重复记录/未登记/地址不一致/字段异常均阻断，不发送 clear），
     只清除台账之外的临时关节并保留台账固有故障关节（`confirmedJointIds = 台账关节`）；
   - 验机队列展示步骤、推荐参数、降级/悬吊标记、人工处理或修复、当前支撑模式受限项、切到悬吊后的升级步骤与决策树；
-  - 用例预演展示轨迹参数、关节清单、阶段时间线、立即停止方式与 **3D 机构预演播放器**
-    （对齐 Windows `MotionPreview.qml`：透视投影 `schematicFrames` 的 22 关节与 `endEffectors`，骨骼按 `skeleton.parent` 真实拓扑连接；
-    支持拖动旋转、双指缩放、等轴测/正面/侧面/俯视预设、播放/倍速/时间轴与倍速，配色沿用系统 Palette，
-    正式检测轴、避碰辅助轴、已隔离关节与末端轨迹分别用绿/蓝/红/橙区分）；
+  - 用例预演展示轨迹参数、关节清单、阶段时间线、立即停止方式与 **3D 实体机器人预演播放器**
+    （`MotionRobotRenderer` 在 SwiftUI Canvas 上做深度排序的软渲染：躯干胸甲、头部面罩与眼条、颈座、背包、
+    肩/髋球关节与肘/膝/踝机械关节、渐变胶囊四肢、足板与手爪；头部水平/俯仰（J21/J22）与足部朝向由
+    `previewFrames.anglesDeg` 驱动；支持拖动旋转（左右方向与视觉一致）、双指缩放、等轴测/正面/侧面/俯视预设、
+    播放/倍速/时间轴；配色沿用系统 Palette，正式检测轴/避碰辅助轴/已隔离关节以带旋转轴销的定位环 + 标签叠加，
+    橙色末端轨迹按当前时间区分已走实线与未来虚线，并带地面转台、软阴影、悬空吊挂与双脚距 HUD）；
   - **按轨迹类型校验并过滤参数**（`MotionParamValidator`，与 Windows `_validate_motion_params` 一致）：
     `trajectorySpec.targetWaypoints` 非空时只接受 `scale`（0.25–1）+ `speedDegPerSec`，否则只接受 `amplitudeDeg`（≥2）+ `speedDegPerSec`（≥2 且 ≤ `maxSpeedDegPerSec`）；
     实机试运行（remote 且未获批/已启用/实机已批准且 `allowCommissioning`）额外限制幅度 ≤20°、速度 ≤20°/s；
@@ -231,7 +233,7 @@ node client/server.js        # 或 npm run client
 ## 测试
 
 ```bash
-swift test   # 88 个测试
+swift test   # 89 个测试
 ```
 
 - 单元：意图解析（含 `/code`、`/motion`、`/fleet` 与相关自然语言）、Markdown 表格、JSONValue、RunData 增量合并、
@@ -255,7 +257,7 @@ swift test   # 88 个测试
   运动同步单测（参数校验与全部中文错误文案、实机试运行 20° 上限、安全参数、错误码提示顺序、轨迹 `targetWaypoints` 解码、
   `stagingPoseDeg` 对象/空值兼容（修复 CP-* 等新轨迹用例预演页「响应格式错误」）、
   3D 预演相机投影/拖动方向（右拖与视觉方向一致）/俯仰与缩放限幅、`endEffectors` 解码与帧间插值、
-  `skeleton.parent` 骨骼拓扑与末端轨迹映射、
+  `skeleton.parent` 骨骼拓扑与末端轨迹映射、`previewFrames.anglesDeg` 插值与 Rodrigues 旋转（头部/足部朝向）、
   台账严格校验各错误分支、`invalidateMotionPrepared`、参数 setter、切实机模式自动打开连接弹窗、备注 2000 字截断）；
   同步对齐单测（斜杠别名与大小写、意图标签、`updateConnectRobotId` 清除凭据/递增代次、机器人 fallback 别名与合并、
   6 张图片上限、`hasRunningRun` 计入 `motion.executing`、KB 模型解码、`SafetyInfo.stopInstructions`）；
@@ -264,7 +266,7 @@ swift test   # 88 个测试
 - 渲染冒烟：用 `ImageRenderer` 离屏渲染欢迎页、RootView、结果卡片、视觉/标定卡片、代码修复弹窗、
   高危命令确认弹窗、多机器人连接弹窗、运动测试页与实验室台账页、知识库页（含四层目录/检索/热力图）、
   条目摘要弹窗、操作安全须知页、全局运动取消横幅、会话活动窗口（快捷回复/运动规划/台账总览）与
-  3D 机构预演（真实 SJ-01 `schematicFrames`，浅色+深色），
+  3D 实体机器人预演（真实 SJ-01 `schematicFrames` + 角度帧，浅色+深色）与四视角（正面/侧面/背面/俯视）快照，
   快照写到 `/tmp/robanlab-render-*.png` 便于人工检查；
 - 生命周期：关窗即退出（`applicationShouldTerminateAfterLastWindowClosed`），退出时真正终止
   由 App 启动的 node 服务（测试会实际拉起并确认端口被释放）；SSH 不可达时连接被拒绝且保留弹窗，

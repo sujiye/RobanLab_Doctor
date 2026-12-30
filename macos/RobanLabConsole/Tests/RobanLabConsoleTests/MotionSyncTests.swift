@@ -630,4 +630,40 @@ final class MotionSyncTests: XCTestCase {
         XCTAssertEqual(MotionSkeletonTopology.trailJointIds(caseJointIds: [1], tested: [3], clearance: [4], support: [5]), [1])
         XCTAssertEqual(MotionSkeletonTopology.trailJointIds(caseJointIds: [], tested: [3], clearance: [1, 3], support: [2]), [1, 2, 3])
     }
+
+    // MARK: - 关节角采样与旋转（头部朝向 / 足部朝向）
+
+    func testPreviewFrameAnglesInterpolationAndRotationMath() throws {
+        let previews = [
+            MotionPreviewFrame(t: 0, anglesDeg: [Double](repeating: 0, count: 22)),
+            MotionPreviewFrame(t: 2, anglesDeg: (0..<22).map { Double($0) * 2 })
+        ]
+        let mid = try XCTUnwrap(MotionSchematicSampler.angles(frames: previews, at: 1))
+        XCTAssertEqual(mid.count, 22)
+        XCTAssertEqual(mid[0], 0, accuracy: 1e-9)
+        XCTAssertEqual(mid[20], 20, accuracy: 1e-9) // J21 头部水平
+        XCTAssertEqual(mid[21], 21, accuracy: 1e-9) // J22 头部俯仰
+        XCTAssertEqual(try XCTUnwrap(MotionSchematicSampler.angles(frames: previews, at: 99))[21], 42, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(MotionSchematicSampler.angles(frames: previews, at: -1))[20], 0, accuracy: 1e-9)
+        // 单帧直接返回；缺少 anglesDeg 或空帧返回 nil。
+        XCTAssertEqual(try XCTUnwrap(MotionSchematicSampler.angles(frames: [previews[1]], at: 0))[21], 42, accuracy: 1e-9)
+        XCTAssertNil(MotionSchematicSampler.angles(frames: [MotionPreviewFrame(t: 0, anglesDeg: nil)], at: 0))
+        XCTAssertNil(MotionSchematicSampler.angles(frames: [], at: 0))
+
+        // Rodrigues 旋转（与 computeSchematicPose 一致）：绕 +Y 90° 把 +Z 转到 +X。
+        let rotated = MotionSchematicMath.rotate(SIMD3(0, 0, 1), axis: SIMD3(0, 1, 0), radians: .pi / 2)
+        XCTAssertEqual(rotated.x, 1, accuracy: 1e-9)
+        XCTAssertEqual(rotated.y, 0, accuracy: 1e-9)
+        XCTAssertEqual(rotated.z, 0, accuracy: 1e-9)
+        // 绕 +X 旋转 +Y 90° 得到 +Z（J22 头部俯仰的轴向约定）。
+        let pitched = MotionSchematicMath.rotate(SIMD3(0, 1, 0), axis: SIMD3(1, 0, 0), radians: .pi / 2)
+        XCTAssertEqual(pitched.x, 0, accuracy: 1e-9)
+        XCTAssertEqual(pitched.y, 0, accuracy: 1e-9)
+        XCTAssertEqual(pitched.z, 1, accuracy: 1e-9)
+        // 零角度与未归一化轴。
+        let identity = MotionSchematicMath.rotate(SIMD3(1, 2, 3), axis: SIMD3(0, 5, 0), radians: 0)
+        XCTAssertEqual(identity.x, 1, accuracy: 1e-9)
+        XCTAssertEqual(identity.y, 2, accuracy: 1e-9)
+        XCTAssertEqual(identity.z, 3, accuracy: 1e-9)
+    }
 }

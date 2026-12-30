@@ -566,9 +566,22 @@ final class RenderSmokeTests: XCTestCase {
         XCTAssertEqual(frames.count, 3)
         XCTAssertEqual(frames[0].endEffectors?.count, 5)
 
+        // 非零 J21/J22（头部水平/俯仰）与 J1（腿部根关节）：验证头部朝向与足部旋转路径。
+        func angleFrame(_ overrides: [Int: Double]) -> [Double] {
+            var angles = [Double](repeating: 0, count: 22)
+            for (id, value) in overrides { angles[id - 1] = value }
+            return angles
+        }
+        let previewFrames = [
+            MotionPreviewFrame(t: 0, anglesDeg: angleFrame([1: -8, 21: 22, 22: 8])),
+            MotionPreviewFrame(t: 3.6, anglesDeg: angleFrame([1: 8, 21: 22, 22: 8])),
+            MotionPreviewFrame(t: 7.2, anglesDeg: angleFrame([1: 0, 21: 22, 22: 8]))
+        ]
+
         let light = MotionSchematicPlayer(
             frames: frames,
             disabledJointIds: [4],
+            previewFrames: previewFrames,
             height: 320,
             caption: "3D 运动预演（3 帧）",
             joints: joints,
@@ -589,6 +602,7 @@ final class RenderSmokeTests: XCTestCase {
         let dark = MotionSchematicPlayer(
             frames: frames,
             disabledJointIds: [4],
+            previewFrames: previewFrames,
             height: 320,
             caption: "3D 运动预演（3 帧）",
             joints: joints,
@@ -605,6 +619,41 @@ final class RenderSmokeTests: XCTestCase {
         let darkImage = render(dark, width: 760, height: 520)
         save(darkImage, "robanlab-render-motion-3d-dark")
         XCTAssertNotNil(darkImage)
+
+        // 多视角快照：检查不同相机角度下的面片朝向、遮挡顺序与关节定位环。
+        let samplePose = try XCTUnwrap(MotionSchematicSampler.pose(frames: frames, at: 3.6))
+        let cameras: [MotionSchematicCamera] = [
+            MotionSchematicCamera(yaw: 0, pitch: 0.08),
+            MotionSchematicCamera(yaw: .pi / 2, pitch: 0.08),
+            MotionSchematicCamera(yaw: .pi, pitch: 0.24),
+            MotionSchematicCamera(yaw: -0.9, pitch: 1.0)
+        ]
+        let sheet = HStack(spacing: 0) {
+            ForEach(cameras.indices, id: \.self) { index in
+                Canvas { context, size in
+                    let renderer = MotionRobotRenderer(
+                        pose: samplePose,
+                        frames: frames,
+                        angles: nil,
+                        activeJointIds: [1],
+                        camera: cameras[index],
+                        palette: .light,
+                        testedJointIds: [1],
+                        clearanceJointIds: [6],
+                        isolatedJointIds: [4],
+                        requiresSuspension: false,
+                        simTime: 3.6
+                    )
+                    renderer.draw(context: &context, size: size)
+                }
+                .frame(width: 300, height: 340)
+                .background(Palette.light.panelAlt)
+            }
+        }
+        .background(Palette.light.panelAlt)
+        let sheetImage = render(sheet, width: 1200, height: 340)
+        save(sheetImage, "robanlab-render-motion-robot-views")
+        XCTAssertNotNil(sheetImage)
     }
 
 }

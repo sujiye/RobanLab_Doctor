@@ -161,6 +161,69 @@ enum MotionSchematicSampler {
         }
         return out
     }
+
+    /// 与 pose 相同的分段线性插值，返回 `previewFrames[].anglesDeg`（最多前 22 个关节角）。
+    /// 用于头部水平（J21）/俯仰（J22）与腿部根关节（J1/J7）的朝向：这些旋转轴沿关节自身轴线，
+    /// 在 schematicFrames 的关节原点上不产生位移，只能从角度帧获得。
+    static func angles(frames: [MotionPreviewFrame], at time: Double) -> [Double]? {
+        guard let first = frames.first, let firstAngles = first.anglesDeg, !firstAngles.isEmpty else { return nil }
+        guard frames.count > 1 else { return Array(firstAngles.prefix(22)) }
+        var index = 0
+        while index < frames.count - 2, (frames[index + 1].t ?? 0) < time { index += 1 }
+        let a = frames[index]
+        let b = frames[min(index + 1, frames.count - 1)]
+        let ja = a.anglesDeg ?? firstAngles
+        let jb = b.anglesDeg ?? ja
+        let ta = a.t ?? 0
+        let tb = b.t ?? ta
+        let span = tb - ta
+        let u: Double = span > 0.00001 ? min(1, max(0, (time - ta) / span)) : 0
+        let count = min(22, min(ja.count, jb.count))
+        return (0..<count).map { ja[$0] + (jb[$0] - ja[$0]) * u }
+    }
+}
+
+// MARK: - 3D 向量与旋转（与 skills/motion-registry.js computeSchematicPose 的 Rodrigues 公式一致）
+
+enum MotionSchematicMath {
+    static func vector(_ p: MotionPoint) -> SIMD3<Double> {
+        SIMD3(p.x, p.y, p.z)
+    }
+
+    static func point(_ v: SIMD3<Double>) -> MotionPoint {
+        MotionPoint(x: v.x, y: v.y, z: v.z)
+    }
+
+    static func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+        a.x * b.x + a.y * b.y + a.z * b.z
+    }
+
+    static func cross(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> SIMD3<Double> {
+        SIMD3(
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x
+        )
+    }
+
+    static func length(_ v: SIMD3<Double>) -> Double {
+        dot(v, v).squareRoot()
+    }
+
+    static func normalized(_ v: SIMD3<Double>) -> SIMD3<Double> {
+        let len = length(v)
+        guard len > 1e-12 else { return SIMD3(0, 1, 0) }
+        return v / len
+    }
+
+    /// 绕任意轴旋转向量（Rodrigues）：v·cosθ + (axis×v)·sinθ + axis·(axis·v)(1−cosθ)。
+    static func rotate(_ v: SIMD3<Double>, axis: SIMD3<Double>, radians: Double) -> SIMD3<Double> {
+        let a = normalized(axis)
+        let c = cos(radians)
+        let s = sin(radians)
+        let d = dot(a, v)
+        return v * c + cross(a, v) * s + a * (d * (1 - c))
+    }
 }
 
 // MARK: - 骨骼拓扑（joint-map.json 的 skeleton.parent）

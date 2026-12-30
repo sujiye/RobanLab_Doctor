@@ -1071,6 +1071,7 @@ struct MotionPageContent: View {
                 MotionSchematicPlayer(
                     frames: frames,
                     disabledJointIds: Set(preview.disabledJointIds ?? m.selectedJoints),
+                    previewFrames: preview.previewFrames ?? [],
                     height: 300,
                     caption: "3D 运动预演（\(frames.count) 帧）",
                     joints: app.motion.registry?.allJoints ?? [],
@@ -1603,6 +1604,7 @@ struct MotionPageContent: View {
                     MotionSchematicPlayer(
                         frames: frames,
                         disabledJointIds: Set(prepared.disabledJointIds ?? m.selectedJoints),
+                        previewFrames: prepared.previewFrames ?? [],
                         height: 300,
                         caption: "3D 预演轨迹（\(frames.count) 帧，播放前请核对方向、幅度与净空）",
                         joints: app.motion.registry?.allJoints ?? [],
