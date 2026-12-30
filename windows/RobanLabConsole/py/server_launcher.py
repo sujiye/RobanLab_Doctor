@@ -165,6 +165,7 @@ BACKEND_WATCH_FILES = (
     ("client", "model", "chat.js"),
     ("client", "model", "prompt.js"),
     ("client", "model", "catalog.js"),
+    ("client", "model", "proposals.js"),
     ("client", "model", "widgets.js"),
     ("client", "model", "tools.js"),
     ("skills", "motion-registry.js"),

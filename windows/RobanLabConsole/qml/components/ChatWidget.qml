@@ -513,7 +513,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.jointText(root.activeJoints)
                 color: (root.activeJoints || []).length > 0 ? pal.orange : pal.faint
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.family: "Consolas"
                 elide: Text.ElideRight
             }
@@ -536,8 +536,8 @@ Rectangle {
                     required property int index
                     readonly property int jid: index + 1
                     readonly property bool on: root.jointOn(jointChip.jid)
-                    width: 38
-                    height: 24
+                    width: 40
+                    height: 26
                     radius: 5
                     color: jointChip.on ? Qt.rgba(pal.orange.r, pal.orange.g, pal.orange.b, 0.14) : pal.panelAlt
                     border.width: jointChip.on ? 1.2 : 0.8
@@ -546,7 +546,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: "J" + jointChip.jid
                         color: jointChip.on ? pal.orange : pal.muted
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         font.family: "Consolas"
                         font.weight: Font.DemiBold
                     }
@@ -628,7 +628,7 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
                 text: "关节 " + root.caseJointText(root.currentCase ? (root.currentCase.jointIds || root.currentCase.testedJointIds) : [])
                 color: pal.faint
-                font.pixelSize: 11
+                font.pixelSize: 12
                 font.family: "Consolas"
             }
         }
@@ -707,7 +707,7 @@ Rectangle {
                         Text {
                             text: String(stepCard.modelData.stepNo !== undefined && stepCard.modelData.stepNo !== null ? stepCard.modelData.stepNo : "")
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             font.family: "Consolas"
                             font.weight: Font.DemiBold
                         }
@@ -734,7 +734,7 @@ Rectangle {
                             verticalAlignment: Text.AlignVCenter
                             text: "J" + (stepCard.modelData.testedJointIds || stepCard.modelData.jointIds || []).join(",J")
                             color: pal.faint
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             font.family: "Consolas"
                             visible: (stepCard.modelData.testedJointIds || stepCard.modelData.jointIds || []).length > 0
                         }
@@ -756,7 +756,7 @@ Rectangle {
             Layout.fillWidth: true
             text: "人工处理：" + root.manualText()
             color: pal.orange
-            font.pixelSize: 11
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
         Flow {
@@ -798,7 +798,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: String(modelData.label || "") + " " + String(modelData.value || "")
                         color: pal.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                         font.family: "Consolas"
                     }
                 }
@@ -897,7 +897,7 @@ Rectangle {
                                 visible: String(fleetRow.modelData.model || "").length > 0
                                 text: String(fleetRow.modelData.model || "")
                                 color: pal.faint
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
                         }
@@ -905,7 +905,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: String(fleetRow.modelData.host || "")
                             color: pal.faint
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             font.family: "Consolas"
                             elide: Text.ElideRight
                         }
@@ -975,7 +975,7 @@ Rectangle {
                         visible: !!(root.selectedRobot && String(root.selectedRobot.lastVerifiedAt || "").length > 0)
                         text: "SSH 已验证"
                         color: pal.faint
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         font.family: "Consolas"
                     }
                 }
@@ -1001,7 +1001,7 @@ Rectangle {
                         verticalAlignment: Text.AlignVCenter
                         text: root.selectedRobot && root.selectedRobot.lastMotion ? ("已测 " + root.selectedRobot.lastMotion.testedCount + " 轴" + (root.selectedRobot.lastMotion.healthyCount !== undefined && root.selectedRobot.lastMotion.healthyCount !== null ? (" · 健康 " + root.selectedRobot.lastMotion.healthyCount) : "")) : ""
                         color: pal.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                     }
                     Pill {
                         visible: !!(root.selectedRobot && !root.selectedRobot.lastMotion && root.selectedRobot.lastSelfcheck)
@@ -1021,7 +1021,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root.selectedRobot ? ("台账故障关节：" + root.jointText(root.selectedRobot.disabledJointIds || [])) : ""
                     color: pal.orange
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
                 Text {
@@ -1029,7 +1029,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root.selectedRobot ? String(root.selectedRobot.notes || "") : ""
                     color: pal.muted
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -1094,7 +1094,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: String(root.rt.report && root.rt.report.reportPath ? root.rt.report.reportPath : "")
                                 color: pal.faint
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                                 horizontalAlignment: Text.AlignRight
                                 elide: Text.ElideLeft
@@ -1105,7 +1105,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: String(root.rt.report && root.rt.report.recommendation ? root.rt.report.recommendation : "")
                             color: pal.text
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             wrapMode: Text.Wrap
                         }
                         Text {
@@ -1113,7 +1113,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: "运动汇总：" + root.motionSummaryText(root.rt.report || ({}))
                             color: pal.muted
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             wrapMode: Text.Wrap
                         }
                         Btn {
@@ -1142,7 +1142,7 @@ Rectangle {
                                     width: reportScroll.availableWidth
                                     text: String(root.rt.report && root.rt.report.markdown ? root.rt.report.markdown : "")
                                     color: pal.text
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.family: "Consolas"
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
