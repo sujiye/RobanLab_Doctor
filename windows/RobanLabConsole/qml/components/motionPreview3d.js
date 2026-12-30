@@ -313,10 +313,11 @@ function roleColor(role, pal) {
     return pal.neutral;
 }
 
-// 手部空间轨迹统一取腕心（frame.j[18]/[19]），剥离 J19/J20 X 轴假想小钩子，夹爪开合交由独立横向爪指与开合弧表达
+// 手部空间轨迹统一取腕心（frame.j[18]/[19]），平地整体运动取骨盆质心（frame.root）
 function trailPoint(frame, key) {
     if (!frame) return null;
     var k = String(key);
+    if (k === "root") return frame.root || [0, 0, 0];
     if (k === "19") return (frame.j && frame.j[18]) ? frame.j[18] : (frame.e ? frame.e["19"] : null);
     if (k === "20") return (frame.j && frame.j[19]) ? frame.j[19] : (frame.e ? frame.e["20"] : null);
     return frame.e ? frame.e[k] : null;
@@ -458,6 +459,44 @@ function buildScene(preview) {
     if (!jointIds.length) jointIds = _uniqueIds(testedIds.concat(clearanceIds));
     var requiresSuspension = preview.requiresSuspension === true;
 
+    // 平地站立（非悬空）运动学落地锚定：双足保持贴地，将相对足底的骨盆位移施加到整机，
+    // 使深蹲起立、左右侧摆等平地下肢动作表现为双脚稳站地面、上半身自然下蹲/起身/横移。
+    var groundAnchored = !!(!requiresSuspension && frames.length > 0 && frames[0].e["6"] && frames[0].e["12"]);
+    var anchorMidX = 0, anchorMinY = 0, anchorMidZ = 0;
+    if (groundAnchored) {
+        var f0L = frames[0].e["6"], f0R = frames[0].e["12"];
+        anchorMidX = 0.5 * (f0L[0] + f0R[0]);
+        anchorMinY = Math.min(f0L[1], f0R[1]);
+        anchorMidZ = 0.5 * (f0L[2] + f0R[2]);
+    }
+    var pelvisMaxDisp = 0;
+    for (var fiOff = 0; fiOff < frames.length; fiOff++) {
+        var rootOff = [0, 0, 0];
+        var fOff = frames[fiOff];
+        if (groundAnchored && fOff.e["6"] && fOff.e["12"]) {
+            var cL = fOff.e["6"], cR = fOff.e["12"];
+            rootOff = [
+                anchorMidX - 0.5 * (cL[0] + cR[0]),
+                anchorMinY - Math.min(cL[1], cR[1]),
+                anchorMidZ - 0.5 * (cL[2] + cR[2])
+            ];
+            var rDisp = vLen(rootOff);
+            if (rDisp > pelvisMaxDisp) pelvisMaxDisp = rDisp;
+            if (rDisp > 1e-8) {
+                for (var jk = 0; jk < fOff.j.length; jk++) {
+                    var jp = fOff.j[jk];
+                    fOff.j[jk] = [jp[0] + rootOff[0], jp[1] + rootOff[1], jp[2] + rootOff[2]];
+                }
+                for (var ekOff in fOff.e) {
+                    var epOff = fOff.e[ekOff];
+                    fOff.e[ekOff] = [epOff[0] + rootOff[0], epOff[1] + rootOff[1], epOff[2] + rootOff[2]];
+                }
+            }
+        }
+        fOff.root = rootOff;
+    }
+    var groundBodyMotion = groundAnchored && pelvisMaxDisp >= 0.015;
+
     // 末端轨迹归属表
     var activeTrailMap = {};
     var allActive = _uniqueIds(jointIds.concat(testedIds).concat(clearanceIds));
@@ -465,10 +504,11 @@ function buildScene(preview) {
         var ekMap = _limbEndKeyForJoint(allActive[ai]);
         if (ekMap) activeTrailMap[ekMap] = true;
     }
+    if (groundBodyMotion) activeTrailMap["root"] = true;
 
-    // 统计各末端空间最大位移与全程轨迹（腕部统一使用腕心 trailPoint）
+    // 统计各末端空间最大位移与全程轨迹（腕部统一使用腕心 trailPoint；平地整体动作追加骨盆质心轨迹 root）
     var trailMeta = {};
-    var endKeys = ["6", "12", "19", "20", "22"];
+    var endKeys = ["6", "12", "19", "20", "22", "root"];
     for (var ei = 0; ei < endKeys.length; ei++) {
         var ek2 = endKeys[ei];
         var pts = [];
@@ -503,6 +543,7 @@ function buildScene(preview) {
             id: ek2,
             active: !!activeTrailMap[ek2],
             isClearanceOnly: isClearanceOnly,
+            isOverlayTrail: (ek2 === "root"),
             pts: pts,
             ts: ts,
             maxDisp: maxDisp,
@@ -575,7 +616,7 @@ function buildScene(preview) {
         var pReach = Number(ph.reachSec || pStart);
         var pHold = Number(ph.holdEndSec || pReach);
         var activeJoints = {};
-        var movingEnds = { "6": 0, "12": 0, "19": 0, "20": 0, "22": 0 };
+        var movingEnds = { "6": 0, "12": 0, "19": 0, "20": 0, "22": 0, "root": 0 };
 
         // 构造严格位于 [pStart, pHold] 内的采样时刻（含起止/到达点插值与区间内原始帧）
         var sampleTs = [pStart, pReach, pHold];
@@ -659,6 +700,9 @@ function buildScene(preview) {
         clearanceIds: clearanceIds,
         supportIds: supportIds,
         requiresSuspension: requiresSuspension,
+        groundAnchored: groundAnchored,
+        groundBodyMotion: groundBodyMotion,
+        pelvisMaxDisp: pelvisMaxDisp,
         maxSpeedDegPerSec: Number(preview.maxSpeedDegPerSec || 0),
         trailMeta: trailMeta,
         angleStats: angleStats,
@@ -668,6 +712,11 @@ function buildScene(preview) {
 }
 
 function _collectFrameBoundPts(frame, out) {
+    var ro = frame.root || [0, 0, 0];
+    if (ro[0] !== 0 || ro[1] !== 0 || ro[2] !== 0) {
+        out.push([ro[0] - 0.145, ro[1] + 0.31, ro[2] + 0.085], [ro[0] + 0.145, ro[1] + 0.31, ro[2] + 0.085]);
+        out.push([ro[0] - 0.11,  ro[1] + 0.475, ro[2] + 0.075], [ro[0] + 0.11,  ro[1] + 0.475, ro[2] - 0.075]);
+    }
     var js = frame.j || [];
     for (var i = 0; i < js.length; i++) {
         var p = js[i];
@@ -701,6 +750,7 @@ function interpolateFrame(scene, time) {
             t: fs[0].t,
             frameIndex: 0,
             u: 0,
+            root: fs[0].root || [0, 0, 0],
             j: fs[0].j,
             e: fs[0].e,
             a: fs[0].a,
@@ -767,10 +817,19 @@ function interpolateFrame(scene, time) {
         }
     }
 
+    var raRoot = a.root || [0, 0, 0];
+    var rbRoot = b.root || raRoot;
+    var rootPos = [
+        raRoot[0] + (rbRoot[0] - raRoot[0]) * u,
+        raRoot[1] + (rbRoot[1] - raRoot[1]) * u,
+        raRoot[2] + (rbRoot[2] - raRoot[2]) * u
+    ];
+
     return {
         t: t,
         frameIndex: idx,
         u: u,
+        root: rootPos,
         j: pts,
         e: ends,
         a: angs,
@@ -914,7 +973,8 @@ function resolvePose(scene, frame) {
         jointBases[jid] = { right: rx, up: ry, forward: rz };
     }
 
-    var headOrigin = pts[21] || [0, 0.40, 0];
+    var rootPos = frame.root || [0, 0, 0];
+    var headOrigin = pts[21] || vAdd(rootPos, [0, 0.40, 0]);
     var headTip = ends["22"] || vAdd(headOrigin, [0, 0.03, 0]);
     var headBase = jointBases[22];
     if (angMap["22"] === undefined && isFiniteVec(ends["22"]) && pts[21]) {
@@ -953,6 +1013,7 @@ function resolvePose(scene, frame) {
     } : null;
 
     return {
+        root: rootPos,
         pts: pts,
         ends: ends,
         angles22: angles22,
@@ -1253,6 +1314,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     if (!pose) return { faces: faces, overlays: [] };
 
     var pts = pose.pts;
+    var rootO = pose.root || [0, 0, 0];
     var hi = (quality !== "fast");
     var nTorso = hi ? 14 : 10;
     var nHead = hi ? 14 : 10;
@@ -1260,8 +1322,8 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
     var nJoint = hi ? 8 : 6;
     var worldBasis = { right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1] };
 
-    // 1. 骨盆黑色髋关节桥 + 胸甲盾形珍珠白外壳
-    _addBox(faces, camera, [0, -0.024, 0], worldBasis, 0, 0, 0, 0.088, 0.024, 0.044, RAMPS.darkMech, 10, pal, xray);
+    // 1. 骨盆黑色髋关节桥 + 胸甲盾形珍珠白外壳（随平地落地骨盆位姿 rootO 平移）
+    _addBox(faces, camera, vAdd(rootO, [0, -0.024, 0]), worldBasis, 0, 0, 0, 0.088, 0.024, 0.044, RAMPS.darkMech, 10, pal, xray);
 
     var torsoStartIdx = faces.length;
     var torsoRings = [
@@ -1272,46 +1334,47 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         { y: 0.282, rx: 0.118, rz: 0.067, exp: 0.68, ramp: pal.whiteRamp },
         { y: 0.306, rx: 0.090, rz: 0.049, exp: 0.72, ramp: pal.whiteRamp }
     ];
-    _addLoft(faces, camera, [0, 0, 0], worldBasis, torsoRings, nTorso, 20, pal, xray);
+    _addLoft(faces, camera, rootO, worldBasis, torsoRings, nTorso, 20, pal, xray);
 
     if (!xray) {
         var chestFrontCam = camera.normToCam([0, 0, 1]);
-        var chestCenterCam = camera.toCam([0, 0.175, 0.078]);
+        var chestCenterCam = camera.toCam(vAdd(rootO, [0, 0.175, 0.078]));
         var chestVisible = (chestFrontCam[0] * (-chestCenterCam[0]) + chestFrontCam[1] * (-chestCenterCam[1]) + chestFrontCam[2] * (camera.dist - chestCenterCam[2])) > 0.04;
         if (chestVisible) {
             var cz = 0.079;
             var chestBaseDepth = -Infinity;
             for (var tf = torsoStartIdx; tf < faces.length; tf++) {
                 var wc = faces[tf].wCenter;
-                if (wc && wc[2] > 0.02 && wc[1] >= 0.08 && wc[1] <= 0.285 && faces[tf].depth > chestBaseDepth) {
+                if (wc && (wc[2] - rootO[2]) > 0.02 && (wc[1] - rootO[1]) >= 0.08 && (wc[1] - rootO[1]) <= 0.285 && faces[tf].depth > chestBaseDepth) {
                     chestBaseDepth = faces[tf].depth;
                 }
             }
             if (!isFinite(chestBaseDepth)) chestBaseDepth = chestCenterCam[2];
             var decalDepth = chestBaseDepth + 0.002;
+            var rx0 = rootO[0], ry0 = rootO[1], rz0 = rootO[2];
 
             var bx = 0.050, by0 = 0.118, by1 = 0.208;
             _addFace(faces, camera, [
-                [-bx, by0, cz], [bx, by0, cz], [bx, by1, cz], [-bx, by1, cz]
+                [rx0 - bx, ry0 + by0, rz0 + cz], [rx0 + bx, ry0 + by0, rz0 + cz], [rx0 + bx, ry0 + by1, rz0 + cz], [rx0 - bx, ry0 + by1, rz0 + cz]
             ], function (nCam) { return _shadeColor(RAMPS.recess, nCam, false); }, pal.seamLine, 0.9, 21, 0, false, 0, 1.0, decalDepth);
             _addFace(faces, camera, [
-                [-bx + 0.003, by1 - 0.011, cz + 0.001], [bx - 0.003, by1 - 0.011, cz + 0.001],
-                [bx - 0.003, by1 - 0.001, cz + 0.001], [-bx + 0.003, by1 - 0.001, cz + 0.001]
+                [rx0 - bx + 0.003, ry0 + by1 - 0.011, rz0 + cz + 0.001], [rx0 + bx - 0.003, ry0 + by1 - 0.011, rz0 + cz + 0.001],
+                [rx0 + bx - 0.003, ry0 + by1 - 0.001, rz0 + cz + 0.001], [rx0 - bx + 0.003, ry0 + by1 - 0.001, rz0 + cz + 0.001]
             ], "rgba(92, 108, 124, 0.45)", null, 0, 21, 1, false, 0, 1.0, decalDepth);
             _addFace(faces, camera, [
-                [-0.016, 0.161, cz + 0.002], [0.016, 0.161, cz + 0.002],
-                [0.016, 0.166, cz + 0.002], [-0.016, 0.166, cz + 0.002]
+                [rx0 - 0.016, ry0 + 0.161, rz0 + cz + 0.002], [rx0 + 0.016, ry0 + 0.161, rz0 + cz + 0.002],
+                [rx0 + 0.016, ry0 + 0.166, rz0 + cz + 0.002], [rx0 - 0.016, ry0 + 0.166, rz0 + cz + 0.002]
             ], "rgba(96, 112, 128, 0.50)", null, 0, 21, 2, false, 0, 1.0, decalDepth);
             _addFace(faces, camera, [
-                [-0.020, 0.176, cz + 0.002], [0.020, 0.176, cz + 0.002],
-                [0.020, 0.185, cz + 0.002], [-0.020, 0.185, cz + 0.002]
+                [rx0 - 0.020, ry0 + 0.176, rz0 + cz + 0.002], [rx0 + 0.020, ry0 + 0.176, rz0 + cz + 0.002],
+                [rx0 + 0.020, ry0 + 0.185, rz0 + cz + 0.002], [rx0 - 0.020, ry0 + 0.185, rz0 + cz + 0.002]
             ], "#18212B", null, 0, 21, 3, false, 0, 1.0, decalDepth);
             _addFace(faces, camera, [
-                [-0.020, 0.141, cz + 0.002], [0.020, 0.141, cz + 0.002],
-                [0.020, 0.150, cz + 0.002], [-0.020, 0.150, cz + 0.002]
+                [rx0 - 0.020, ry0 + 0.141, rz0 + cz + 0.002], [rx0 + 0.020, ry0 + 0.141, rz0 + cz + 0.002],
+                [rx0 + 0.020, ry0 + 0.150, rz0 + cz + 0.002], [rx0 - 0.020, ry0 + 0.150, rz0 + cz + 0.002]
             ], "#18212B", null, 0, 21, 4, false, 0, 1.0, decalDepth);
             _addFace(faces, camera, [
-                [-0.026, 0.246, cz], [0.026, 0.246, cz], [0.026, 0.258, cz], [-0.026, 0.258, cz]
+                [rx0 - 0.026, ry0 + 0.246, rz0 + cz], [rx0 + 0.026, ry0 + 0.246, rz0 + cz], [rx0 + 0.026, ry0 + 0.258, rz0 + cz], [rx0 - 0.026, ry0 + 0.258, rz0 + cz]
             ], "#151D26", "rgba(96,112,128,0.45)", 0.7, 21, 5, false, 0, 1.0, decalDepth);
         }
     }
@@ -1323,7 +1386,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         { y: 0.356, rx: 0.039, rz: 0.038, exp: 0.92, ramp: RAMPS.darkMech },
         { y: 0.376, rx: 0.039, rz: 0.038, exp: 0.92, ramp: RAMPS.darkMech }
     ];
-    _addLoft(faces, camera, [0, 0, 0], worldBasis, neckRings, nJoint, 25, pal, xray);
+    _addLoft(faces, camera, rootO, worldBasis, neckRings, nJoint, 25, pal, xray);
 
     var headO = pose.head.origin;
     var headB = pose.head.basis;
@@ -1392,7 +1455,7 @@ function buildRobotGeometry(pose, camera, pal, xray, quality) {
         var jWrist = pts[wristIdx];
         if (!jPitch || !jRoll) return;
 
-        var torsoAnchor = [sideSign * 0.114, 0.274, 0];
+        var torsoAnchor = vAdd(rootO, [sideSign * 0.114, 0.274, 0]);
         _addBoneSegmentLoft(faces, camera, torsoAnchor, jPitch, [0, 0, 1], 0.022, 0.022, 0.022, 0.022, 0, 0, 0.95, nJoint, RAMPS.darkMech, partBase, pal, xray);
 
         var shFk = pose.jointBases[shRollIdx + 1];
@@ -1590,10 +1653,12 @@ function buildTrails(scene, frame, pose, camera, disabledIds, options) {
     var hasHeadArc = (scene.angleStats[21] && scene.angleStats[21].spanDeg >= 0.5) ||
         (scene.angleStats[22] && scene.angleStats[22].spanDeg >= 0.5);
 
-    var keys = ["6", "12", "19", "20", "22"];
+    var keys = ["6", "12", "19", "20", "22", "root"];
     for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
         if (k === "22" && hasHeadArc) continue;
+        // 平地深蹲/侧摆时双足贴地，取消脚下微小残余滑移线，改由骨盆质心轨迹 root 清晰表达整机起伏/横移
+        if (scene.groundBodyMotion && (k === "6" || k === "12")) continue;
         var meta = scene.trailMeta[k];
         if (!meta || !meta.active || meta.pts.length < 2) continue;
         if (meta.maxDisp < 0.002) continue;
@@ -1654,6 +1719,7 @@ function buildTrails(scene, frame, pose, camera, disabledIds, options) {
         trails.push({
             id: k,
             isClearanceOnly: meta.isClearanceOnly,
+            isOverlayTrail: !!meta.isOverlayTrail,
             full2d: full2d,
             elapsed2d: elapsed2d,
             upcoming2d: upcoming2d,
@@ -1730,6 +1796,9 @@ function buildRotationArcs(scene, frame, pose, camera, disabledIds, options) {
             }
         } else if (isSingleAxisCase) {
             eligible = true;
+        } else if (scene.groundBodyMotion && jid >= 1 && jid <= 12) {
+            // 平地深蹲/侧摆已通过整机贴地动作与骨盆质心轨迹清晰呈现，避免在双腿堆叠旋转弧
+            eligible = false;
         } else {
             var ek = _limbEndKeyForJoint(jid);
             var tm = ek ? scene.trailMeta[ek] : null;
@@ -2477,6 +2546,7 @@ function drawTrailsUnder(ctx, trails, pal, isModal) {
 
     for (var i = 0; i < trails.length; i++) {
         var tr = trails[i];
+        if (tr.isOverlayTrail) continue;
         var col = tr.isClearanceOnly ? pal.trailClearance : pal.trail;
         if (tr.upcoming2d.length >= 2) {
             ctx.save();
@@ -2520,12 +2590,13 @@ function drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds) {
 
     if (xray && pose && scene) {
         var pts = pose.pts;
+        var rootO = pose.root || [0, 0, 0];
         var meta = scene.jointsMeta;
         for (var j = 0; j < meta.length; j++) {
             var jm = meta[j];
             var cur = pts[jm.id - 1];
             if (!cur) continue;
-            var prev = jm.parent > 0 ? pts[jm.parent - 1] : [0, 0, 0];
+            var prev = jm.parent > 0 ? pts[jm.parent - 1] : rootO;
             if (!prev) continue;
             var role = jointRole(jm.id, scene.testedIds, scene.clearanceIds, disabledIds);
             var col = (role === "neutral") ? pal.xrayBone : roleColor(role, pal);
@@ -2562,10 +2633,30 @@ function drawRobot(ctx, geometry, pose, scene, camera, pal, xray, disabledIds) {
 function drawMotionOverlay(ctx, trails, arcs, pal, isModal) {
     var dotR = isModal ? 3.0 : 2.5;
     var chevronW = isModal ? 1.8 : 1.5;
+    var elapsedW = isModal ? 2.0 : 1.6;
+    var elapsedAlpha = isModal ? 0.78 : 0.72;
+    var futureW = isModal ? 1.3 : 1.1;
+    var futureAlpha = isModal ? 0.36 : 0.32;
 
     for (var i = 0; i < trails.length; i++) {
         var tr = trails[i];
         var col = tr.isClearanceOnly ? pal.trailClearance : pal.trail;
+
+        // 平地整机质心轨迹（root）画在骨盆正面，避免被骨盆实体遮住
+        if (tr.isOverlayTrail) {
+            if (tr.upcoming2d.length >= 2) {
+                ctx.save();
+                ctx.globalAlpha = futureAlpha;
+                _strokePath2D(ctx, tr.upcoming2d, pal.trailFuture, futureW, [4, 4]);
+                ctx.restore();
+            }
+            if (tr.elapsed2d.length >= 2) {
+                ctx.save();
+                ctx.globalAlpha = elapsedAlpha;
+                _strokePath2D(ctx, tr.elapsed2d, col, elapsedW, []);
+                ctx.restore();
+            }
+        }
 
         ctx.save();
         ctx.globalAlpha = 0.88;
@@ -2619,6 +2710,19 @@ function _trailExclusionBoxes(trails) {
             }
             if (isFinite(minX)) {
                 boxes.push({ x: minX - 4, y: minY - 4, w: (maxX - minX) + 8, h: (maxY - minY) + 8 });
+            }
+        }
+        var la = trails[i].liveArrow;
+        if (la && la.length >= 3) {
+            var aMinX = Infinity, aMinY = Infinity, aMaxX = -Infinity, aMaxY = -Infinity;
+            for (var ai = 0; ai < la.length; ai++) {
+                if (la[ai][0] < aMinX) aMinX = la[ai][0];
+                if (la[ai][1] < aMinY) aMinY = la[ai][1];
+                if (la[ai][0] > aMaxX) aMaxX = la[ai][0];
+                if (la[ai][1] > aMaxY) aMaxY = la[ai][1];
+            }
+            if (isFinite(aMinX)) {
+                boxes.push({ x: aMinX - 3, y: aMinY - 3, w: (aMaxX - aMinX) + 6, h: (aMaxY - aMinY) + 6 });
             }
         }
     }

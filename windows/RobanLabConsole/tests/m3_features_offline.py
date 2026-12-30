@@ -236,6 +236,7 @@ def _load_real_motion_previews(st):
         "CP-ARMS-FULL",
         "CP-GRIPPERS-SYNC",
         "CP-LEGS-SQUAT-STAND",
+        "CP-LEGS-SWAY-STAND",
         "CP-LEGS-SUSPENDED-FULL",
         "CP-ARM-RIGHT-NO-ABD",
     ]
@@ -1039,6 +1040,76 @@ QtObject {
         var shinY = _yRange(73), ankY = _yRange(74), instY = _yRange(77);
         if (!(ankY[1] >= shinY[0] - 0.001)) errs.push("R5 gap between left shin and ankle shaft: shinMin=" + shinY[0] + " ankMax=" + ankY[1]);
         if (!(instY[1] >= ankY[0] - 0.001)) errs.push("R5 gap between left ankle shaft and instep: ankMin=" + ankY[0] + " instMax=" + instY[1]);
+
+        // 平地双足落地锚定回归：CP-LEGS-SQUAT-STAND 与 CP-LEGS-SWAY-STAND 全程双足贴地、上半身随骨盆下蹲/横移
+        if (sqSc.groundAnchored !== true || sqSc.groundBodyMotion !== true) errs.push("CP-LEGS-SQUAT-STAND should enable groundAnchored & groundBodyMotion");
+        for (var sqi = 0; sqi < sqSc.frames.length; sqi++) {
+            var sf = sqSc.frames[sqi];
+            if (P3D.vDist(sqFr.e["6"], sf.e["6"]) > 0.003 || P3D.vDist(sqFr.e["12"], sf.e["12"]) > 0.003) {
+                errs.push("CP-LEGS-SQUAT-STAND foot drifted >3mm at frame " + sqi);
+                break;
+            }
+            if (Math.abs(Math.min(sqFr.e["6"][1], sqFr.e["12"][1]) - Math.min(sf.e["6"][1], sf.e["12"][1])) > 0.0005) {
+                errs.push("CP-LEGS-SQUAT-STAND planted foot Y drifted at frame " + sqi);
+                break;
+            }
+        }
+        var sqFrLow = P3D.interpolateFrame(sqSc, 6.8);
+        var sqPoseLow = P3D.resolvePose(sqSc, sqFrLow);
+        var sqGeomLow = P3D.buildRobotGeometry(sqPoseLow, isoSqCam, palDark, false, "high");
+        function _avgPartCoord(geomObj, partId, axisIdx) {
+            var sum = 0, cnt = 0;
+            for (var k = 0; k < geomObj.faces.length; k++) {
+                var f = geomObj.faces[k];
+                if (f.partId === partId && f.wCenter) { sum += f.wCenter[axisIdx]; cnt++; }
+            }
+            return cnt ? (sum / cnt) : NaN;
+        }
+        var torsoY0 = _avgPartCoord(sqGeom, 20, 1);
+        var torsoYLow = _avgPartCoord(sqGeomLow, 20, 1);
+        if (!(torsoY0 - torsoYLow >= 0.050)) errs.push("CP-LEGS-SQUAT-STAND torso did not squat down >=5cm: dy=" + (torsoY0 - torsoYLow));
+        if (!(sqFr.j[21][1] - sqFrLow.j[21][1] >= 0.050)) errs.push("CP-LEGS-SQUAT-STAND head did not squat down >=5cm");
+        var sqTrails = P3D.buildTrails(sqSc, sqFrLow, sqPoseLow, isoSqCam, []);
+        var sqArcs = P3D.buildRotationArcs(sqSc, sqFrLow, sqPoseLow, isoSqCam, []);
+        if (sqTrails.length !== 1 || sqTrails[0].id !== "root" || !sqTrails[0].isOverlayTrail) {
+            errs.push("CP-LEGS-SQUAT-STAND should show single pelvis root trail, got " + JSON.stringify(sqTrails.map(function (t) { return t.id; })));
+        }
+        if (sqArcs.length !== 0) errs.push("CP-LEGS-SQUAT-STAND should suppress leg arcs, got " + sqArcs.length);
+
+        var swSc = P3D.buildScene(previewsMap["CP-LEGS-SWAY-STAND"]);
+        if (swSc.groundAnchored !== true || swSc.groundBodyMotion !== true) errs.push("CP-LEGS-SWAY-STAND should enable groundAnchored & groundBodyMotion");
+        var swCam = P3D.buildCamera(swSc, 420, 260, P3D.VIEW_PRESETS.front.yaw, P3D.VIEW_PRESETS.front.pitch, 1.0);
+        var swFr0 = P3D.interpolateFrame(swSc, 0.0);
+        var swMinY0 = Math.min(swFr0.e["6"][1], swFr0.e["12"][1]);
+        for (var swi = 0; swi < swSc.frames.length; swi++) {
+            var swf = swSc.frames[swi];
+            if (P3D.vDist(swFr0.e["6"], swf.e["6"]) > 0.004 || P3D.vDist(swFr0.e["12"], swf.e["12"]) > 0.004) {
+                errs.push("CP-LEGS-SWAY-STAND foot drifted >4mm at frame " + swi);
+                break;
+            }
+            if (Math.abs(swMinY0 - Math.min(swf.e["6"][1], swf.e["12"][1])) > 0.0005) {
+                errs.push("CP-LEGS-SWAY-STAND planted foot Y drifted at frame " + swi);
+                break;
+            }
+        }
+        var swFrPos = P3D.interpolateFrame(swSc, 2.3);
+        var swFrNeg = P3D.interpolateFrame(swSc, 7.4);
+        var swGeomPos = P3D.buildRobotGeometry(P3D.resolvePose(swSc, swFrPos), swCam, palDark, false, "high");
+        var swGeomNeg = P3D.buildRobotGeometry(P3D.resolvePose(swSc, swFrNeg), swCam, palDark, false, "high");
+        var torsoXPos = _avgPartCoord(swGeomPos, 20, 0);
+        var torsoXNeg = _avgPartCoord(swGeomNeg, 20, 0);
+        if (!(Math.abs(torsoXPos - torsoXNeg) >= 0.095) || !(torsoXPos * torsoXNeg < 0)) {
+            errs.push("CP-LEGS-SWAY-STAND torso did not sway symmetrically >=9.5cm: pos=" + torsoXPos + " neg=" + torsoXNeg);
+        }
+        var swTrails = P3D.buildTrails(swSc, swFrPos, P3D.resolvePose(swSc, swFrPos), swCam, []);
+        var swArcs = P3D.buildRotationArcs(swSc, swFrPos, P3D.resolvePose(swSc, swFrPos), swCam, []);
+        if (swTrails.length !== 1 || swTrails[0].id !== "root" || !swTrails[0].isOverlayTrail) {
+            errs.push("CP-LEGS-SWAY-STAND should show single pelvis root trail, got " + JSON.stringify(swTrails.map(function (t) { return t.id; })));
+        }
+        if (swArcs.length !== 0) errs.push("CP-LEGS-SWAY-STAND should suppress leg arcs, got " + swArcs.length);
+        // 对照：悬空腿用例不启用平地落地锚定，骨盆固定在 [0,0,0]
+        if (suspSc.groundAnchored !== false || suspSc.groundBodyMotion !== false) errs.push("CP-LEGS-SUSPENDED-FULL must not be groundAnchored");
+        if (P3D.vLen(suspFrHip.root) > 1e-8) errs.push("CP-LEGS-SUSPENDED-FULL pelvis root must remain [0,0,0]");
 
         return errs;
     }
