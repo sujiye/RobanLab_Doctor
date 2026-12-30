@@ -1,9 +1,55 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { sendJson, readJson, sendError } = require('../http/json.js');
+const { MAX_UPLOAD } = require('../config.js');
+const { detectCompleteImageFormat } = require('../http/images.js');
 const { modelService } = require('../agent/service.js');
 const { activity, sessions } = require('../runtime.js');
-const { redactIps } = require('../paths.js');
+const { dataPath, dataRel, within, redactIps } = require('../paths.js');
+
+const EXT_TO_MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+
+function resolveChatAttachments(rawAttachments) {
+  if (!Array.isArray(rawAttachments) || !rawAttachments.length) return [];
+  const uploadsDir = dataPath('diagnosis', 'images');
+  const resolved = [];
+  const seen = new Set();
+  for (const item of rawAttachments.slice(0, 6)) {
+    if (!item || typeof item !== 'object') continue;
+    const rawPath = String(item.path || '').trim();
+    if (!rawPath || rawPath.includes('\0')) continue;
+    const full = path.resolve(dataPath(), rawPath);
+    if (!within(uploadsDir, full)) {
+      throw Object.assign(new Error('附件路径超出允许的图片目录'), { statusCode: 400, code: 'INVALID_ATTACHMENT_PATH' });
+    }
+    const relPath = dataRel(full);
+    if (seen.has(relPath)) continue;
+    seen.add(relPath);
+    let stat;
+    try {
+      stat = fs.statSync(full);
+    } catch (_) {
+      throw Object.assign(new Error(`附件图片不存在：${path.basename(full)}`), { statusCode: 404, code: 'ATTACHMENT_NOT_FOUND' });
+    }
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_UPLOAD) {
+      throw Object.assign(new Error('附件图片大小不合法'), { statusCode: 400, code: 'INVALID_ATTACHMENT_SIZE' });
+    }
+    const buffer = fs.readFileSync(full);
+    const ext = detectCompleteImageFormat(buffer);
+    if (!ext || !EXT_TO_MIME[ext]) {
+      throw Object.assign(new Error('附件不是有效的 PNG / JPEG / WebP 图片'), { statusCode: 400, code: 'INVALID_ATTACHMENT_FORMAT' });
+    }
+    resolved.push({
+      path: relPath,
+      name: String(item.name || path.basename(full)).slice(0, 120),
+      mediaType: EXT_TO_MIME[ext],
+      dataBase64: buffer.toString('base64')
+    });
+  }
+  return resolved;
+}
 
 async function handleChat(req, res, url) {
   const { pathname } = url;
@@ -41,6 +87,15 @@ async function handleChat(req, res, url) {
     if (!modelStatus.configured) {
       sendError(res, 428, '模型未配置：请先在客户端填写 API Key', { code: 'MODEL_NOT_CONFIGURED' });
       return true;
+    }
+    let resolvedAttachments = [];
+    if (Array.isArray(body.attachments) && body.attachments.length > 0) {
+      try {
+        resolvedAttachments = resolveChatAttachments(body.attachments);
+      } catch (err) {
+        sendError(res, err.statusCode || 400, err.message || '附件校验失败', { code: err.code || 'INVALID_ATTACHMENT' });
+        return true;
+      }
     }
     if (activity.activeModelChats >= 2) {
       sendError(res, 429, '同时进行的模型对话过多，请等上一轮结束', { code: 'MODEL_BUSY' });
@@ -85,14 +140,22 @@ async function handleChat(req, res, url) {
     // 服务端注入会话已连接机器人别名（不含地址），供模型按别名分机排查；
     // 用户消息 IP 做脱敏纵深防御（与 Web/Windows 客户端一致）。
     const chatSession = body.sessionId ? sessions.get(body.sessionId) : null;
+    const baseCtx = body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+      ? body.context
+      : {};
+    const nextCtx = {
+      ...baseCtx,
+      ...(resolvedAttachments.length ? {
+        turnImageCount: resolvedAttachments.length,
+        turnImages: resolvedAttachments.map((a) => ({ path: a.path, name: a.name }))
+      } : {})
+    };
     if (chatSession) {
-      const baseContext = body.context && typeof body.context === 'object' && !Array.isArray(body.context)
-        ? body.context
-        : {};
       body = {
         ...body,
+        resolvedAttachments,
         context: {
-          ...baseContext,
+          ...nextCtx,
           connected: (chatSession.robots || []).length > 0,
           robots: (chatSession.robots || []).map((r, i) => ({
             alias: r.alias || ('robot-' + (i + 1)),
@@ -101,6 +164,8 @@ async function handleChat(req, res, url) {
           }))
         }
       };
+    } else {
+      body = { ...body, resolvedAttachments, context: nextCtx };
     }
     if (Array.isArray(body.messages)) {
       body = {

@@ -60,6 +60,7 @@ function toolSummary(name, data) {
     if (kind === 'choices') return `已展示 ${(data.options || []).length} 个可点击选项`;
     if (kind === 'motion_panel') return `已展示运动测试规划窗口（隔离 ${(data.disabledJointIds || []).length} 轴）`;
     if (kind === 'fleet_panel') return '已展示台账总览窗口';
+    if (kind === 'visual_evidence') return `已生成视觉分析卡（${Number(data.imageCount || 0)} 张图）`;
     return '已展示活动窗口';
   }
   return '完成';

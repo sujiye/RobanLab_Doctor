@@ -289,13 +289,13 @@ const TOOLS = [
   },
   {
     name: 'render_widget',
-    description: '在回答下方嵌入一个可交互的小型活动窗口（仅当系统提示说明当前客户端支持时可用）。kind="choices"：追问澄清或让用户选下一步时提供 2–5 个可点击快捷回复（需要窗口时不要同时调用 propose_action，它会立即结束本轮）；kind="motion_panel"：只读生成运动测试规划/降级验机队列（隔离关节、支撑工况、用例），不执行运动；kind="fleet_panel"：只读展示实验室台账总览与设备状态，客户端内可刷新、查看验收报告。窗口只读；执行运动、修改台账、连接/体检必须由用户在对应页面按流程确认。一次回答最多 1–2 个窗口，先调用拿到工具结果再写最终回答。',
+    description: '在回答下方嵌入一个可交互的小型活动窗口（仅当系统提示说明当前客户端支持时可用）。kind="choices"：追问澄清或让用户选下一步时提供 2–5 个可点击快捷回复（需要窗口时不要同时调用 propose_action，它会立即结束本轮）；kind="motion_panel"：只读生成运动测试规划/降级验机队列（隔离关节、支撑工况、用例），不执行运动；kind="fleet_panel"：只读展示实验室台账总览与设备状态，客户端内可刷新、查看验收报告；kind="visual_evidence"：本轮消息附带现场照片时，结构化展示画面观察、待验证原因与建议实测。窗口只读；一次回答最多 1–2 个窗口，先调用拿到工具结果再写最终回答。',
     input_schema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['motion_panel', 'fleet_panel', 'choices'], description: '窗口类型' },
+        kind: { type: 'string', enum: ['motion_panel', 'fleet_panel', 'choices', 'visual_evidence'], description: '窗口类型' },
         title: { type: 'string', description: '窗口标题（可选）' },
-        testId: { type: 'string', description: '仅 motion_panel：建议载入的运动用例编号（必须存在于运动目录，例如 SJ-01）' },
+        testId: { type: 'string', description: '仅 motion_panel / visual_evidence：建议载入的运动用例编号（必须存在于运动目录）' },
         disabledJointIds: {
           type: 'array',
           items: { type: 'integer' },
@@ -313,6 +313,26 @@ const TOOLS = [
           type: 'array',
           items: { type: 'string' },
           description: '仅 choices：2–5 个可点击选项（每个不超过 80 字符，点击后作为用户消息发送）'
+        },
+        observations: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '仅 visual_evidence：从本轮现场照片中看到的客观画面观察（1–6 条）'
+        },
+        hypotheses: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '仅 visual_evidence：结合照片与现场描述得出的待验证原因（1–5 条）'
+        },
+        nextChecks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '仅 visual_evidence：建议接下来执行的软件实测或标准运动核对（1–5 条）'
+        },
+        imagePaths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '仅 visual_evidence：可选，引用本轮真实附件路径子集；不传默认引用本轮全部现场图'
         },
         note: { type: 'string', description: '窗口底部提示语（可选）' }
       },

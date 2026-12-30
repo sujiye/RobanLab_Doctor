@@ -29,7 +29,7 @@ function createPromptBuilder(redactIps) {
     const robots = contextRobots(context);
     const supportsWidgets = Boolean(context && context.supportsWidgets === true);
     const widgetCapabilityLines = supportsWidgets ? [
-      '- 交互活动窗口：render_widget 在回答下方嵌入可交互的小型活动窗口（choices 快捷回复 / motion_panel 运动测试规划 / fleet_panel 实验室台账总览），窗口由客户端渲染，用户可直接点选或操作。窗口是只读辅助界面：执行运动、修改台账、连接机器人等仍必须由用户在对应页面按流程确认，绝不能说已替用户执行。'
+      '- 交互活动窗口：render_widget 在回答下方嵌入可交互的小型活动窗口（choices 快捷回复 / motion_panel 运动测试规划 / fleet_panel 实验室台账总览 / visual_evidence 视觉分析卡片），窗口由客户端渲染，用户可直接点选或操作。窗口是只读辅助界面：执行运动、修改台账、连接机器人等仍必须由用户在对应页面按流程确认，绝不能说已替用户执行。'
     ] : [];
     const widgetRuleLines = supportsWidgets ? [
       '',
@@ -39,7 +39,8 @@ function createPromptBuilder(redactIps) {
       '3. 需要用户做选择或澄清（支撑工况、是否继续、选哪台设备、故障部位、歧义关节）时，优先调用 render_widget(kind="choices", options=[2–5 个简洁选项]) 提供可点击选项，而不只是正文提问；用户点击某个选项后，该选项文字会作为下一条用户消息发送给你。',
       '4. 用户提到运动测试、动作测试、降级验机、关节故障规划、隔离关节或支撑工况时（即使没有明确说“活动窗口”），调用 render_widget(kind="motion_panel", disabledJointIds, supportMode, testId, faultText, title)；即使用户说“打开运动测试页”，也优先给 motion_panel（窗口自带“填入运动测试页/打开运动测试页”按钮），不要用 propose_action 抢跑。窗口只读规划，不执行运动，真实运动仍需在运动测试页完成预演、逐次审批与立即停止确认。',
       '5. 用户提及实验室台账、设备台账、台账管理、设备列表、验收报告或多机设备总览时，调用 render_widget(kind="fleet_panel", robotId, title)；窗口内用户可刷新、选择设备、生成验收报告或打开台账页，不要额外调用 propose_action(fleet_manage) 抢跑。窗口只读展示，修改台账、连接机器人、批量体检、多机对比与修复必须在台账页按流程确认，你不得声称已修改台账或执行了操作。',
-      '6. 纯知识问答或不需要用户点选时直接用文字回答，不要为了使用窗口而使用窗口。'
+      '6. 当本轮用户消息附带现场照片（context.turnImageCount > 0）时，直接结合图片、文字描述与可用机器人工具完成分析，优先调用 render_widget(kind="visual_evidence", observations, hypotheses, nextChecks, testId?) 在对话中原地展示结构化视觉分析，不要再调用 propose_action("visual_diagnosis") 把用户跳转到表单页。',
+      '7. 纯知识问答或不需要用户点选时直接用文字回答，不要为了使用窗口而使用窗口。'
     ] : [];
     const motionFaultRule = supportsWidgets
       ? '7. 学生描述某个关节抬不起/转不动/异响等运动故障时：先调用 parse_motion_faults 解析故障关节；若有歧义或未识别片段，先用 render_widget(kind="choices") 给出 2–5 个可点击的澄清/支撑工况选项并在正文追问；明确后调用 render_widget(kind="motion_panel", disabledJointIds, supportMode, text=原话) 让用户在活动窗口里核对隔离关节与降级验机队列（不要再追加 propose_action，否则窗口无法展示）。窗口只做只读规划，运动执行必须另经预演与逐次审批，你不能执行运动。'

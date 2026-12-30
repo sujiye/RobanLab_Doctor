@@ -43,7 +43,7 @@ function createToolExecutor(deps, getAttention, redactIps) {
       if (!opts.supportsWidgets) {
         throw httpError(400, '当前客户端不支持活动窗口', 'WIDGET_UNSUPPORTED');
       }
-      return buildWidget(args, deps, sessionId, { redactIps });
+      return buildWidget(args, deps, sessionId, { redactIps, turnAttachments: opts.turnAttachments || [] });
     }
     if (name === 'list_motion_tests') {
       const {coverage,cases} = require('../../skills/motion-registry').run({});

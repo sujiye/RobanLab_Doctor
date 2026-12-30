@@ -1,12 +1,15 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import "../labels.js" as L
 import "../pages/motionOverviewData.js" as OverviewData
 
-// 会话内联活动窗口（render_widget）：快捷回复 / 运动测试规划 / 实验室台账只读总览
+// 会话内联活动窗口（render_widget）：快捷回复 / 运动测试规划 / 实验室台账只读总览 / 视觉分析卡片
 Rectangle {
     id: root
     property var widget: ({})
+    property string visualZoomUrl: ""
+    property string visualZoomTitle: ""
     readonly property var st: app.stateStore.data
     readonly property string wid: String(root.widget.id || "")
     readonly property string kind: String(root.widget.kind || "")
@@ -16,18 +19,24 @@ Rectangle {
     }
     readonly property var catalog: root.st.chatWidgetCatalog || ({})
     readonly property var reg: root.catalog.registry || null
-    readonly property var allCases: root.reg ? (root.reg.cases || []) : []
-    readonly property bool supported: root.kind === "choices" || root.kind === "motion_panel" || root.kind === "fleet_panel"
+    readonly property var allCases: root.reg ? L.list(root.reg.cases) : []
+    readonly property bool supported: root.kind === "choices" || root.kind === "motion_panel" || root.kind === "fleet_panel" || root.kind === "visual_evidence"
     readonly property string displayTitle: {
         var t = String(root.widget.title || "").trim();
         if (t.length > 0) return t;
         if (root.kind === "choices") return "需要你选择";
         if (root.kind === "motion_panel") return "运动测试规划";
         if (root.kind === "fleet_panel") return "实验室台账";
+        if (root.kind === "visual_evidence") return "视觉分析";
         return "活动窗口";
     }
-    readonly property string badgeText: root.kind === "choices" ? "快捷回复" : (root.kind === "motion_panel" ? "运动规划" : (root.kind === "fleet_panel" ? "实验室台账" : ""))
-    readonly property string symbolName: root.kind === "choices" ? "message" : (root.kind === "motion_panel" ? "activity" : "list.bullet")
+    readonly property string badgeText: root.kind === "choices" ? "快捷回复" : (root.kind === "motion_panel" ? "运动规划" : (root.kind === "fleet_panel" ? "实验室台账" : (root.kind === "visual_evidence" ? "多模态视觉" : "")))
+    readonly property string symbolName: root.kind === "choices" ? "message" : (root.kind === "motion_panel" ? "activity" : (root.kind === "visual_evidence" ? "camera" : "network"))
+    readonly property var visualImages: root.kind === "visual_evidence" ? L.list(root.widget.images) : []
+    readonly property var visualObs: root.kind === "visual_evidence" ? L.list(root.widget.observations) : []
+    readonly property var visualHyp: root.kind === "visual_evidence" ? L.list(root.widget.hypotheses) : []
+    readonly property var visualChecks: root.kind === "visual_evidence" ? L.list(root.widget.nextChecks) : []
+    readonly property string visualTestId: root.kind === "visual_evidence" ? String(root.widget.testId || "") : ""
     readonly property string activeTestId: String(root.rt.testId !== undefined && root.rt.testId !== null && root.rt.testId !== "" ? root.rt.testId : (root.widget.testId || ""))
     readonly property string activeSupportMode: String(root.rt.supportMode || root.widget.supportMode || "ground_then_suspended")
     readonly property var activeJoints: {
@@ -106,8 +115,8 @@ Rectangle {
 
     visible: root.supported
     Layout.fillWidth: true
-    implicitHeight: body.implicitHeight + 20
-    radius: 8
+    implicitHeight: body.implicitHeight + 28
+    radius: 10
     color: pal.panel
     border.width: 1
     border.color: pal.lineStrong
@@ -235,24 +244,192 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        anchors.topMargin: 10
-        spacing: 8
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.topMargin: 14
+        spacing: 10
+
+        Popup {
+            id: visualZoomPopup
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(860, parent ? parent.width - 48 : 780)
+            height: Math.min(640, parent ? parent.height - 48 : 580)
+            modal: true
+            focus: true
+            padding: 16
+            background: Rectangle { color: pal.panel; radius: 12; border.width: 1; border.color: pal.lineStrong }
+            contentItem: ColumnLayout {
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.visualZoomTitle || "现场照片原图"
+                        color: pal.text
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                    }
+                    Btn { iconName: "xmark"; kind: "ghost"; small: true; onClicked: visualZoomPopup.close() }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 8
+                    color: pal.panelAlt
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        source: root.visualZoomUrl
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                    }
+                }
+            }
+        }
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
-            Icon { name: root.symbolName; color: pal.accentFg; size: 11 }
+            spacing: 8
+            Icon { name: root.symbolName; color: root.kind === "visual_evidence" ? pal.blue : pal.accentFg; size: 15 }
             Text {
                 Layout.fillWidth: true
                 text: root.displayTitle
                 color: pal.text
-                font.pixelSize: 13
+                font.pixelSize: 15
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
-            Pill { visible: root.badgeText.length > 0; text: root.badgeText; tone: "violet"; uppercase: false }
+            Pill {
+                visible: root.badgeText.length > 0
+                text: root.badgeText
+                tone: root.kind === "visual_evidence" ? "blue" : "violet"
+                uppercase: false
+            }
+        }
+
+        // ---------------- 视觉分析卡片（多模态） ----------------
+        ColumnLayout {
+            visible: root.kind === "visual_evidence"
+            Layout.fillWidth: true
+            spacing: 12
+
+            Flow {
+                visible: root.visualImages.length > 0
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: root.visualImages.slice(0, 6)
+                    delegate: Rectangle {
+                        id: vThumb
+                        required property var modelData
+                        readonly property string srcUrl: (modelData && modelData.path) ? app.image_url(String(modelData.path)) : ""
+                        width: 112
+                        height: 84
+                        radius: 8
+                        color: pal.panelAlt
+                        border.width: 1
+                        border.color: pal.line
+                        clip: true
+                        Image {
+                            id: vImg
+                            anchors.fill: parent
+                            visible: status === Image.Ready
+                            source: vThumb.srcUrl
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                        }
+                        Icon {
+                            visible: vImg.status !== Image.Ready
+                            anchors.centerIn: parent
+                            name: "photo"
+                            color: pal.muted
+                            size: 18
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            enabled: vThumb.srcUrl.length > 0
+                            onClicked: {
+                                root.visualZoomUrl = vThumb.srcUrl;
+                                root.visualZoomTitle = (vThumb.modelData && vThumb.modelData.name) || "现场照片";
+                                visualZoomPopup.open();
+                            }
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: root.visualObs.length > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Text { text: "画面观察"; color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Repeater {
+                    model: root.visualObs
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 3; name: "eye"; color: pal.blue; size: 13 }
+                        Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 14; wrapMode: Text.Wrap }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: root.visualHyp.length > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Text { text: "待验证原因"; color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Repeater {
+                    model: root.visualHyp
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 3; name: "sparkles"; color: pal.violet; size: 13 }
+                        Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 14; wrapMode: Text.Wrap }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: root.visualChecks.length > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Text { text: "建议实测"; color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Repeater {
+                    model: root.visualChecks
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 3; name: "arrow.right"; color: pal.accentFg; size: 13 }
+                        Text { Layout.fillWidth: true; text: String(modelData); color: pal.text; font.pixelSize: 14; wrapMode: Text.Wrap }
+                    }
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                Btn {
+                    text: "查看理想轨迹"
+                    iconName: "activity"
+                    kind: "secondary"
+                    onClicked: app.chat_widget_visual_motion(root.visualTestId)
+                }
+                Btn {
+                    text: "开始只读排查"
+                    iconName: "stethoscope"
+                    kind: "primary"
+                    enabled: !root.st.hasRunningRun
+                    onClicked: app.chat_widget_visual_selfcheck()
+                }
+            }
         }
 
         // ---------------- 快捷回复 ----------------

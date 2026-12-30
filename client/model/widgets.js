@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { httpError, cleanText } = require('./protocol.js');
 
-const WIDGET_KINDS = ['motion_panel', 'fleet_panel', 'choices'];
+const WIDGET_KINDS = ['motion_panel', 'fleet_panel', 'choices', 'visual_evidence'];
 const SUPPORT_MODES = ['standing', 'suspended', 'ground_then_suspended'];
 
 function clip(value, max) {
@@ -231,6 +231,66 @@ function buildFleetWidget(args, deps) {
   return { widget, result };
 }
 
+function cleanStringList(raw, maxItems, maxChars) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const text = clip(item, maxChars);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function buildVisualEvidenceWidget(args, ctx) {
+  const allowed = Array.isArray(ctx && ctx.turnAttachments) ? ctx.turnAttachments : [];
+  if (!allowed.length) {
+    throw httpError(400, 'visual_evidence 活动窗口仅在本轮消息附带真实图片时可用', 'INVALID_WIDGET');
+  }
+  const byPath = new Map(allowed.map((item) => [String(item.path || ''), item]));
+  let images = [];
+  if (Array.isArray(args.imagePaths) && args.imagePaths.length) {
+    for (const p of args.imagePaths) {
+      const key = String(p || '').trim();
+      if (byPath.has(key)) images.push({ path: key, name: byPath.get(key).name });
+    }
+  }
+  if (!images.length) {
+    images = allowed.map((item) => ({ path: item.path, name: item.name }));
+  }
+  const observations = cleanStringList(args.observations, 6, 220);
+  const hypotheses = cleanStringList(args.hypotheses, 5, 220);
+  const nextChecks = cleanStringList(args.nextChecks, 5, 220);
+  if (!observations.length && !hypotheses.length) {
+    throw httpError(400, 'visual_evidence 至少需要提供 observations 或 hypotheses', 'INVALID_WIDGET');
+  }
+  const testId = clip(args.testId, 40);
+  const widget = {
+    id: widgetId(),
+    kind: 'visual_evidence',
+    title: clip(args.title, 60) || `视觉分析 · 已分析 ${images.length} 张现场图`,
+    images,
+    observations,
+    hypotheses,
+    nextChecks
+  };
+  if (testId) widget.testId = testId;
+  const note = clip(args.note, 200);
+  if (note) widget.note = note;
+  const result = {
+    kind: 'visual_evidence',
+    imageCount: images.length,
+    observations,
+    hypotheses,
+    nextChecks,
+    note: '视觉分析卡片已展示在回答下方；请在正文补充清晰结论与软硬件处理建议。'
+  };
+  return { widget, result };
+}
+
 /**
  * 构建内联活动窗口（generative UI widget）。
  * 返回 { widget, result }：widget 通过 SSE `widget` 事件发给客户端，result 作为工具结果交回模型。
@@ -243,6 +303,7 @@ function buildWidget(input, deps, sessionId, ctx = {}) {
   if (kind === 'choices') built = buildChoicesWidget(args);
   else if (kind === 'motion_panel') built = buildMotionWidget(args, deps || {}, sessionId);
   else if (kind === 'fleet_panel') built = buildFleetWidget(args, deps || {});
+  else if (kind === 'visual_evidence') built = buildVisualEvidenceWidget(args, ctx);
   else throw httpError(400, `未知活动窗口类型：${kind || '（空）'}`, 'INVALID_WIDGET');
   built.result = redactJson(built.result, ctx.redactIps);
   return built;

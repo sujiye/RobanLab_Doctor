@@ -109,23 +109,27 @@ class ComposerMixin:
             return
         self.s["composerText"] = ""
         self.composerTextChanged.emit()
-        if pending:
-            existing = list(self.s["diagnosis"].get("images") or [])
-            remaining = max(0, 6 - len(existing))
-            added = pending[:remaining]
-            dropped = len(pending) - len(added)
-            existing.extend(added)
-            self.s["diagnosis"]["images"] = existing
-            self.s["pendingImages"] = []
-            if dropped > 0:
-                self.toast("最多上传 6 张图片", f"诊断页已保留前 6 张，其余 {dropped} 张未添加", "warn")
-            if text:
-                desc = self.s["diagnosis"].get("description") or ""
-                self.s["diagnosis"]["description"] = (desc + "\n" + text) if desc else text
-            self.navigate("diagnosis")
-            return
         sid = self.s.get("activeSessionID")
         if not sid:
+            return
+        if pending:
+            images_to_send = [dict(x) for x in pending[:6] if isinstance(x, dict)]
+            self.s["pendingImages"] = []
+            user_prompt = text or f"我上传了 {len(images_to_send)} 张现场照片，请结合画面帮我分析机器人情况并给出排查建议。"
+            msg_attachments = [
+                {
+                    "id": img.get("id"),
+                    "name": img.get("name") or "现场图",
+                    "mime": img.get("mime") or "image/png",
+                    "dataUrl": img.get("dataUrl") or "",
+                    "path": "",
+                }
+                for img in images_to_send
+            ]
+            self.append_to_session(sid, {"type": "user", "text": user_prompt, "attachments": msg_attachments})
+            self.rename_session_if_default(sid, text or "现场图片排查")
+            self.notify()
+            self._send_chat_with_images(sid, user_prompt, images_to_send, msg_attachments)
             return
         self.append_to_session(sid, {"type": "user", "text": text})
         self.rename_session_if_default(sid, text)
@@ -166,6 +170,56 @@ class ComposerMixin:
             return
         self.notify()
         self.handle_intent(infer_intent(text))
+
+    def _send_chat_with_images(self, sid, user_prompt, raw_images, msg_attachments):
+        """将聊天框内附带的现场图通过 /api/uploads 上传后，留在当前会话完成多模态分析。"""
+        from api import APIError
+
+        def work():
+            uploaded = []
+            try:
+                for idx, img in enumerate(raw_images):
+                    payload = self.api.post("/api/uploads", {
+                        "name": img.get("name"),
+                        "mime": img.get("mime"),
+                        "data": img.get("dataUrl"),
+                    }, timeout=60)
+                    rel_path = payload.get("path") if isinstance(payload, dict) else None
+                    if not rel_path:
+                        raise APIError("图片上传未返回有效路径")
+                    uploaded.append({
+                        "path": str(rel_path),
+                        "name": str(payload.get("name") or img.get("name") or "现场图"),
+                        "mime": str(img.get("mime") or "image/png"),
+                    })
+                    if idx < len(msg_attachments):
+                        msg_attachments[idx]["path"] = str(rel_path)
+            except Exception as exc:
+                err_msg = exc.message if isinstance(exc, APIError) else str(exc)
+
+                def fail(m=err_msg):
+                    self.toast("图片上传失败", m, "fail")
+                    self.append_note("现场图片上传失败：" + m + "。请检查本地服务连接后重试。")
+
+                self.ui(fail)
+                return
+
+            def dispatch():
+                ms = self.s.get("modelStatus") or {}
+                if ms.get("configured"):
+                    self.notify()
+                    self.send_model_chat(user_prompt, attachments=uploaded)
+                else:
+                    # 未配置模型时留在当前会话执行本地只读视觉诊断流，不强行跳页
+                    self.notify()
+                    self.start_action_run("visual", params={
+                        "description": user_prompt,
+                        "images": [u["path"] for u in uploaded],
+                    })
+
+            self.ui(dispatch)
+
+        self.bg(work)
 
     def execute_slash(self, text):
         raw_name = text[1:].split(" ", 1)[0] if len(text) > 1 else ""

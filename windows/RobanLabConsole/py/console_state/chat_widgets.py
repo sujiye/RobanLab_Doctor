@@ -5,12 +5,13 @@ from intents import infer as infer_intent
 from .motion import slim_motion_case, slim_motion_registry
 
 
-WIDGET_KINDS = ("choices", "motion_panel", "fleet_panel")
+WIDGET_KINDS = ("choices", "motion_panel", "fleet_panel", "visual_evidence")
 SUPPORT_MODES = ("standing", "suspended", "ground_then_suspended")
 WIDGET_KIND_LABELS = {
     "choices": "快捷回复选项",
     "motion_panel": "运动测试规划窗口",
     "fleet_panel": "实验室台账窗口",
+    "visual_evidence": "视觉分析卡片",
 }
 
 
@@ -559,3 +560,27 @@ class ChatWidgetsMixin:
     def chat_widget_consume_fleet_open(self):
         self.s["fleetOpenRequest"] = 0
         self.s["fleetFocusRobotId"] = ""
+
+    # ------------------------------------------------------------------ 视觉分析卡片联动
+    @Slot(str)
+    def chat_widget_visual_motion(self, test_id):
+        m = self._motion()
+        self.navigate("motion")
+        if m.get("executing") or m.get("preparing"):
+            self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
+            self.notify()
+            return
+        if m.get("mode") == "debug_remote":
+            self.set_motion_ui("mode", "simulate")
+        tid = str(test_id or "").strip()
+        if tid:
+            self.motion_select_case(tid)
+        self.notify()
+
+    @Slot()
+    def chat_widget_visual_selfcheck(self):
+        session = self.active_session()
+        if not (session and session.get("robot")):
+            self.open_connect(pending_intent={"kind": "workflow", "mode": "selfcheck", "requiresRobot": True})
+            return
+        self.start_action_run("workflow", "selfcheck")

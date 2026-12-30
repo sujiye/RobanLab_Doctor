@@ -97,6 +97,11 @@ class ModelMixin:
             for item in session.get("messages", []):
                 if item.get("type") == "user":
                     clean = str(item.get("text") or "").strip()
+                    atts = item.get("attachments") if isinstance(item.get("attachments"), list) else []
+                    if atts:
+                        names = [str(a.get("name") or "现场图") for a in atts if isinstance(a, dict)]
+                        tag = f"[已附带 {len(atts)} 张现场图：" + "、".join(names[:6]) + "]"
+                        clean = (clean + "\n" + tag) if clean else tag
                     if clean:
                         items.append({"role": "user", "content": self._redact_ips(clean)[:6000]})
                 elif item.get("type") == "model":
@@ -111,6 +116,7 @@ class ModelMixin:
                                     "choices": "快捷回复选项",
                                     "motion_panel": "运动测试规划窗口",
                                     "fleet_panel": "实验室台账窗口",
+                                    "visual_evidence": "视觉分析卡片",
                                 }.get(w.get("kind"), "活动窗口")
                                 if label not in kinds:
                                     kinds.append(label)
@@ -161,7 +167,7 @@ class ModelMixin:
         return ctx
 
     @Slot(str)
-    def send_model_chat(self, text):
+    def send_model_chat(self, text, attachments=None):
         ms = self.s.get("modelStatus") or {}
         if not ms.get("configured"):
             self.s["sheet"] = "model"
@@ -173,6 +179,15 @@ class ModelMixin:
         session = self.active_session()
         if not session:
             return
+        clean_atts = []
+        if isinstance(attachments, list):
+            for att in attachments[:6]:
+                if isinstance(att, dict) and att.get("path"):
+                    clean_atts.append({
+                        "path": str(att.get("path")),
+                        "name": str(att.get("name") or "现场图"),
+                        "mime": str(att.get("mime") or "image/png"),
+                    })
         msg_id = str(uuid.uuid4())
         message = {"id": msg_id, "text": "", "thinking": "", "tools": [], "widgets": [],
                    "proposal": None, "notices": [], "error": None, "streaming": True}
@@ -181,6 +196,8 @@ class ModelMixin:
         self.notify()
         history = self._build_model_history(text)
         context = self._build_model_context()
+        if clean_atts:
+            context["turnImageCount"] = len(clean_atts)
         sid = session["id"]
         cancel = threading.Event()
         self._chat_cancel = cancel
@@ -195,6 +212,8 @@ class ModelMixin:
                 except Exception:
                     server_session_id = None
                 body = {"sessionId": server_session_id, "messages": history, "context": context}
+                if clean_atts:
+                    body["attachments"] = clean_atts
                 for event in self.api.chat(body, cancel, holder):
                     self.ui(lambda ev=event: self.apply_chat(ev, msg_id))
                     if event.get("type") == "done":
@@ -268,7 +287,7 @@ class ModelMixin:
             self._update_model_message(message_id, done)
         elif etype == "widget":
             widget = event.get("widget")
-            if isinstance(widget, dict) and str(widget.get("kind") or "") in ("choices", "motion_panel", "fleet_panel"):
+            if isinstance(widget, dict) and str(widget.get("kind") or "") in ("choices", "motion_panel", "fleet_panel", "visual_evidence"):
                 wid = str(widget.get("id") or "").strip()
                 if wid:
                     snapshot = dict(widget)
@@ -338,9 +357,10 @@ class ModelMixin:
         elif action == "identify":
             self.go_calibration("identify")
         elif action == "visual_diagnosis":
-            if proposal.get("description"):
-                self.s["diagnosis"]["description"] = proposal["description"]
-            self.navigate("diagnosis")
+            desc = str(proposal.get("description") or "").strip()
+            if desc:
+                self.set_composer_text(desc)
+            self.open_composer_image_picker()
         elif action == "demo":
             self.start_action_run("demo", scenario="camera")
         elif action == "motion_test":
