@@ -9,7 +9,7 @@
 ```bash
 cd macos/RobanLabConsole
 swift build                # 开发构建
-swift run                  # 开发运行（无 .app 壳）
+swift run -c release       # 运行（无 .app 壳；3D 预演软件光栅器在 release 下 30fps，debug 构建会明显变慢）
 bash scripts/make-app.sh   # 生成 dist/RobanLab Console.app（仓库根）
 open "../../dist/RobanLab Console.app"
 ```
@@ -159,10 +159,12 @@ node client/server.js        # 或 npm run client
     只清除台账之外的临时关节并保留台账固有故障关节（`confirmedJointIds = 台账关节`）；
   - 验机队列展示步骤、推荐参数、降级/悬吊标记、人工处理或修复、当前支撑模式受限项、切到悬吊后的升级步骤与决策树；
   - 用例预演展示轨迹参数、关节清单、阶段时间线、立即停止方式与 **3D 实体机器人预演播放器**
-    （`MotionRobotRenderer` 在 SwiftUI Canvas 上做深度排序的软渲染，全部部件均为真实三维多边形网格：
+    （`MotionRobotRenderer` 生成全部部件三维多边形网格，由 `MotionRobotRaster` 逐像素 Z-Buffer 光栅化后绘入 Canvas：
     圆角倒边长方体头/足板/鞋底/骨盆/背包/颈座、带圆角与上下倒边的梯形胸甲、胸前面板/眼条/足尖贴面，
     多边锥形圆柱四肢与袖环、UV 球肩/髋/腕/踝/指尖关节、肘/膝/肩驱动盖铰链圆盘及双指手爪；
-    凸体背面剔除 + 相机相对主光色阶着色，头部水平/俯仰（J21/J22）与足部朝向由
+    部件可自由穿插，遮挡由逐像素深度测试裁决，不使用部件级排序，也没有任何轮廓描边/勾线；
+    曲面用解析法线做连续漫反射着色、倒角与平面用逐面色阶，2x 超采样降采样抗锯齿；
+    头部水平/俯仰（J21/J22）与足部朝向由
     `previewFrames.anglesDeg` 驱动；支持拖动旋转（左右方向与视觉一致）、双指缩放、等轴测/正面/侧面/俯视预设、
     播放/倍速/时间轴；配色沿用系统 Palette，正式检测轴/避碰辅助轴/已隔离关节以带旋转轴销的定位环 + 标签叠加，
     橙色末端轨迹按当前时间区分已走实线与未来虚线，并带地面转台、软阴影、悬空吊挂与双脚距 HUD）；
@@ -235,7 +237,7 @@ node client/server.js        # 或 npm run client
 ## 测试
 
 ```bash
-swift test   # 89 个测试
+swift test   # 93 个测试
 ```
 
 - 单元：意图解析（含 `/code`、`/motion`、`/fleet` 与相关自然语言）、Markdown 表格、JSONValue、RunData 增量合并、
@@ -265,6 +267,7 @@ swift test   # 89 个测试
   6 张图片上限、`hasRunningRun` 计入 `motion.executing`、KB 模型解码、`SafetyInfo.stopInstructions`）；
   会话活动窗口（`widget` SSE 解码/去重/未知类型忽略、choices/运动/台账字段、`supportsWidgets` 上下文声明、
   快捷回复写入用户消息并回退本地意图路由、真实服务下的活动窗口只读规划 → 填入运动页（不确认/不预演/不执行）→ 台账读取流程）；
+  Z-Buffer 光栅器（重叠三角形提交顺序无关的逐像素遮挡、透明背景、预乘 Alpha 半透明边缘、远原点小三角形无透明孔洞、极端投影坐标安全裁剪）；
 - 渲染冒烟：用 `ImageRenderer` 离屏渲染欢迎页、RootView、结果卡片、视觉/标定卡片、代码修复弹窗、
   高危命令确认弹窗、多机器人连接弹窗、运动测试页与实验室台账页、知识库页（含四层目录/检索/热力图）、
   条目摘要弹窗、操作安全须知页、全局运动取消横幅、会话活动窗口（快捷回复/运动规划/台账总览）与
