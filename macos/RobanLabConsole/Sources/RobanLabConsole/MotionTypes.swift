@@ -125,6 +125,7 @@ struct MotionRegistry: Decodable, Equatable {
     var ok: Bool? = nil
     var joints: [MotionJointInfo]? = nil
     var cases: [MotionCase]? = nil
+    var defaultCaseId: String? = nil
     var catalogGroups: [MotionCatalogGroup]? = nil
     var plannerOnlyCount: Int? = nil
     var mirrorPairs: [[Int]]? = nil
@@ -1148,7 +1149,7 @@ struct MotionState {
     var registry: MotionRegistry?
     var loading = false
     var error: String?
-    var selectedCaseId = "CP-HEAD-SWEEP"
+    var selectedCaseId = "CP-ARMS-FULL"
     var catalogGroup = "primary"
     var casePreview: MotionPrepared?
     var caseLoading = false

@@ -885,7 +885,7 @@ final class APIClientTests: XCTestCase {
         await app.loadMotion(force: true)
         XCTAssertNotNil(app.motion.registry)
         XCTAssertNil(app.motion.error)
-        XCTAssertEqual(app.motion.selectedCaseId, "CP-HEAD-SWEEP")
+        XCTAssertEqual(app.motion.selectedCaseId, "CP-ARMS-FULL")
         XCTAssertNotNil(app.motion.casePreview)
         XCTAssertFalse(app.motion.caseLoading)
         XCTAssertNil(app.motion.caseError)
@@ -908,6 +908,8 @@ final class APIClientTests: XCTestCase {
         XCTAssertFalse(app.motion.planning)
         XCTAssertFalse((app.motion.plan?.allSteps ?? []).isEmpty)
 
+        // 切到未受 [4, 14] 阻塞的悬空用例，验证预演与 7 项悬空审批检查。
+        await app.selectMotionCase("CP-LEGS-ROLL-YAW-SUSPENDED")
         await app.prepareMotion()
         XCTAssertNil(app.motion.prepareError)
         XCTAssertFalse(app.motion.preparing)

@@ -2703,6 +2703,38 @@ QtObject {
     assert "Base 哈希" not in code_repair_qml and "补丁哈希" not in code_repair_qml and "新哈希" not in code_repair_qml and "恢复哈希" not in code_repair_qml
     assert "轨迹哈希" not in motion_qml and "计划 ID" not in motion_qml
 
+    # 默认选中上肢标准用例 CP-ARMS-FULL & 旧版本地后端陈旧检测回归
+    from server_launcher import is_local_server_stale, local_backend_mtime_ms
+    repo_root = ROOT.parents[1]
+    latest_ms = local_backend_mtime_ms(repo_root)
+    assert latest_ms > 0
+    assert is_local_server_stale("http://127.0.0.1:8790", {"repo": repo_root.name, "startedAt": latest_ms - 5000}, repo_root) is True
+    assert is_local_server_stale("http://127.0.0.1:8790", {"repo": repo_root.name, "startedAt": latest_ms + 5000}, repo_root) is False
+    assert is_local_server_stale("http://192.0.2.99:8790", {"repo": repo_root.name, "startedAt": latest_ms - 5000}, repo_root) is False
+    assert is_local_server_stale("http://127.0.0.1:8790", {"repo": repo_root.name}, repo_root) is False
+
+    orig_get = st.api.get
+    try:
+        def _reg_get(path, query=None, timeout=30):
+            if path == "/api/motion/registry":
+                return {
+                    "defaultCaseId": "CP-ARMS-FULL",
+                    "catalogGroups": [{"key": "primary", "label": "标准验机", "count": 2}],
+                    "cases": [
+                        {"testId": "CP-HEAD-SWEEP", "catalogGroup": "primary", "jointIds": [21, 22]},
+                        {"testId": "CP-ARMS-FULL", "catalogGroup": "primary", "jointIds": [13, 14, 15, 16, 17, 18, 19, 20]},
+                    ],
+                    "joints": [],
+                }
+            return orig_get(path, query=query, timeout=timeout)
+        st.api.get = _reg_get
+        st.s["motion"]["selectedCaseId"] = None
+        st.s["motion"]["registry"] = None
+        st._load_motion_sync(True)
+        assert st.s["motion"]["selectedCaseId"] == "CP-ARMS-FULL", f"默认应选中上肢标准用例 CP-ARMS-FULL，实际为 {st.s['motion']['selectedCaseId']}"
+    finally:
+        st.api.get = orig_get
+
     mp_warnings = _verify_motion_preview_3d(palette, fmt, st, app)
 
     all_warnings = warnings + sf_warnings + mp_warnings

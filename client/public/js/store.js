@@ -86,7 +86,7 @@ export const state = {
     loading: false,
     error: null,
     catalogGroup: 'primary',
-    selectedCaseId: 'CP-HEAD-SWEEP',
+    selectedCaseId: 'CP-ARMS-FULL',
     casePreview: null,
     caseLoading: false,
     faultText: '',

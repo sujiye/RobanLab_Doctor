@@ -109,6 +109,7 @@ def slim_motion_registry(reg):
         return {
             "joints": [],
             "cases": [],
+            "defaultCaseId": None,
             "catalogGroups": [],
             "plannerOnlyCount": 0,
             "coverage": {},
@@ -139,6 +140,7 @@ def slim_motion_registry(reg):
     return {
         "joints": joints,
         "cases": cases,
+        "defaultCaseId": reg.get("defaultCaseId"),
         "catalogGroups": reg.get("catalogGroups") or [],
         "plannerOnlyCount": reg.get("plannerOnlyCount") or 0,
         "coverage": reg.get("coverage") or {},
@@ -259,7 +261,11 @@ class MotionMixin:
             ))
             selection_changed = False
             if not cur_id or (not in_public and not in_active_flow):
-                new_id = cases[0]["testId"] if cases else None
+                preferred = registry.get("defaultCaseId") or "CP-ARMS-FULL"
+                if any(c.get("testId") == preferred for c in cases):
+                    new_id = preferred
+                else:
+                    new_id = cases[0]["testId"] if cases else None
                 selection_changed = new_id != cur_id
                 m["selectedCaseId"] = new_id
                 if selection_changed:

@@ -13,8 +13,9 @@ const suspensionChecklist = Object.fromEntries(gate.suspensionKeys.map(k => [k,t
 const prepare = (testId = 'SJ-21',params) => flow.prepare({},{testId,params});
 
 test('22 joint identities, coverage and all trajectories through standalone Python',async () => {
-  const { joints,cases,catalogGroups,plannerOnlyCount,coverage } = flow.list({});
+  const { joints,cases,defaultCaseId,catalogGroups,plannerOnlyCount,coverage } = flow.list({});
   assert.equal(cases.length,37);
+  assert.equal(defaultCaseId,'CP-ARMS-FULL');
   assert.equal(plannerOnlyCount,12);
   assert.deepEqual(catalogGroups.map(g => [g.key,g.count]),[
     ['primary',5],['degraded_arm',8],['degraded_leg',14],['single_upper',10]

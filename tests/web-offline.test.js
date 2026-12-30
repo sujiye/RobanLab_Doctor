@@ -8,6 +8,7 @@ test('Web: the two themes retain navigation, session markup and every main page'
   const store = await import('../client/public/js/store.js');
   const shell = await import('../client/public/js/components.js');
   const { renderPage } = await import('../client/public/js/pages.js');
+  assert.equal(store.state.motion.selectedCaseId, 'CP-ARMS-FULL');
   const session = store.createSession('示例 <test>');
   for (const theme of ['light', 'dark']) {
     const state = { ...store.state, settings: { ...store.state.settings, theme } };

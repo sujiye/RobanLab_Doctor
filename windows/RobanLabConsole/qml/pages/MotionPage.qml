@@ -35,6 +35,18 @@ Item {
     onPreparedChanged: {
         if (root.prepared && root.needsSuspension()) root.showSuspension = true;
     }
+    onRegChanged: {
+        if (root.isLegacyRegistry()) {
+            root.caseCategory = "all";
+        } else {
+            var groups = root.catalogGroups();
+            var matched = false;
+            for (var i = 0; i < groups.length; i++) {
+                if (groups[i].key === root.caseCategory) { matched = true; break; }
+            }
+            if (!matched && groups.length > 0) root.caseCategory = groups[0].key;
+        }
+    }
 
     readonly property var supportOptions: [
         { key: "ground_then_suspended", label: "先平地后悬空" },
@@ -211,8 +223,13 @@ Item {
         if (c) return c;
         return ({});
     }
+    function isLegacyRegistry() {
+        return root.reg !== null && root.cases.length > 0
+            && !(root.reg.catalogGroups && root.reg.catalogGroups.length > 0);
+    }
     function catalogGroups() {
         if (root.reg && root.reg.catalogGroups && root.reg.catalogGroups.length) return root.reg.catalogGroups;
+        if (root.cases.length > 0) return [{ key: "all", label: "全部用例", count: root.cases.length }];
         return OverviewData.DEFAULT_CATEGORIES;
     }
     function categoryOf(c) {
@@ -220,6 +237,7 @@ Item {
         return "primary";
     }
     function filteredCases() {
+        if (root.isLegacyRegistry() || root.caseCategory === "all") return root.cases;
         return root.cases.filter(function(c) { return root.categoryOf(c) === root.caseCategory; });
     }
     function selectCase(testId) {
@@ -680,6 +698,35 @@ Item {
                         expanded: true
                         badge: root.filteredCases().length + " 项"
                         badgeTone: "muted"
+                        Rectangle {
+                            visible: root.isLegacyRegistry()
+                            Layout.fillWidth: true
+                            implicitHeight: legacyRow.implicitHeight + 14
+                            radius: 6
+                            color: Qt.rgba(pal.warn.r, pal.warn.g, pal.warn.b, 0.12)
+                            border.width: 1
+                            border.color: pal.warn
+                            RowLayout {
+                                id: legacyRow
+                                anchors.fill: parent
+                                anchors.margins: 7
+                                spacing: 8
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "当前连接的本地后端仍是旧版目录（未分组），请重启本地服务加载最新 37 项分组目录。"
+                                    color: pal.text
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                                Btn {
+                                    text: root.st.serverLaunching === true ? "重启中…" : "重启本地服务"
+                                    kind: "primary"
+                                    small: true
+                                    enabled: root.st.serverLaunching !== true
+                                    onClicked: app.restart_local_server()
+                                }
+                            }
+                        }
                         Flow {
                             Layout.fillWidth: true
                             spacing: 5
@@ -695,7 +742,7 @@ Item {
                             }
                         }
                         Text {
-                            visible: root.caseCategory === "primary"
+                            visible: !root.isLegacyRegistry() && root.caseCategory === "primary"
                             Layout.fillWidth: true
                             text: "日常全检仅需前 4 项（约 115 s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。"
                             color: pal.muted

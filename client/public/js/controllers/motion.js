@@ -104,7 +104,9 @@ async function ensureMotion(force = false) {
     ));
     let selectionChanged = false;
     if (!m.selectedCaseId || (!inPublic && !inActiveFlow)) {
-      const nextId = (cases[0] && cases[0].testId) || null;
+      const preferredId = registry.defaultCaseId || 'CP-ARMS-FULL';
+      const preferred = cases.find((item) => item.testId === preferredId);
+      const nextId = (preferred && preferred.testId) || (cases[0] && cases[0].testId) || null;
       selectionChanged = nextId !== m.selectedCaseId;
       m.selectedCaseId = nextId;
       if (selectionChanged) {

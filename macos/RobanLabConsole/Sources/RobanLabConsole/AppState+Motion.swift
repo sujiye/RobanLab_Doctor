@@ -60,7 +60,8 @@ extension AppState {
             )
             var selectionChanged = false
             if !inPublic && !inActiveFlow {
-                let nextId = cases.first?.testId ?? "CP-HEAD-SWEEP"
+                let preferredId = registry.defaultCaseId ?? "CP-ARMS-FULL"
+                let nextId = cases.first(where: { $0.testId == preferredId })?.testId ?? cases.first?.testId ?? "CP-ARMS-FULL"
                 selectionChanged = nextId != motion.selectedCaseId
                 motion.selectedCaseId = nextId
                 if selectionChanged {

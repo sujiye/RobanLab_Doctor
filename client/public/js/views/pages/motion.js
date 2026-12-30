@@ -117,14 +117,22 @@ const DEFAULT_CATALOG_GROUPS = [
 
 function renderCaseList(m, cases, catalogGroups) {
   const selected = m.selectedCaseId;
-  const groups = (catalogGroups && catalogGroups.length) ? catalogGroups : DEFAULT_CATALOG_GROUPS;
-  const currentGroup = m.catalogGroup || 'primary';
-  const visibleCases = cases.filter((item) => (item.catalogGroup || 'primary') === currentGroup);
+  const legacy = !(catalogGroups && catalogGroups.length) && cases.length > 0;
+  const groups = legacy
+    ? [{ key: 'all', label: '全部用例', count: cases.length }]
+    : ((catalogGroups && catalogGroups.length) ? catalogGroups : DEFAULT_CATALOG_GROUPS);
+  const currentGroup = legacy
+    ? 'all'
+    : (groups.some((g) => g.key === m.catalogGroup) ? m.catalogGroup : groups[0].key);
+  const visibleCases = legacy || currentGroup === 'all'
+    ? cases
+    : cases.filter((item) => (item.catalogGroup || 'primary') === currentGroup);
   return `<div>
+    ${legacy ? '<div class="callout callout-warn" style="margin-bottom:8px"><div>当前连接的本地后端仍是旧版目录，请重启 <code>node client/server.js</code> 后刷新页面。</div></div>' : ''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
       ${groups.map((g) => `<button class="btn ${currentGroup === g.key ? 'btn-primary' : 'btn-outline'} btn-xs" data-action="motion-filter-group" data-group="${esc(g.key)}">${esc(g.label)} (${esc(g.count)})</button>`).join('')}
     </div>
-    ${currentGroup === 'primary' ? '<div class="small faint" style="margin-bottom:6px">日常全检仅需前 4 项（约 115s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。</div>' : ''}
+    ${!legacy && currentGroup === 'primary' ? '<div class="small faint" style="margin-bottom:6px">日常全检仅需前 4 项（约 115s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。</div>' : ''}
     <div class="motion-case-list" style="max-height:290px;overflow:auto;border:1px solid var(--line)">
       ${visibleCases.map((item) => {
         const active = item.testId === selected;

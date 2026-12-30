@@ -99,6 +99,7 @@ class AppState(
             "connectedToServer": False,
             "serverError": None,
             "serverLaunching": False,
+            "serverStale": False,
             "serverBase": self.api.base_url,
             "status": None,
             "attention": None,

@@ -107,7 +107,7 @@ function buildMotionWidget(args, deps, sessionId) {
   } else {
     const firstStep = Array.isArray(plan.steps) ? plan.steps[0] : null;
     const stepTestId = firstStep && firstStep.testId ? String(firstStep.testId).trim() : '';
-    testId = stepTestId && byId.has(stepTestId) ? stepTestId : 'CP-HEAD-SWEEP';
+    testId = stepTestId && byId.has(stepTestId) ? stepTestId : 'CP-ARMS-FULL';
     if (!byId.has(testId) && cases[0]) testId = cases[0].testId;
   }
 

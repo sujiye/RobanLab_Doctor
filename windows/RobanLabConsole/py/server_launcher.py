@@ -156,6 +156,107 @@ def seed_workspace(repo, workspace=None):
     return ws
 
 
+BACKEND_WATCH_FILES = (
+    ("client", "server.js"),
+    ("client", "server", "routes", "motion.js"),
+    ("client", "server", "routes", "status.js"),
+    ("skills", "motion-registry.js"),
+    ("skills", "motion-degrade.js"),
+    ("skills", "motion-gate.js"),
+    ("skills", "motion-joint-parser.js"),
+    ("motion", "registry.json"),
+    ("motion", "joint-map.json"),
+)
+
+
+def is_loopback_url(base_url):
+    try:
+        host = (urlparse(str(base_url or "")).hostname or "").strip().lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
+def local_backend_mtime_ms(repo_path):
+    if not repo_path:
+        return 0.0
+    repo = Path(repo_path)
+    latest = 0.0
+    for parts in BACKEND_WATCH_FILES:
+        p = repo.joinpath(*parts)
+        try:
+            if p.is_file():
+                mt = p.stat().st_mtime * 1000.0
+                if mt > latest:
+                    latest = mt
+        except Exception:
+            continue
+    return latest
+
+
+def is_local_server_stale(base_url, status, repo_path):
+    if not is_loopback_url(base_url) or not isinstance(status, dict) or not repo_path:
+        return False
+    started_at = status.get("startedAt")
+    if not isinstance(started_at, (int, float)) or started_at <= 0:
+        return False
+    if Path(repo_path).name != status.get("repo"):
+        return False
+    latest_ms = local_backend_mtime_ms(repo_path)
+    return latest_ms > float(started_at) + 1000.0
+
+
+def stop_listening_node_server(base_url, wait_sec=2.5):
+    """仅停止监听指定本机回环端口且命令行为 node client/server.js 的旧进程。"""
+    if not is_loopback_url(base_url):
+        return False
+    parsed = urlparse(str(base_url or "http://127.0.0.1:8790"))
+    port = parsed.port or (443 if parsed.scheme == "https" else 80) or 8790
+    stopped = False
+    try:
+        if os.name == "nt":
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            ps = (
+                f"$pids = Get-NetTCPConnection -State Listen -LocalPort {int(port)} -ErrorAction SilentlyContinue "
+                "| Select-Object -ExpandProperty OwningProcess -Unique; "
+                "foreach ($p in $pids) { "
+                "$proc = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" -ErrorAction SilentlyContinue; "
+                "if ($proc -and $proc.Name -ieq 'node.exe' -and $proc.CommandLine -match 'client[\\\\/]server\\.js') { "
+                "Stop-Process -Id $p -Force -ErrorAction SilentlyContinue; Write-Output $p } }"
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, timeout=6, creationflags=flags,
+            )
+            stopped = bool((res.stdout or "").strip())
+        else:
+            lsof = subprocess.run(
+                ["lsof", "-t", f"-iTCP:{int(port)}", "-sTCP:LISTEN"],
+                capture_output=True, text=True, timeout=4,
+            )
+            for line in (lsof.stdout or "").splitlines():
+                pid_s = line.strip()
+                if not pid_s.isdigit():
+                    continue
+                ps = subprocess.run(
+                    ["ps", "-p", pid_s, "-o", "comm=,args="],
+                    capture_output=True, text=True, timeout=4,
+                )
+                cmd = (ps.stdout or "").strip()
+                if "node" in cmd.lower() and "client/server.js" in cmd:
+                    os.kill(int(pid_s), 15)
+                    stopped = True
+    except Exception:
+        return False
+    if stopped and wait_sec > 0:
+        deadline = time.time() + wait_sec
+        while time.time() < deadline:
+            if not ServerLauncher.ping(base_url, timeout=0.35):
+                break
+            time.sleep(0.15)
+    return stopped
+
+
 class ServerLauncher:
     def __init__(self, log=None):
         self.process = None

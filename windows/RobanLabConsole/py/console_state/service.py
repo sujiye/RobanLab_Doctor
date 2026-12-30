@@ -1,7 +1,12 @@
 from pathlib import Path
 from PySide6.QtCore import Slot
 from api import APIError
-from server_launcher import ServerLauncher, resolve_repo_path
+from server_launcher import (
+    ServerLauncher,
+    is_local_server_stale,
+    resolve_repo_path,
+    stop_listening_node_server,
+)
 
 
 class ServiceMixin:
@@ -81,8 +86,22 @@ class ServiceMixin:
             self.ui(lambda: self._apply_status(res))
             if not res.get("connected") and not self._did_auto_start:
                 self._did_auto_start = True
-                self._auto_start_server()
+                self._auto_start_server(reload_route=True)
             else:
+                repo = self._resolve_repo()
+                stale = bool(res.get("connected") and repo and is_local_server_stale(self.api.base_url, res.get("status"), repo))
+                if stale and not (res.get("status") or {}).get("busy") and not self._did_auto_start:
+                    self._did_auto_start = True
+                    self._launch_server(repo, restart_existing=True, reload_route=True)
+                    return
+                if stale:
+                    self.ui(lambda: (
+                        self.s.__setitem__("serverStale", True),
+                        self.notify(),
+                        self.toast("本地后端已更新", "当前任务结束后请重启本地服务以加载最新目录", "warn"),
+                    ))
+                else:
+                    self.ui(lambda: self.s.__setitem__("serverStale", False))
                 self._refresh_all_sync()
                 self.ui(self.load_route_data)
         self.bg(work)
@@ -99,17 +118,20 @@ class ServiceMixin:
                 self.ui(self.notify)
         return repo
 
-    def _auto_start_server(self):
+    def _auto_start_server(self, reload_route=False):
         repo = self._resolve_repo()
         if not repo:
             self.ui(lambda: (self.s.__setitem__("serverError", "未找到仓库路径：请在设置里填写仓库根目录后点“启动本地服务”。"), self.notify()))
             return
-        self._launch_server(repo)
+        self._launch_server(repo, reload_route=reload_route)
 
-    def _launch_server(self, repo):
-        # 启动本地服务（含首次工作区拷贝、等待就绪）全部放到后台线程，避免阻塞 UI 线程。
+    def _launch_server(self, repo, restart_existing=False, reload_route=False):
+        # 启动或重启本地服务（含首次工作区拷贝、等待就绪）全部放到后台线程，避免阻塞 UI 线程。
         def work():
             self.ui(lambda: (self.s.__setitem__("serverLaunching", True), self.notify()))
+            if restart_existing:
+                self.stop_server()
+                stop_listening_node_server(self.api.base_url)
             try:
                 self.launcher.launch(repo, self.settings["serverURL"])
             except Exception as e:
@@ -122,10 +144,15 @@ class ServiceMixin:
                 self.ui(fail)
                 return
             ready = ServerLauncher.wait_ready(self.api.base_url)
-            self.ui(lambda: self.s.__setitem__("serverLaunching", False))
+            self.ui(lambda: (self.s.__setitem__("serverLaunching", False), self.s.__setitem__("serverStale", False if ready else self.s.get("serverStale", False))))
             self._refresh_all_sync()
             if ready:
-                self.ui(lambda: self.toast("本地服务已启动", repo, "ok"))
+                title = "本地服务已重启" if restart_existing else "本地服务已启动"
+                self.ui(lambda t=title: self.toast(t, repo, "ok"))
+                if reload_route:
+                    self.ui(self.load_route_data)
+                    if self.s.get("route") == "motion":
+                        self._load_motion_sync(True)
             else:
                 self.ui(lambda: self.toast("本地服务未响应", "请检查 node 与仓库路径，或在设置里手动启动", "fail"))
         self.bg(work)
@@ -139,6 +166,20 @@ class ServiceMixin:
             self.toast("未找到仓库路径", "请在设置里填写 RobanLab_Doctor 的根目录", "warn")
             return
         self._launch_server(repo)
+
+    @Slot()
+    def restart_local_server(self):
+        if self.s.get("serverLaunching"):
+            return
+        motion_exec = bool((self.s.get("motion") or {}).get("executing"))
+        if self.s.get("hasRunningRun") or self.s.get("fleetBusy") or motion_exec:
+            self.toast("当前有任务正在运行", "请先等待任务结束或取消后再重启本地服务", "warn")
+            return
+        repo = self._resolve_repo()
+        if not repo:
+            self.toast("未找到仓库路径", "请在设置里填写 RobanLab_Doctor 的根目录", "warn")
+            return
+        self._launch_server(repo, restart_existing=True, reload_route=True)
 
     def stop_server(self):
         try:

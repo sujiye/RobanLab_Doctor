@@ -587,6 +587,8 @@ const PLANNER_ONLY_IDS = new Set([
   'CP-LEGS-ANKLE-ROLL-LEFT-CLEARANCE'
 ]);
 
+const DEFAULT_CASE_ID = 'CP-ARMS-FULL';
+
 const PRIMARY_ORDER = new Map([
   ['CP-HEAD-SWEEP', 10],
   ['CP-ARMS-FULL', 20],
@@ -835,6 +837,7 @@ function list() {
   return {
     joints,
     cases: catalogCases,
+    defaultCaseId: DEFAULT_CASE_ID,
     catalogGroups: CATALOG_GROUPS,
     plannerOnlyCount: plannerCases.length,
     mirrorPairs,
@@ -1119,5 +1122,6 @@ module.exports = {
   caseTitle,
   CASE_TITLES,
   CATALOG_GROUPS,
+  DEFAULT_CASE_ID,
   recommendAlternatives
 };
