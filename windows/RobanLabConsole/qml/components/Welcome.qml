@@ -7,6 +7,11 @@ ColumnLayout {
     readonly property var st: app.stateStore.data
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
+    readonly property var robots: {
+        var list = (active && Array.isArray(active.robots)) ? active.robots : [];
+        if (!list.length && robot) list = [robot];
+        return list;
+    }
     readonly property var model: st.modelStatus || null
     readonly property bool modelOn: !!(model && model.configured === true)
     spacing: 16
@@ -58,7 +63,9 @@ ColumnLayout {
                 spacing: 6
                 Icon { name: "wifi"; color: pal.accentFg; size: 11 }
                 Text {
-                    text: root.robot ? ("已连接 " + root.robot.host) : "连接 Roban"
+                    text: root.robots.length > 1
+                        ? ("已连接 " + root.robots.length + " 台机器人 · 主 " + (root.robot ? root.robot.host : ""))
+                        : (root.robot ? ("已连接 " + root.robot.host) : "连接 Roban")
                     color: pal.text
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
@@ -73,7 +80,7 @@ ColumnLayout {
                     id: quickField
                     Layout.fillWidth: true
                     text: root.quickHost
-                    placeholder: "机器人 IP / 主机名，例如 192.0.2.10"
+                    placeholder: "机器人 IP / 主机名（可填多个，空格或逗号分隔）"
                     mono: true
                     fontSize: 14
                     onEdited: function(t) { root.quickHost = t; }

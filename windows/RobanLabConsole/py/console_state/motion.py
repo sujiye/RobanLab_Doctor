@@ -20,6 +20,40 @@ def _slim_joint(j):
     )}
 
 
+def motion_error_hint(code):
+    """把执行器/服务端错误码转为可读中文提示。"""
+    c = str(code or "")
+    if c.startswith("OVER_TEMP"):
+        return "舵机温度超过 70°C，请冷却后再测"
+    if c.startswith("START_POSE"):
+        return "起始姿态偏离初始姿态超过 3°，请先恢复标准初始姿态"
+    if c.startswith("SUPPORT_POSE"):
+        return "承重/支撑关节偏离初始姿态，请恢复标准初始姿态"
+    if c.startswith("STREAM_LATE_OR_DISCONNECTED"):
+        return "控制指令流延迟或订阅端断开，执行器已安全停止"
+    if c.startswith("PUBLISHER_DISCONNECTED"):
+        return "BodyHub 指令订阅端未连接，执行器已安全停止"
+    if c.startswith("STREAM_LATE"):
+        return "控制指令流延迟超过阈值，执行器已安全停止"
+    if c.startswith("FEEDBACK_TIMEOUT"):
+        return "关节反馈超时，执行器已安全停止"
+    if c.startswith("CONTROL_LOST"):
+        return "控制权丢失，已停止发送指令"
+    if c.startswith("ACQUIRE_FAILED"):
+        return "申请控制权失败（可能被其他主控占用）"
+    if c.startswith("BUSY"):
+        return "BodyHub 忙或未处于 preReady/主控空闲状态"
+    if c.startswith("DISABLED_JOINT_OFFSET"):
+        return "隔离关节偏转超出容差"
+    if c.startswith("LIMIT_EXCEEDED"):
+        return "超出限位或速度限制"
+    if c.startswith("CANCELLED"):
+        return "已取消"
+    if c.startswith("REMOTE_RESULT_UNKNOWN"):
+        return "远端结果未知，请现场核对停止状态"
+    return c
+
+
 def slim_motion_record(rec):
     if not isinstance(rec, dict):
         return None
@@ -382,6 +416,7 @@ class MotionMixin:
             m["preparing"] = False
             m["prepareError"] = None
             m["prepareAlternatives"] = []
+            m["params"] = {}
             if not m.get("executing"):
                 m["executeError"] = None
                 m["cancelState"] = None
@@ -568,6 +603,7 @@ class MotionMixin:
             param_map = {"paramAmplitude": "amplitudeDeg", "paramSpeed": "speedDegPerSec", "paramScale": "scale"}
             pk = param_map[key]
             nv = str(value or "")
+            m["prepareError"] = None
             if nv != str(m.get("params", {}).get(pk) or ""):
                 self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
                 m["preparing"] = False
@@ -756,6 +792,113 @@ class MotionMixin:
         self.bg(work)
 
     # ------------------------------------------------------------------ prepare / execute / observe
+    def _validate_motion_params(self, m, mode):
+        """按用例轨迹类型校验并过滤参数：新轨迹仅接受 scale/speed，旧轨迹接受 amplitudeDeg/speed。"""
+        raw = m.get("params") if isinstance(m.get("params"), dict) else {}
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
+        spec = tc.get("trajectorySpec") if isinstance(tc.get("trajectorySpec"), dict) else {}
+        waypoint = isinstance(spec.get("targetWaypoints"), list) and len(spec.get("targetWaypoints")) > 0
+        errors = []
+        params = {}
+
+        def parse_num(key, label):
+            val = str(raw.get(key) or "").strip()
+            if not val:
+                return None
+            try:
+                f = float(val)
+            except Exception:
+                errors.append("%s「%s」格式不正确，请只填写数字（例如 0.5 或 10）" % (label, val))
+                return None
+            if not math.isfinite(f):
+                errors.append("%s必须是有限数字" % label)
+                return None
+            return f
+
+        try:
+            max_speed = float(spec.get("maxSpeedDegPerSec")) if spec.get("maxSpeedDegPerSec") is not None else None
+        except Exception:
+            max_speed = None
+        speed_val = parse_num("speedDegPerSec", "速度")
+        if waypoint:
+            scale_val = parse_num("scale", "缩放倍率")
+            if scale_val is not None:
+                if scale_val < 0.25 or scale_val > 1:
+                    errors.append("缩放倍率 scale 需在 0.25 – 1 之间（例如 0.5）")
+                else:
+                    params["scale"] = scale_val
+        else:
+            amp_val = parse_num("amplitudeDeg", "幅度")
+            if amp_val is not None:
+                if amp_val < 2:
+                    errors.append("幅度 amplitudeDeg 必须不小于 2°（例如 10）")
+                else:
+                    params["amplitudeDeg"] = amp_val
+        if speed_val is not None:
+            if speed_val < 2:
+                errors.append("速度 speedDegPerSec 必须不小于 2°/s（例如 10）")
+            elif max_speed is not None and speed_val > max_speed:
+                errors.append("速度 speedDegPerSec 不能超过当前用例上限 %.0f°/s（例如 %.0f）" % (max_speed, min(10.0, max_speed)))
+            else:
+                params["speedDegPerSec"] = speed_val
+
+        lifecycle = tc.get("lifecycle")
+        remote_trial = (mode == "remote" and lifecycle not in ("approved", "hardware_approved", "enabled")
+                        and tc.get("allowCommissioning") is True)
+        if remote_trial and spec and not waypoint:
+            default_amp = spec.get("amplitudeDeg")
+            eff_amp = params.get("amplitudeDeg") if "amplitudeDeg" in params else default_amp
+            if eff_amp is not None and float(eff_amp) > 20:
+                detail = ("留空会沿用默认 %.0f°" % float(default_amp)) if "amplitudeDeg" not in params else ("当前填写 %.0f°" % float(eff_amp))
+                errors.append("实机试运行幅度上限为 20°（%s），请填写幅度（例如 10）或点击「填入安全参数」" % detail)
+            default_speed = spec.get("maxSpeedDegPerSec")
+            eff_speed = params.get("speedDegPerSec") if "speedDegPerSec" in params else default_speed
+            if eff_speed is not None and float(eff_speed) > 20:
+                detail = ("留空会沿用默认 %.0f°/s" % float(default_speed)) if "speedDegPerSec" not in params else ("当前填写 %.0f°/s" % float(eff_speed))
+                errors.append("实机试运行速度上限为 20°/s（%s），请填写速度（例如 10）" % detail)
+
+        return params, ("；".join(errors) if errors else "")
+
+    @Slot()
+    def motion_clear_params(self):
+        m = self._motion()
+        m["params"] = {}
+        m["prepareError"] = None
+        self.notify()
+
+    @Slot()
+    def motion_fill_safe_params(self):
+        """填入符合当前用例类型与实机试运行上限的保守参数。"""
+        m = self._motion()
+        cp = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+        tc = cp.get("testCase") if isinstance(cp.get("testCase"), dict) else {}
+        spec = tc.get("trajectorySpec") if isinstance(tc.get("trajectorySpec"), dict) else {}
+        params = {}
+        waypoint = isinstance(spec.get("targetWaypoints"), list) and len(spec.get("targetWaypoints")) > 0
+        if waypoint:
+            params["scale"] = "0.5"
+            try:
+                ms = float(spec.get("maxSpeedDegPerSec"))
+                params["speedDegPerSec"] = ("%g" % max(2.0, min(ms, 15.0)))
+            except Exception:
+                pass
+        else:
+            try:
+                amp = float(spec.get("amplitudeDeg")) if spec.get("amplitudeDeg") is not None else 10.0
+            except Exception:
+                amp = 10.0
+            params["amplitudeDeg"] = ("%g" % max(2.0, min(amp, 20.0)))
+            try:
+                ms = float(spec.get("maxSpeedDegPerSec")) if spec.get("maxSpeedDegPerSec") is not None else 10.0
+                params["speedDegPerSec"] = ("%g" % max(2.0, min(ms, 20.0)))
+            except Exception:
+                pass
+        m["params"] = params
+        m["prepareError"] = None
+        self.notify()
+        self.toast("已填入安全参数", "已按当前用例类型与实机试运行上限填入，可手动修改", "info")
+
     @Slot()
     def motion_prepare(self):
         m = self._motion()
@@ -765,6 +908,15 @@ class MotionMixin:
         test_id = m.get("selectedCaseId")
         if not test_id:
             self.toast("请先选择要预演的用例", "", "warn")
+            return
+        mode = "remote" if m.get("mode") == "remote" else "simulate"
+        params, param_error = self._validate_motion_params(m, mode)
+        if param_error:
+            m["preparing"] = False
+            m["prepareError"] = param_error
+            m["prepareAlternatives"] = []
+            self.notify()
+            self.toast("参数填写有误", param_error, "warn")
             return
         self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
         pgen = self._motion_prep_gen
@@ -781,16 +933,6 @@ class MotionMixin:
             "commissioningApproved": False, "stopPlan": "", "suspension": {},
         }
         self.notify()
-        mode = "remote" if m.get("mode") == "remote" else "simulate"
-        params = {}
-        raw_params = m.get("params") if isinstance(m.get("params"), dict) else {}
-        for key, name in (("amplitudeDeg", "amplitudeDeg"), ("speedDegPerSec", "speedDegPerSec"), ("scale", "scale")):
-            val = str(raw_params.get(key) or "").strip()
-            if val:
-                try:
-                    params[key] = float(val)
-                except Exception:
-                    pass
         joints = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
 
         def work():
@@ -1033,7 +1175,8 @@ class MotionMixin:
                     cs = res_block.get("cancelState") or ""
                     ctrl_rel = res_block.get("controlReleased")
                     is_remote_rec = (slim or {}).get("mode") == "remote"
-                    if cs == "stop_unconfirmed_check_on_site" or (is_remote_rec and ctrl_rel is None):
+                    errs = [str(x) for x in (res_block.get("errors") or []) if str(x or "").strip()]
+                    if cs == "stop_unconfirmed_check_on_site" or (is_remote_rec and ctrl_rel is None and not errs):
                         self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
                     elif ctrl_rel is False:
                         self.toast("执行器已停止（控制权未释放）", "机器人控制权尚未释放，请立即现场核对并按停止预案处置", "fail")
@@ -1044,11 +1187,16 @@ class MotionMixin:
                             self.toast("运动已中止", "仿真执行器已安全停止", "warn")
                         else:
                             self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
+                    elif errs:
+                        hints = [motion_error_hint(x) for x in errs]
+                        title = "实机运动测试中止" if is_remote_rec else "仿真预演中止"
+                        self.toast(title, "；".join(hints), "fail")
                     else:
                         verdict_cn = {"pass": "通过", "fail": "异常", "warn": "注意", "inconclusive": "待现场观察确认"}.get(ev.get("verdict"), "待确认")
                         triage_cn = {"normal": "软硬件正常", "software_fault": "软件或参数问题", "hardware_fault": "疑似硬件故障", "mixed_or_calibration": "零位偏移或软硬混合", "insufficient_evidence": "等待现场观察补全"}.get(ev.get("triage"), "待归因")
                         tone = "ok" if ev.get("verdict") == "pass" else "warn"
-                        self.toast("运动测试已完成", f"判定：{verdict_cn} · 归因：{triage_cn}", tone)
+                        done_title = "实机运动测试完成" if is_remote_rec else "仿真演练完成"
+                        self.toast(done_title, f"判定：{verdict_cn} · 归因：{triage_cn}", tone)
 
                 self.ui(apply)
             except APIError as e:

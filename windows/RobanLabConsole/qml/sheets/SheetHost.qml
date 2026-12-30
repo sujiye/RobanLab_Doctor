@@ -10,6 +10,13 @@ Item {
     readonly property var st: app.stateStore.data
     readonly property string k: kind || (st.sheet || "")
     readonly property var robot: (st.activeSession && st.activeSession.robot) ? st.activeSession.robot : null
+    readonly property var robots: {
+        var a = st.activeSession;
+        var list = (a && Array.isArray(a.robots)) ? a.robots : [];
+        if (!list.length && robot) list = [robot];
+        return list;
+    }
+    readonly property int robotCount: robots.length
     readonly property var ms: st.modelStatus || null
     readonly property bool msConfigured: !!(ms && ms.configured === true)
     readonly property var plan: st.approvalPlan || (st.activeSession ? (st.activeSession.lastPlan || null) : null)
@@ -161,13 +168,13 @@ Item {
     }
     function headTitle() {
         switch (host.k) {
-        case "connect": return host.robot ? "更换机器人地址" : "连接 Roban";
+        case "connect": return host.robotCount > 1 ? ("已连接 " + host.robotCount + " 台机器人") : (host.robot ? "机器人已连接" : "连接 Roban");
         case "settings": return "设置";
         case "model": return "模型与 API Key";
         case "approval": return "确认执行修复？";
         case "control": return host.controlTitle();
         case "confirmStop": return "停止运行？";
-        case "confirmDisconnect": return "断开机器人？";
+        case "confirmDisconnect": return host.robotCount > 1 ? ("断开全部 " + host.robotCount + " 台机器人？") : "断开机器人？";
         case "confirmClearKey": return "清除内存密钥？";
         case "confirmResetSettings": return "恢复默认设置？";
         case "artifact": return fmt.fileName(host.st.artifactPath || "");
@@ -179,13 +186,13 @@ Item {
     }
     function headSub() {
         switch (host.k) {
-        case "connect": return "登记地址 · 密钥或临时密码 · 仅本次会话";
+        case "connect": return "支持同时连接多台（最多 8 台）· 地址与凭据仅本次会话";
         case "settings": return "偏好与本地服务信息";
         case "model": return "本地代理 · 流式对话 · 自主只读工具 + 动作提案";
         case "approval": return "真实执行 · 非安全演练";
         case "control": return "逐次批准 · 仅本次有效";
         case "confirmStop": return "只停止本地进程";
-        case "confirmDisconnect": return "清除本次会话的机器人地址";
+        case "confirmDisconnect": return host.robotCount > 1 ? ("清除本次会话全部 " + host.robotCount + " 台机器人的地址") : "清除本次会话的机器人地址";
         case "confirmClearKey": return "API Key 只保存在进程内存";
         case "confirmResetSettings": return "主题、SSH 默认与并发";
         case "artifact": return String(host.st.artifactPath || "");
@@ -364,8 +371,8 @@ Item {
 
                         // connect
                         Btn {
-                            visible: host.k === "connect" && host.robot !== null
-                            text: "断开…"
+                            visible: host.k === "connect" && host.robotCount > 0
+                            text: host.robotCount > 1 ? "断开全部…" : "断开…"
                             kind: "danger"
                             small: true
                             onClicked: app.open_sheet("confirmDisconnect")
@@ -455,7 +462,7 @@ Item {
                         // primary actions
                         Btn {
                             visible: host.k === "connect"
-                            text: host.st.connectBusy ? "连接中…" : (host.robot ? "更新地址" : "连接")
+                            text: host.st.connectBusy ? "连接中…" : (host.robotCount > 0 ? "连接 / 更新" : "连接")
                             kind: "primary"
                             enabled: !host.st.connectBusy
                             onClicked: app.connect_robot()

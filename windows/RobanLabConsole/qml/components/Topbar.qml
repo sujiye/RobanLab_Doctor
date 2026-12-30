@@ -8,6 +8,11 @@ Rectangle {
     readonly property var st: app.stateStore.data
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
+    readonly property var robots: {
+        var list = (active && Array.isArray(active.robots)) ? active.robots : [];
+        if (!list.length && robot) list = [robot];
+        return list;
+    }
     readonly property var model: st.modelStatus || null
     readonly property bool modelOn: !!(model && model.configured === true)
     readonly property var running: st.runningRun || null
@@ -123,8 +128,8 @@ Rectangle {
             implicitHeight: robotPill.implicitHeight
             Pill {
                 id: robotPill
-                text: root.robot ? root.robot.host : "未连接"
-                tone: root.robot ? "ok" : "muted"
+                text: root.robots.length > 1 ? (root.robots.length + " 台已连接") : (root.robot ? root.robot.host : "未连接")
+                tone: root.robots.length > 0 ? "ok" : "muted"
                 symbol: "wifi"
             }
             MouseArea {

@@ -8,6 +8,12 @@ ScrollView {
     property var host: null
     readonly property var st: app.stateStore.data
     readonly property var robot: st.activeSession ? (st.activeSession.robot || null) : null
+    readonly property var robots: {
+        var a = st.activeSession;
+        var list = (a && Array.isArray(a.robots)) ? a.robots : [];
+        if (!list.length && robot) list = [robot];
+        return list;
+    }
     readonly property var fleetRobots: st.fleetRobots || []
     readonly property var hkChallenge: st.connectHostKeyChallenge || null
     clip: true
@@ -31,43 +37,77 @@ ScrollView {
         width: scroll.availableWidth - 32
         spacing: 12
 
-        Rectangle {
-            visible: scroll.robot !== null
+        ColumnLayout {
+            visible: scroll.robots.length > 0
             Layout.fillWidth: true
-            implicitHeight: robotRow.implicitHeight + 18
-            radius: 8
-            color: pal.panelAlt
+            spacing: 6
             RowLayout {
-                id: robotRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 9
-                anchors.rightMargin: 9
-                anchors.topMargin: 9
-                spacing: 7
-                Icon { name: "wifi"; color: pal.accentFg; size: 12 }
+                Layout.fillWidth: true
+                spacing: 6
                 Text {
+                    text: "本次会话已连接 " + scroll.robots.length + " / 8 台机器人（robot-1 为主机器人）"
+                    color: pal.muted
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Repeater {
+                model: scroll.robots
+                delegate: Rectangle {
+                    id: robotRowBox
+                    required property var modelData
+                    required property int index
                     Layout.fillWidth: true
-                    text: scroll.robot ? ((scroll.robot.robotId ? scroll.robot.robotId + " · " : "") + (scroll.robot.host || "")) : ""
-                    color: pal.text
-                    font.pixelSize: 14
-                    font.family: "Consolas"
-                    elide: Text.ElideRight
-                }
-                Pill {
-                    text: scroll.robot && scroll.robot.sshOk === true ? "SSH 已验证" : "已连接本次会话"
-                    tone: scroll.robot && scroll.robot.sshOk === true ? "ok" : "accent"
-                }
-                Pill {
-                    visible: !!(scroll.robot && scroll.robot.authMode === "password_memory")
-                    text: "临时密码（内存）"
-                    tone: "warn"
-                }
-                Pill {
-                    visible: !!(scroll.robot && scroll.robot.authMode === "key")
-                    text: "免密公钥"
-                    tone: "ok"
+                    implicitHeight: rrRow.implicitHeight + 16
+                    radius: 8
+                    color: pal.panelAlt
+                    border.width: 1
+                    border.color: index === 0 ? pal.lineStrong : pal.line
+                    RowLayout {
+                        id: rrRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 9
+                        anchors.rightMargin: 9
+                        anchors.topMargin: 8
+                        spacing: 6
+                        Icon { name: "wifi"; color: robotRowBox.index === 0 ? pal.accentFg : pal.muted; size: 12 }
+                        Pill {
+                            text: modelData.alias || ("robot-" + (robotRowBox.index + 1))
+                            tone: robotRowBox.index === 0 ? "accent" : "violet"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: (modelData.robotId ? modelData.robotId + " · " : "") + (modelData.host || "")
+                            color: pal.text
+                            font.pixelSize: 13
+                            font.family: "Consolas"
+                            elide: Text.ElideRight
+                        }
+                        Pill {
+                            text: modelData.sshOk === true ? "SSH 已验证" : "本次会话"
+                            tone: modelData.sshOk === true ? "ok" : "accent"
+                        }
+                        Pill {
+                            visible: modelData.authMode === "password_memory"
+                            text: "内存密码"
+                            tone: "warn"
+                        }
+                        Pill {
+                            visible: modelData.authMode === "key"
+                            text: "免密"
+                            tone: "ok"
+                        }
+                        Btn {
+                            text: "断开"
+                            kind: "ghost"
+                            small: true
+                            enabled: !scroll.st.connectBusy
+                            onClicked: app.disconnect_robot_host(modelData.host)
+                        }
+                    }
                 }
             }
         }
@@ -76,7 +116,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "地址与凭据仅驻留在当前会话内存，不写入知识库、报告或本地偏好；断开连接或退出客户端即清除。"
+            text: "地址与凭据仅驻留在当前会话内存，不写入知识库、报告或本地偏好；断开连接或退出客户端即清除。支持同时连接最多 8 台机器人：保留已连接设备，继续填写新 IP 即可追加；同一 IP / 编号会原地更新。"
         }
 
         // 台账快捷选择与机器人编号（支持动态 IP 换址同步）
@@ -108,14 +148,22 @@ ScrollView {
         }
 
         LabeledField {
-            label: "机器人 IP / 主机名"
+            label: "机器人 IP / 主机名（可填多个，空格 / 逗号 / 换行分隔）"
             InputField {
                 Layout.fillWidth: true
                 text: String(scroll.st.connectHost || "")
-                placeholder: "例如 192.0.2.10"
+                placeholder: "例如 192.0.2.10, 192.0.2.11（最多 8 台）"
                 mono: true
                 onEdited: function (t) { app.set_ui("connectHost", t) }
             }
+        }
+        Text {
+            visible: String(scroll.st.connectRobotId || "").length > 0
+            Layout.fillWidth: true
+            text: "台账编号仅在单台地址时绑定；多台请逐台连接/更新，或分别选择台账设备。"
+            color: pal.faint
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
         }
 
         RowLayout {

@@ -14,7 +14,7 @@ QUICK_ACTIONS = [
         "intent": {"kind": "workflow", "mode": "plan", "requiresRobot": True},
     },
     {
-        "id": "auto", "label": "自动修复", "detail": "完整安全演练，不接触机器人",
+        "id": "auto", "label": "自动修复", "detail": "完整安全演练，执行前逐次确认",
         "symbol": "checkmark.shield", "slash": "/auto",
         "intent": {"kind": "workflow", "mode": "auto", "requiresRobot": True},
     },
@@ -38,7 +38,7 @@ QUICK_ACTIONS = [
 SLASH_COMMANDS = [
     {"name": "selfcheck", "detail": "只读自检与归因", "symbol": "stethoscope", "run": "selfcheck"},
     {"name": "plan", "detail": "故障分组 + 知识库修复计划", "symbol": "book", "run": "plan"},
-    {"name": "auto", "detail": "完整流程安全演练，不动机器人", "symbol": "checkmark.shield", "run": "auto"},
+    {"name": "auto", "detail": "完整流程安全演练，执行前逐次确认", "symbol": "checkmark.shield", "run": "auto"},
     {"name": "repair", "detail": "请求执行修复（需要二次确认）", "symbol": "bolt", "run": "approval"},
     {"name": "calibrate", "detail": "零位标定（人工在环）", "symbol": "slider.horizontal.3", "run": "calibrate"},
     {"name": "identify", "detail": "手动转动识别关节 ID", "symbol": "cpu", "run": "identify"},

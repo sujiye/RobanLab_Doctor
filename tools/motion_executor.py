@@ -486,21 +486,14 @@ def ros_run(p, out):
             if n % 25 == 0:
                 state = status()
                 check(state.data in ('ready', 'running', 'pause') and state.jointQueueSize < 12, 'CONTROL_LOST')
-            due = epoch+s['t']
+            due = epoch + s['t']
             if n:
                 previous = out['targetSeries'][-1]
-                step = max(abs(q-previous['targets'][k]) for k, q in s['targets'].items())
-                due = max(due, epoch+previous['t']+step/p['maxSpeedDegPerSec'])
-            time.sleep(max(0, due-clock()))
-            guard()
-            elapsed = clock()-epoch
-            check(elapsed-s['t'] < .25 and pub.get_num_connections(), 'STREAM_LATE_OR_DISCONNECTED')
-            feedback = out['feedbackSeries']
-            if elapsed > .25:
-                check(elapsed-(feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
-            values = [s['targets'][str(i)] for i in ids]
-            msg = (JointControlPoint(positions=values, mainControlID=98) if head else
-                   JointState(name=list(map(str, ids+[98])), position=values))
+                step = max(abs(q - previous['targets'][k]) for k, q in s['targets'].items())
+                due = max(due, epoch + previous['t'] + step / p['maxSpeedDegPerSec'])
+            # 控制权检查放在等待之前：服务调用耗时由剩余等待时间吸收，
+            # 避免逐帧累积为指令流延迟（原实现 sleep 后才调用 master()，
+            # 帧耗时会持续叠加，运行约 8~10 秒后触发延迟中止）。
             cur_master = master()
             with lock:
                 guard()
@@ -508,11 +501,21 @@ def ros_run(p, out):
                     ownership['state'] = 'lost'
                     acquired.clear()
                     check(False, 'CONTROL_LOST')
-                elapsed = clock()-epoch
-                check(elapsed-s['t'] < .25 and pub.get_num_connections(), 'STREAM_LATE_OR_DISCONNECTED')
-                feedback = out['feedbackSeries']
-                if elapsed > .25:
-                    check(elapsed-(feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
+            wait = due - clock()
+            if wait > 0:
+                time.sleep(wait)
+            guard()
+            elapsed = clock() - epoch
+            check(pub.get_num_connections(), 'PUBLISHER_DISCONNECTED')
+            check(elapsed - s['t'] < .25, 'STREAM_LATE')
+            feedback = out['feedbackSeries']
+            if elapsed > .25:
+                check(elapsed - (feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
+            values = [s['targets'][str(i)] for i in ids]
+            msg = (JointControlPoint(positions=values, mainControlID=98) if head else
+                   JointState(name=list(map(str, ids + [98])), position=values))
+            with lock:
+                guard()
                 pub.publish(msg)
             out['targetSeries'].append(dict(t=elapsed, targets=s['targets']))
         while True:

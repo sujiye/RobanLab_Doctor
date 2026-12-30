@@ -306,11 +306,11 @@ class AppState(
         # 给 QML 的精简快照：不再把 messages/logs 重复挂在多个派生字段上，且绝不向 QML 暴露 sshPasswordMem。
         view = dict(s)
         view["sessions"] = [
-            {k: v for k, v in sess.items() if k not in ("messages", "sshPasswordMem")}
+            {k: v for k, v in sess.items() if k not in ("messages", "sshPasswordMem", "sshPasswordsMem")}
             for sess in (s.get("sessions") or []) if isinstance(sess, dict)
         ]
         view["activeSession"] = (
-            {k: v for k, v in active.items() if k not in ("messages", "sshPasswordMem")}
+            {k: v for k, v in active.items() if k not in ("messages", "sshPasswordMem", "sshPasswordsMem")}
             if isinstance(active, dict) else None
         )
         view["activeMessages"] = list(active.get("messages") or []) if isinstance(active, dict) else []

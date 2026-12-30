@@ -9,6 +9,7 @@ Rectangle {
     id: root
     property var preview: null
     property var disabledJoints: []
+    property real stageHeight: 390
 
     readonly property var frames: (preview && preview.frames) ? preview.frames : []
     readonly property var jointsMeta: (preview && preview.joints) ? preview.joints : []
@@ -391,38 +392,41 @@ Rectangle {
                 font.pixelSize: 14
                 font.weight: Font.DemiBold
             }
+            Item { Layout.fillWidth: true }
+            Text {
+                visible: root.preview !== null && (root.phaseText || "").length > 0
+                text: root.phaseText
+                color: pal.muted
+                font.pixelSize: 12
+                elide: Text.ElideRight
+                Layout.maximumWidth: 130
+            }
+        }
+        Flow {
+            Layout.fillWidth: true
+            spacing: 5
+            visible: root.preview !== null
             Pill {
-                visible: root.preview !== null
                 text: root.preview ? (root.preview.caseId || "") : ""
                 tone: "accent"
             }
             Pill {
                 visible: root.preview !== null && root.preview.prepared === true
-                text: "自定义参数预演"
+                text: "自定义参数"
                 tone: "violet"
             }
             Pill {
-                visible: root.preview !== null
                 text: root.preview ? ((root.requiresSuspension ? "悬空吊挂" : "平地站立")
-                    + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/s" : "")) : ""
+                    + (root.maxSpeed > 0 ? " · 最高 " + root.maxSpeed + "°/秒" : "")) : ""
                 tone: root.requiresSuspension ? "warn" : "ok"
-            }
-            Item { Layout.fillWidth: true }
-            Text {
-                visible: root.preview !== null
-                text: root.phaseText
-                color: pal.muted
-                font.pixelSize: 12
-                elide: Text.ElideRight
-                Layout.maximumWidth: 240
             }
         }
 
         Rectangle {
             id: stage
             Layout.fillWidth: true
-            Layout.preferredHeight: 390
-            Layout.minimumHeight: 300
+            Layout.preferredHeight: root.stageHeight
+            Layout.minimumHeight: Math.min(190, root.stageHeight)
             radius: 8
             color: pal.terminalBg
             border.width: 1
@@ -467,7 +471,7 @@ Rectangle {
             }
         }
 
-        RowLayout {
+        Flow {
             Layout.fillWidth: true
             spacing: 6
             Btn {
@@ -517,9 +521,10 @@ Rectangle {
                 enabled: root.preview !== null
                 onClicked: root.setView("top")
             }
-            Item { Layout.fillWidth: true }
             Text {
                 visible: root.preview !== null
+                height: 26
+                verticalAlignment: Text.AlignVCenter
                 text: root.simTime.toFixed(1) + " / " + root.durationSec.toFixed(1) + " s"
                 color: pal.faint
                 font.pixelSize: 12
@@ -599,7 +604,7 @@ Rectangle {
                     readonly property int jid: Number(modelData)
                     readonly property bool isolated: root.hasJoint(root.disabledJoints, jid)
                     readonly property bool tested: root.hasJoint(root.testedIds, jid)
-                    width: 172
+                    width: Math.max(138, Math.min(172, (root.width - 52) / 2))
                     height: 30
                     radius: 5
                     color: pal.panelAlt

@@ -25,7 +25,7 @@ class SessionsMixin:
         session = {
             "id": new_id("session"), "serverId": None, "serverConnectKey": None,
             "title": title or "新的诊断会话", "createdAt": now, "updatedAt": now,
-            "robot": None, "status": "idle", "messages": [], "lastPlan": None,
+            "robot": None, "robots": [], "status": "idle", "messages": [], "lastPlan": None,
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]

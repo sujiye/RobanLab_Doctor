@@ -71,14 +71,21 @@ class LiveDiagnosisMixin:
                     if idx is None:
                         return
                     sess = self.s["sessions"][idx]
-                    robot = (payload.get("session") or {}).get("robot") if isinstance(payload, dict) else None
+                    psess = payload.get("session") if isinstance(payload, dict) else {}
+                    psess = psess if isinstance(psess, dict) else {}
+                    robot = psess.get("robot")
+                    robots = psess.get("robots") if isinstance(psess.get("robots"), list) else None
                     if not robot:
                         robot = {"host": ip, "user": user, "port": port,
                                  "proxy": None, "connectedAt": now_ms(), "sshOk": True}
-                    sess["robot"] = robot
-                    sess["serverConnectKey"] = f"{ip}|{user}|{port}|"
+                    if not robots or not isinstance(robots, list):
+                        robots = [robot]
+                    sess["robots"] = [dict(r) for r in robots if isinstance(r, dict)]
+                    sess["robot"] = sess["robots"][0] if sess["robots"] else robot
+                    sess["serverConnectKey"] = self._robots_key(sess["robots"])
                     sess["lastPlan"] = None
                     sess["sshPasswordMem"] = None
+                    sess["sshPasswordsMem"] = {}
                     self.s["sessions"][idx] = sess
                     self.toast("SSH 已验证", ip, "ok")
                     self.notify()
