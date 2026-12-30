@@ -201,6 +201,8 @@ struct MotionPoint: Decodable, Equatable {
 struct MotionSchematicFrame: Decodable, Equatable {
     var t: Double?
     var joints: [MotionPoint]?
+    /// 末端位姿（键为关节编号 "6"/"12"/"19"/"20"/"22"），用于绘制脚板、手爪、头部目镜与 3D 轨迹弧。
+    var endEffectors: [String: MotionPoint]? = nil
 }
 
 /// `/api/motion/case` 与 `/api/motion/prepare` 共用的预演模型（响应字段全部可选以兼容两端差异）。

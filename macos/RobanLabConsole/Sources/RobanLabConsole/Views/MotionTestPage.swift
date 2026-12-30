@@ -1065,11 +1065,26 @@ struct MotionPageContent: View {
             }
 
             if let frames = preview.schematicFrames, !frames.isEmpty {
+                let tested = Set(preview.testedJointIds ?? testCase?.testedJointIds ?? testCase?.effectiveJointIds ?? [])
+                let clearance = Set(preview.clearanceJointIds ?? testCase?.clearanceJointIds ?? [])
+                let support = preview.supportJointIds ?? testCase?.supportJointIds ?? []
                 MotionSchematicPlayer(
                     frames: frames,
                     disabledJointIds: Set(preview.disabledJointIds ?? m.selectedJoints),
-                    height: 228,
-                    caption: "机构示意（schematicFrames）"
+                    height: 300,
+                    caption: "3D 运动预演（\(frames.count) 帧）",
+                    joints: app.motion.registry?.allJoints ?? [],
+                    testedJointIds: tested,
+                    clearanceJointIds: clearance,
+                    activeJointIds: MotionSkeletonTopology.trailJointIds(
+                        caseJointIds: testCase?.jointIds ?? [],
+                        tested: Array(tested),
+                        clearance: Array(clearance),
+                        support: support
+                    ),
+                    requiresSuspension: MotionTestOptions.requiredSuspension(testCase),
+                    phases: preview.phaseTimeline ?? [],
+                    caseId: testId
                 )
                 .id("case-\(preview.motionPlanId ?? preview.trajectoryHash ?? testId)-\(frames.count)")
             }
@@ -1582,11 +1597,26 @@ struct MotionPageContent: View {
                 }
 
                 if let frames = prepared.schematicFrames, !frames.isEmpty {
+                    let tested = Set(prepared.testedJointIds ?? testCase?.testedJointIds ?? testCase?.effectiveJointIds ?? [])
+                    let clearance = Set(prepared.clearanceJointIds ?? testCase?.clearanceJointIds ?? [])
+                    let support = prepared.supportJointIds ?? testCase?.supportJointIds ?? []
                     MotionSchematicPlayer(
                         frames: frames,
                         disabledJointIds: Set(prepared.disabledJointIds ?? m.selectedJoints),
-                        height: 236,
-                        caption: "预演轨迹示意（\(frames.count) 帧，播放前请核对方向、幅度与净空）"
+                        height: 300,
+                        caption: "3D 预演轨迹（\(frames.count) 帧，播放前请核对方向、幅度与净空）",
+                        joints: app.motion.registry?.allJoints ?? [],
+                        testedJointIds: tested,
+                        clearanceJointIds: clearance,
+                        activeJointIds: MotionSkeletonTopology.trailJointIds(
+                            caseJointIds: testCase?.jointIds ?? [],
+                            tested: Array(tested),
+                            clearance: Array(clearance),
+                            support: support
+                        ),
+                        requiresSuspension: requiresSuspension,
+                        phases: prepared.phaseTimeline ?? [],
+                        caseId: testId
                     )
                     .id("prepared-\(prepared.motionPlanId ?? prepared.trajectoryHash ?? testId)-\(frames.count)")
                 }
@@ -2117,186 +2147,6 @@ struct MotionTriStateField: View {
             .labelsHidden()
             .pickerStyle(.segmented)
             .frame(width: 168)
-        }
-    }
-}
-
-// MARK: - 机构示意播放器
-
-struct MotionSchematicPlayer: View {
-    @Environment(\.palette) private var palette
-    var frames: [MotionSchematicFrame]
-    var disabledJointIds: Set<Int>
-    var height: CGFloat = 220
-    var caption: String
-
-    @State private var frameIndex = 0
-    @State private var playing = false
-
-    private var safeIndex: Int {
-        guard !frames.isEmpty else { return 0 }
-        return min(max(frameIndex, 0), frames.count - 1)
-    }
-
-    private var currentFrame: MotionSchematicFrame? {
-        guard !frames.isEmpty else { return nil }
-        return frames[safeIndex]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(caption)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(palette.muted)
-                Spacer()
-                if let frame = currentFrame, let t = frame.t {
-                    Text(String(format: "t = %.2fs · %d/%d", t, safeIndex + 1, frames.count))
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(palette.faint)
-                }
-                Button(playing ? "暂停" : "播放") {
-                    if frames.count > 1 { playing.toggle() }
-                }
-                .btn(.ghost, small: true)
-                .disabled(frames.count < 2)
-            }
-            ZStack {
-                RoundedRectangle(cornerRadius: Radii.small, style: .continuous)
-                    .fill(palette.panelAlt)
-                if frames.isEmpty || (currentFrame?.joints ?? []).isEmpty {
-                    Text("暂无可绘制的机构示意数据")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.faint)
-                } else {
-                    Canvas { context, size in
-                        draw(context: &context, size: size)
-                    }
-                }
-            }
-            .frame(height: height)
-            .overlay(Radii.shape(Radii.small).stroke(palette.line, lineWidth: 1))
-            Slider(
-                value: Binding(
-                    get: { Double(safeIndex) },
-                    set: {
-                        frameIndex = Int($0.rounded())
-                        playing = false
-                    }
-                ),
-                in: 0...Double(max(frames.count - 1, 1)),
-                step: 1
-            )
-            .disabled(frames.count < 2)
-            HStack(spacing: 8) {
-                legendDot(palette.blue, "骨骼")
-                legendDot(palette.red, "已隔离关节")
-                Spacer()
-                Text(disabledJointIds.isEmpty ? "未隔离关节" : "隔离 \(MotionTestOptions.jointList(Array(disabledJointIds)))")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(palette.faint)
-            }
-        }
-        .task(id: playing) {
-            guard playing, frames.count > 1 else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 90_000_000)
-                if Task.isCancelled { break }
-                let next = (safeIndex + 1) % frames.count
-                frameIndex = next
-            }
-        }
-        .onChange(of: frames.count) { _ in
-            frameIndex = 0
-            playing = false
-        }
-    }
-
-    private func legendDot(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 3) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text)
-                .font(.system(size: 9))
-                .foregroundStyle(palette.muted)
-        }
-    }
-
-    private func draw(context: inout GraphicsContext, size: CGSize) {
-        guard let joints = currentFrame?.joints, joints.count >= 2 else { return }
-        // 所有帧共用同一坐标范围，避免播放时抖动。
-        var minX = Double.infinity
-        var maxX = -Double.infinity
-        var minY = Double.infinity
-        var maxY = -Double.infinity
-        for frame in frames {
-            for point in frame.joints ?? [] {
-                minX = min(minX, point.x)
-                maxX = max(maxX, point.x)
-                minY = min(minY, point.y)
-                maxY = max(maxY, point.y)
-            }
-        }
-        guard minX.isFinite, maxX.isFinite, minY.isFinite, maxY.isFinite else { return }
-        let spanX = max(maxX - minX, 0.05)
-        let spanY = max(maxY - minY, 0.05)
-        let pad: CGFloat = 18
-        let scale = min((size.width - pad * 2) / CGFloat(spanX), (size.height - pad * 2) / CGFloat(spanY))
-        let midX = (minX + maxX) / 2
-        let midY = (minY + maxY) / 2
-        func map(_ point: MotionPoint) -> CGPoint {
-            CGPoint(
-                x: size.width / 2 + CGFloat(point.x - midX) * scale,
-                y: size.height / 2 - CGFloat(point.y - midY) * scale
-            )
-        }
-        let points = joints.map(map)
-
-        // 躯干辅助线（若关键点齐全）。
-        if points.count >= 21 {
-            let hip = CGPoint(x: (points[0].x + points[6].x) / 2, y: (points[0].y + points[6].y) / 2)
-            let shoulder = CGPoint(x: (points[12].x + points[15].x) / 2, y: (points[12].y + points[15].y) / 2)
-            var torso = Path()
-            torso.move(to: hip)
-            torso.addLine(to: shoulder)
-            torso.addLine(to: points[20])
-            context.stroke(torso, with: .color(palette.muted.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-            var shoulders = Path()
-            shoulders.move(to: points[12])
-            shoulders.addLine(to: points[15])
-            context.stroke(shoulders, with: .color(palette.muted.opacity(0.35)), lineWidth: 1.2)
-        }
-
-        let chains: [[Int]] = [
-            [0, 1, 2, 3, 4, 5],
-            [6, 7, 8, 9, 10, 11],
-            [12, 13, 14, 18],
-            [15, 16, 17, 19],
-            [20, 21]
-        ]
-        for chain in chains {
-            guard let last = chain.last, last < points.count else { continue }
-            for index in chain.dropLast() {
-                let next = index + 1
-                guard next <= last, next < points.count else { continue }
-                let disabled = disabledJointIds.contains(index + 1) || disabledJointIds.contains(next + 1)
-                var path = Path()
-                path.move(to: points[index])
-                path.addLine(to: points[next])
-                let color = disabled ? palette.red : (chain.contains(12) || chain.contains(15) ? palette.violet : palette.blue)
-                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: disabled ? 3.2 : 2.6, lineCap: .round))
-            }
-        }
-
-        for (index, point) in points.enumerated() where index < 22 {
-            let disabled = disabledJointIds.contains(index + 1)
-            let radius: CGFloat = disabled ? 4.2 : 3.0
-            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: rect), with: .color(disabled ? palette.red : palette.panel))
-            context.stroke(
-                Path(ellipseIn: rect),
-                with: .color(disabled ? palette.red : palette.blue),
-                lineWidth: 1.3
-            )
         }
     }
 }

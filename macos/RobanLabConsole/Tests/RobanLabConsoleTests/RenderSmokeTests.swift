@@ -542,4 +542,69 @@ final class RenderSmokeTests: XCTestCase {
         XCTAssertNotNil(darkImage)
     }
 
+    /// 3D 机构示意（真实 SJ-01 的 schematicFrames 采样）：验证 3D 投影、按 skeleton.parent 连骨、
+    /// 末端轨迹弧、地面网格与 HUD 在离屏渲染下都能画出来。
+    func testMotionSchematic3DRender() throws {
+        let parents = [0, 1, 2, 3, 4, 5, 0, 7, 8, 9, 10, 11, 0, 13, 14, 0, 16, 17, 15, 18, 0, 21]
+        let joints = parents.enumerated().map { index, parent in
+            MotionJointInfo(
+                id: index + 1, label: "J\(index + 1)", name: nil, group: nil,
+                initPoseDeg: nil, maxSpeedDegPerSec: nil, requiresSuspension: nil,
+                mappingStatus: nil, provisionalSoftLimitsDeg: nil,
+                skeleton: MotionSkeleton(parent: parent, length: nil)
+            )
+        }
+        // 截自 /api/motion/case?id=SJ-01 的首帧 / 中帧 / 末帧（保留 4 位小数）。
+        let framesJSON = """
+        [{"t":0.0,"joints":[{"x":-0.06,"y":0.0,"z":0.0},{"x":-0.06,"y":-0.03,"z":0.0},{"x":-0.0609,"y":-0.06,"z":0.0},{"x":-0.0654,"y":-0.2015,"z":0.0495},{"x":-0.07,"y":-0.3462,"z":0.0102},{"x":-0.0709,"y":-0.3762,"z":0.0102},{"x":0.06,"y":0.0,"z":0.0},{"x":0.06,"y":-0.03,"z":0.0},{"x":0.0609,"y":-0.06,"z":0.0},{"x":0.0654,"y":-0.2015,"z":0.0495},{"x":0.07,"y":-0.3462,"z":0.0102},{"x":0.0709,"y":-0.3762,"z":0.0102},{"x":0.15,"y":0.28,"z":0.0},{"x":0.15,"y":0.25,"z":0.0},{"x":0.2013,"y":0.109,"z":0.0},{"x":-0.15,"y":0.28,"z":0.0},{"x":-0.15,"y":0.25,"z":0.0},{"x":-0.2013,"y":0.109,"z":0.0},{"x":0.2509,"y":-0.0271,"z":0.0388},{"x":-0.2509,"y":-0.0271,"z":0.0388},{"x":0.0,"y":0.36,"z":0.0},{"x":0.0,"y":0.4,"z":0.0}],"endEffectors":{"6":{"x":-0.0709,"y":-0.4062,"z":0.0102},"12":{"x":0.0709,"y":-0.4062,"z":0.0102},"19":{"x":0.2608,"y":-0.0543,"z":0.0466},"20":{"x":-0.2608,"y":-0.0543,"z":0.0466},"22":{"x":0.0,"y":0.43,"z":0.0}}},{"t":3.6,"joints":[{"x":-0.06,"y":0.0,"z":0.0},{"x":-0.06,"y":-0.03,"z":0.0},{"x":-0.0609,"y":-0.06,"z":-0.0},{"x":-0.0668,"y":-0.2015,"z":0.0494},{"x":-0.0703,"y":-0.3462,"z":0.0099},{"x":-0.0712,"y":-0.3762,"z":0.0099},{"x":0.06,"y":0.0,"z":0.0},{"x":0.06,"y":-0.03,"z":0.0},{"x":0.0609,"y":-0.06,"z":0.0},{"x":0.0654,"y":-0.2015,"z":0.0495},{"x":0.07,"y":-0.3462,"z":0.0102},{"x":0.0709,"y":-0.3762,"z":0.0102},{"x":0.15,"y":0.28,"z":0.0},{"x":0.15,"y":0.25,"z":0.0},{"x":0.2013,"y":0.109,"z":0.0},{"x":-0.15,"y":0.28,"z":0.0},{"x":-0.15,"y":0.25,"z":0.0},{"x":-0.2013,"y":0.109,"z":0.0},{"x":0.2509,"y":-0.0271,"z":0.0388},{"x":-0.2509,"y":-0.0271,"z":0.0388},{"x":0.0,"y":0.36,"z":0.0},{"x":0.0,"y":0.4,"z":0.0}],"endEffectors":{"6":{"x":-0.0712,"y":-0.4062,"z":0.0099},"12":{"x":0.0709,"y":-0.4062,"z":0.0102},"19":{"x":0.2608,"y":-0.0543,"z":0.0466},"20":{"x":-0.2608,"y":-0.0543,"z":0.0466},"22":{"x":0.0,"y":0.43,"z":0.0}}},{"t":7.2,"joints":[{"x":-0.06,"y":0.0,"z":0.0},{"x":-0.06,"y":-0.03,"z":0.0},{"x":-0.0609,"y":-0.06,"z":0.0},{"x":-0.0654,"y":-0.2015,"z":0.0495},{"x":-0.07,"y":-0.3462,"z":0.0102},{"x":-0.0709,"y":-0.3762,"z":0.0102},{"x":0.06,"y":0.0,"z":0.0},{"x":0.06,"y":-0.03,"z":0.0},{"x":0.0609,"y":-0.06,"z":0.0},{"x":0.0654,"y":-0.2015,"z":0.0495},{"x":0.07,"y":-0.3462,"z":0.0102},{"x":0.0709,"y":-0.3762,"z":0.0102},{"x":0.15,"y":0.28,"z":0.0},{"x":0.15,"y":0.25,"z":0.0},{"x":0.2013,"y":0.109,"z":0.0},{"x":-0.15,"y":0.28,"z":0.0},{"x":-0.15,"y":0.25,"z":0.0},{"x":-0.2013,"y":0.109,"z":0.0},{"x":0.2509,"y":-0.0271,"z":0.0388},{"x":-0.2509,"y":-0.0271,"z":0.0388},{"x":0.0,"y":0.36,"z":0.0},{"x":0.0,"y":0.4,"z":0.0}],"endEffectors":{"6":{"x":-0.0709,"y":-0.4062,"z":0.0102},"12":{"x":0.0709,"y":-0.4062,"z":0.0102},"19":{"x":0.2608,"y":-0.0543,"z":0.0466},"20":{"x":-0.2608,"y":-0.0543,"z":0.0466},"22":{"x":0.0,"y":0.43,"z":0.0}}}]
+        """
+        let phasesJSON = """
+        [{"index":0,"phase":"sweep","label":"动作 1","startSec":0,"reachSec":1.5,"holdEndSec":1.9},{"index":1,"phase":"sweep","label":"动作 2","startSec":1.9,"reachSec":4.9,"holdEndSec":5.3},{"index":2,"phase":"return-to-init","label":"回到初始姿态","startSec":5.3,"reachSec":6.8,"holdEndSec":7.2}]
+        """
+        let frames = try JSONDecoder().decode([MotionSchematicFrame].self, from: Data(framesJSON.utf8))
+        let phases = try JSONDecoder().decode([MotionPhaseStep].self, from: Data(phasesJSON.utf8))
+        XCTAssertEqual(frames.count, 3)
+        XCTAssertEqual(frames[0].endEffectors?.count, 5)
+
+        let light = MotionSchematicPlayer(
+            frames: frames,
+            disabledJointIds: [4],
+            height: 320,
+            caption: "3D 运动预演（3 帧）",
+            joints: joints,
+            testedJointIds: [1],
+            clearanceJointIds: [],
+            activeJointIds: [1],
+            requiresSuspension: true,
+            phases: phases,
+            caseId: "SJ-01"
+        )
+        .environment(\.palette, .light)
+        .padding(14)
+        .background(Palette.light.bg)
+        let lightImage = render(light, width: 760, height: 520)
+        save(lightImage, "robanlab-render-motion-3d")
+        XCTAssertNotNil(lightImage)
+
+        let dark = MotionSchematicPlayer(
+            frames: frames,
+            disabledJointIds: [4],
+            height: 320,
+            caption: "3D 运动预演（3 帧）",
+            joints: joints,
+            testedJointIds: [1],
+            clearanceJointIds: [],
+            activeJointIds: [1],
+            requiresSuspension: true,
+            phases: phases,
+            caseId: "SJ-01"
+        )
+        .environment(\.palette, .dark)
+        .padding(14)
+        .background(Palette.dark.bg)
+        let darkImage = render(dark, width: 760, height: 520)
+        save(darkImage, "robanlab-render-motion-3d-dark")
+        XCTAssertNotNil(darkImage)
+    }
+
 }

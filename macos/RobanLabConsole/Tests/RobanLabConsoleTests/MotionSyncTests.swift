@@ -473,4 +473,161 @@ final class MotionSyncTests: XCTestCase {
         XCTAssertNil(legacyCase.stagingPoseDeg)
         XCTAssertEqual(legacyCase.testCase?.testId, "SJ-04")
     }
+
+    // MARK: - 3D 机构示意（相机 / 采样 / 骨骼拓扑）
+
+    /// 与 motion/joint-map.json 一致的 22 关节父级表。
+    private static let skeletonParents: [Int] = [
+        0, 1, 2, 3, 4, 5,
+        0, 7, 8, 9, 10, 11,
+        0, 13, 14,
+        0, 16, 17,
+        15, 18,
+        0, 21
+    ]
+
+    private func jointMeta(id: Int, parent: Int?, length: Double? = nil) -> MotionJointInfo {
+        MotionJointInfo(
+            id: id,
+            label: nil,
+            name: nil,
+            group: nil,
+            initPoseDeg: nil,
+            maxSpeedDegPerSec: nil,
+            requiresSuspension: nil,
+            mappingStatus: nil,
+            provisionalSoftLimitsDeg: nil,
+            skeleton: parent.map { MotionSkeleton(parent: $0, length: length) }
+        )
+    }
+
+    func testSchematicFrameDecodesEndEffectorsAndSamplesPose() throws {
+        let frames = try JSONDecoder().decode([MotionSchematicFrame].self, from: Data("""
+        [
+          {"t":0,"joints":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"endEffectors":{"6":{"x":-0.1,"y":-0.4,"z":0},"12":{"x":0.1,"y":-0.4,"z":0},"22":{"x":0,"y":0.4,"z":0}}},
+          {"t":2,"joints":[{"x":2,"y":0,"z":0},{"x":3,"y":0,"z":0}],"endEffectors":{"6":{"x":-0.3,"y":-0.4,"z":0},"12":{"x":0.1,"y":-0.4,"z":0.2}}}
+        ]
+        """.utf8))
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(frames[0].endEffectors?.count, 3)
+        XCTAssertEqual(frames[0].endEffectors?["6"], MotionPoint(x: -0.1, y: -0.4, z: 0))
+
+        let mid = try XCTUnwrap(MotionSchematicSampler.pose(frames: frames, at: 1))
+        XCTAssertEqual(mid.joints.count, 2)
+        XCTAssertEqual(mid.joints[0].x, 1, accuracy: 1e-9)
+        XCTAssertEqual(mid.joints[1].x, 2, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(mid.endEffectors[6]).x, -0.2, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(mid.endEffectors[12]).z, 0.1, accuracy: 1e-9)
+        // 只有单帧拥有的末端在插值时退回可用值。
+        XCTAssertEqual(try XCTUnwrap(mid.endEffectors[22]).y, 0.4, accuracy: 1e-9)
+
+        // 时间在首帧之前 / 末帧之后时夹取到端点。
+        let start = try XCTUnwrap(MotionSchematicSampler.pose(frames: frames, at: -5))
+        XCTAssertEqual(start.joints[0].x, 0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(start.footDistanceMeters), 0.2, accuracy: 1e-9)
+        let end = try XCTUnwrap(MotionSchematicSampler.pose(frames: frames, at: 99))
+        XCTAssertEqual(end.joints[0].x, 2, accuracy: 1e-9)
+        // 双脚末端 3D 距离：dx=0.4, dz=0.2 → sqrt(0.2)。
+        XCTAssertEqual(try XCTUnwrap(end.footDistanceMeters), 0.2.squareRoot(), accuracy: 1e-9)
+
+        // 单帧直接返回该帧；空帧返回 nil。
+        let single = try XCTUnwrap(MotionSchematicSampler.pose(frames: [frames[1]], at: 0))
+        XCTAssertEqual(single.joints[0].x, 2)
+        XCTAssertNil(MotionSchematicSampler.pose(frames: [], at: 0))
+    }
+
+    func testSchematicCameraProjectionRotationAndZoom() {
+        let size = CGSize(width: 400, height: 300)
+        let front = MotionSchematicCamera(yaw: 0, pitch: 0, zoom: 1)
+        let scale0 = 300 * 1.16 / 1.48
+        let origin = front.project(MotionPoint(x: 0, y: 0, z: 0), in: size)
+        XCTAssertEqual(origin.x, 200, accuracy: 1e-9)
+        XCTAssertEqual(origin.y, 150 - 0.04 * scale0, accuracy: 1e-9)
+        XCTAssertEqual(origin.depth, 0, accuracy: 1e-9)
+        XCTAssertEqual(origin.scale, scale0, accuracy: 1e-9)
+
+        // 正面视角：+X 向右、+Y 向上。
+        let right = front.project(MotionPoint(x: 0.1, y: 0, z: 0), in: size)
+        XCTAssertEqual(right.x - origin.x, 0.1 * scale0, accuracy: 1e-9)
+        let up = front.project(MotionPoint(x: 0, y: 0.1, z: 0), in: size)
+        XCTAssertLessThan(up.y, origin.y)
+
+        // +Z 朝向相机：深度更大，透视放大。
+        let near = front.project(MotionPoint(x: 0, y: 0, z: 0.1), in: size)
+        XCTAssertGreaterThan(near.depth, origin.depth)
+        XCTAssertEqual(near.scale, 300 * 1.16 / 1.38, accuracy: 1e-9)
+
+        // 向右拖动（dx > 0）时 yaw 减小，模型随拖动方向转动；向下拖动（dy > 0）时 pitch 增大（俯视）。
+        var rotated = MotionSchematicCamera(yaw: 0, pitch: 0, zoom: 1)
+        rotated.rotate(dx: CGFloat.pi / 2 / MotionSchematicCamera.rotateSensitivity, dy: 0)
+        XCTAssertEqual(rotated.yaw, -Double.pi / 2, accuracy: 1e-9)
+        let side = rotated.project(MotionPoint(x: 0, y: 0, z: 0.1), in: size)
+        XCTAssertEqual(side.x, origin.x + 0.1 * scale0, accuracy: 1e-6)
+        var pitched = MotionSchematicCamera(yaw: 0, pitch: 0, zoom: 1)
+        pitched.rotate(dx: 0, dy: 10)
+        XCTAssertEqual(pitched.pitch, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(pitched.yaw, 0, accuracy: 1e-9)
+
+        // 俯仰限制与缩放范围。
+        var clamped = MotionSchematicCamera()
+        clamped.rotate(dx: 0, dy: 1000)
+        XCTAssertEqual(clamped.pitch, MotionSchematicCamera.maxPitch, accuracy: 1e-9)
+        clamped.rotate(dx: 0, dy: -1000)
+        XCTAssertEqual(clamped.pitch, MotionSchematicCamera.minPitch, accuracy: 1e-9)
+        var zoomed = clamped
+        zoomed.applyZoom(0.01)
+        XCTAssertEqual(zoomed.zoom, MotionSchematicCamera.minZoom)
+        zoomed.applyZoom(100)
+        XCTAssertEqual(zoomed.zoom, MotionSchematicCamera.maxZoom)
+
+        // 默认相机即等轴测预设。
+        XCTAssertEqual(MotionSchematicCamera.Preset.iso.camera, MotionSchematicCamera())
+        XCTAssertEqual(MotionSchematicCamera.Preset.front.camera.yaw, 0)
+        XCTAssertEqual(MotionSchematicCamera.Preset.side.camera.yaw, .pi / 2)
+        XCTAssertGreaterThan(MotionSchematicCamera.Preset.top.camera.pitch, 1)
+    }
+
+    func testSkeletonTopologyFollowsRegistryParents() {
+        let joints = Self.skeletonParents.enumerated().map { index, parent in
+            jointMeta(id: index + 1, parent: parent)
+        }
+        let bones = MotionSkeletonTopology.bones(from: joints)
+        XCTAssertEqual(bones.count, 22)
+        let parents = Dictionary(uniqueKeysWithValues: bones.map { ($0.jointId, $0.parentId) })
+        // 腿链
+        XCTAssertEqual(parents[1], 0)
+        XCTAssertEqual(parents[2], 1)
+        XCTAssertEqual(parents[6], 5)
+        XCTAssertEqual(parents[8], 7)
+        XCTAssertEqual(parents[12], 11)
+        // 手臂与手爪链
+        XCTAssertEqual(parents[13], 0)
+        XCTAssertEqual(parents[15], 14)
+        XCTAssertEqual(parents[19], 15)
+        XCTAssertEqual(parents[17], 16)
+        XCTAssertEqual(parents[20], 18)
+        // 头部
+        XCTAssertEqual(parents[21], 0)
+        XCTAssertEqual(parents[22], 21)
+        // 旧 2D 版按 0-1-2-3-4-5 / 6-7-… 顺序连线，会把 J7 连到 J6 上；真实拓扑中 J7 是根节点。
+        XCTAssertNotEqual(parents[7], 6)
+        XCTAssertNotEqual(parents[13], 12)
+
+        // 缺少 skeleton 的关节按根节点处理；超出 1...22 的忽略。
+        let partial = [jointMeta(id: 3, parent: nil), jointMeta(id: 99, parent: 0)]
+        XCTAssertEqual(MotionSkeletonTopology.bones(from: partial), [MotionBoneLink(jointId: 3, parentId: 0)])
+
+        // 末端轨迹映射（与 Windows activeTrailEnds 一致）。
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: []), [])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [1]), [6])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [7]), [12])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [13]), [19])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [16]), [20])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [21, 22]), [22])
+        XCTAssertEqual(MotionSkeletonTopology.activeTrailEndIds(jointIds: [1, 8, 14, 17, 22]), [6, 12, 19, 20, 22])
+
+        // 用例 jointIds 优先，否则合并受测 / 随动 / 支撑关节。
+        XCTAssertEqual(MotionSkeletonTopology.trailJointIds(caseJointIds: [1], tested: [3], clearance: [4], support: [5]), [1])
+        XCTAssertEqual(MotionSkeletonTopology.trailJointIds(caseJointIds: [], tested: [3], clearance: [1, 3], support: [2]), [1, 2, 3])
+    }
 }
