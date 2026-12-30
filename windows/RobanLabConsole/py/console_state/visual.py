@@ -3,7 +3,8 @@ import os
 import re
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-from PySide6.QtCore import Slot
+from PySide6.QtCore import QBuffer, QIODevice, Slot
+from PySide6.QtGui import QGuiApplication
 from api import APIError
 from .shared import new_id
 
@@ -84,6 +85,46 @@ class VisualMixin:
             self.notify()
         if skipped_limit > 0:
             self.toast("最多上传 6 张图片", f"已保留前 6 张，其余 {skipped_limit} 张未添加", "warn")
+
+    @Slot(result=bool)
+    def paste_clipboard_image(self):
+        """检查系统剪贴板是否包含图片或图片文件，若有则加入当前聊天待发送附件并返回 True。"""
+        cb = QGuiApplication.clipboard()
+        if not cb:
+            return False
+        mime = cb.mimeData()
+        if mime is not None and mime.hasUrls():
+            img_paths = []
+            for u in mime.urls():
+                if u.isLocalFile():
+                    lp = u.toLocalFile()
+                    if Path(lp).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                        img_paths.append(lp)
+            if img_paths:
+                self.add_pending_images(img_paths)
+                return True
+        img = cb.image()
+        if img is not None and not img.isNull():
+            existing = self.s["pendingImages"]
+            if len(existing) >= 6:
+                self.toast("最多上传 6 张图片", "请先移除已有图片后再添加", "warn")
+                return True
+            buf = QBuffer()
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            ok = img.save(buf, "PNG")
+            buf.close()
+            if ok:
+                raw = bytes(buf.data())
+                b64 = base64.b64encode(raw).decode("ascii")
+                existing.append({
+                    "id": new_id(),
+                    "name": f"剪贴板截图-{len(existing) + 1}.png",
+                    "mime": "image/png",
+                    "dataUrl": f"data:image/png;base64,{b64}",
+                })
+                self.notify()
+                return True
+        return False
 
     @Slot(str)
     def remove_pending_image(self, image_id):

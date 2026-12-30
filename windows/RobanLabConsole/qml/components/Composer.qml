@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import QtQuick.Dialogs
+import "../labels.js" as L
 
 Item {
     id: root
@@ -10,16 +11,17 @@ Item {
     readonly property string stText: app.composerText || ""
     readonly property var meta: app.intent_meta(stText)
     readonly property bool showSlash: stText.startsWith("/") && stText.indexOf(" ") < 0 && stText.indexOf("\n") < 0
-    readonly property var slashCandidates: showSlash ? app.slash_matches(stText).slice(0, 7) : []
+    readonly property var slashCandidates: showSlash ? L.list(app.slash_matches(stText)).slice(0, 7) : []
     readonly property var running: st.runningRun || null
-    readonly property var pending: st.pendingImages || []
+    readonly property var pending: L.list(st.pendingImages)
+    readonly property real innerWidth: Math.min(1080, Math.max(320, root.width - 48))
 
-    implicitHeight: outer.implicitHeight + 20
+    implicitHeight: outer.implicitHeight + 24
 
     Rectangle {
         anchors.fill: parent
         color: pal.bg
-        opacity: 0.92
+        opacity: 0.96
     }
     Rectangle {
         anchors.left: parent.left
@@ -32,45 +34,51 @@ Item {
     ColumnLayout {
         id: outer
         objectName: "composerOuter"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
-        anchors.topMargin: 10
-        anchors.bottomMargin: 10
-        spacing: 6
+        x: Math.max(24, (root.width - width) / 2)
+        y: 12
+        width: root.innerWidth
+        spacing: 8
 
-        // slash menu
+        // 斜杠命令提示菜单（保留给熟练用户）
         Rectangle {
             visible: root.showSlash && root.slashCandidates.length > 0
             Layout.fillWidth: true
-            Layout.preferredHeight: slashCol.implicitHeight + 8
+            Layout.preferredHeight: slashCol.implicitHeight + 10
             radius: 10
             color: pal.panel
             border.width: 1
-            border.color: pal.line
+            border.color: pal.lineStrong
             Column {
                 id: slashCol
-                x: 0; y: 4
+                x: 0; y: 5
                 width: parent.width
                 Repeater {
                     model: root.slashCandidates
                     delegate: Rectangle {
                         required property var modelData
                         width: slashCol.width
-                        height: 26
+                        height: 34
                         color: slashMouse.containsMouse ? pal.panelAlt : "transparent"
-                        Row {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8
-                            Icon { name: modelData.symbol; color: pal.muted; size: 10; width: 14; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: "/" + modelData.name; color: pal.text; font.pixelSize: 13; font.family: "Consolas"; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: modelData.detail; color: pal.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            Icon { name: modelData.symbol; color: pal.muted; size: 14 }
+                            Text {
+                                text: "/" + modelData.name
+                                color: pal.text
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                font.family: "Consolas"
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.detail
+                                color: pal.muted
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
                         }
                         MouseArea {
                             id: slashMouse
@@ -87,118 +95,262 @@ Item {
             }
         }
 
-        // composer card
+        // 输入框主卡片（支持文件拖放图片）
         ShadowCard {
+            id: composerCard
             objectName: "composerCard"
             Layout.fillWidth: true
             radius: 12
             fillColor: pal.panel
-            strokeColor: pal.lineStrong
+            strokeColor: dropArea.containsDrag ? pal.blue : (area.activeFocus ? pal.lineStrong : pal.line)
+            strokeWidth: dropArea.containsDrag ? 2 : 1
             shadowOpacity: 0.08
-            implicitHeight: cardCol.implicitHeight + 20
+            implicitHeight: cardCol.implicitHeight + 24
+
+            DropArea {
+                id: dropArea
+                anchors.fill: parent
+                onEntered: function(drag) {
+                    if (drag.hasUrls) drag.accept(Qt.CopyAction);
+                    else drag.accepted = false;
+                }
+                onDropped: function(drop) {
+                    if (!drop.hasUrls) return;
+                    var paths = [];
+                    for (var i = 0; i < drop.urls.length; i++) {
+                        paths.push(String(drop.urls[i]));
+                    }
+                    if (paths.length > 0) app.add_pending_images(paths);
+                }
+            }
+
             ColumnLayout {
                 id: cardCol
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                anchors.topMargin: 10
-                spacing: 6
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 12
+                spacing: 10
 
+                // 运行中状态条
                 RowLayout {
                     visible: root.st.hasRunningRun
                     Layout.fillWidth: true
-                    spacing: 6
-                    Spinner { size: 10; color: pal.accent }
+                    spacing: 8
+                    Spinner { size: 12; color: pal.accent }
                     Text {
+                        Layout.fillWidth: true
                         text: root.running
                             ? ("正在运行：" + root.running.label)
                             : ((root.st.motion && root.st.motion.executing)
                                 ? ("运动测试运行中：" + (root.st.motion.executingTestId || "当前计划"))
                                 : "任务运行中…")
                         color: pal.muted
-                        font.pixelSize: 12
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
                     }
-                    Item { Layout.fillWidth: true }
                     Btn {
                         text: (root.st.motion && root.st.motion.executing && root.running === null) ? "立即取消运动" : "停止运行…"
-                        kind: "ghost"
+                        kind: "secondary"
                         small: true
                         onClicked: (root.st.motion && root.st.motion.executing && root.running === null) ? app.motion_cancel() : app.request_cancel_run()
                     }
                 }
 
+                // 待发送现场图缩略图预览区
+                Flow {
+                    visible: root.pending.length > 0
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        model: root.pending
+                        delegate: Rectangle {
+                            id: thumbCard
+                            required property var modelData
+                            implicitWidth: thumbRow.implicitWidth + 16
+                            implicitHeight: 54
+                            radius: 9
+                            color: pal.panelAlt
+                            border.width: 1
+                            border.color: pal.line
+                            RowLayout {
+                                id: thumbRow
+                                anchors.centerIn: parent
+                                spacing: 8
+                                Rectangle {
+                                    width: 40; height: 40; radius: 6; clip: true; color: pal.bg
+                                    Image {
+                                        anchors.fill: parent
+                                        source: thumbCard.modelData.dataUrl || ""
+                                        fillMode: Image.PreserveAspectCrop
+                                    }
+                                }
+                                ColumnLayout {
+                                    spacing: 1
+                                    Text {
+                                        text: fmt.truncate(thumbCard.modelData.name || "现场图", 18)
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                    }
+                                    Text {
+                                        text: "随本条消息分析"
+                                        color: pal.muted
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                Rectangle {
+                                    width: 24; height: 24; radius: 12
+                                    color: delMouse.containsMouse ? pal.line : "transparent"
+                                    Icon { anchors.centerIn: parent; name: "xmark"; color: pal.muted; size: 11 }
+                                    MouseArea {
+                                        id: delMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: app.remove_pending_image(thumbCard.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 输入区域
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.min(140, Math.max(28, area.contentHeight + 4))
+
+                    Text {
+                        visible: area.text.length === 0
+                        x: 2; y: 4
+                        text: root.pending.length > 0
+                            ? "补充说明画面中出现的问题（也可直接发送让助手分析图片）…"
+                            : "描述机器人现象、粘贴或拖入现场照片，或输入 / 使用命令…"
+                        color: pal.muted
+                        font.pixelSize: 14
+                        enabled: false
+                    }
+                    TextArea {
+                        id: area
+                        anchors.fill: parent
+                        color: pal.text
+                        selectionColor: pal.accent
+                        selectedTextColor: pal.accentInk
+                        font.pixelSize: 14
+                        wrapMode: TextArea.Wrap
+                        background: null
+                        padding: 0
+                        leftPadding: 2; topPadding: 4
+                        selectByMouse: true
+                        clip: true
+                        onTextChanged: {
+                            if (text !== root.stText) app.set_composer_text(text);
+                        }
+                        Keys.onPressed: function(event) {
+                            if ((event.key === Qt.Key_V) && (event.modifiers & Qt.ControlModifier)) {
+                                if (typeof app.paste_clipboard_image === "function" && app.paste_clipboard_image()) {
+                                    event.accepted = true;
+                                    return;
+                                }
+                            }
+                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                                if (area.text.trim().length > 0 || root.pending.length > 0) {
+                                    event.accepted = true;
+                                    app.send_composer_message();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 底部工具栏：显式「上传现场图」+「脚本修改」+ 模式标签 + 发送
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    Btn {
-                        iconName: "paperclip"
-                        kind: "ghost"
-                        Layout.alignment: Qt.AlignBottom
-                        onClicked: fileDialog.open()
+                    Rectangle {
+                        implicitWidth: uploadRow.implicitWidth + 18
+                        implicitHeight: 34
+                        radius: 8
+                        color: uploadMouse.containsMouse
+                            ? Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.16)
+                            : Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.08)
+                        border.width: 1
+                        border.color: Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.32)
+                        Row {
+                            id: uploadRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Icon { name: "camera"; color: pal.blue; size: 14; anchors.verticalCenter: parent.verticalCenter }
+                            Text {
+                                text: root.pending.length > 0 ? ("上传现场图 (" + root.pending.length + "/6)") : "上传现场图"
+                                color: pal.blue
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                        MouseArea {
+                            id: uploadMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: fileDialog.open()
+                        }
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-
-                        Item {
-                            Layout.fillWidth: true
-                            implicitHeight: Math.min(120, Math.max(22, area.contentHeight))
-
-                            Text {
-                                visible: area.text.length === 0
-                                x: 4; y: 4
-                                text: "描述问题，或输入 / 命令…"
-                                color: pal.faint
-                                font.pixelSize: 14
-                                enabled: false
-                            }
-                            TextArea {
-                                id: area
-                                anchors.fill: parent
-                                color: pal.text
-                                selectionColor: pal.accent
-                                selectedTextColor: pal.accentInk
-                                font.pixelSize: 14
-                                wrapMode: TextArea.Wrap
-                                background: null
-                                padding: 0
-                                leftPadding: 4; topPadding: 4
-                                selectByMouse: true
-                                clip: true
-                                onTextChanged: {
-                                    if (text !== root.stText) app.set_composer_text(text);
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
+                    Rectangle {
+                        implicitWidth: codeRow.implicitWidth + 16
+                        implicitHeight: 34
+                        radius: 8
+                        color: codeMouse.containsMouse ? pal.panelAlt : "transparent"
+                        border.width: 1
+                        border.color: pal.line
+                        Row {
+                            id: codeRow
+                            anchors.centerIn: parent
                             spacing: 6
-                            Pill {
-                                text: root.meta.label || "只读"
-                                tone: root.meta.tone || "muted"
-                                symbol: root.meta.symbol || "lock.open"
+                            Icon { name: "terminal"; color: pal.text; size: 13; anchors.verticalCenter: parent.verticalCenter }
+                            Text {
+                                text: "脚本修改"
+                                color: pal.text
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                                anchors.verticalCenter: parent.verticalCenter
                             }
-                            Pill {
-                                visible: root.pending.length > 0
-                                text: root.pending.length + " 张图片"
-                                tone: "blue"
-                                symbol: "photo"
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text { text: "Ctrl+Enter 发送"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
                         }
+                        MouseArea {
+                            id: codeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: app.open_code_repair_proactive()
+                        }
+                    }
+
+                    Pill {
+                        text: root.meta.label || "只读"
+                        tone: root.meta.tone || "muted"
+                        symbol: root.meta.symbol || "lock.open"
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        visible: root.innerWidth >= 680
+                        text: "Enter 发送 · Shift+Enter 换行"
+                        color: pal.muted
+                        font.pixelSize: 12
                     }
 
                     Btn {
                         visible: root.st.hasRunningRun || root.st.modelBusy
+                        text: "停止"
                         iconName: "stop.fill"
                         kind: "danger"
-                        Layout.alignment: Qt.AlignBottom
                         onClicked: {
                             if (root.st.modelBusy) app.stop_model_chat();
                             else app.request_cancel_run();
@@ -206,65 +358,11 @@ Item {
                     }
                     Btn {
                         visible: !(root.st.hasRunningRun || root.st.modelBusy)
+                        text: "发送"
                         iconName: "arrow.up"
                         kind: "primary"
-                        Layout.alignment: Qt.AlignBottom
                         enabled: area.text.trim().length > 0 || root.pending.length > 0
                         onClicked: app.send_composer_message()
-                    }
-                }
-            }
-        }
-
-        // pending images
-        ScrollView {
-            visible: root.pending.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 30
-            clip: true
-            contentWidth: imgRow.implicitWidth
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            Row {
-                id: imgRow
-                spacing: 6
-                Repeater {
-                    model: root.pending
-                    delegate: Rectangle {
-                        required property var modelData
-                        implicitWidth: chipRow.implicitWidth + 12
-                        implicitHeight: 26
-                        radius: 13
-                        color: pal.panelAlt
-                        border.width: 1
-                        border.color: pal.line
-                        Row {
-                            id: chipRow
-                            anchors.centerIn: parent
-                            spacing: 5
-                            Image {
-                                width: 20; height: 20
-                                source: modelData.dataUrl || ""
-                                fillMode: Image.PreserveAspectCrop
-                                clip: true
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Text {
-                                text: fmt.truncate(modelData.name || "", 22)
-                                color: pal.text
-                                font.pixelSize: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Item {
-                                width: 12; height: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                                Icon { anchors.centerIn: parent; name: "xmark"; color: pal.muted; size: 8 }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: app.remove_pending_image(modelData.id)
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -278,6 +376,7 @@ Item {
     Connections {
         target: app
         function onFocusComposer() { area.forceActiveFocus(); }
+        function onRequestImagePicker() { fileDialog.open(); }
     }
     Connections {
         target: root
@@ -287,13 +386,14 @@ Item {
     }
     FileDialog {
         id: fileDialog
-        title: "选择图片"
+        title: "选择现场图片"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["图片 (*.png *.jpg *.jpeg *.webp)"]
         onAccepted: {
             var list = [];
             for (var i = 0; i < selectedFiles.length; i++) list.push(String(selectedFiles[i]));
             app.add_pending_images(list);
+            area.forceActiveFocus();
         }
     }
 }

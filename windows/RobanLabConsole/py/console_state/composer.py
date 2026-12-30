@@ -84,6 +84,18 @@ class ComposerMixin:
         self.notify()
 
     @Slot()
+    def open_composer_image_picker(self):
+        self.s["route"] = "chat"
+        self.notify()
+        self.requestImagePicker.emit()
+
+    @Slot(str)
+    def prefill_composer(self, text):
+        self.s["route"] = "chat"
+        self.set_composer_text(str(text or ""))
+        self.focus_composer()
+
+    @Slot()
     def send_composer_message(self):
         text = str(self.s.get("composerText") or "").strip()
         pending = self.s.get("pendingImages") or []
@@ -223,6 +235,8 @@ class ComposerMixin:
                 self.go_calibration(intent_obj.get("tab") or "calibrate")
             elif page:
                 self.navigate(page)
+        elif kind == "focus_composer":
+            self.focus_composer()
         elif kind == "connect":
             self.open_connect()
         elif kind == "code_repair":

@@ -53,6 +53,7 @@ class AppState(
     stateChanged = Signal()
     composerTextChanged = Signal()
     focusComposer = Signal()
+    requestImagePicker = Signal()
     _dispatch = Signal(object)
 
     def __init__(self, palette, parent=None):

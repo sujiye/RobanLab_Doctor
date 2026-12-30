@@ -4,42 +4,17 @@ import re
 
 QUICK_ACTIONS = [
     {
-        "id": "selfcheck", "label": "只读自检", "detail": "检测关节、BodyHub、相机与电源状态",
+        "id": "selfcheck", "label": "一键综合体检", "detail": "检查系统状态、传感器与标准关节运动，自动同步实验室台账并生成验收记录",
         "symbol": "stethoscope", "slash": "/selfcheck",
         "intent": {"kind": "workflow", "mode": "selfcheck", "requiresRobot": True},
     },
     {
-        "id": "plan", "label": "修复计划", "detail": "归类异常并检索知识库生成修复建议",
-        "symbol": "book", "slash": "/plan",
-        "intent": {"kind": "workflow", "mode": "plan", "requiresRobot": True},
-    },
-    {
-        "id": "auto", "label": "自动修复", "detail": "先预演修复方案，确认后执行并复检",
-        "symbol": "checkmark.shield", "slash": "/auto",
-        "intent": {"kind": "workflow", "mode": "auto", "requiresRobot": True},
-    },
-    {
-        "id": "calibrate", "label": "零位标定", "detail": "测量关节偏差并生成零位偏移补丁",
-        "symbol": "slider.horizontal.3", "slash": "/calibrate",
-        "intent": {"kind": "navigate", "page": "calibration", "tab": "calibrate"},
-    },
-    {
-        "id": "diagnosis", "label": "视觉诊断", "detail": "结合照片与现场描述定位软硬件故障",
+        "id": "troubleshoot", "label": "实验排障", "detail": "描述现象或上传现场照片，结合课程知识库与现场实测定位软硬件故障",
         "symbol": "camera", "slash": "/diagnose",
-        "intent": {"kind": "navigate", "page": "diagnosis"},
+        "intent": {"kind": "focus_composer"},
     },
     {
-        "id": "motion", "label": "运动测试", "detail": "22 关节 · 故障隔离 · 降级验机 · 预演审批",
-        "symbol": "activity", "slash": "/motion",
-        "intent": {"kind": "navigate", "page": "motion"},
-    },
-    {
-        "id": "fleet", "label": "实验室台账", "detail": "设备登记 · 多机对比 · 批量体检 · 验收报告",
-        "symbol": "network", "slash": "/fleet",
-        "intent": {"kind": "navigate", "page": "fleet"},
-    },
-    {
-        "id": "code", "label": "代码修复与修改", "detail": "静态检查脚本、修复参数或按需求改代码",
+        "id": "code", "label": "脚本检查与修改", "detail": "指定机器人端或本地 Python 脚本，检查语法与动作帧安全，预览差异后受控修改",
         "symbol": "terminal", "slash": "/code",
         "intent": {"kind": "code_repair"},
     },
