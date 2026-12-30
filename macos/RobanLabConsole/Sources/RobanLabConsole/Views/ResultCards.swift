@@ -281,7 +281,7 @@ struct DiagnosisCardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if !findings.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionTitle(symbol: "activity", "发现")
+                        SectionTitle(symbol: "figure.run", "发现")
                         ForEach(findings.prefix(12)) { finding in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
@@ -380,10 +380,10 @@ struct PlanCardView: View {
 
     private var disabledReason: String {
         if canExecute { return "" }
-        if demo { return "演示模式不会执行真实修复" }
+        if demo { return "演示模式仅预览诊断与计划流程" }
         if safetyBlocked { return "安全审查未通过" }
         if app.activeSession?.robot == nil { return "先连接机器人并在 20 分钟内运行一次只读计划" }
-        if !planFresh { return "计划已消费或超过 20 分钟，需要重新运行只读计划" }
+        if !planFresh { return "该方案已执行或超过 20 分钟，请重新生成" }
         return "当前计划没有可自动执行的单元"
     }
 
@@ -408,7 +408,7 @@ struct PlanCardView: View {
             VStack(alignment: .leading, spacing: 9) {
                 table
                 actionArea
-                Text("知识库只提供“故障签名 → 修复剧本”，动作必须命中白名单；任何真实执行都会先在服务端复核计划与安全审查。")
+                Text("知识库按故障特征匹配对应修复剧本，确认执行后会同步完成复检。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.faint)
             }
@@ -495,11 +495,11 @@ struct PlanCardView: View {
             if !ready.isEmpty {
                 HStack(spacing: 6) {
                     Pill(text: "真实执行需二次确认", tone: "orange", symbol: "bolt")
-                    Text("\(ready.count) 个单元可自动执行；先 dry-run，确认后再动机器人。")
+                    Text("\(ready.count) 个单元可自动执行；先运行安全演练，确认后再操作机器人。")
                         .font(.system(size: 10))
                         .foregroundStyle(palette.muted)
                     Spacer()
-                    Button("运行完整 dry-run") {
+                    Button("运行安全演练") {
                         app.startActionRun(action: "workflow", mode: "auto")
                     }
                     .btn(.secondary, small: true)
@@ -528,16 +528,16 @@ struct PlanCardView: View {
             if !blocked.isEmpty {
                 Pill(text: "\(blocked.count) 个单元被阻止", tone: "fail")
                 ForEach(blocked.prefix(3)) { plan in
-                    Text(plan.reason ?? "安全前置条件不满足或处于冷却期。")
+                    Text(plan.reason ?? "安全条件未满足或需等待后重试。")
                         .font(.system(size: 10))
                         .foregroundStyle(palette.muted)
                 }
             }
             if !recurrences.isEmpty {
-                CalloutView(tone: "fail", text: "检测到冷却期复发。相同故障在修复后短时间复发，本次不会自动重启，请先检查线缆/供电/接口。", symbol: "exclamationmark.triangle")
+                CalloutView(tone: "fail", text: "该故障在修复后短时间内再次出现，请先检查线缆、供电或硬件接口。", symbol: "exclamationmark.triangle")
             }
             if demo {
-                CalloutView(tone: "info", text: "演示模式。以上是真实规则与知识库对合成证据的结果；不会执行修复，也不能点“确认执行”。", symbol: "sparkle")
+                CalloutView(tone: "info", text: "当前为本地演示模式，展示规则与知识库匹配流程。", symbol: "sparkle")
             }
             if safetyBlocked, let safety = data.safety {
                 let reasons = (safety.violations ?? []).map { "\($0.action ?? "动作")：\($0.reason ?? "")" }.joined(separator: "；")
@@ -561,12 +561,12 @@ struct RepairCardView: View {
                 symbol: "bolt",
                 tone: "orange",
                 title: "修复动作",
-                sub: "\(single.action ?? "白名单动作") · \(single.status ?? "未知状态")"
+                sub: "\(single.action ?? "修复动作") · \(single.status ?? "未知状态")"
             ) {
                 CalloutView(
                     tone: single.status == "success" ? "ok" : "info",
                     text: single.status == "dry_run"
-                        ? "本次为 dry-run，没有接触机器人。"
+                        ? "本次为演练预览。"
                         : (single.status == "success" ? "动作成功，需复检确认整体效果。" : "动作未执行或失败；请查看报告。")
                 )
             }
@@ -581,7 +581,7 @@ struct RepairCardView: View {
             symbol: "bolt",
             tone: "orange",
             title: "修复执行",
-            sub: "\(parallel.mode == "apply" ? "本次为真实执行模式，已通过确认门禁。" : "本次为 dry-run：只做前置检查与计划，没有接触机器人。") · 并发上限 \(parallel.concurrency ?? 1) · 耗时 \(Fmt.duration(parallel.durationMs ?? 0))",
+            sub: "\(parallel.mode == "apply" ? "已按确认方案执行" : "本次为演练预览") · 并发上限 \(parallel.concurrency ?? 1) · 耗时 \(Fmt.duration(parallel.durationMs ?? 0))",
             tools: AnyView(
                 HStack(spacing: 4) {
                     if let count = summary?.success, count > 0 { Pill(text: "成功 \(count)", tone: "ok") }
@@ -725,7 +725,6 @@ struct SafetyCardView: View {
     var body: some View {
         if let safety = result.safety {
             let approved = safety.approved == true
-            let rules = safety.rules
             let violations = safety.violations ?? []
             let motion = safety.motionActions ?? []
             let actions = safety.actions ?? []
@@ -733,22 +732,17 @@ struct SafetyCardView: View {
                 symbol: "shield",
                 tone: approved ? "accent" : "fail",
                 title: "安全审查",
-                sub: "每次运行前由代码重新读取 ATTENTION",
+                sub: approved ? "本次操作已通过执行前安全检查" : "存在需要处理的安全阻断项",
                 tools: AnyView(Pill(text: approved ? "APPROVED" : "BLOCKED", tone: approved ? "ok" : "fail"))
             ) {
                 VStack(alignment: .leading, spacing: 8) {
-                    VStack(spacing: 4) {
-                        KVRow(key: "规则文件", value: shortPath(rules?.path), mono: true)
-                        KVRow(key: "SHA-256", value: String((rules?.sha256 ?? "").prefix(24)) + ((rules?.sha256 ?? "").isEmpty ? "" : "…"), mono: true)
-                        KVRow(key: "读取时间", value: rules?.loadedAt.map { Fmt.dateTime(iso: $0) } ?? "—")
-                        KVRow(key: "执行模式", value: safety.execute == true ? "真实执行" : "计划 / dry-run")
-                    }
+                    KVRow(key: "执行模式", value: safety.execute == true ? "真实执行" : "计划预演")
                     if !motion.isEmpty {
-                        CalloutView(tone: "warn", text: "包含 \(motion.count) 个运动动作。必须逐次批准并给出立即停止方式。", symbol: "exclamationmark.triangle")
+                        CalloutView(tone: "warn", text: "包含 \(motion.count) 个运动动作，需逐次确认并填写现场停止方式。", symbol: "exclamationmark.triangle")
                     }
                     if !actions.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
-                            SectionTitle(symbol: "lock", "动作分类")
+                            SectionTitle(symbol: "lock", "受影响动作")
                             ForEach(Array(actions.prefix(8).enumerated()), id: \.offset) { _, item in
                                 HStack(spacing: 6) {
                                     Text(item.action ?? "")
@@ -762,7 +756,7 @@ struct SafetyCardView: View {
                                     } else if item.allowed == true {
                                         Pill(text: "允许", tone: "ok")
                                     } else {
-                                        Pill(text: "未授权", tone: "warn")
+                                        Pill(text: "待授权", tone: "warn")
                                     }
                                 }
                             }
@@ -770,16 +764,11 @@ struct SafetyCardView: View {
                     }
                     if !violations.isEmpty {
                         let text = violations.map { "\($0.action ?? "动作")：\($0.reason ?? "")" }.joined(separator: "；")
-                        CalloutView(tone: "fail", text: "违规 \(violations.count) 项：\(text)", symbol: "xmark.circle")
+                        CalloutView(tone: "fail", text: "阻断 \(violations.count) 项：\(text)", symbol: "xmark.circle")
                     }
                 }
             }
         }
-    }
-
-    private func shortPath(_ path: String?) -> String {
-        let components = (path ?? "ATTENTION/ATTENTION.md").split(separator: "/")
-        return components.suffix(2).joined(separator: "/")
     }
 }
 
@@ -892,7 +881,7 @@ struct ResultCardsView: View {
             if result.demo == true {
                 CalloutView(
                     tone: "warn",
-                    text: "演示运行。证据是合成的，规则与知识库是真实的；没有连接机器人，也不会写报告或知识库。",
+                    text: "当前为合成演示数据，用于预览诊断流程。",
                     symbol: "sparkle"
                 )
             }

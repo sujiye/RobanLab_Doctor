@@ -4,7 +4,7 @@ import AppKit
 // MARK: - 路由
 
 enum Route: String, CaseIterable, Identifiable {
-    case chat, kb, reports, calibration, diagnosis, safety
+    case chat, kb, reports, calibration, diagnosis, motion, fleet, safety
 
     var id: String { rawValue }
 
@@ -15,7 +15,9 @@ enum Route: String, CaseIterable, Identifiable {
         case .reports: return "报告"
         case .calibration: return "零位标定"
         case .diagnosis: return "视觉诊断"
-        case .safety: return "安全规则"
+        case .motion: return "运动测试"
+        case .fleet: return "实验室台账"
+        case .safety: return "操作安全须知"
         }
     }
 
@@ -26,6 +28,8 @@ enum Route: String, CaseIterable, Identifiable {
         case .reports: return "doc.text"
         case .calibration: return "slider.horizontal.3"
         case .diagnosis: return "camera"
+        case .motion: return "figure.run"
+        case .fleet: return "server.rack"
         case .safety: return "shield"
         }
     }
@@ -38,7 +42,7 @@ enum CalTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .calibrate: return "零位标定"
+        case .calibrate: return "偏移计算"
         case .identify: return "关节 ID 识别"
         case .artifacts: return "产物与手机测量"
         }
@@ -70,6 +74,9 @@ struct LocalSession: Identifiable {
     var lastPlan: PlanSnapshot?
     /// 按机器人 host 保存各自的只读计划：多机对话里每台机器人的计划互不覆盖。
     var plansByHost: [String: PlanSnapshot] = [:]
+    /// 仅内存：password_memory 认证机器人的临时密码，用于服务端会话过期重建时重连。
+    /// 不写磁盘/日志/报告；断开该机器人、断开全部或退出客户端即清除。
+    var robotPasswords: [String: String] = [:]
 
     /// 主机器人 = 第一台连接的机器人。
     var robot: RobotInfo? { robots.first }
@@ -132,6 +139,13 @@ struct ProposalInfo: Equatable {
     var command: String? = nil
     /// 多机器人会话：模型指定的目标机器人别名（robot-1、robot-2…）；nil 表示主机器人。
     var robot: String? = nil
+    /// 仅 code_repair 使用：服务端预演计划 id、模式（auto/local/remote）与任务模式（repair/modify）。
+    var planId: String? = nil
+    var mode: String? = nil
+    var taskMode: String? = nil
+    var instruction: String? = nil
+    /// 原始动作参数（仅 motion_fault_review 等少数动作需要读取 text/resolvedJointIds/supportMode/draftId）。
+    var params: JSONValue? = nil
 }
 
 // MARK: - 运行

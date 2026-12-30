@@ -7,17 +7,14 @@ struct CalibrationPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                InspectSubNav()
                 PageHeaderView(
                     kicker: "CALIBRATION",
-                    title: "零位标定",
-                    desc: "软件读不到机械零位。这里只做“人工测量 + 自动计算 + 生成补丁”，apply 和重启 BodyHub 必须由你手动完成。",
+                    title: "关节零位与偏移标定",
+                    desc: "结合人工或手机测量计算关节零位偏移量，生成偏移补丁脚本并支持标定后复检。",
                     trailing: AnyView(
-                        HStack(spacing: 6) {
-                            Button("刷新产物") { Task { await app.loadCalibration(force: true) } }
-                                .btn(.secondary, small: true)
-                            Button("安全边界") { app.navigate(.safety) }
-                                .btn(.ghost, small: true)
-                        }
+                        Button("刷新产物") { Task { await app.loadCalibration(force: true) } }
+                            .btn(.secondary, small: true)
                     )
                 )
                 tabs
@@ -71,13 +68,13 @@ struct CalibrationPage: View {
                 HStack(spacing: 6) {
                     Image(systemName: "slider.horizontal.3").foregroundStyle(palette.orange)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("生成候选 offset").font(.system(size: 12, weight: .bold))
-                        Text("只读取 offset 与生成补丁，不写机器人")
+                        Text("生成零位偏移补丁").font(.system(size: 12, weight: .bold))
+                        Text("计算零位偏差并生成偏移补丁与手动应用脚本")
                             .font(.system(size: 9.5))
                             .foregroundStyle(palette.faint)
                     }
                     Spacer()
-                    Pill(text: "人工在环", tone: "orange")
+                    Pill(text: "人工确认", tone: "orange")
                 }
                 LabeledField("关节 ID") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 11), spacing: 3) {
@@ -157,12 +154,8 @@ struct CalibrationPage: View {
                     text: "sign 不确定时先做小角度测试。偏差 >15° 会警告机械安装问题，>45° 会阻止只靠软件补偿。",
                     symbol: "exclamationmark.triangle"
                 )
-                Button("生成候选 offset") { app.submitCalibration() }
+                Button("生成零位偏移补丁") { app.submitCalibration() }
                     .btn(.amber)
-                    .frame(maxWidth: .infinity)
-                Text("不会写 offset、不会重启 BodyHub、不会让关节运动")
-                    .font(.system(size: 9))
-                    .foregroundStyle(palette.faint)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -198,7 +191,7 @@ struct CalibrationPage: View {
                 EmptyStateView(
                     symbol: "slider.horizontal.3",
                     title: "还没有标定结果",
-                    detail: "在左侧选择关节并填写期望/实测角度，生成候选 offset；过程不会写机器人。"
+                    detail: "在左侧选择关节并填写期望与实测角度，计算偏差并生成候选 offset 补丁。"
                 )
             }
         }
@@ -210,13 +203,13 @@ struct CalibrationPage: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.clockwise").foregroundStyle(palette.muted)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("apply 之后复检").font(.system(size: 12, weight: .bold))
-                        Text("只读读取当前 offset 并比对；不校验机械真值")
+                        Text("应用补丁后复检").font(.system(size: 12, weight: .bold))
+                        Text("读取当前 offset 并核对是否与目标值一致")
                             .font(.system(size: 9.5))
                             .foregroundStyle(palette.faint)
                     }
                     Spacer()
-                    Pill(text: "人工在环", tone: "orange")
+                    Pill(text: "人工确认", tone: "orange")
                 }
                 HStack(spacing: 10) {
                     LabeledField("关节 ID") {
@@ -353,7 +346,7 @@ struct CalibrationPage: View {
                 }
                 CalloutView(
                     tone: "warn",
-                    text: "控制读不是运动。只执行 StateJump setStatus → reset 刷新缓存，不发布运动、不改扭矩；但会短暂占用 BodyHub 状态机，每次都必须由你批准。",
+                    text: "读取时将短暂刷新 22 个关节角度并自动释放状态机，每一步均需现场确认机器人已支撑稳固。",
                     symbol: "exclamationmark.triangle"
                 )
                 VStack(alignment: .leading, spacing: 4) {
@@ -424,14 +417,8 @@ struct CalibrationPage: View {
                     Image(systemName: "camera").foregroundStyle(palette.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("手机测量辅助").font(.system(size: 12, weight: .bold))
-                        Text("单张手持照片不能作为绝对零位")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(palette.faint)
                     }
                 }
-                Text("在仓库根目录运行 node tools/phone-camera/server.js，手机与电脑连同一 Wi-Fi，用页面标出基座参考线和连杆方向。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(palette.muted)
                 HStack(spacing: 6) {
                     Text("node tools/phone-camera/server.js")
                         .font(.system(size: 10, design: .monospaced))
@@ -477,10 +464,10 @@ struct CalibrationPage: View {
                         manualStep("启动本地服务", "node tools/phone-camera/server.js，终端会打印局域网地址。")
                         manualStep("连接", "手机和电脑连接同一 Wi-Fi，打开该地址。")
                         manualStep("测量", "固定手机，画面包含基座参考线；标出参考线两点和连杆两点，提交测量。")
-                        manualStep("使用", "把生成的 calibration/captures/capture-*.json 选进零位标定表单。")
+                        manualStep("使用", "把生成的 calibration/captures/capture-*.json 填进零位标定表单。")
                         CalloutView(
                             tone: "info",
-                            text: "手机页面只做人工测量辅助：手机要固定、画面要有基座参考线；手持单张照片不能当绝对零位真值。",
+                            text: "测量时请固定手机并确保画面包含基座参考线，便于计算相对角度并用于标定参考。",
                             symbol: "info.circle"
                         )
                     }

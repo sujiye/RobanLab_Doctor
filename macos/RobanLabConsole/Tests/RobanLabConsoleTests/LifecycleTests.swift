@@ -257,9 +257,19 @@ final class LifecycleTests: XCTestCase {
         XCTAssertNil(app.sheet, "全部连接成功后应关闭弹窗")
 
         app.disconnectRobot(host: "192.0.2.10")
+        // 断开走服务端权威：等待 /api/disconnect 返回后再检查剩余机器人。
+        var removed = false
+        for _ in 0..<60 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if app.activeSession?.robots.map({ $0.host }) == ["192.0.2.11"] {
+                removed = true
+                break
+            }
+        }
+        XCTAssertTrue(removed, "断开一台后应只保留其余机器人")
         XCTAssertEqual(app.activeSession?.robots.map { $0.host }, ["192.0.2.11"])
         XCTAssertEqual(app.activeSession?.robot?.displayAlias, "robot-2", "断开主机器人后剩余机器人接任主机器人")
-        // 等后台断开请求完成，避免影响后续测试的端口关闭
+        // 等后台状态刷新完成，避免影响后续测试的端口关闭
         try await Task.sleep(nanoseconds: 300_000_000)
 
         ServerLauncher.stopLaunchedServer()

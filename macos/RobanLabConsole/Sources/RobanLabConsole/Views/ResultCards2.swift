@@ -79,8 +79,8 @@ struct CalibrationCardsView: View {
             symbol: "slider.horizontal.3",
             tone: planBlocked ? "fail" : "orange",
             title: "零位标定 · ID\(joint.map(String.init) ?? "—")",
-            sub: "\(plan?.layer ?? measurement?.layer ?? "pose") 层 · 人工在环 · \(measurement?.source == "phone" ? "手机测量" : "人工测量")",
-            tools: AnyView(Pill(text: planBlocked ? "BLOCKED" : "OFFSET ONLY", tone: planBlocked ? "fail" : "orange"))
+            sub: "\(plan?.layer ?? measurement?.layer ?? "pose") 层 · 人工确认 · \(measurement?.source == "phone" ? "手机测量" : "人工测量")",
+            tools: AnyView(Pill(text: planBlocked ? "已阻断" : "仅计算偏移", tone: planBlocked ? "fail" : "orange"))
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 KVRow(key: "期望角度", value: "\(Fmt.number(plan?.expectedAngle ?? measurement?.expectedAngle, digits: 2))°", mono: true)
@@ -106,9 +106,9 @@ struct CalibrationCardsView: View {
         ResultCard(
             symbol: "bolt",
             tone: "amber",
-            title: "候选 offset 已生成",
-            sub: "\(offset.layer ?? "pose") 层 · ID\(offset.jointId.map(String.init) ?? "—") · 只生成补丁，不写机器人",
-            tools: AnyView(Pill(text: "HUMAN APPLY", tone: "orange"))
+            title: "零位偏移补丁已生成",
+            sub: "\(offset.layer ?? "pose") 层 · ID\(offset.jointId.map(String.init) ?? "—") · 已生成偏移补丁与应用脚本",
+            tools: AnyView(Pill(text: "需人工应用", tone: "orange"))
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -136,9 +136,9 @@ struct CalibrationCardsView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array([
-                        "由你审阅 \(Fmt.fileName(offset.applyScriptPath))，在机器人上手动运行。",
-                        "手动重启 BodyHub（或在厂家流程下重新加载 offset）。agent 不会重启。",
-                        "把关节放回同一参考姿态，再运行 offset 复检并人工目视确认。"
+                        "在机器人上审阅并运行 \(Fmt.fileName(offset.applyScriptPath)) 应用偏移补丁。",
+                        "重启 BodyHub 或按厂家流程重新加载 offset 配置。",
+                        "将关节回到参考姿态，运行 offset 复检并现场核对机械角度。"
                     ].enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .top, spacing: 6) {
                             Text("\(index + 1)")
@@ -156,7 +156,7 @@ struct CalibrationCardsView: View {
                     SectionTitle(symbol: "doc.text", "生成的文件")
                     ArtifactButton(path: offset.backupPath, label: "原始 offset 备份")
                     ArtifactButton(path: offset.patchPath, label: "候选 offset 补丁")
-                    ArtifactButton(path: offset.applyScriptPath, label: "人工 apply 脚本（agent 不执行）", symbol: "terminal")
+                    ArtifactButton(path: offset.applyScriptPath, label: "手动应用脚本（apply-offset）", symbol: "terminal")
                 }
 
                 HStack(spacing: 6) {
@@ -182,13 +182,13 @@ struct CalibrationCardsView: View {
             tone: ok ? "accent" : "fail",
             title: "offset 复检",
             sub: "只读比对 \(verify.layer ?? "pose") 层 · ID\(verify.jointId.map(String.init) ?? "—")",
-            tools: AnyView(Pill(text: ok ? "MATCH" : "CHECK", tone: ok ? "ok" : "fail"))
+            tools: AnyView(Pill(text: ok ? "匹配" : "待核查", tone: ok ? "ok" : "fail"))
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 KVRow(key: "当前 offset", value: "\(Fmt.number(verify.currentOffset, digits: 2))°", mono: true)
                 KVRow(key: "期望 offset", value: "\(Fmt.number(verify.expectedOffset, digits: 2))°", mono: true)
                 KVRow(key: "容差", value: "\(Fmt.number(verify.tolerance, digits: 2))°", mono: true)
-                CalloutView(tone: "info", text: "offset 数值匹配不等于机械零点正确：仍需人工在参考姿态复测实际角度。", symbol: "eye")
+                CalloutView(tone: "info", text: "数值匹配后，请在参考姿态下目视复核关节机械位置。", symbol: "eye")
             }
         }
     }
@@ -432,7 +432,7 @@ struct VisualCardsView: View {
                 if let workflow = diagnosis.recommendedWorkflow, !workflow.isEmpty {
                     CalloutView(tone: "info", text: "推荐下一步：\(workflow)", symbol: "arrow.right")
                 }
-                Text("不能仅凭图片断言电机/编码器损坏；视觉诊断只读，白名单动作仍需用户确认。")
+                Text("结合照片、现场描述与运行数据交叉定位可能原因；遇冒烟、焦味或过热请先断电。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(palette.faint)
             }
@@ -466,23 +466,23 @@ struct JointIdentifyCardView: View {
         let status = result.jointIdentify?.status ?? "unknown"
         switch status {
         case "baseline_saved":
-            return StatusMeta(title: "基线已保存", tone: "ok", text: "22 个关节的软件缓存角已记录。现在请手动大幅转动一个关节，其他关节保持不动。")
+            return StatusMeta(title: "基线已保存", tone: "ok", text: "22 个关节的当前角度已记录。现在请手动大幅转动一个关节，其他关节保持不动。")
         case "identified":
             return StatusMeta(title: "已识别关节", tone: "ok", text: "按变化量最大的关节作为候选。请确认后，把它手动放到正确零点。")
         case "ambiguous":
-            return StatusMeta(title: "无法唯一识别", tone: "warn", text: "多个关节同时变化。请只转动一个关节，或重新做 baseline。")
+            return StatusMeta(title: "无法唯一识别", tone: "warn", text: "多个关节同时变化。请只转动一个关节，或重新读取基线。")
         case "no_clear_motion":
-            return StatusMeta(title: "没有明显变化", tone: "warn", text: "最大变化小于 1.5°。确认关节已解锁/可自由转动，并再大幅转动一次。")
+            return StatusMeta(title: "没有明显变化", tone: "warn", text: "最大变化小于 1.5°。请确认关节可自由转动，再大幅转动一次。")
         case "need_baseline":
-            return StatusMeta(title: "需要先做 baseline", tone: "warn", text: "还没有基线数据，先读取一次 22 个关节。")
+            return StatusMeta(title: "需要先读取基线", tone: "warn", text: "尚未记录基线数据，请先读取一次 22 个关节角度。")
         case "zero_captured":
-            return StatusMeta(title: "零点角度已读取", tone: "ok", text: "可以把 zeroAngle 作为实际角度，生成候选 offset。")
+            return StatusMeta(title: "零点角度已读取", tone: "ok", text: "可使用本次零位读数作为实际角度，生成零位偏移补丁。")
         case "blocked":
-            return StatusMeta(title: "控制读被阻止", tone: "fail", text: "缺少用户批准或安全前置条件不满足。")
+            return StatusMeta(title: "读取已阻止", tone: "fail", text: "缺少现场确认或前置条件未满足。")
         case "release_failed":
-            return StatusMeta(title: "状态机未释放", tone: "fail", text: "立即停止，人工确认 BodyHub 状态后再决定是否继续。")
+            return StatusMeta(title: "状态机未释放", tone: "fail", text: "请立即停止，人工确认机器人状态后再决定是否继续。")
         case "refresh_failed":
-            return StatusMeta(title: "刷新读取失败", tone: "fail", text: "本次控制读失败，不要继续标定。")
+            return StatusMeta(title: "刷新读取失败", tone: "fail", text: "本次角度读取失败，请先排查后再继续标定。")
         default:
             return StatusMeta(title: status, tone: "warn", text: result.jointIdentify?.message ?? "")
         }
@@ -497,8 +497,8 @@ struct JointIdentifyCardView: View {
                 symbol: meta.tone == "fail" ? "xmark.circle" : (meta.tone == "warn" ? "exclamationmark.triangle" : "cpu"),
                 tone: meta.tone,
                 title: "关节 ID 识别 · \(meta.title)",
-                sub: "控制读：StateJump setStatus → reset · 不运动、不改扭矩",
-                tools: AnyView(Pill(text: data.status ?? "unknown", tone: meta.tone))
+                sub: "刷新 22 关节角度读数并自动释放状态机",
+                tools: AnyView(Pill(text: meta.title.isEmpty ? "待确认" : meta.title, tone: meta.tone))
             ) {
                 VStack(alignment: .leading, spacing: 9) {
                     CalloutView(
@@ -507,7 +507,7 @@ struct JointIdentifyCardView: View {
                         symbol: meta.tone == "fail" ? "xmark.circle" : "info.circle"
                     )
                     if !candidates.isEmpty {
-                        SectionTitle(symbol: "activity", "变化量前 5 名")
+                        SectionTitle(symbol: "figure.run", "变化量前 5 名")
                         ForEach(Array(candidates.prefix(5).enumerated()), id: \.offset) { index, candidate in
                             HStack(spacing: 7) {
                                 Text("ID\(candidate.jointId)")
@@ -526,7 +526,7 @@ struct JointIdentifyCardView: View {
                                     .font(.system(size: 9.5, design: .monospaced))
                                     .frame(width: 56, alignment: .trailing)
                                 if index == 0 {
-                                    Pill(text: "TOP", tone: "accent")
+                                    Pill(text: "首选", tone: "accent")
                                 }
                             }
                         }
@@ -534,7 +534,7 @@ struct JointIdentifyCardView: View {
                     if data.status == "zero_captured", let zero = data.zeroAngle {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("软件角度 zeroAngle")
+                                Text("当前零位读数")
                                     .font(.system(size: 9))
                                     .foregroundStyle(palette.muted)
                                 Text("\(Fmt.number(zero, digits: 2))°")
@@ -587,7 +587,7 @@ struct JointIdentifyCardView: View {
                             }
                             .btn(.primary, small: true)
                         } else if data.status == "zero_captured" {
-                            Button("用此角度生成 offset") {
+                            Button("用此角度生成零位偏移补丁") {
                                 app.calibrationForm.jointId = data.jointId ?? 7
                                 app.calibrationForm.actualAngle = Fmt.number(data.zeroAngle, digits: 2)
                                 app.calibrationForm.sign = -1
@@ -595,14 +595,14 @@ struct JointIdentifyCardView: View {
                             }
                             .btn(.amber, small: true)
                         } else if ["ambiguous", "no_clear_motion", "need_baseline", "refresh_failed"].contains(data.status ?? "") {
-                            Button("重新 baseline") { app.requestControl(phase: "baseline", jointId: nil) }
+                            Button("重新读取基线") { app.requestControl(phase: "baseline", jointId: nil) }
                                 .btn(.secondary, small: true)
                             Button("再识别一次") { app.requestControl(phase: "diff", jointId: nil) }
                                 .btn(.primary, small: true)
                         }
                         Spacer()
                     }
-                    Text("控制读会短暂占用 BodyHub 状态机并立即 reset；每次读取都需要逐次批准。失败时不要继续标定。")
+                    Text("本次操作会刷新 22 个关节角度读数并自动释放状态机，每次读取需逐次确认。")
                         .font(.system(size: 9.5))
                         .foregroundStyle(palette.faint)
                 }

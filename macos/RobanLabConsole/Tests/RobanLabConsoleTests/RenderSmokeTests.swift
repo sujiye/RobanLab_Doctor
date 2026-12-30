@@ -139,6 +139,149 @@ final class RenderSmokeTests: XCTestCase {
         XCTAssertNotNil(image)
     }
 
+    @MainActor
+    func testMotionAndFleetPagesRender() throws {
+        // 运动测试页：目录、故障草稿、隔离确认、验机队列、预演审批、执行结果与历史都渲染一次。
+        let app = AppState()
+        let jointsJSON = (1...22).map { id -> String in
+            let group: String
+            if id <= 6 { group = "left_leg" }
+            else if id <= 12 { group = "right_leg" }
+            else if id <= 15 { group = "right_arm" }
+            else if id <= 18 { group = "left_arm" }
+            else if id <= 20 { group = "gripper" }
+            else { group = "head" }
+            let suspension = id <= 12 ? "true" : "false"
+            return "{\"id\":\(id),\"label\":\"关节 J\(id)\",\"group\":\"\(group)\",\"requiresSuspension\":\(suspension)}"
+        }.joined(separator: ",")
+        let suspensionKeysJSON = "[" + MotionTestOptions.suspensionKeys.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+        let registryJSON = """
+        {
+          "ok": true,
+          "joints": [\(jointsJSON)],
+          "cases": [
+            {"testId":"SJ-01","version":1,"jointIds":[1],"mode":"single_axis","lifecycle":"draft","requiresSuspension":true,"title":"单轴慢速摆动","testedJointIds":[1],"observationChecklist":["核对实际关节、方向和幅度","观察保持下垂、异响和打滑"]},
+            {"testId":"SJ-04","version":1,"jointIds":[4],"mode":"single_axis","lifecycle":"hardware_approved","requiresSuspension":true,"title":"左膝屈伸"}
+          ],
+          "mappingVersion": 1,
+          "suspensionKeys": \(suspensionKeysJSON),
+          "symptomCatalog": [{"key":"knee","label":"膝盖","text":"膝盖弯曲 / 伸直"}]
+        }
+        """
+        let pointsJSON = (0..<22).map { index -> String in
+            let x = Double(index % 6 - 3) * 0.06
+            let y = 0.4 - Double(index / 6) * 0.1
+            return "{\"x\":\(x),\"y\":\(y),\"z\":0}"
+        }.joined(separator: ",")
+        let previewJSON = """
+        {
+          "ok": true,
+          "testCase": {"testId":"SJ-01","version":1,"jointIds":[1],"mode":"single_axis","lifecycle":"draft","requiresSuspension":true,"title":"单轴慢速摆动","observationChecklist":["核对实际关节、方向和幅度","观察保持下垂、异响和打滑"]},
+          "params": {"amplitudeDeg":8,"speedDegPerSec":8,"scale":1},
+          "plan": {"samples":[{"t":0,"targets":{"1":0}},{"t":0.5,"targets":{"1":8}}],"timeoutSec":12,"jointIds":[1]},
+          "trajectoryHash": "0123456789abcdef0123456789abcdef",
+          "previewFrames": [{"t":0,"anglesDeg":[0]},{"t":0.5,"anglesDeg":[8]}],
+          "schematicFrames": [{"t":0,"joints":[\(pointsJSON)]},{"t":0.5,"joints":[\(pointsJSON)]}],
+          "warning": "SJ-01 为草案用例，需要悬吊保护后才能执行。",
+          "stopInstructions": "现场按下急停并断开动力 / 调用取消接口",
+          "phaseTimeline": [{"index":0,"phase":"sweep","label":"动作 1","startSec":0,"reachSec":0.5,"holdEndSec":0.9,"targets":{"1":8}}],
+          "requiredApprovals": {"suspensionRequired":true,"commissioningRequired":false,"suspensionKeys":\(suspensionKeysJSON)},
+          "disabledJointIds": [4,14],
+          "motionPlanId": "plan-smoke-motion",
+          "mode": "simulate",
+          "expiresAt": \(Date().timeIntervalSince1970 * 1000 + 1200000)
+        }
+        """
+        app.motion.registry = try JSONDecoder().decode(MotionRegistry.self, from: Data(registryJSON.utf8))
+        let preview = try JSONDecoder().decode(MotionPrepared.self, from: Data(previewJSON.utf8))
+        app.motion.casePreview = preview
+        app.motion.prepared = preview
+        app.motion.selectedCaseId = "SJ-01"
+        app.motion.selectedJoints = [4, 14]
+        app.motion.faultText = "右胳膊平举抬不起来，左膝盖弯不了"
+        app.motion.approval.operatorPresent = true
+        app.motion.approval.stopPlan = "现场按下急停"
+        app.motion.faultDraft = try JSONDecoder().decode(MotionFaultDraft.self, from: Data("""
+        {"ok":true,"draftId":"fd-smoke","status":"pending_confirmation","source":"rules","resolvedJointIds":[4,14],
+         "matches":[{"id":14,"plainName":"右肩外展（右臂向体侧平举展开）","clause":"右胳膊平举","reason":"涉及平举动作","mappingStatus":"pending_hardware_check"}],
+         "unmatched":[],"needsClarification":false}
+        """.utf8))
+        app.motion.confirmation = try JSONDecoder().decode(MotionConfirmation.self, from: Data("""
+        {"ok":true,"status":"confirmed","faultConfirmationId":"fc-smoke","confirmedJointIds":[4,14],"effectiveDisabledJointIds":[4,14],"savedToFleet":false,"expiresAt":\(Date().timeIntervalSince1970 * 1000 + 1200000)}
+        """.utf8))
+        app.motion.plan = try JSONDecoder().decode(MotionPlanSuiteResponse.self, from: Data("""
+        {"ok":true,"status":"confirmed","supportMode":"ground_then_suspended","disabledJointIds":[4,14],"needsSuspension":true,
+         "steps":[{"stepNo":1,"group":"head","testId":"SJ-01","title":"单轴慢速摆动","testedJointIds":[1],"requiresSuspension":true,"recommendedParams":{"amplitudeDeg":8,"speedDegPerSec":8,"scale":1},"decisionReason":"避开已隔离的 J4、J14"}],
+         "manualOrRepair":[{"jointId":4,"title":"左膝需人工检查","reason":"已隔离关节不作为运动测试目标"}],
+         "decisionTree":[{"testId":"SJ-01","reason":"优先标准单轴"}]}
+        """.utf8))
+        app.motion.record = try JSONDecoder().decode(MotionExecutionRecord.self, from: Data("""
+        {"ok":true,"executionId":"exec-smoke-1234","testId":"SJ-01","mode":"simulate","startedAt":"2026-12-30T01:02:03.000Z",
+         "verdict":"pass","triage":"student_software",
+         "evaluation":{"verdict":"pass","triage":"student_software","softwareStatus":"ok","feedbackSource":"simulated_kinematics",
+           "reasons":["仿真反馈与目标一致"],"joints":[{"id":1,"dataQuality":"valid","maxAbsErrorDeg":0.21,"rmseDeg":0.11,"endpointErrorDeg":0.08,"holdDriftDeg":0.02,"returnErrorDeg":0.03,"responseDelayMs":40,"sampleRateHz":50,"withinThresholds":true}]},
+         "result":{"stoppedSafely":true,"cancelled":false,"controlReleased":true,"durationMs":7200,"errors":[]},
+         "observation":{"physicalMotionMatchesPreview":true,"directionCorrect":true,"unusualNoiseOrSlip":false,"notes":"运动平稳"}}
+        """.utf8))
+        app.motion.executions = [app.motion.record!]
+
+        // 离屏渲染时 ScrollView 只绘制当前窗口；用非滚动内容验证同一套视图树。
+        let motionImage = render(
+            MotionPageContent()
+                .background(Palette.light.bg)
+                .environmentObject(app)
+                .environment(\.palette, .light),
+            width: 1180,
+            height: 3400
+        )
+        save(motionImage, "robanlab-render-motion")
+        XCTAssertNotNil(motionImage)
+
+        // 实验室台账：台账表格、只读对比结果、批量体检与验收报告。
+        let fleetApp = AppState()
+        let fleetJSON = """
+        {
+          "ok": true,
+          "robots": [
+            {"id":"robot-1","name":"一号","host":"192.168.1.20","user":"lemon","port":22,"model":"Roban 2.0","disabledJointIds":[4,14],"notes":"左膝与右肩",
+             "lastSelfcheck":{"at":"2026-12-30T01:02:03.000Z","checkedHost":"192.168.1.20","staleForCurrentHost":false,"status":"warn","summary":{"ok":18,"warn":2,"fail":0,"unknown":0},"criticalUnknown":false,"criticalUnknownIds":[],"reportPath":"reports/fleet/selfcheck-robot-1.md"},
+             "lastMotion":{"at":"2026-12-29T10:00:00.000Z","verdict":"pass","verdictLabel":"通过","testedCount":18,"passedCount":17}},
+            {"id":"robot-2","name":"二号","host":"192.168.1.21","user":"lemon","port":22,"model":"Roban 2.0","disabledJointIds":[],
+             "lastSelfcheck":{"at":"2026-12-20T01:02:03.000Z","checkedHost":"192.168.1.99","staleForCurrentHost":true,"status":"ok","summary":{"ok":20,"warn":0,"fail":0}}},
+            {"id":"robot-3","name":"三号","host":"192.168.1.22","user":"lemon","port":22,"model":"Roban 2.0","disabledJointIds":[]}
+          ],
+          "summary": {"total":3,"checked":1,"healthy":0,"warn":1,"fail":0,"unreachable":0,"staleSelfcheck":1,"withDisabledJoints":1}
+        }
+        """
+        let fleetPayload = try JSONDecoder().decode(FleetPayload.self, from: Data(fleetJSON.utf8))
+        fleetApp.applyFleetPayload(fleetPayload)
+        fleetApp.fleet.loaded = true
+        fleetApp.fleet.selected = ["robot-1", "robot-2"]
+        fleetApp.fleet.compareResult = try JSONDecoder().decode(FleetCompareResult.self, from: Data("""
+        {"ok":true,"comparisonId":"cmp-smoke","robots":[{"id":"robot-1","online":true,"model":"Roban 2.0"},{"id":"robot-2","online":false,"model":"UNKNOWN"}],
+         "matrix":[{"id":"camera.chin","values":["ok","offline"],"affected":["robot-2"],"verdict":"isolated"}],
+         "reason":"存在离线设备，禁止退回单机修复。","reportPath":"reports/fleet/compare-cmp-smoke.md"}
+        """.utf8))
+        fleetApp.fleet.batch = try JSONDecoder().decode(FleetBatch.self, from: Data("""
+        {"id":"batch-smoke","status":"completed","startedAt":"2026-12-30T01:02:03.000Z","finishedAt":"2026-12-30T01:03:03.000Z","concurrency":3,"total":2,"completed":2,
+         "items":[{"id":"robot-1","host":"192.168.1.20","status":"ok","summary":{"ok":18,"warn":2,"fail":0},"reportPath":"reports/fleet/selfcheck-robot-1.md"},
+                  {"id":"robot-2","host":"192.168.1.21","status":"unreachable","error":"连接超时"}]}
+        """.utf8))
+        fleetApp.fleet.report = try JSONDecoder().decode(FleetReport.self, from: Data("""
+        {"ok":true,"robotId":"robot-1","host":"192.168.1.20","overallStatus":"注意","recommendation":"建议先人工复核 J4 膝关节后再执行悬吊验机。","reportPath":"reports/fleet/acceptance-robot-1.md","markdown":"# 单机综合验收报告\\n\\n## 结论\\n- 状态：注意，建议人工复核。"}
+        """.utf8))
+        let fleetImage = render(
+            FleetPageContent()
+                .background(Palette.light.bg)
+                .environmentObject(fleetApp)
+                .environment(\.palette, .light),
+            width: 1180,
+            height: 2400
+        )
+        save(fleetImage, "robanlab-render-fleet")
+        XCTAssertNotNil(fleetImage)
+    }
+
     static let runSample = """
     {
       "summary": {"ok": 18, "warn": 2, "fail": 1, "unknown": 1},
@@ -256,4 +399,81 @@ final class RenderSmokeTests: XCTestCase {
         save(connectImage, "robanlab-render-connect-multi")
         XCTAssertNotNil(connectImage)
     }
+
+    func testKnowledgeSafetyAndMotionBannerRender() throws {
+        let app = AppState()
+        let kbJSON = """
+        {"ok":true,"cases":[{"id":"camera-chin-startup-order","file":"kb/cases/camera-chin-startup-order.json","title":"下巴相机启动顺序","component":"camera.chin","autoRepairable":true,"checkIds":["camera_chin","usb_cam_device"],"source":"seed","stats":{"attempts":2,"successes":2},"degraded":false,"recurrences":0}],
+         "events":[{"ts":"2026-12-30T09:00:00.000Z","kind":"repair-attempt","unitId":"U1","caseId":"camera-chin-startup-order","status":"success","note":"复检通过"}],
+         "summary":{"cases":1,"autoRepairable":1,"degraded":0,"learned":0,"attempts":2,"successes":2,"events":1,"successRate":100}}
+        """
+        app.kb = try JSONDecoder().decode(KBPayload.self, from: Data(kbJSON.utf8))
+        let catalogJSON = """
+        {"ok":true,"K1":{"robotProfiles":[{"profileId":"roban_1_0","robotModel":"Roban 1.0","reviewStatus":"verified_with_lab_unit","os":"Ubuntu 16.04 LTS","rosDistro":"kinetic","preferredPython":"python"}],"rosNodesCount":12,"interfaceCount":34},
+         "K2":{"experiments":[{"id":"general_check","name":"通用实验前整机只读自检","courseWeeks":["全学期"],"mode":"hardware","summary":"未指定具体实验时的默认无副作用基线检查。","relatedPackages":["usb_cam"],"requiredChecks":["ssh"]}]},
+         "K3":{"documents":[{"doc":"manual.pdf","title":"Roban 用户手册","sourceKind":"official_manual","pages":120,"chunks":400},{"doc":"digest.md","title":"核心源码摘要","sourceKind":"source_digest","pages":40,"chunks":90}]},
+         "K4":{"casesCount":1}}
+        """
+        app.kbCatalog = try JSONDecoder().decode(KnowledgeCatalog.self, from: Data(catalogJSON.utf8))
+        let heatJSON = """
+        {"ok":true,"generatedAt":"2026-12-30T09:11:33.615Z","axes":{"rows":[{"id":"K1","label":"K1 设备档案与基线","shortLabel":"K1 设备基线"},{"id":"K2","label":"K2 课程实验档案","shortLabel":"K2 实验档案"},{"id":"K3","label":"K3 官方手册与源码摘要","shortLabel":"K3 手册/源码"},{"id":"K4","label":"K4 历史故障案例库","shortLabel":"K4 经验案例"}],"cols":[{"id":"camera","label":"视觉与相机"},{"id":"servo_joint","label":"舵机与关节"},{"id":"bodyhub_ros","label":"BodyHub 与 ROS"}]},
+         "matrix":[{"rowId":"K1","layer":"K1","colId":"camera","colLabel":"视觉与相机","calls":3,"hits":2,"citations":2,"hitRate":66.7,"intensity":1,"topCitations":[{"targetId":"roban_1_0","targetTitle":"设备档案：Roban 1.0","calls":2,"hits":2,"pages":[3]}]},
+                   {"rowId":"K2","layer":"K2","colId":"servo_joint","colLabel":"舵机与关节","calls":1,"hits":1,"citations":1,"hitRate":100,"intensity":0.33,"topCitations":[]}],
+         "topItems":[{"id":"roban_1_0","title":"设备档案：Roban 1.0","layer":"K1","calls":2,"hits":2,"hitRate":100,"pages":[3],"lastUsedAt":"2026-12-30T09:00:00Z"}],
+         "recentCitations":[{"ts":"2026-12-30T09:00:00Z","layer":"K1","targetId":"roban_1_0","targetTitle":"设备档案：Roban 1.0","domain":"boot_system","domainLabel":"开机镜像与系统","caller":"api_search","query":"offset"}],
+         "totals":{"totalCalls":4,"totalHits":3,"totalCitations":3,"hitRate":75,"activeLayers":2,"uniqueTargets":1,"maxCellCalls":3}}
+        """
+        app.kbHeatmap = try JSONDecoder().decode(KBHeatmap.self, from: Data(heatJSON.utf8))
+        app.kbSearchQuery = "下巴相机"
+        let searchJSON = """
+        {"ok":true,"query":"下巴相机","domain":"camera","layers":{"K1":[{"layer":"K1","sourceKind":"topics_services","id":"ros-node:/chin_camera","title":"官方节点 /chin_camera","snippet":"发布: /chin_camera/image；下巴相机故障时该 topic 应仍有数据","score":15}]}}
+        """
+        app.kbSearchResult = try JSONDecoder().decode(KBSearchResult.self, from: Data(searchJSON.utf8))
+
+        let kbView = KBPageContent()
+            .environmentObject(app)
+            .environment(\.palette, .light)
+            .background(Palette.light.bg)
+        let kbImage = render(kbView, width: 1180, height: 2800)
+        save(kbImage, "robanlab-render-kb")
+        XCTAssertNotNil(kbImage)
+
+        app.kbSourceDetail = KBSourceDetail(
+            layer: "K1",
+            query: "Roban 1.0",
+            exactId: "roban_1_0",
+            items: [KBSourceItem(layer: "K1", id: "roban_1_0", title: "Roban 1.0", snippet: "系统环境：Ubuntu 16.04 LTS\nROS 发行版：kinetic\n默认 Python：python\n核对状态：实机已核对", page: nil, sourceKind: "robot_profile", isPrimary: true)],
+            relatedItems: [KBSourceItem(layer: "K1", id: "roban_2_pro", title: "Roban 2 Pro", snippet: "相关资料示例", page: nil, sourceKind: "robot_profile", isPrimary: false)],
+            error: ""
+        )
+        let sourceView = KBSourceDetailOverlay(detail: app.kbSourceDetail!)
+            .environmentObject(app)
+            .environment(\.palette, .dark)
+        let sourceImage = render(sourceView, width: 760, height: 560)
+        save(sourceImage, "robanlab-render-kb-source")
+        XCTAssertNotNil(sourceImage)
+        app.kbSourceDetail = nil
+
+        let safetyView = SafetyPageContent()
+            .environmentObject(app)
+            .environment(\.palette, .light)
+            .background(Palette.light.bg)
+        let safetyImage = render(safetyView, width: 1180, height: 760)
+        save(safetyImage, "robanlab-render-safety")
+        XCTAssertNotNil(safetyImage)
+
+        app.motion.executing = true
+        app.motion.executingTestId = "SJ-01"
+        app.motion.cancelState = "cancel_requested"
+        let bannerView = MotionExecutionBanner()
+            .environmentObject(app)
+            .environment(\.palette, .dark)
+        let bannerImage = render(bannerView, width: 760, height: 44)
+        save(bannerImage, "robanlab-render-motion-banner")
+        XCTAssertNotNil(bannerImage)
+        app.motion.executing = false
+        app.motion.executingTestId = nil
+        app.motion.cancelState = nil
+    }
+
 }

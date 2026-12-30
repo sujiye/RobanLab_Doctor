@@ -49,6 +49,9 @@ struct RootView: View {
                     ServerBanner()
                     Rectangle().fill(palette.line).frame(height: 1)
                 }
+                if app.motion.executing {
+                    MotionExecutionBanner()
+                }
                 Group {
                     if app.route == .chat {
                         ChatView()
@@ -65,6 +68,49 @@ struct RootView: View {
             }
         }
         .background(BlueprintBackground())
+    }
+}
+
+
+/// 全局运动执行横幅：任何页面/弹窗都可见，保证「立即取消运动」随时可点。
+struct MotionExecutionBanner: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(bannerText)
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+            Spacer()
+            if app.route != .motion {
+                Button("查看运动页") {
+                    app.sheet = nil
+                    app.navigate(.motion)
+                }
+                .btn(.secondary, small: true)
+            }
+            Button(app.motion.canceling ? "正在中止…" : "立即取消运动") {
+                Task { await app.cancelMotion() }
+            }
+            .btn(.danger, small: true)
+            .disabled(app.motion.canceling)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(palette.red.opacity(0.12))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.red.opacity(0.45)).frame(height: 1)
+        }
+    }
+
+    private var bannerText: String {
+        var text = "运动测试运行中：" + (app.motion.executingTestId ?? "当前计划")
+        if app.motion.cancelState == "cancel_requested" {
+            text += " · 已发出取消请求，等待停止…"
+        }
+        return text
     }
 }
 
@@ -160,6 +206,10 @@ struct PageHost: View {
             CalibrationPage()
         case .diagnosis:
             DiagnosisPage()
+        case .motion:
+            MotionTestPage()
+        case .fleet:
+            FleetPage()
         case .safety:
             SafetyPage()
         case .chat:

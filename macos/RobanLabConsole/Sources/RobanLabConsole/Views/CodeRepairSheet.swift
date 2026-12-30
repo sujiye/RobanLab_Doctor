@@ -46,6 +46,10 @@ struct CodeRepairBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             targetCard
+            actionAnalysisSection
+            if let inspection = state.inspectResult, state.preview == nil, state.apply == nil {
+                inspectSection(inspection)
+            }
             if let error = state.error, !error.isEmpty {
                 CalloutView(tone: "fail", text: error, symbol: "xmark.circle")
             }
@@ -55,9 +59,7 @@ struct CodeRepairBody: View {
             if state.busy, state.preview == nil, state.apply == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(state.agentRunning
-                         ? "Agent 正在自主取证：只读检查脚本、查手册与知识库…"
-                         : "正在只读检查并生成 Diff 预览…")
+                    Text(busyText)
                         .font(.system(size: 11))
                         .foregroundStyle(palette.muted)
                 }
@@ -78,6 +80,38 @@ struct CodeRepairBody: View {
         .padding(16)
     }
 
+    private var busyText: String {
+        if state.generating {
+            return state.taskMode == "modify"
+                ? "正在按需求生成受控修改补丁…"
+                : "Agent 正在取证并生成修复补丁：只读检查脚本、查手册与知识库…"
+        }
+        if state.agentRunning { return "Agent 正在自主取证：只读检查脚本、查手册与知识库…" }
+        return "正在只读检查并生成 Diff 预览…"
+    }
+
+    // MARK: - 表单绑定
+
+    private var targetBinding: Binding<String> {
+        Binding(get: { app.codeRepair.targetPath }, set: { app.setCodeRepairTarget($0) })
+    }
+
+    private var modeBinding: Binding<String> {
+        Binding(get: { app.codeRepair.requestedMode }, set: { app.setCodeRepairMode($0) })
+    }
+
+    private var taskModeBinding: Binding<String> {
+        Binding(get: { app.codeRepair.taskMode }, set: { app.setCodeRepairTaskMode($0) })
+    }
+
+    private var instructionBinding: Binding<String> {
+        Binding(get: { app.codeRepair.instruction }, set: { app.setCodeRepairInstruction($0) })
+    }
+
+    private var robotBinding: Binding<String> {
+        Binding(get: { app.codeRepair.robotAlias ?? "" }, set: { app.setCodeRepairRobot($0.isEmpty ? nil : $0) })
+    }
+
     // MARK: - 目标文件
 
     private var targetCard: some View {
@@ -89,18 +123,11 @@ struct CodeRepairBody: View {
                         .foregroundStyle(palette.violet)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("目标脚本")
+                        Text("目标脚本与任务模式")
                             .font(.system(size: 11, weight: .bold))
-                        Text(state.targetPath.isEmpty ? "—" : state.targetPath)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(palette.text)
-                            .textSelection(.enabled)
-                            .lineLimit(3)
-                        if let alias = state.robotAlias, !alias.isEmpty {
-                            Text("目标机器人：\(alias)")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(palette.muted)
-                        }
+                        Text(state.robotAlias.map { "目标设备：\($0)" } ?? "支持本地脚本与已连接机器人远端脚本")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(palette.muted)
                     }
                     Spacer()
                     if !state.resolvedMode.isEmpty {
@@ -109,37 +136,195 @@ struct CodeRepairBody: View {
                             tone: state.resolvedMode == "remote" ? "blue" : "muted"
                         )
                     }
-                    Pill(text: "替换 \(state.edits.count) 处", tone: "violet")
+                    if !state.edits.isEmpty {
+                        Pill(text: "替换 \(state.edits.count) 处", tone: "violet")
+                    }
                 }
+                TextField("输入 Python 脚本路径（如 /home/lemon/.../head.py 或本地路径）", text: targetBinding)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .fieldBox()
+                HStack(spacing: 8) {
+                    Picker("", selection: modeBinding) {
+                        Text("自动").tag("auto")
+                        Text("本地").tag("local")
+                        Text("远端").tag("remote")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 180)
+                    Picker("", selection: taskModeBinding) {
+                        Text("故障修复").tag("repair")
+                        Text("按需求修改").tag("modify")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 190)
+                    if let robots = app.activeSession?.robots, !robots.isEmpty {
+                        Picker("", selection: robotBinding) {
+                            Text("主机器人").tag("")
+                            ForEach(robots, id: \.host) { robot in
+                                Text("\(robot.displayAlias) · \(robot.host)").tag(robot.alias ?? robot.host)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 190)
+                    }
+                    Spacer()
+                }
+                TextField(
+                    state.taskMode == "modify"
+                        ? "描述具体修改需求，例如：把摇头幅度降到 ±20°、动作重复两次并在结束时打印完成日志"
+                        : "可选：补充现场现象或报错信息，辅助定位软件参数或动作帧超限",
+                    text: instructionBinding,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .lineLimit(2...4)
+                .fieldBox()
                 if !state.reason.isEmpty {
-                    Text("模型建议：\(state.reason)")
+                    Text("补丁说明：\(state.reason)")
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
                     Button {
-                        Task { await app.runCodeAgent() }
+                        Task { await app.inspectCodeTarget() }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "cpu")
-                            Text(state.agentRunning ? "Agent 运行中…" : "Agent 自主诊断")
+                            Image(systemName: "magnifyingglass")
+                            Text(state.busy && !state.generating ? "检查中…" : "只读检查")
+                        }
+                    }
+                    .btn(.secondary, small: true)
+                    .disabled(state.busy || state.targetPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("只读静态检查：语法、ROS 引用、依赖与课程动作帧静态安全分析，不写文件。")
+                    Button {
+                        Task { await app.generateCodeFix() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: state.taskMode == "modify" ? "wand.and.stars" : "cpu")
+                            Text(generateButtonTitle)
                         }
                     }
                     .btn(.primary, small: true)
-                    .disabled(state.busy)
-                    .help("服务端多轮 Agent：只读检查脚本、查手册与知识库、读本会话最近自检，得出软硬件分流结论；学生软件问题才生成补丁，写入仍需你确认。")
-                    Button("重新预览") {
-                        Task { await app.runCodePreview() }
+                    .disabled(state.busy || state.targetPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("按任务模式调用服务端 Agent 生成受控补丁预览；写入仍需你明确确认。")
+                    if state.apply == nil, !state.edits.isEmpty {
+                        Button("重新预览") {
+                            Task { await app.runCodePreview() }
+                        }
+                        .btn(.secondary, small: true)
+                        .disabled(state.busy)
                     }
-                    .btn(.secondary, small: true)
-                    .disabled(state.busy || state.edits.isEmpty)
                     Spacer()
-                    Text("预览只在服务端内存中生成，不写文件；写入前自动备份到 .roban-doctor-backups/。")
+                    Text("先预览代码差异与动作安全检查，确认写入前自动备份并执行静态复测。")
                         .font(.system(size: 9))
                         .foregroundStyle(palette.faint)
                         .multilineTextAlignment(.trailing)
                 }
             }
+        }
+    }
+
+    private var generateButtonTitle: String {
+        if state.generating { return "生成中…" }
+        return state.taskMode == "modify" ? "AI 按需求生成补丁" : "AI 生成修复补丁"
+    }
+
+    // MARK: - 动作帧静态安全分析
+
+    @ViewBuilder
+    private var actionAnalysisSection: some View {
+        if let analysis = state.effectiveActionAnalysis,
+           (analysis.totalCalls ?? 0) > 0 || !(analysis.findings ?? []).isEmpty {
+            PanelBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        SectionTitle(symbol: "shield", "动作帧静态安全分析")
+                        Spacer()
+                        Pill(text: "调用 \(analysis.totalCalls ?? 0) 处 · \(analysis.totalFrames ?? 0) 帧", tone: "muted")
+                        if (analysis.blockingCount ?? 0) > 0 {
+                            Pill(text: "阻断 \(analysis.blockingCount ?? 0) 项", tone: "fail")
+                        } else {
+                            Pill(text: "限位合规", tone: "ok")
+                        }
+                    }
+                    let findings = analysis.findings ?? []
+                    ForEach(Array(findings.prefix(10).enumerated()), id: \.offset) { _, finding in
+                        actionFindingRow(finding)
+                    }
+                }
+            }
+        }
+    }
+
+    private func actionFindingRow(_ finding: CodeActionFinding) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Pill(text: finding.severityLabel, tone: finding.severityTone)
+            Text(finding.line.map { "L\($0)" } ?? "—")
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(palette.muted)
+                .frame(width: 36, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text((finding.jointId.map { "J\($0) · " } ?? "") + (finding.message ?? finding.ruleId ?? ""))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let suggestion = finding.suggestion, !suggestion.isEmpty {
+                    Text(suggestion)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.faint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func inspectSection(_ inspection: CodeInspectResult) -> some View {
+        PanelBox {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    SectionTitle(symbol: "checklist", "只读检查结果")
+                    Spacer()
+                    if let summary = inspection.summary {
+                        Pill(
+                            text: severityLabel(summary.status),
+                            tone: summary.status == "PASS" ? "ok" : (summary.status == "FAIL" ? "fail" : "warn")
+                        )
+                        Pill(text: "阻断 \(summary.blockingCount ?? 0) · 警告 \(summary.warningCount ?? 0)", tone: "muted")
+                    }
+                }
+                KVRow(key: "文件", value: inspection.targetPath ?? state.targetPath, mono: true)
+                KVRow(key: "行数", value: "\(inspection.lineCount ?? 0)")
+                if let syntax = inspection.syntax {
+                    if syntax.ok == true {
+                        KVRow(key: "语法", value: "通过")
+                    } else if syntax.ok == false {
+                        let line = syntax.line.map { "第 \($0) 行：" } ?? ""
+                        KVRow(key: "语法", value: "未通过 — \(line)\(syntax.message ?? syntax.errorType ?? "")")
+                    } else {
+                        KVRow(key: "语法", value: "未验证 — \(syntax.message ?? syntax.errorType ?? "")")
+                    }
+                }
+                let nonAction = (inspection.findings ?? []).filter { $0.checkId != "ACTION" && $0.ruleId?.hasPrefix("ACTION-") != true }
+                ForEach(Array(nonAction.prefix(10).enumerated()), id: \.offset) { _, finding in
+                    actionFindingRow(finding)
+                }
+            }
+        }
+    }
+
+    private func severityLabel(_ status: String?) -> String {
+        switch status {
+        case "PASS": return "通过"
+        case "FAIL": return "存在阻断"
+        case "WARN": return "存在警告"
+        default: return status ?? "—"
         }
     }
 
@@ -274,8 +459,6 @@ struct CodeRepairBody: View {
                         Pill(text: previewStatusLabel(preview.status), tone: previewStatusTone(preview.status))
                     }
                     KVRow(key: "文件", value: preview.targetPath ?? state.targetPath, mono: true)
-                    KVRow(key: "Base 哈希", value: String((preview.baseHash ?? "").prefix(16)), mono: true)
-                    KVRow(key: "补丁哈希", value: String((preview.proposedHash ?? "").prefix(16)), mono: true)
                     KVRow(key: "改动", value: "+\(preview.diff?.added ?? 0) / -\(preview.diff?.removed ?? 0) 行（\(preview.diff?.hunks ?? 0) 个 hunk）")
                     if let syntax = preview.preflightSyntax {
                         if syntax.ok == true {
@@ -290,6 +473,16 @@ struct CodeRepairBody: View {
                     if let warnings = preview.warnings, !warnings.isEmpty {
                         ForEach(warnings, id: \.self) { warning in
                             CalloutView(tone: "warn", text: warning, symbol: "exclamationmark.triangle")
+                        }
+                    }
+                    if let blocking = preview.newActionBlocking, !blocking.isEmpty {
+                        CalloutView(
+                            tone: "fail",
+                            text: "补丁新增 \(blocking.count) 项动作帧安全阻断，服务端会拒绝写入（UNSAFE_ACTION_PATCH）。",
+                            symbol: "xmark.shield"
+                        )
+                        ForEach(Array(blocking.prefix(10).enumerated()), id: \.offset) { _, finding in
+                            actionFindingRow(finding)
                         }
                     }
                     if preview.canApply != true {
@@ -312,9 +505,6 @@ struct CodeRepairBody: View {
                 .btn(.amber, small: true)
                 .disabled(state.busy || preview.canApply != true)
                 Spacer()
-                Text("写入后只做静态复测，不会自动运行脚本或让机器人运动。")
-                    .font(.system(size: 9))
-                    .foregroundStyle(palette.faint)
             }
         }
     }
@@ -336,7 +526,6 @@ struct CodeRepairBody: View {
                     CalloutView(tone: "warn", text: "静态复测未通过，已自动回滚到备份。", symbol: "arrow.counterclockwise")
                 }
                 KVRow(key: "文件", value: apply.targetPath ?? state.targetPath, mono: true)
-                KVRow(key: "新哈希", value: String((apply.newHash ?? "").prefix(16)), mono: true)
                 KVRow(key: "备份", value: apply.backupPath ?? "—", mono: true)
                 if let delta = apply.delta {
                     KVRow(
@@ -358,11 +547,6 @@ struct CodeRepairBody: View {
                         CalloutView(tone: "warn", text: warning, symbol: "exclamationmark.triangle")
                     }
                 }
-                CalloutView(
-                    tone: "info",
-                    text: "写入后只做静态复测，不会自动运行脚本或让机器人运动；请现场人工验证后再运行。",
-                    symbol: "info.circle"
-                )
             }
         }
     }
@@ -399,10 +583,9 @@ struct CodeRepairBody: View {
                 HStack(spacing: 6) {
                     SectionTitle(symbol: "arrow.counterclockwise", "回滚结果")
                     Spacer()
-                    Pill(text: "ROLLED BACK", tone: "ok")
+                    Pill(text: "已回滚", tone: "ok")
                 }
                 KVRow(key: "文件", value: rollback.targetPath ?? state.targetPath, mono: true)
-                KVRow(key: "恢复哈希", value: String((rollback.restoredHash ?? "").prefix(16)), mono: true)
                 KVRow(key: "来源备份", value: rollback.backupPath ?? "—", mono: true)
                 if let syntax = rollback.verifyAfter?.syntax {
                     KVRow(key: "语法预检", value: syntaxLabel(syntax.ok))
@@ -433,7 +616,7 @@ struct CodeRepairBody: View {
                     VStack(alignment: .leading, spacing: 7) {
                         CalloutView(
                             tone: "warn",
-                            text: "确认回滚？将用备份 \(Fmt.fileName(pending.backupPath)) 覆盖目标文件，并立即做静态复检；不会自动运行脚本。",
+                            text: "确认回滚？将用备份 \(Fmt.fileName(pending.backupPath)) 恢复目标文件并执行静态复检。",
                             symbol: "exclamationmark.triangle"
                         )
                         HStack(spacing: 8) {
@@ -464,7 +647,7 @@ struct CodeRepairBody: View {
                     .foregroundStyle(palette.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text("\(Fmt.dateTime(iso: item.appliedAt)) · \(item.mode ?? "local") · \(item.verificationStatus ?? "—")")
+                Text("\(Fmt.dateTime(iso: item.appliedAt)) · \(item.robotAlias.map { "\($0) · " } ?? "")\(item.mode ?? "local") · \(item.verificationStatus ?? "—")")
                     .font(.system(size: 9))
                     .foregroundStyle(palette.faint)
             }
@@ -493,6 +676,7 @@ struct CodeRepairBody: View {
         case "ready": return "READY"
         case "blocked_syntax": return "SYNTAX BLOCKED"
         case "blocked_forbidden": return "FORBIDDEN"
+        case "blocked_motion_limit": return "ACTION BLOCKED"
         default: return (status ?? "preview").uppercased()
         }
     }
@@ -500,7 +684,7 @@ struct CodeRepairBody: View {
     private func previewStatusTone(_ status: String?) -> String {
         switch status {
         case "ready": return "ok"
-        case "blocked_syntax", "blocked_forbidden": return "fail"
+        case "blocked_syntax", "blocked_forbidden", "blocked_motion_limit": return "fail"
         default: return "muted"
         }
     }

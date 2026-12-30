@@ -14,15 +14,28 @@ struct ComposerView: View {
                 slashMenu
             }
             VStack(spacing: 6) {
-                if app.hasRunningRun, let run = app.runs.values.first(where: { $0.isRunning }) {
+                if app.hasRunningRun {
+                    let runningRun = app.runs.values.first(where: { $0.isRunning })
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text("正在运行：\(run.label)")
+                        Text(runningRun != nil
+                             ? "正在运行：\(runningRun?.label ?? "")"
+                             : (app.motion.executing
+                                ? "运动测试运行中：\(app.motion.executingTestId ?? "当前计划")"
+                                : "任务运行中…"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(palette.muted)
                         Spacer()
-                        Button("停止运行…") { app.requestCancelRun() }
-                            .btn(.ghost, small: true)
+                        if app.motion.executing && runningRun == nil {
+                            Button(app.motion.canceling ? "正在中止…" : "立即取消运动") {
+                                Task { await app.cancelMotion() }
+                            }
+                            .btn(.danger, small: true)
+                            .disabled(app.motion.canceling)
+                        } else {
+                            Button("停止运行…") { app.requestCancelRun() }
+                                .btn(.ghost, small: true)
+                        }
                     }
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
@@ -211,7 +224,8 @@ struct ComposerView: View {
         let intent = Intents.infer(app.composerText)
         if intent.kind == .approval { return "orange" }
         if intent.kind == .workflow && intent.mode == "auto" { return "violet" }
-        if intent.kind == .navigate && (intent.page == "calibration" || intent.page == "diagnosis") { return "violet" }
+        if intent.kind == .navigate && (intent.page == "calibration" || intent.page == "diagnosis" || intent.page == "motion") { return "violet" }
+        if intent.kind == .codeRepair { return "violet" }
         return "muted"
     }
 
@@ -267,6 +281,10 @@ struct ComposerView: View {
                 defer { if accessing { url.stopAccessingSecurityScopedResource() } }
                 do {
                     let data = try Data(contentsOf: url)
+                    guard app.pendingImages.count < 6 else {
+                        app.toast("最多上传 6 张图片", "请先移除已有图片后再添加", tone: "warn")
+                        continue
+                    }
                     app.pendingImages.append(
                         PickedImage(
                             name: url.lastPathComponent,

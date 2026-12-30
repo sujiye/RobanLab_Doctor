@@ -2,135 +2,92 @@ import SwiftUI
 
 struct SafetyPage: View {
     @EnvironmentObject var app: AppState
-    @Environment(\.palette) private var palette
-
-    private let rules: [(String, String)] = [
-        ("IP 只在内存", "机器人地址只保存在本次客户端进程会话中；不写知识库、日志、报告或本地偏好。"),
-        ("先计划，再执行", "真实修复必须先在 20 分钟内完成一次只读计划；服务端会复核计划来源、机器人地址与安全审查。"),
-        ("执行要二次确认", "确认弹窗列出动作、前置条件、知识库案例与安全结论；演示模式和被阻止计划不能执行。"),
-        ("控制读逐次批准", "关节 ID 识别每一阶段都会单独弹窗，说明 StateJump setStatus → reset 的影响与停止方式。"),
-        ("运动必须有停止方案", "含运动动作时，确认框强制填写立即停止方式；关闭窗口/断开 SSH 不算停止。"),
-        ("知识库 IP 脱敏", "读取知识库时界面会掩码 IPv4，写入由后端自动做 [REDACTED_IP]。")
-    ]
-
-    private let confirmRows: [(String, String)] = [
-        ("只读查询", "无需确认"),
-        ("白名单修复", "计划 + 二次确认"),
-        ("控制读", "逐次批准"),
-        ("运动", "逐次批准 + 停止方式"),
-        ("写 offset / 重启", "agent 不执行")
-    ]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PageHeaderView(
-                    kicker: "SAFETY",
-                    title: "安全规则",
-                    desc: "ATTENTION 是最高优先级约束。每次运行前，后端都会重新读取并计算 SHA-256；文件缺失或为空时拒绝执行。",
+            SafetyPageContent()
+        }
+        .task { if app.attention == nil { await app.loadAttention() } }
+    }
+}
+
+/// 安全须知主体（无 ScrollView 包裹，便于用 ImageRenderer 做离屏冒烟渲染）。
+struct SafetyPageContent: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    private let guidelines: [(String, String)] = [
+        ("现场异常先断电", "遇冒烟、焦味、舵机过热、跌落或卡死异响时，请立即按下硬件急停或断开电源并联系实验指导老师。"),
+        ("先预演、再确认执行", "修复操作与学生代码修改均先生成差异或执行预览，经现场操作员确认后再落盘或作用于机器人。"),
+        ("运动测试确认净空与支撑", "执行实机关节运动前，请确认机器人支撑稳固、周边净空且监护人就位；悬空用例需完成吊挂检查。"),
+        ("停止机器人请使用物理急停", "关闭客户端仅结束本地界面，物理急停开关与电源开关始终是最高优先级停止手段。"),
+        ("底层标定与配置人工复核", "零位偏移 offset.yaml 应用脚本与 BodyHub 重启由现场人员审阅后手动执行并复测机械姿态。")
+    ]
+
+    private let confirmRows: [(String, String)] = [
+        ("只读体检与状态查询", "直接运行"),
+        ("常规服务恢复与代码修改", "预览差异 + 确认执行"),
+        ("关节控制读（刷新关节角）", "逐次确认，确保机器人已支撑"),
+        ("实机标准运动测试", "逐次确认 + 填写现场停止方式"),
+        ("零位配置应用与底层重启", "生成补丁脚本，由现场人员手动执行")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PageHeaderView(
+                    kicker: "SAFETY GUIDE",
+                    title: "操作安全须知",
+                    desc: "面向实验室师生的机器人安全操作指引与风险分级确认说明。",
                     trailing: AnyView(
-                        Button("重新读取") {
+                        Button("刷新状态") {
                             Task { await app.loadAttention() }
                         }
                         .btn(.secondary, small: true)
                     )
                 )
-                hero
-                HStack(alignment: .top, spacing: 12) {
-                    PanelBox {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.shield").foregroundStyle(palette.muted)
-                                Text("ATTENTION/ATTENTION.md")
-                                    .font(.system(size: 11, design: .monospaced))
-                                Spacer()
-                            }
-                            if app.attention?.ok == true, let markdown = app.attention?.markdown {
-                                MarkdownView(markdown)
-                            } else {
-                                CalloutView(
-                                    tone: "fail",
-                                    text: "ATTENTION 不可读取。\(app.attention?.error ?? "文件缺失或为空。") 所有机器人执行都会被代码阻止。恢复文件后再继续。",
-                                    symbol: "exclamationmark.triangle"
-                                )
-                            }
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        rulesPanel
-                        confirmPanel
-                        checklistPanel
-                    }
-                    .frame(width: 360)
+                if app.attention?.ok != true {
+                    CalloutView(
+                        tone: "fail",
+                        text: "安全规范文件当前无法读取：\(attentionErrorText)。请恢复规范文件后再执行机器人操作。",
+                        symbol: "exclamationmark.triangle"
+                    )
                 }
+            HStack(alignment: .top, spacing: 12) {
+                guidelinesPanel
+                confirmPanel
+                    .frame(width: 400)
             }
-            .padding(18)
-            .frame(maxWidth: 1180, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
+        .padding(18)
+        .frame(maxWidth: 1120, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 
-    private var hero: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Radii.shape(10)
-                    .fill((app.attention?.ok == true ? palette.accent : palette.red).opacity(0.14))
-                    .frame(width: 52, height: 52)
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(app.attention?.ok == true ? palette.accent : palette.red)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.attention?.ok == true ? "ATTENTION 已加载" : "ATTENTION 不可读取")
-                    .font(.system(size: 17, weight: .black))
-                Text("规则优先级高于任何技能、知识库、历史经验或用户习惯。只有用户在当前对话中明确修改文件，才能改变规则。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(palette.muted)
-                HStack(spacing: 8) {
-                    Text(app.attention?.path ?? "ATTENTION/ATTENTION.md")
-                        .font(.system(size: 9, design: .monospaced))
-                    Text(String((app.attention?.sha256 ?? "NO SHA").prefix(32)) + (app.attention?.sha256 == nil ? "" : "…"))
-                        .font(.system(size: 9, design: .monospaced))
-                    if let loadedAt = app.attention?.loadedAt {
-                        Text("读取于 \(Fmt.dateTime(iso: loadedAt))")
-                            .font(.system(size: 9))
-                    }
-                }
-                .foregroundStyle(palette.faint)
-            }
-            Spacer()
-            Pill(text: app.attention?.ok == true ? "ENFORCED" : "BLOCKED", tone: app.attention?.ok == true ? "accent" : "fail")
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.panel, in: Radii.shape(Radii.panel))
-        .overlay(Radii.shape(Radii.panel).stroke(palette.line, lineWidth: 1))
-        .shadow(color: palette.text.opacity(0.08), radius: 10, x: 0, y: 4)
+    private var attentionErrorText: String {
+        let err = app.attention?.error ?? ""
+        return err.isEmpty ? "文件缺失或为空" : err
     }
 
-    private var rulesPanel: some View {
+    private var guidelinesPanel: some View {
         PanelBox {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock").foregroundStyle(palette.muted)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("界面如何执行这些规则").font(.system(size: 12, weight: .bold))
-                        Text("不是提示词，是代码门禁")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(palette.faint)
-                    }
-                }
-                ForEach(Array(rules.enumerated()), id: \.offset) { index, rule in
-                    HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(symbol: "checkmark.shield", "实验室操作要点")
+                ForEach(Array(guidelines.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .top, spacing: 8) {
                         Text("\(index + 1)")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 12)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(rule.0).font(.system(size: 10.5, weight: .semibold))
-                            Text(rule.1)
-                                .font(.system(size: 9.5))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.accentFg)
+                            .frame(width: 16, alignment: .leading)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.0)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.text)
+                            Text(item.1)
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.muted)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -140,68 +97,37 @@ struct SafetyPage: View {
 
     private var confirmPanel: some View {
         PanelBox {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(palette.muted)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("确认机制").font(.system(size: 12, weight: .bold))
-                        Text("按操作风险分级")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(palette.faint)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(symbol: "checkmark.circle", "操作确认分级")
                 VStack(spacing: 0) {
-                    HStack {
-                        Text("操作").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("需要").frame(width: 130, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Text("操作类型")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("确认方式")
+                            .frame(width: 165, alignment: .leading)
                     }
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(palette.faint)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
                     .background(palette.panelAlt)
                     ForEach(Array(confirmRows.enumerated()), id: \.offset) { _, row in
-                        HStack {
-                            Text(row.0).frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(row.0)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .foregroundStyle(palette.text)
                             Text(row.1)
-                                .frame(width: 130, alignment: .leading)
-                                .fontWeight(row.0.contains("offset") ? .bold : .regular)
+                                .frame(width: 165, alignment: .leading)
+                                .foregroundStyle(palette.muted)
                         }
-                        .font(.system(size: 10))
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 6)
+                        .font(.system(size: 10.5))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .clipShape(Radii.shape(Radii.small))
                 .overlay(Radii.shape(Radii.small).stroke(palette.line, lineWidth: 1))
-            }
-        }
-    }
-
-    private var checklistPanel: some View {
-        PanelBox {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(palette.muted)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("运行前检查清单").font(.system(size: 12, weight: .bold))
-                        Text("界面会按此顺序阻断")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(palette.faint)
-                    }
-                }
-                ForEach(Array([
-                    "规则文件可读，SHA-256 已记录。",
-                    "IP 来自本次输入，不是历史记录。",
-                    "动作已分类：只读 / 非运动修复 / 运动 / 禁止。",
-                    "确认真实执行前的计划仍在 20 分钟有效期内。",
-                    "知识库读写均做 IP 脱敏。"
-                ].enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: "checkmark").font(.system(size: 8)).foregroundStyle(palette.ok).padding(.top, 2)
-                        Text(item).font(.system(size: 10))
-                    }
-                }
             }
         }
     }

@@ -10,7 +10,6 @@ struct InspectorView: View {
             Picker("", selection: $tab) {
                 Text("运行").tag(0)
                 Text("机器人").tag(1)
-                Text("规则").tag(2)
             }
             .pickerStyle(.segmented)
             .padding(8)
@@ -19,8 +18,7 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     switch tab {
                     case 0: runTab
-                    case 1: robotTab
-                    default: rulesTab
+                    default: robotTab
                     }
                 }
                 .padding(10)
@@ -42,10 +40,7 @@ struct InspectorView: View {
                 HStack(spacing: 5) {
                     if run.demo { Pill(text: "演示", tone: "violet") }
                     if let command = run.command {
-                        Pill(text: command, tone: "muted")
-                    }
-                    if let rules = run.rules, let sha = rules.sha256 {
-                        Pill(text: "rules \(String(sha.prefix(6)))", tone: "muted")
+                        Pill(text: command, tone: "muted", maxTextWidth: 120)
                     }
                 }
                 ForEach(run.phases) { phase in
@@ -134,12 +129,8 @@ struct InspectorView: View {
                     KVRow(key: "端口", value: session.robot.map { String($0.port) } ?? "—", mono: true)
                     KVRow(key: "代理", value: session.robot?.proxy ?? "—", mono: true)
                 }
-                KVRow(key: "服务端会话", value: session.serverId.map { String($0.prefix(8)) + "…" } ?? "未创建", mono: true)
                 KVRow(key: "会话状态", value: session.status)
                 Divider()
-                Text("机器人地址只保存在本次客户端进程内存，不写磁盘、不进知识库。")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(palette.faint)
                 HStack(spacing: 6) {
                     Button(session.robots.isEmpty ? "连接机器人" : "管理机器人") {
                         app.sheet = .connect
@@ -151,34 +142,6 @@ struct InspectorView: View {
                     }
                 }
             }
-        }
-    }
-
-    private var rulesTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Pill(
-                    text: app.attention?.ok == true ? "ENFORCED" : "BLOCKED",
-                    tone: app.attention?.ok == true ? "accent" : "fail",
-                    symbol: "shield"
-                )
-                Spacer()
-            }
-            KVRow(key: "规则文件", value: app.attention?.path ?? "ATTENTION/ATTENTION.md", mono: true)
-            KVRow(key: "SHA-256", value: String((app.attention?.sha256 ?? "—").prefix(16)), mono: true)
-            KVRow(key: "读取时间", value: app.attention?.loadedAt.map { Fmt.dateTime(iso: $0) } ?? "—")
-            if let error = app.attention?.error {
-                CalloutView(tone: "fail", text: error)
-            }
-            Text("ATTENTION 每次运行前都会由代码重新读取；文件缺失或为空时拒绝执行。")
-                .font(.system(size: 9.5))
-                .foregroundStyle(palette.faint)
-            Button("查看完整安全规则") { app.navigate(.safety) }
-                .btn(.secondary, small: true)
-            Button("重新读取") {
-                Task { await app.loadAttention() }
-            }
-            .btn(.ghost, small: true)
         }
     }
 }

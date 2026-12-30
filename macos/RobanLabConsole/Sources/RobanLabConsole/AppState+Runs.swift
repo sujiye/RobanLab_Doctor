@@ -18,7 +18,12 @@ extension AppState {
             do {
                 let payload: ServerSessionPayload = try await api.get("/api/sessions/\(existing)")
                 if let serverSession = payload.session {
-                    serverRobots = serverSession.allRobots
+                    let fetched = serverSession.allRobots
+                    serverRobots = fetched
+                    // 服务端 robots 的 (host, port) 与本地不一致（改端口/重建）时清掉同步标记，触发整体重建。
+                    let serverPairs = Set(fetched.map { "\($0.host)|\($0.port)" })
+                    let localPairs = Set(session.robots.map { "\($0.host)|\($0.port)" })
+                    if serverPairs != localPairs { session.serverConnectKey = nil }
                 } else {
                     session.serverId = nil
                     session.serverConnectKey = nil
@@ -45,19 +50,15 @@ extension AppState {
         }
         if let serverId = session.serverId, !session.robots.isEmpty, !validationFailed {
             let want = AppState.robotsConnectKey(session.robots)
-            var current = serverRobots ?? []
-            let localHosts = session.robots.map { $0.host }
-            let sameSet = Set(localHosts) == Set(current.map { $0.host })
-            if session.serverConnectKey != want || !sameSet {
-                // 服务端多出来的机器人（本地已断开）先移除
-                for robot in current where !localHosts.contains(robot.host) {
-                    let _: EmptyOK? = try? await api.post(
-                        "/api/disconnect",
-                        body: DisconnectBody(sessionId: serverId, host: robot.host)
-                    )
-                }
-                // 服务端缺失的机器人逐台 append 连接；响应带回权威别名与 SSH 状态
-                for robot in session.robots where !current.contains(where: { $0.host == robot.host }) {
+            let current = serverRobots ?? []
+            let localPairs = Set(session.robots.map { "\($0.host)|\($0.port)" })
+            let serverPairs = Set(current.map { "\($0.host)|\($0.port)" })
+            if session.serverConnectKey != want || localPairs != serverPairs {
+                // 与 Windows 一致：按本地 robots 顺序整体重同步。
+                // 第一台不带 append（替换服务端残留 robots），其余逐台 append:true；
+                // 这样 host 相同但 user/port/proxy/id 变化时也会真正重建服务端连接。
+                var lastPayload: ServerSessionPayload?
+                for (i, robot) in session.robots.enumerated() {
                     let payload: ServerSessionPayload = try await api.post(
                         "/api/connect",
                         body: ConnectBody(
@@ -66,20 +67,22 @@ extension AppState {
                             user: robot.user,
                             port: robot.port,
                             proxy: robot.proxy,
-                            append: true
+                            append: i == 0 ? nil : true,
+                            robotId: robot.id,
+                            // 服务端会话过期重建时，用本客户端进程内存中的临时密码重连（不落盘）。
+                            password: session.robotPasswords[robot.host]
                         )
                     )
-                    if let robots = payload.session?.robots, !robots.isEmpty {
-                        current = robots
-                    } else if let serverRobot = payload.session?.robot {
-                        current.append(serverRobot)
+                    lastPayload = payload
+                }
+                if let robots = lastPayload?.session?.robots {
+                    session.robots = robots
+                } else if let serverRobot = lastPayload?.session?.robot {
+                    if let idx = session.robots.firstIndex(where: { $0.host == serverRobot.host }) {
+                        session.robots[idx] = serverRobot
                     }
                 }
-                // 采用服务端别名与状态，同时保留本地顺序
-                var byHost: [String: RobotInfo] = [:]
-                for robot in current { byHost[robot.host] = robot }
-                session.robots = session.robots.map { byHost[$0.host] ?? $0 }
-                session.serverConnectKey = want
+                session.serverConnectKey = AppState.robotsConnectKey(session.robots)
             }
         }
         sessions[idx] = session
@@ -132,8 +135,8 @@ extension AppState {
         }
         let targetRobot: RobotInfo? = needsRobot ? session.robot(forAlias: robot) : nil
         if needsRobot && attention?.ok != true {
-            toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
-            stopAgentFollow("ATTENTION 不可读取，所有机器人操作被阻止")
+            toast("安全配置读取失败", "请刷新状态或联系管理员", tone: "fail")
+            stopAgentFollow("安全配置读取失败，请刷新状态或联系管理员")
             return
         }
         do {
@@ -493,7 +496,7 @@ extension AppState {
 extension AppState {
     func requestApproval(robotAlias: String? = nil) {
         guard attention?.ok == true else {
-            toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
+            toast("安全配置读取失败", "请刷新状态或联系管理员", tone: "fail")
             return
         }
         guard let session = activeSession, !session.robots.isEmpty else {
@@ -568,7 +571,7 @@ extension AppState {
             }
             let stop = approvalForm.stopPlan.trimmingCharacters(in: .whitespacesAndNewlines)
             guard stop.count >= 6 else {
-                toast("请填写立即停止方式", "至少 6 个字符；关闭网页/断开 SSH 不算停止", tone: "warn")
+                toast("请填写立即停止方式", "至少 6 个字符；应写明硬件急停/断电与客户端「立即取消运动」；关闭客户端或断开 SSH 不算停止", tone: "warn")
                 return
             }
         }
@@ -593,7 +596,7 @@ extension AppState {
 extension AppState {
     func requestControl(phase: String, jointId: Int?) {
         guard attention?.ok == true else {
-            toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
+            toast("安全配置读取失败", "请刷新状态或联系管理员", tone: "fail")
             return
         }
         guard activeSession?.robot != nil else {
@@ -634,8 +637,12 @@ extension AppState {
     }
 
     func cancelActiveRun() {
-        guard let run = runs.values.first(where: { $0.status == "running" }) else { return }
+        let motionExec = motion.executing
         sheet = nil
+        if motionExec {
+            Task { await cancelMotion() }
+        }
+        guard let run = runs.values.first(where: { $0.status == "running" }) else { return }
         runTasks[run.id]?.cancel()
         // 取消后服务端可能不再发送 run-end：本地立即收尾，避免一直显示「运行中」并卡住自动跟随。
         if var current = runs[run.id], current.status == "running" {
@@ -652,7 +659,7 @@ extension AppState {
                 toast("取消失败", error.localizedDescription, tone: "fail")
             }
         }
-        toast("已停止本地进程", "机器人端已排队的指令可能继续执行，请现场确认", tone: "warn")
+        toast("已停止本地任务", "如涉及机器人动作，请现场确认状态", tone: "warn")
     }
 
     func performPendingConfirmation() {

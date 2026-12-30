@@ -1,7 +1,19 @@
+import AppKit
 import XCTest
 @testable import RobanLabConsole
 
 final class CoreTests: XCTestCase {
+    func testAllUISymbolsResolve() {
+        let symbols = Set(
+            Intents.quickActions.map(\.symbol)
+                + Intents.slashCommands.map(\.symbol)
+                + [Route.motion.symbol, "figure.run", "stethoscope", "camera", "slider.horizontal.3"]
+        )
+        for symbol in symbols {
+            XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), "缺少 SF Symbol: \(symbol)")
+        }
+    }
+
     func testIntentInference() {
         XCTAssertEqual(Intents.infer("帮我自检一下").kind, .workflow)
         XCTAssertEqual(Intents.infer("帮我自检一下").mode, "selfcheck")
@@ -433,5 +445,388 @@ final class CoreTests: XCTestCase {
         // 没有命令的动作卡不会打开弹窗。
         await app.runProposal(ProposalInfo(action: "exec_confirm", label: "高危", button: "审核", safe: false, reason: "r", description: nil, targetPath: nil, edits: nil, command: nil, robot: nil))
         XCTAssertNotEqual(app.sheet, .execConfirm)
+    }
+
+    // MARK: - 连接增强（密码 / 公钥安装 / 台账 / 主机指纹挑战）
+
+    func testConnectBodyAndFleetDecode() throws {
+        let body = ConnectBody(
+            sessionId: "s1", host: "192.0.2.10", user: "lemon", port: 22, proxy: nil, append: true,
+            robotId: "R01", password: "secret", installKey: true,
+            resetHostKey: true, expectedFingerprint: "SHA256:newfp"
+        )
+        let data = try JSONEncoder().encode(body)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["robotId"] as? String, "R01")
+        XCTAssertEqual(object["password"] as? String, "secret")
+        XCTAssertEqual(object["installKey"] as? Bool, true)
+        XCTAssertEqual(object["resetHostKey"] as? Bool, true)
+        XCTAssertEqual(object["expectedFingerprint"] as? String, "SHA256:newfp")
+        // 未勾选安装公钥 / 无密码时不应发送敏感或多余字段。
+        let bare = try JSONEncoder().encode(ConnectBody(sessionId: "s1", host: "192.0.2.10", user: "lemon", port: 22, proxy: nil))
+        let bareObj = try XCTUnwrap(JSONSerialization.jsonObject(with: bare) as? [String: Any])
+        XCTAssertNil(bareObj["password"])
+        XCTAssertNil(bareObj["installKey"])
+        XCTAssertNil(bareObj["resetHostKey"])
+
+        let fleetJSON = """
+        {"ok":true,"robots":[{"id":"R01","name":"一号机","host":"192.0.2.10","user":"lemon","port":22,"proxy":null,"hostKeyFingerprint":"SHA256:abc"}]}
+        """
+        let fleet = try JSONDecoder().decode(FleetPayload.self, from: Data(fleetJSON.utf8))
+        XCTAssertEqual(fleet.robots?.first?.id, "R01")
+        XCTAssertEqual(fleet.robots?.first?.displayLabel, "R01 · 192.0.2.10 · 一号机")
+    }
+
+    func testHostKeyChallengeFromErrorPayload() throws {
+        let json = """
+        {
+          "ok": false,
+          "error": "目标主机密钥指纹与台账 R01 记录不一致，请核对指纹后确认刷新",
+          "code": "SSH_HOST_KEY_CHANGED",
+          "robotId": "R01",
+          "host": "192.0.2.10",
+          "port": 22,
+          "oldFingerprints": [{"fingerprint": "SHA256:old", "keyType": "recorded"}],
+          "newFingerprints": [{"fingerprint": "SHA256:new1", "keyType": "verified"}, {"fingerprint": "SHA256:new2", "keyType": "verified"}]
+        }
+        """
+        let payload = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        let error = APIError(message: "目标主机密钥指纹与台账 R01 记录不一致", status: 409, code: "SSH_HOST_KEY_CHANGED", payload: payload)
+        let challenge = try XCTUnwrap(HostKeyChallenge.from(error: error, fallbackHost: "192.0.2.99", fallbackRobotId: ""))
+        XCTAssertEqual(challenge.code, "SSH_HOST_KEY_CHANGED")
+        XCTAssertEqual(challenge.host, "192.0.2.10")
+        XCTAssertEqual(challenge.robotId, "R01")
+        XCTAssertEqual(challenge.oldFingerprint, "SHA256:old")
+        XCTAssertEqual(challenge.newFingerprint, "SHA256:new1")
+        XCTAssertEqual(challenge.newFingerprintsDisplay, "SHA256:new1 / SHA256:new2")
+        XCTAssertTrue(challenge.canReset)
+
+        // 未核实指纹（无新指纹）：允许展示但不能一键刷新。
+        let unverified = APIError(
+            message: "无法确认主机指纹", status: 409, code: "SSH_HOST_KEY_UNVERIFIED",
+            payload: .object([
+                "host": .string("192.0.2.11"),
+                "oldFingerprints": .array([.object(["fingerprint": .string("SHA256:rec")])]),
+                "newFingerprints": .array([])
+            ])
+        )
+        let challenge2 = try XCTUnwrap(HostKeyChallenge.from(error: unverified, fallbackHost: "x", fallbackRobotId: ""))
+        XCTAssertFalse(challenge2.canReset)
+        XCTAssertEqual(challenge2.oldFingerprint, "SHA256:rec")
+        XCTAssertEqual(challenge2.newFingerprint, "")
+
+        // 其它 409 错误不当作指纹挑战。
+        let other = APIError(message: "正在验证", status: 409, code: "CONNECT_IN_PROGRESS", payload: nil)
+        XCTAssertNil(HostKeyChallenge.from(error: other, fallbackHost: "h", fallbackRobotId: ""))
+    }
+
+    // MARK: - 代码检查与自然语言受控修改
+
+    func testInspectAndModifyResponseDecode() throws {
+        let inspectJSON = #"""
+        {
+          "ok": true,
+          "inspection": {
+            "ok": true,
+            "mode": "local",
+            "targetPath": "/tmp/shake.py",
+            "baseHash": "abc123",
+            "lineCount": 20,
+            "syntax": {"ok": true},
+            "actionAnalysis": {
+              "hasActionCalls": true,
+              "totalCalls": 1,
+              "totalFrames": 5,
+              "blockingCount": 1,
+              "warningCount": 0,
+              "infoCount": 0,
+              "calls": [{"callee": "client_action.action", "line": 15, "frameCount": 5, "limitViolations": 1}],
+              "findings": [{
+                "id": "action_limit_0_2_J21",
+                "ruleId": "ACTION-JOINT-LIMIT",
+                "severity": "blocking",
+                "line": 9,
+                "frame": 2,
+                "jointId": 21,
+                "actualDeg": -90,
+                "limitDeg": [-60, 60],
+                "message": "第 2 帧（第 9 行）J21 目标角 -90° 超出项目基准软限位",
+                "suggestion": "调整到 [-60°, 60°] 内"
+              }]
+            },
+            "findings": [{"id": "action_limit_0_2_J21", "ruleId": "ACTION-JOINT-LIMIT", "severity": "blocking", "message": "超限"}],
+            "summary": {"status": "FAIL", "blockingCount": 1, "warningCount": 0, "totalFindings": 1, "involvesMotion": true}
+          }
+        }
+        """#
+        let inspect = try JSONDecoder().decode(CodeInspectResponse.self, from: Data(inspectJSON.utf8))
+        XCTAssertEqual(inspect.inspection?.mode, "local")
+        XCTAssertEqual(inspect.inspection?.actionAnalysis?.totalCalls, 1)
+        XCTAssertEqual(inspect.inspection?.actionAnalysis?.totalFrames, 5)
+        XCTAssertEqual(inspect.inspection?.actionAnalysis?.blockingCount, 1)
+        let finding = try XCTUnwrap(inspect.inspection?.actionAnalysis?.findings?.first)
+        XCTAssertEqual(finding.ruleId, "ACTION-JOINT-LIMIT")
+        XCTAssertEqual(finding.jointId, 21)
+        XCTAssertEqual(finding.limitDeg, [-60, 60])
+        XCTAssertTrue(finding.isBlocking)
+        XCTAssertEqual(finding.severityLabel, "阻断")
+
+        let fixJSON = #"""
+        {
+          "ok": true,
+          "taskMode": "modify",
+          "planId": "plan-mod-1",
+          "expiresAt": 1790000000000,
+          "fixer": {
+            "ok": true,
+            "taskMode": "modify",
+            "targetPath": "/tmp/shake.py",
+            "proposedPatch": {
+              "targetPath": "/tmp/shake.py",
+              "taskMode": "modify",
+              "instruction": "把摇头幅度降到 ±20°",
+              "edits": [{"oldText": "old", "newText": "new"}],
+              "reason": "降低第 2 帧关节角",
+              "preview": {
+                "ok": true, "status": "blocked_motion_limit", "canApply": false, "mode": "local",
+                "targetPath": "/tmp/shake.py", "baseHash": "abc", "proposedHash": "def",
+                "newActionBlocking": [{
+                  "ruleId": "ACTION-JOINT-LIMIT", "severity": "blocking", "line": 9, "frame": 2,
+                  "jointId": 21, "actualDeg": -90, "message": "超限"
+                }],
+                "actionAnalysis": {"hasActionCalls": true, "totalCalls": 1, "totalFrames": 5, "blockingCount": 1, "findings": []}
+              }
+            }
+          }
+        }
+        """#
+        let fix = try JSONDecoder().decode(CodeFixResponse.self, from: Data(fixJSON.utf8))
+        XCTAssertEqual(fix.taskMode, "modify")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.taskMode, "modify")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.instruction, "把摇头幅度降到 ±20°")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.preview?.status, "blocked_motion_limit")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.preview?.canApply, false)
+        XCTAssertEqual(fix.fixer?.proposedPatch?.preview?.newActionBlocking?.first?.ruleId, "ACTION-JOINT-LIMIT")
+        XCTAssertEqual(fix.fixer?.proposedPatch?.preview?.actionAnalysis?.blockingCount, 1)
+    }
+
+    func testCodeRepairIntentsAndSlash() {
+        XCTAssertEqual(Intents.infer("/code").kind, .codeRepair)
+        XCTAssertEqual(Intents.infer("/code_repair").kind, .codeRepair)
+        XCTAssertEqual(Intents.infer("帮我修改一下学生代码，把摇头幅度降低").kind, .codeRepair)
+        XCTAssertEqual(Intents.infer("检查一下动作帧是否超限").kind, .codeRepair)
+        // 普通“修复”仍走只读修复流程，不被代码修复抢走。
+        XCTAssertEqual(Intents.infer("运行修复").kind, .workflow)
+        XCTAssertTrue(Intents.quickActions.contains { $0.id == "codeRepair" && $0.slash == "/code" })
+        XCTAssertNotNil(Intents.command(named: "/code"))
+    }
+
+    @MainActor
+    func testCodeRepairFieldChangesInvalidatePlan() {
+        let app = AppState()
+        app.codeRepair.targetPath = "/tmp/a.py"
+        app.codeRepair.requestedMode = "local"
+        app.codeRepair.reason = "旧补丁"
+        app.codeRepair.edits = [CodeEdit(oldText: "a", newText: "b", replaceAll: nil)]
+        app.codeRepair.planId = "plan-old"
+        app.codeRepair.preview = try? JSONDecoder().decode(CodePreview.self, from: Data(#"{"ok":true,"status":"ready","canApply":true}"#.utf8))
+        app.codeRepair.actionAnalysis = CodeActionAnalysis(hasActionCalls: true, totalCalls: 1, totalFrames: 1, blockingCount: 0, warningCount: 0, infoCount: 0, calls: [], findings: [])
+        let before = app.codeRepairGeneration
+
+        app.setCodeRepairTaskMode("modify")
+        app.setCodeRepairInstruction("把幅度降到 20 度")
+        XCTAssertEqual(app.codeRepair.taskMode, "modify")
+        // 改任务模式/需求不影响已生成计划，只有目标/模式/机器人变化才作废。
+        XCTAssertEqual(app.codeRepair.planId, "plan-old")
+        XCTAssertEqual(app.codeRepairGeneration, before)
+
+        app.setCodeRepairTarget("/tmp/b.py")
+        XCTAssertGreaterThan(app.codeRepairGeneration, before)
+        XCTAssertNil(app.codeRepair.planId)
+        XCTAssertNil(app.codeRepair.preview)
+        XCTAssertNil(app.codeRepair.actionAnalysis)
+        XCTAssertTrue(app.codeRepair.edits.isEmpty)
+        XCTAssertEqual(app.codeRepair.reason, "")
+        XCTAssertEqual(app.codeRepair.taskMode, "modify", "切换目标不应丢失任务模式")
+        XCTAssertEqual(app.codeRepair.instruction, "把幅度降到 20 度", "切换目标不应丢失修改需求")
+    }
+
+    func testMotionAndFleetIntentsAndHelpers() {
+        XCTAssertEqual(Intents.infer("/motion").page, "motion")
+        XCTAssertEqual(Intents.infer("/fleet").page, "fleet")
+        XCTAssertEqual(Intents.infer("帮我打开运动测试").page, "motion")
+        XCTAssertEqual(Intents.infer("做一下3D预演").page, "motion")
+        XCTAssertEqual(Intents.infer("看看降级验机队列").page, "motion")
+        XCTAssertEqual(Intents.infer("打开实验室台账").page, "fleet")
+        XCTAssertEqual(Intents.infer("批量体检一下").page, "fleet")
+        XCTAssertEqual(Intents.infer("多机对比看看").page, "fleet")
+        XCTAssertEqual(Intents.infer("生成一台机器人的验收报告").page, "fleet")
+        // 原有“只读自检/修复/报告”等意图不被新关键词抢走。
+        XCTAssertEqual(Intents.infer("帮我自检一下").kind, .workflow)
+        XCTAssertEqual(Intents.infer("打开历史报告").page, "reports")
+        XCTAssertNotNil(Intents.command(named: "/motion"))
+        XCTAssertNotNil(Intents.command(named: "/fleet"))
+        XCTAssertTrue(Intents.quickActions.contains { $0.id == "motion" && $0.slash == "/motion" })
+        XCTAssertTrue(Intents.quickActions.contains { $0.id == "fleet" && $0.slash == "/fleet" })
+        XCTAssertEqual(Intents.label(Intent(kind: .navigate, page: "motion")), "运动测试")
+        XCTAssertEqual(Intents.label(Intent(kind: .navigate, page: "fleet")), "实验室台账")
+        XCTAssertEqual(Route.motion.title, "运动测试")
+        XCTAssertEqual(Route.fleet.title, "实验室台账")
+
+        XCTAssertEqual(MotionTestOptions.normalizeJoints([14, 4, 4, 0, 99]), [4, 14])
+        XCTAssertEqual(MotionTestOptions.jointList([14, 4, 4]), "J4、J14")
+        XCTAssertEqual(MotionTestOptions.jointList([]), "无")
+        XCTAssertEqual(MotionTestOptions.verdictLabel("inconclusive"), "待现场观察确认")
+        XCTAssertEqual(MotionTestOptions.triageTone("hardware_fault"), "fail")
+        XCTAssertEqual(MotionTestOptions.cancelStateLabel(nil), "")
+    }
+
+    func testMotionAndFleetModelDecoding() throws {
+        let draftJSON = """
+        {
+          "ok": true, "draftId": "fd-1", "status": "needs_clarification", "source": "rules",
+          "resolvedJointIds": [4],
+          "ambiguous": [{"question": "哪一侧？", "candidates": [
+            {"id": 14, "plainName": "右肩外展"}, {"id": 16, "plainName": "左肩前举"}
+          ]}],
+          "matches": [{"id": 4, "plainName": "左膝", "reason": "膝盖"}],
+          "unmatched": ["不太灵"]
+        }
+        """
+        let draft = try JSONDecoder().decode(MotionFaultDraft.self, from: Data(draftJSON.utf8))
+        XCTAssertEqual(draft.draftId, "fd-1")
+        XCTAssertEqual(draft.needsClarification, nil)
+        XCTAssertEqual(draft.ambiguous?.first?.question, "哪一侧？")
+        XCTAssertEqual(draft.candidateJoints.compactMap(\.id), [14, 16])
+        XCTAssertEqual(draft.matches?.first?.id, 4)
+
+        let persistedJSON = """
+        {
+          "ok": true,
+          "executions": [],
+          "persistedExecutions": [{
+            "executionId": "exec-1", "testId": "SJ-01", "mode": "remote",
+            "startedAt": "2026-12-30T01:02:03.000Z", "verdict": "abnormal", "triage": "suspected_device",
+            "softwareStatus": "normal", "reasons": ["关节误差超限"],
+            "stoppedSafely": true, "durationMs": 1800,
+            "jointMetrics": {"1": {"maxAbsErrorDeg": 2.4, "rmseDeg": 1.1, "returnErrorDeg": 0.7, "sampleRateHz": 50, "dataQuality": "valid", "withinThresholds": false}},
+            "observation": {"physicalMotionMatchesPreview": false, "notes": "实际未动"}
+          }]
+        }
+        """
+        let executions = try JSONDecoder().decode(MotionExecutionsResponse.self, from: Data(persistedJSON.utf8))
+        let record = try XCTUnwrap(executions.persistedExecutions?.first)
+        XCTAssertEqual(record.effectiveVerdict, "abnormal")
+        XCTAssertEqual(record.effectiveTriage, "suspected_device")
+        XCTAssertEqual(record.effectiveReasons, ["关节误差超限"])
+        XCTAssertEqual(record.effectiveJoints.count, 1)
+        XCTAssertEqual(record.effectiveJoints.first?.id, 1)
+        XCTAssertEqual(record.effectiveJoints.first?.maxAbsErrorDeg, 2.4)
+        XCTAssertEqual(record.effectiveJoints.first?.withinThresholds, false)
+        XCTAssertEqual(record.effectiveObservation?.physicalMotionMatchesPreview, false)
+        XCTAssertEqual(record.effectiveObservation?.notes, "实际未动")
+        XCTAssertEqual(record.effectiveDurationMs, 1800)
+        XCTAssertEqual(record.effectiveStoppedSafely, true)
+
+        let cancelJSON = """
+        {"ok":true,"executionId":"exec-2","result":{"stoppedSafely":true,"cancelled":true,"cancelState":"executor_stopped","controlReleased":true,"errors":[]}}
+        """
+        let cancelled = try JSONDecoder().decode(MotionExecutionRecord.self, from: Data(cancelJSON.utf8))
+        XCTAssertTrue(cancelled.effectiveCancelled)
+        XCTAssertEqual(cancelled.effectiveCancelState, "executor_stopped")
+        XCTAssertEqual(cancelled.effectiveControlReleased, true)
+        XCTAssertEqual(MotionTestOptions.cancelStateTone(cancelled.result), "warn")
+        XCTAssertTrue(MotionTestOptions.cancelStateLabel(cancelled.result).contains("已安全中止"))
+
+        let unconfirmed = MotionExecutionResult(errors: nil, stoppedSafely: true, cancelled: true, cancelState: "executor_stopped", controlReleased: false, durationMs: nil, preflight: nil, postState: nil)
+        XCTAssertEqual(MotionTestOptions.cancelStateTone(unconfirmed), "fail")
+        XCTAssertTrue(MotionTestOptions.cancelStateLabel(unconfirmed).contains("控制权尚未释放"))
+
+        let batchJSON = """
+        {"id":"b1","status":"completed","total":3,"completed":3,"items":[
+          {"id":"a","status":"ok","summary":{"ok":10,"warn":1}},
+          {"id":"b","status":"fail","error":"ssh fail"},
+          {"id":"c","status":"unreachable"}
+        ]}
+        """
+        let batch = try JSONDecoder().decode(FleetBatch.self, from: Data(batchJSON.utf8))
+        XCTAssertFalse(batch.isRunning)
+        XCTAssertEqual(batch.progressText, "3/3")
+        XCTAssertEqual(batch.failedItems.map(\.id), ["b", "c"])
+        XCTAssertEqual(batch.allItems.first?.summaryText, "正常 10 · 注意 1")
+        XCTAssertEqual(FleetLabels.batchItemTone("skipped_busy"), "warn")
+        XCTAssertEqual(FleetLabels.compareVerdictTone("isolated"), "warn")
+        XCTAssertEqual(FleetLabels.cellLabel("offline"), "离线")
+
+        let rowOK = try JSONDecoder().decode(FleetCompareRow.self, from: Data(#"{"id":"camera.chin","values":["ok","ok"],"verdict":"ok"}"#.utf8))
+        XCTAssertFalse(rowOK.isInteresting)
+        let rowDiff = try JSONDecoder().decode(FleetCompareRow.self, from: Data(#"{"id":"camera.chin","values":["ok","fail"],"verdict":"isolated","affected":["r2"]}"#.utf8))
+        XCTAssertTrue(rowDiff.isInteresting)
+        let rowInferred = try JSONDecoder().decode(FleetCompareRow.self, from: Data(#"{"id":"camera.chin","values":["ok","unknown"]}"#.utf8))
+        XCTAssertTrue(rowInferred.isInteresting)
+    }
+
+    func testFleetRobotBodyEncodingContract() throws {
+        func object(_ body: FleetRobotBody) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(body)
+            return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let minimal = try object(FleetRobotBody(id: "r1", host: "192.0.2.1"))
+        XCTAssertEqual(minimal["id"] as? String, "r1")
+        XCTAssertEqual(minimal["host"] as? String, "192.0.2.1")
+        XCTAssertNil(minimal["disabledJointIds"], "未提供 disabledJointIds 时必须省略，服务端才会保留原隔离列表")
+        XCTAssertNil(minimal["proxy"], "未提供 proxy 时必须省略，服务端才不清空原代理")
+        XCTAssertNil(minimal["createOnly"])
+
+        let explicit = try object(FleetRobotBody(
+            id: "r1", host: "192.0.2.1", name: "一号", user: "lemon", port: 22,
+            proxy: "", model: "Roban 2.0", disabledJointIds: [], notes: "无隔离", createOnly: true
+        ))
+        XCTAssertEqual(explicit["proxy"] as? String, "")
+        XCTAssertEqual(explicit["disabledJointIds"] as? [Int], [])
+        XCTAssertEqual(explicit["createOnly"] as? Bool, true)
+        XCTAssertEqual(explicit["port"] as? Int, 22)
+    }
+
+    @MainActor
+    func testMotionStateInvalidatesStaleConfirmationAndApproval() throws {
+        let app = AppState()
+        app.motion.selectedJoints = [4]
+        app.motion.confirmation = try JSONDecoder().decode(MotionConfirmation.self, from: Data(#"{"ok":true,"status":"confirmed","effectiveDisabledJointIds":[4]}"#.utf8))
+        app.motion.plan = try JSONDecoder().decode(MotionPlanSuiteResponse.self, from: Data(#"{"ok":true,"steps":[{"stepNo":1,"testId":"SJ-04"}]}"#.utf8))
+        app.motion.prepared = try JSONDecoder().decode(MotionPrepared.self, from: Data(#"{"ok":true,"testCase":{"testId":"SJ-04"},"motionPlanId":"plan-1"}"#.utf8))
+        app.motion.prepareError = "旧错误"
+        app.motion.executeError = "旧执行错误"
+        app.motion.approval.reset(keys: MotionTestOptions.suspensionKeys)
+        XCTAssertEqual(app.motion.approval.suspension.count, 7)
+        XCTAssertTrue(app.motion.approval.suspension.values.allSatisfy { $0 == false })
+
+        // 切换隔离关节必须作废旧确认、旧方案、旧预演与错误提示。
+        app.toggleMotionJoint(14)
+        XCTAssertEqual(app.motion.selectedJoints, [4, 14])
+        XCTAssertNil(app.motion.confirmation)
+        XCTAssertNil(app.motion.plan)
+        XCTAssertNil(app.motion.prepared)
+        XCTAssertNil(app.motion.prepareError)
+        XCTAssertNil(app.motion.executeError)
+        XCTAssertNil(app.motion.cancelState)
+
+        // 非法关节被忽略；重复设置同一集合不误清空。
+        app.toggleMotionJoint(99)
+        XCTAssertEqual(app.motion.selectedJoints, [4, 14])
+        app.motion.confirmation = try JSONDecoder().decode(MotionConfirmation.self, from: Data(#"{"ok":true,"status":"confirmed","effectiveDisabledJointIds":[4,14]}"#.utf8))
+        app.setMotionSelectedJoints([14, 4, 4])
+        XCTAssertNotNil(app.motion.confirmation)
+
+        app.motionSuspensionKeys(for: try JSONDecoder().decode(MotionPrepared.self, from: Data(#"{"ok":true,"testCase":{"testId":"SJ-01","requiresSuspension":true,"jointIds":[1]},"requiredApprovals":{"suspensionRequired":true}}"#.utf8)))
+        XCTAssertEqual(app.motionRequiresSuspension(for: try JSONDecoder().decode(MotionPrepared.self, from: Data(#"{"ok":true,"testCase":{"testId":"SJ-01","requiresSuspension":true,"jointIds":[1]},"requiredApprovals":{"suspensionRequired":true}}"#.utf8))), true)
+        XCTAssertEqual(app.motionRequiresCommissioning(for: try JSONDecoder().decode(MotionPrepared.self, from: Data(#"{"ok":true,"mode":"simulate","testCase":{"testId":"SJ-01","lifecycle":"draft"},"requiredApprovals":{"commissioningRequired":false}}"#.utf8))), false)
+
+        // 临时 SSH 密码只存在页面内存，清理方法同时清空普通与公钥安装密码。
+        app.fleet.password = "secret-1"
+        app.fleet.bootstrapPassword = "secret-2"
+        app.fleetClearCredentials()
+        XCTAssertTrue(app.fleet.password.isEmpty)
+        XCTAssertTrue(app.fleet.bootstrapPassword.isEmpty)
     }
 }

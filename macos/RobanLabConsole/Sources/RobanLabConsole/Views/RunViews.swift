@@ -21,9 +21,9 @@ struct RunMessageView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: run.isRunning ? "hourglass" : "waveform.path.ecg")
+            Image(systemName: run.isRunning ? "clock" : "waveform.path.ecg")
                 .font(.system(size: 11))
-                .foregroundStyle(run.isRunning ? palette.accent : palette.muted)
+                .foregroundStyle(run.isRunning ? palette.accentFg : palette.muted)
             Text(run.label)
                 .font(.system(size: 12, weight: .semibold))
             if let alias = run.robotAlias, !alias.isEmpty {
@@ -37,11 +37,6 @@ struct RunMessageView: View {
                 text: run.isRunning ? "运行中" : (run.status == "completed" ? "完成" : "失败"),
                 tone: run.isRunning ? "accent" : (run.status == "completed" ? "ok" : "fail")
             )
-            if let rules = run.rules, let sha = rules.sha256 {
-                Text("rules \(String(sha.prefix(8)))")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(palette.faint)
-            }
             Spacer()
             if run.isRunning {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in

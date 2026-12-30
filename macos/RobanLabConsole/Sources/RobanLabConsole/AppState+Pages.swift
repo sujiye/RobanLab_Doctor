@@ -7,14 +7,25 @@ extension AppState {
     static let suggestionText = """
     我可以做这些事：
     · 只读自检：检查 22 个关节、BodyHub、相机、电池与日志
-    · 修复计划：分组故障并查知识库，不动机器人
+    · 修复计划：分组故障并检索领域知识库
     · 自动修复 dry-run：完整演练，真正执行前需要二次确认
     · 零位标定 / 关节 ID 识别 / 视觉诊断
+    · 运动测试：故障关节隔离、降级验机队列、预演审批与人工观察
+    · 实验室台账：设备登记、多机只读对比、批量体检与验收报告
 
-    也可以直接用 /selfcheck、/plan、/auto、/calibrate、/diagnose。
+    也可以直接用 /selfcheck、/plan、/auto、/calibrate、/diagnose、/motion、/fleet。
     """
 
     func navigate(_ page: Route) {
+        if page != .fleet { fleetClearCredentials() }
+        if route == .kb && page != .kb {
+            kbSourceGeneration &+= 1
+            kbSourceDetail = nil
+            kbSourceLoading = false
+        }
+        if page == .motion || page == .diagnosis || page == .calibration {
+            lastInspectRoute = page
+        }
         route = page
         Task { await loadRouteData() }
     }
@@ -27,7 +38,7 @@ extension AppState {
     func loadRouteData() async {
         switch route {
         case .kb:
-            if kb == nil { await loadKB() }
+            if kb == nil || kbCatalog == nil || kbHeatmap == nil { await loadKB() }
         case .reports:
             if reports.isEmpty { await loadReports() }
             if reportID == nil, let first = reports.first {
@@ -35,6 +46,10 @@ extension AppState {
             }
         case .calibration:
             if calibrationData == nil { await loadCalibration() }
+        case .motion:
+            await loadMotion()
+        case .fleet:
+            await loadFleet()
         default:
             break
         }
@@ -63,13 +78,19 @@ extension AppState {
         if !pendingImages.isEmpty {
             let images = pendingImages
             pendingImages = []
-            diagnosis.images.append(contentsOf: images)
+            let remaining = max(0, 6 - diagnosis.images.count)
+            let kept = Array(images.prefix(remaining))
+            let dropped = images.count - kept.count
+            diagnosis.images.append(contentsOf: kept)
+            if dropped > 0 {
+                toast("最多上传 6 张图片", "诊断页已保留前 6 张，其余 \(dropped) 张未添加", tone: "warn")
+            }
             if !text.isEmpty {
                 diagnosis.description = diagnosis.description.isEmpty
                     ? text
                     : diagnosis.description + "\n" + text
             }
-            route = .diagnosis
+            navigate(.diagnosis)
             return
         }
         guard let sessionID = activeSessionID else { return }
@@ -109,7 +130,8 @@ extension AppState {
 
     func executeSlash(_ text: String) {
         let name = String(text.dropFirst().split(separator: " ").first ?? "")
-        if name == "probe" {
+        let normalized = Intents.normalizeCommandName(name)
+        if normalized == "probe" {
             startActionRun(action: "workflow", mode: "probe")
             return
         }
@@ -140,6 +162,12 @@ extension AppState {
             navigate(.safety)
         case "connect":
             openConnect()
+        case "motion":
+            navigate(.motion)
+        case "fleet":
+            navigate(.fleet)
+        case "codeRepair":
+            openCodeRepairProactive()
         case "demo":
             startActionRun(action: "demo", scenario: "camera")
         case "model":
@@ -169,6 +197,8 @@ extension AppState {
             }
         case .connect:
             openConnect()
+        case .codeRepair:
+            openCodeRepairProactive()
         case .demo:
             startActionRun(action: "demo", scenario: "camera")
         case .model:
@@ -186,16 +216,6 @@ extension AppState {
 // MARK: - 只读数据
 
 extension AppState {
-    func loadKB(force: Bool = false) async {
-        if kb != nil && !force { return }
-        do {
-            let payload: KBPayload = try await api.get("/api/kb")
-            kb = payload
-        } catch {
-            toast("知识库加载失败", error.localizedDescription, tone: "fail")
-        }
-    }
-
     func loadReports(force: Bool = false) async {
         do {
             let payload: ReportsPayload = try await api.get("/api/reports")
@@ -208,6 +228,7 @@ extension AppState {
     func loadReport(id: String) async {
         reportID = id
         reportContent = nil
+        reportError = ""
         do {
             let payload: ReportContent = try await api.get(
                 "/api/report",
@@ -215,8 +236,13 @@ extension AppState {
             )
             if reportID == id {
                 reportContent = payload
+                reportError = ""
             }
         } catch {
+            if reportID == id {
+                reportContent = nil
+                reportError = error.localizedDescription
+            }
             toast("报告读取失败", error.localizedDescription, tone: "fail")
         }
     }
@@ -271,7 +297,7 @@ extension AppState {
 extension AppState {
     func submitCalibration() {
         guard attention?.ok == true else {
-            toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
+            toast("安全配置读取失败", "请刷新状态或联系管理员", tone: "fail")
             return
         }
         guard activeSession?.robot != nil else {
@@ -305,7 +331,7 @@ extension AppState {
 
     func submitCalibrationVerify() {
         guard attention?.ok == true else {
-            toast("ATTENTION 不可读取", "所有机器人操作已被阻止", tone: "fail")
+            toast("安全配置读取失败", "请刷新状态或联系管理员", tone: "fail")
             return
         }
         guard activeSession?.robot != nil else {
@@ -450,6 +476,11 @@ extension AppState {
         case "webp": mime = "image/webp"
         default:
             toast("不支持的图片格式", "只支持 PNG / JPEG / WebP", tone: "warn")
+            return
+        }
+        let remaining = max(0, 6 - diagnosis.images.count)
+        guard remaining > 0 else {
+            toast("最多上传 6 张图片", "请先移除已有图片后再添加", tone: "warn")
             return
         }
         diagnosis.images.append(PickedImage(name: name, mime: mime, data: data))

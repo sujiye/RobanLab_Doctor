@@ -13,18 +13,30 @@ extension AppState {
             return
         }
         guard activeSession != nil else { return }
+        let requestedMode: String
+        if let mode = proposal.mode, ["auto", "local", "remote"].contains(mode) {
+            requestedMode = mode
+        } else {
+            requestedMode = "auto"
+        }
+        let taskMode = proposal.taskMode == "modify" ? "modify" : "repair"
+        let robotAlias = normalizedRobotAlias(proposal.robot)
         let edits = proposal.edits ?? []
         codeRepairGeneration &+= 1
         let generation = codeRepairGeneration
         codeRepair = CodeRepairState(
             targetPath: targetPath,
-            robotAlias: proposal.robot,
+            robotAlias: robotAlias,
+            requestedMode: requestedMode,
+            taskMode: taskMode,
+            instruction: proposal.instruction ?? "",
             edits: edits,
             reason: proposal.reason ?? ""
         )
         sheet = .codeRepair
         guard !edits.isEmpty else {
-            codeRepair.hint = "模型没有给出具体替换内容（edits）。可以点「Agent 自主诊断」让服务端多轮 Agent 自己读脚本、查手册与知识库后生成补丁。"
+            codeRepair.hint = "模型没有给出具体替换内容（edits）。可先点「只读检查」，或填写修改需求后点「AI 生成修复补丁」。"
+            await loadCodeBackups(generation: generation)
             return
         }
         await runCodePreview(generation: generation)
@@ -32,15 +44,149 @@ extension AppState {
         await loadCodeBackups(generation: generation)
     }
 
-    /// 服务端自主诊断 Agent：多轮工具调用（只读检查脚本、查手册、查知识库、读最近自检）
-    /// 得出软硬件分流结论；只有判定为学生软件问题时才让补丁生成器产出最小补丁，
-    /// 之后仍然要走「确认写入」，客户端不会自动落盘。
+    /// 主动打开代码检查、故障修复与按需求修改面板（无需先等待模型动作卡）。
+    func openCodeRepairProactive() {
+        guard activeSession != nil else { return }
+        codeRepairGeneration &+= 1
+        let previous = codeRepair
+        let requested = ["auto", "local", "remote"].contains(previous.requestedMode) ? previous.requestedMode : "auto"
+        codeRepair = CodeRepairState(
+            targetPath: previous.targetPath,
+            robotAlias: previous.robotAlias,
+            requestedMode: requested,
+            taskMode: previous.taskMode == "modify" ? "modify" : "repair",
+            instruction: previous.instruction
+        )
+        sheet = .codeRepair
+        let generation = codeRepairGeneration
+        Task { await loadCodeBackups(generation: generation) }
+    }
+
+    func setCodeRepairTarget(_ value: String) {
+        guard value != codeRepair.targetPath else { return }
+        codeRepair.targetPath = value
+        resetCodeRepairForTargetChange()
+    }
+
+    func setCodeRepairMode(_ value: String) {
+        let mode = ["auto", "local", "remote"].contains(value) ? value : "auto"
+        guard mode != codeRepair.requestedMode else { return }
+        codeRepair.requestedMode = mode
+        resetCodeRepairForTargetChange()
+    }
+
+    func setCodeRepairRobot(_ alias: String?) {
+        let normalized = normalizedRobotAlias(alias)
+        guard normalized != codeRepair.robotAlias else { return }
+        codeRepair.robotAlias = normalized
+        resetCodeRepairForTargetChange()
+    }
+
+    func setCodeRepairTaskMode(_ value: String) {
+        codeRepair.taskMode = value == "modify" ? "modify" : "repair"
+    }
+
+    func setCodeRepairInstruction(_ value: String) {
+        codeRepair.instruction = value
+    }
+
+    private func normalizedRobotAlias(_ alias: String?) -> String? {
+        let trimmed = alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 切换目标路径 / 模式 / 机器人时立即作废旧补丁计划、备份与在途异步请求。
+    private func resetCodeRepairForTargetChange() {
+        codeRepairGeneration &+= 1
+        codeRepair.resolvedMode = ""
+        codeRepair.edits = []
+        codeRepair.reason = ""
+        codeRepair.planId = nil
+        codeRepair.preview = nil
+        codeRepair.apply = nil
+        codeRepair.rollback = nil
+        codeRepair.inspectResult = nil
+        codeRepair.actionAnalysis = nil
+        codeRepair.backups = []
+        codeRepair.pendingRollback = nil
+        codeRepair.busy = false
+        codeRepair.generating = false
+        codeRepair.agentRunning = false
+        codeRepair.error = nil
+        codeRepair.hint = nil
+        codeRepair.diagnosis = nil
+        codeRepair.agentTrace = []
+        codeRepair.agentModel = ""
+        codeRepair.agentRoundsUsed = nil
+    }
+
+    /// 只读静态检查（/api/code/inspect）：不写文件、不生成计划，展示课程动作帧静态安全分析。
+    func inspectCodeTarget() async {
+        guard !codeRepair.busy else { return }
+        let target = codeRepair.targetPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            codeRepair.error = "请先填写目标脚本路径。"
+            return
+        }
+        let generation = codeRepairGeneration
+        let requestedMode = codeRepair.requestedMode.isEmpty ? "auto" : codeRepair.requestedMode
+        let targetRobot = codeRepair.robotAlias
+        codeRepair.busy = true
+        codeRepair.error = nil
+        codeRepair.hint = nil
+        codeRepair.inspectResult = nil
+        codeRepair.actionAnalysis = nil
+        defer {
+            if generation == codeRepairGeneration { codeRepair.busy = false }
+        }
+        do {
+            let response: CodeInspectResponse = try await withCodeSession { sessionId in
+                try await api.post("/api/code/inspect", body: CodeInspectBody(
+                    sessionId: sessionId,
+                    targetPath: target,
+                    mode: requestedMode,
+                    robot: targetRobot
+                ))
+            }
+            guard generation == codeRepairGeneration else { return }
+            let inspection = response.inspection
+            codeRepair.inspectResult = inspection
+            if let mode = inspection?.mode, !mode.isEmpty { codeRepair.resolvedMode = mode }
+            if let path = inspection?.targetPath, !path.isEmpty { codeRepair.targetPath = path }
+            codeRepair.actionAnalysis = inspection?.actionAnalysis
+            await loadCodeBackups(generation: generation)
+        } catch {
+            guard generation == codeRepairGeneration else { return }
+            codeRepair.error = error.localizedDescription
+        }
+    }
+
+    /// 兼容旧按钮名：进入统一的补丁生成入口（repair 模式先诊断再生成）。
     func runCodeAgent() async {
+        await generateCodeFix()
+    }
+
+    /// 生成补丁：repair 模式先做服务端 Agent 自主诊断（展示诊断依据）再生成修复补丁；
+    /// modify 模式按自然语言修改需求直接生成受控修改补丁。两种模式仍只产出预览计划，写入需用户确认。
+    func generateCodeFix() async {
         let generation = codeRepairGeneration
         guard !codeRepair.busy else { return }
-        guard !codeRepair.targetPath.isEmpty else { return }
+        let target = codeRepair.targetPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            codeRepair.error = "请先填写目标脚本路径。"
+            return
+        }
+        let taskMode = codeRepair.taskMode == "modify" ? "modify" : "repair"
+        let instruction = codeRepair.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if taskMode == "modify", instruction.isEmpty {
+            codeRepair.error = "按需求修改模式下请填写具体修改需求。"
+            return
+        }
+        let requestedMode = codeRepair.requestedMode.isEmpty ? "auto" : codeRepair.requestedMode
+        let targetRobot = codeRepair.robotAlias
         codeRepair.busy = true
-        codeRepair.agentRunning = true
+        codeRepair.generating = true
+        codeRepair.agentRunning = taskMode == "repair"
         codeRepair.error = nil
         codeRepair.hint = nil
         codeRepair.planId = nil
@@ -56,47 +202,46 @@ extension AppState {
         defer {
             if generation == codeRepairGeneration {
                 codeRepair.busy = false
+                codeRepair.generating = false
                 codeRepair.agentRunning = false
             }
         }
-        let targetPath = codeRepair.targetPath
-        let symptom = codeRepair.reason
-        let targetRobot = codeRepair.robotAlias
         do {
-            let response: CodeAgentResponse = try await withCodeSession { sessionId in
-                try await api.postAgent("/api/code/diagnose", body: CodeAgentBody(
-                    sessionId: sessionId,
-                    targetPath: targetPath,
-                    mode: "auto",
-                    symptom: symptom.isEmpty ? nil : symptom,
-                    errorText: nil,
-                    protocol: "anthropic",
-                    maxRounds: 6,
-                    robot: targetRobot
-                ))
+            if taskMode == "repair" {
+                let response: CodeAgentResponse = try await withCodeSession { sessionId in
+                    try await api.postAgent("/api/code/diagnose", body: CodeAgentBody(
+                        sessionId: sessionId,
+                        targetPath: target,
+                        mode: requestedMode,
+                        symptom: instruction.isEmpty ? nil : instruction,
+                        errorText: nil,
+                        protocol: "anthropic",
+                        maxRounds: 6,
+                        robot: targetRobot
+                    ))
+                }
+                guard generation == codeRepairGeneration else { return }
+                let agent = response.agent
+                codeRepair.diagnosis = agent?.diagnosis
+                codeRepair.agentTrace = agent?.trace ?? []
+                codeRepair.agentModel = agent?.model?.model ?? ""
+                codeRepair.agentRoundsUsed = agent?.model?.roundsUsed
+                if let mode = agent?.mode, !mode.isEmpty { codeRepair.resolvedMode = mode }
+                if let path = agent?.targetPath, !path.isEmpty { codeRepair.targetPath = path }
+                if let analysis = agent?.inspection?.actionAnalysis {
+                    codeRepair.actionAnalysis = analysis
+                }
+                guard let diagnosis = agent?.diagnosis else {
+                    codeRepair.error = "Agent 没有返回结构化结论。"
+                    return
+                }
+                guard diagnosis.shouldRepairCode == true else {
+                    codeRepair.hint = "Agent 判定不需要改学生代码（\(categoryLabel(diagnosis.faultCategory))）。下面是它的判断依据。"
+                    toast("Agent 诊断完成", diagnosis.summary ?? "", tone: "warn")
+                    return
+                }
             }
-            guard generation == codeRepairGeneration else { return }
-            let agent = response.agent
-            codeRepair.diagnosis = agent?.diagnosis
-            codeRepair.agentTrace = agent?.trace ?? []
-            codeRepair.agentModel = agent?.model?.model ?? ""
-            codeRepair.agentRoundsUsed = agent?.model?.roundsUsed
-            if let mode = agent?.mode, !mode.isEmpty {
-                codeRepair.resolvedMode = mode
-            }
-            if let path = agent?.targetPath, !path.isEmpty {
-                codeRepair.targetPath = path
-            }
-            guard let diagnosis = agent?.diagnosis else {
-                codeRepair.error = "Agent 没有返回结构化结论。"
-                return
-            }
-            guard diagnosis.shouldRepairCode == true else {
-                codeRepair.hint = "Agent 判定不需要改学生代码（\(categoryLabel(diagnosis.faultCategory))）。下面是它的判断依据。"
-                toast("Agent 诊断完成", diagnosis.summary ?? "", tone: "warn")
-                return
-            }
-            let mode = codeRepair.resolvedMode.isEmpty ? "auto" : codeRepair.resolvedMode
+            let mode = codeRepair.resolvedMode.isEmpty ? requestedMode : codeRepair.resolvedMode
             let fixTarget = codeRepair.targetPath
             let fix: CodeFixResponse
             do {
@@ -107,30 +252,47 @@ extension AppState {
                         mode: mode,
                         protocol: "anthropic",
                         maxRounds: 3,
-                        robot: targetRobot
+                        robot: targetRobot,
+                        taskMode: taskMode,
+                        instruction: instruction.isEmpty ? nil : instruction
                     ))
                 }
             } catch let error as APIError where error.code == "DIAGNOSIS_REQUIRED" {
                 // 会话在重试中被重建，服务端丢掉了对应的诊断记录；这不是文件问题。
                 throw APIError(
-                    message: "服务端会话已重建，诊断记录丢失。请再点一次「Agent 自主诊断」。",
+                    message: "服务端会话已重建，诊断记录丢失。请再点一次生成按钮重新诊断。",
                     status: error.status,
                     code: error.code
                 )
             }
             guard generation == codeRepairGeneration else { return }
+            let proposed = fix.fixer?.proposedPatch
             codeRepair.planId = fix.planId
-            codeRepair.preview = fix.fixer?.proposedPatch?.preview
-            codeRepair.edits = fix.fixer?.proposedPatch?.edits ?? []
-            if let reason = fix.fixer?.proposedPatch?.reason, !reason.isEmpty {
+            codeRepair.preview = proposed?.preview
+            codeRepair.edits = proposed?.edits ?? []
+            if let reason = proposed?.reason, !reason.isEmpty {
+                codeRepair.reason = reason
+            } else if let reason = fix.fixer?.summary, !reason.isEmpty {
                 codeRepair.reason = reason
             }
-            toast("Agent 已生成补丁", "请核对下方 Diff 后再确认写入", tone: "ok")
+            if let preview = proposed?.preview {
+                if let previewMode = preview.mode, !previewMode.isEmpty { codeRepair.resolvedMode = previewMode }
+                if let path = preview.targetPath, !path.isEmpty { codeRepair.targetPath = path }
+                if let analysis = preview.actionAnalysis { codeRepair.actionAnalysis = analysis }
+            } else if let analysis = fix.fixer?.inspection?.actionAnalysis {
+                codeRepair.actionAnalysis = analysis
+            }
+            if proposed?.preview == nil {
+                let message = fix.fixer?.message ?? fix.fixer?.summary ?? "模型未生成可应用的补丁。"
+                codeRepair.error = message.isEmpty ? "模型未生成可应用的补丁。" : message
+                return
+            }
+            toast(taskMode == "modify" ? "已生成修改补丁" : "Agent 已生成补丁", "请核对下方 Diff 后再确认写入", tone: "ok")
             await loadCodeBackups(generation: generation)
         } catch {
             guard generation == codeRepairGeneration else { return }
             codeRepair.error = error.localizedDescription
-            toast("Agent 诊断失败", error.localizedDescription, tone: "fail")
+            toast(taskMode == "modify" ? "生成修改补丁失败" : "Agent 诊断失败", error.localizedDescription, tone: "fail")
         }
     }
 
@@ -172,16 +334,20 @@ extension AppState {
         codeRepair.apply = nil
         codeRepair.rollback = nil
         codeRepair.pendingRollback = nil
+        defer {
+            if generation == codeRepairGeneration { codeRepair.busy = false }
+        }
         let targetPath = codeRepair.targetPath
         let edits = codeRepair.edits
         let reason = codeRepair.reason
+        let requestedMode = codeRepair.requestedMode.isEmpty ? "auto" : codeRepair.requestedMode
         let targetRobot = codeRepair.robotAlias
         do {
             let response: CodePreviewResponse = try await withCodeSession { sessionId in
                 try await api.post("/api/code/preview", body: CodePreviewBody(
                     sessionId: sessionId,
                     targetPath: targetPath,
-                    mode: "auto",
+                    mode: requestedMode,
                     edits: edits,
                     reason: reason.isEmpty ? nil : reason,
                     robot: targetRobot
@@ -196,12 +362,12 @@ extension AppState {
             if let normalized = response.preview?.targetPath, !normalized.isEmpty {
                 codeRepair.targetPath = normalized
             }
+            if let analysis = response.preview?.actionAnalysis {
+                codeRepair.actionAnalysis = analysis
+            }
         } catch {
             guard generation == codeRepairGeneration else { return }
             codeRepair.error = error.localizedDescription
-        }
-        if generation == codeRepairGeneration {
-            codeRepair.busy = false
         }
     }
 
@@ -259,7 +425,8 @@ extension AppState {
             await loadReports(force: true)
         } catch {
             guard generation == codeRepairGeneration else { return }
-            let timedOut = (error as? APIError)?.code == "CLIENT_TIMEOUT"
+            let apiError = error as? APIError
+            let timedOut = apiError?.code == "CLIENT_TIMEOUT"
             codeRepair.error = error.localizedDescription
             if timedOut {
                 // 请求超时但服务端可能已写入：撤掉一次性计划按钮，刷新备份让用户核对，避免重复提交。
@@ -270,6 +437,13 @@ extension AppState {
                 await loadReports(force: true)
             } else {
                 toast("写入失败", error.localizedDescription, tone: "fail")
+                // 服务端在写入后校验失败时也会持久化失败备份记录，刷新以便直接回滚。
+                if apiError?.code == "POST_WRITE_HASH_MISMATCH" || apiError?["backupPath"] != nil {
+                    codeRepair.planId = nil
+                    codeRepair.preview = nil
+                    await loadCodeBackups(generation: generation)
+                    await loadReports(force: true)
+                }
             }
         }
         if generation == codeRepairGeneration {
@@ -298,16 +472,21 @@ extension AppState {
         }
         codeRepair.busy = true
         codeRepair.error = nil
-        let mode = backup.mode ?? (codeRepair.resolvedMode.isEmpty ? nil : codeRepair.resolvedMode)
+        var mode = backup.mode ?? codeRepair.resolvedMode
+        if mode.isEmpty {
+            mode = codeRepair.requestedMode == "auto" ? "" : codeRepair.requestedMode
+        }
+        if mode == "auto" { mode = "" }
+        let robot = backup.robotAlias ?? codeRepair.robotAlias
         do {
             let response: CodeRollbackResponse = try await withCodeSession { sessionId in
                 try await api.post("/api/code/rollback", body: CodeRollbackBody(
                     sessionId: sessionId,
                     targetPath: targetPath,
                     backupPath: backupPath,
-                    mode: mode,
+                    mode: mode.isEmpty ? nil : mode,
                     confirm: true,
-                    robot: codeRepair.robotAlias
+                    robot: robot
                 ))
             }
             guard generation == codeRepairGeneration else { return }

@@ -9,10 +9,14 @@ struct ReportsPage: View {
             PageHeaderView(
                 kicker: "REPORTS",
                 title: "报告",
-                desc: "自检、自动修复、视觉诊断和零位标定的 Markdown 产物。报告可能包含历史 IP，仅作证据记录，不会用于连接。",
+                desc: "查看、检索与导出单机体检、多机对比、视觉诊断与零位标定报告。",
                 trailing: AnyView(
-                    Button("刷新") { Task { await app.loadReports(force: true) } }
-                        .btn(.secondary, small: true)
+                    HStack(spacing: 6) {
+                        Button("多机对比与台账") { app.navigate(.fleet) }
+                            .btn(.secondary, small: true)
+                        Button("刷新") { Task { await app.loadReports(force: true) } }
+                            .btn(.secondary, small: true)
+                    }
                 )
             )
             HStack(alignment: .top, spacing: 12) {
@@ -142,8 +146,15 @@ struct ReportsPage: View {
                         MarkdownView(markdown)
                             .padding(14)
                     } else if app.reportID == nil {
-                        EmptyStateView(symbol: "doc.text", title: "选择一份报告", detail: "左侧列表来自 reports/、diagnosis/reports/ 和 calibration/reports/。")
+                        EmptyStateView(symbol: "doc.text", title: "选择一份报告", detail: "点击左侧任意报告即可在此查看详细内容与导出结果。")
                             .padding(.top, 40)
+                    } else if !app.reportError.isEmpty {
+                        CalloutView(
+                            tone: "fail",
+                            text: "报告读取失败：\(app.reportError)",
+                            symbol: "exclamationmark.triangle"
+                        )
+                        .padding(14)
                     } else {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)

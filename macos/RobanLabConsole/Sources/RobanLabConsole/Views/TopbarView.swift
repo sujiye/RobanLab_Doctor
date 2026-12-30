@@ -6,14 +6,9 @@ struct TopbarView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.route == .chat ? (app.activeSession?.title ?? "会话") : app.route.title)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .lineLimit(1)
-                Text("证据优先 · 安全先于效率 · 人工在环")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(palette.muted)
-            }
+            Text(routeTitle)
+                .font(.system(size: 13.5, weight: .bold))
+                .lineLimit(1)
             Spacer()
             if let run = app.runs.values.first(where: { $0.isRunning }) {
                 HStack(spacing: 6) {
@@ -28,17 +23,15 @@ struct TopbarView: View {
                 .overlay(Capsule().stroke(palette.accent.opacity(0.5), lineWidth: 1))
                 .clipShape(Capsule())
             }
-            Button {
-                app.navigate(.safety)
-            } label: {
-                Pill(
-                    text: app.attention?.ok == true ? "ATTENTION ✓" : "ATTENTION ×",
-                    tone: app.attention?.ok == true ? "accent" : "fail",
-                    symbol: "shield"
-                )
+            if app.attention?.ok == false {
+                Button {
+                    app.navigate(.safety)
+                } label: {
+                    Pill(text: "安全配置异常", tone: "fail", symbol: "exclamationmark.triangle")
+                }
+                .buttonStyle(.plain)
+                .help("安全规范文件无法读取，点击查看操作安全须知")
             }
-            .buttonStyle(.plain)
-            .help("ATTENTION 是最高优先级规则，点击查看")
 
             Button {
                 app.sheet = .model
@@ -46,7 +39,8 @@ struct TopbarView: View {
                 Pill(
                     text: modelText,
                     tone: app.modelStatus?.isConfigured == true ? "violet" : "muted",
-                    symbol: "sparkles"
+                    symbol: "sparkles",
+                    maxTextWidth: 150
                 )
             }
             .buttonStyle(.plain)
@@ -57,11 +51,18 @@ struct TopbarView: View {
                 Pill(
                     text: robotText,
                     tone: robotTone,
-                    symbol: "wifi"
+                    symbol: "wifi",
+                    maxTextWidth: 140
                 )
             }
             .buttonStyle(.plain)
             .help(robotHelp)
+
+            Button("代码检查") {
+                app.openCodeRepairProactive()
+            }
+            .btn(.secondary, small: true)
+            .help("只读检查学生脚本、动作帧静态安全分析与 AI 受控改码")
 
             Button("演示") {
                 app.startActionRun(action: "demo", scenario: "camera")
@@ -84,6 +85,19 @@ struct TopbarView: View {
         .background(palette.panel)
     }
 
+    private var routeTitle: String {
+        switch app.route {
+        case .chat: return app.activeSession?.title ?? "会话"
+        case .kb: return "知识库"
+        case .reports: return "报告"
+        case .calibration: return "检测与标定 · 零位标定"
+        case .motion: return "检测与标定 · 运动测试"
+        case .diagnosis: return "检测与标定 · 视觉诊断"
+        case .fleet: return "实验室台账"
+        case .safety: return "操作安全须知"
+        }
+    }
+
     private var modelText: String {
         guard let model = app.modelStatus else { return "模型" }
         if model.isConfigured {
@@ -97,7 +111,7 @@ struct TopbarView: View {
         let robots = app.activeSession?.robots ?? []
         if robots.isEmpty { return "未连接" }
         if robots.count == 1 { return robots[0].host }
-        return "\(robots.count) 台 · " + robots.map { $0.displayAlias }.joined(separator: " ")
+        return "\(robots.count) 台已连接"
     }
 
     private var robotTone: String {

@@ -21,14 +21,12 @@ struct DiagnosisPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                InspectSubNav()
                 PageHeaderView(
                     kicker: "VISUAL DIAGNOSIS",
                     title: "视觉诊断",
-                    desc: "症状说不清、可能是硬件/软件混合问题时，用描述、现场图片与只读软件证据交叉验证。图片只是证据，不是物理真值。",
-                    trailing: AnyView(
-                        Button("红旗与边界") { app.navigate(.safety) }
-                            .btn(.secondary, small: true)
-                    )
+                    desc: "结合现场文字主诉、实拍照片与运行数据交叉定位软硬件故障。",
+                    trailing: nil
                 )
                 HStack(alignment: .top, spacing: 12) {
                     formPanel
@@ -55,6 +53,11 @@ struct DiagnosisPage: View {
                 }
             }
         }
+    }
+
+    private var imagePickerLabel: String {
+        let count = app.diagnosis.images.count
+        return count >= 6 ? "已选 6 / 6 张（已达上限，删除后可继续添加）" : "已选 \(count) / 6 张 · 选择 PNG / JPEG / WebP 图片"
     }
 
     private var formPanel: some View {
@@ -118,7 +121,7 @@ struct DiagnosisPage: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "square.and.arrow.up")
-                                Text("选择图片（PNG / JPEG / WebP，最多 6 张）")
+                                Text(imagePickerLabel)
                                 Spacer()
                             }
                             .padding(8)
@@ -128,9 +131,8 @@ struct DiagnosisPage: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(palette.muted)
-                        Text("上传到 diagnosis/images/，不会上传到外部服务")
-                            .font(.system(size: 8.5))
-                            .foregroundStyle(palette.faint)
+                        .opacity(app.diagnosis.images.count >= 6 ? 0.55 : 1)
+                        .disabled(app.diagnosis.images.count >= 6)
                         if !app.diagnosis.images.isEmpty {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 5)], spacing: 5) {
                                 ForEach(app.diagnosis.images) { image in
@@ -162,7 +164,7 @@ struct DiagnosisPage: View {
                 observationsSection
                 CalloutView(
                     tone: "info",
-                    text: "如果机器人已连接，诊断会追加只读 probe/selfcheck；没有连接也能只基于描述与图片给出候选原因。出现冒烟/焦味/过热/跌落时请先断电。",
+                    text: "结合照片、现场描述与运行数据交叉定位可能原因；遇冒烟、焦味或过热请先断电。",
                     symbol: "info.circle"
                 )
                 Button(app.diagnosis.submitting ? "正在整理证据…" : "开始诊断") {
@@ -178,7 +180,7 @@ struct DiagnosisPage: View {
     private var observationsSection: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 6) {
-                Text("只写画面中确实可见的事实；看不清的放进“无法确认”。不能凭图片断言电机/编码器损坏。")
+                Text("记录画面中可直接观察到的状态与待核实项，便于与运行数据交叉对照。")
                     .font(.system(size: 9))
                     .foregroundStyle(palette.faint)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {

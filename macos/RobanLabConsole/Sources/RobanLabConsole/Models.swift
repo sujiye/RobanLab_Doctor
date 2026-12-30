@@ -178,8 +178,21 @@ struct RobotInfo: Codable, Equatable {
     var sshOk: Bool? = nil
     var sshCheckedAt: String? = nil
     var sshLatencyMs: Double? = nil
+    /// 认证方式：key（免密公钥）或 password_memory（服务端进程内存中的临时密码）。
+    var authMode: String? = nil
+    var hostname: String? = nil
+    var hostKeyFingerprint: String? = nil
 
     var displayAlias: String { alias ?? "robot-1" }
+
+    /// 连接成功时的认证摘要文案（与 Windows / Web 对齐）。
+    var authLabel: String {
+        switch authMode {
+        case "password_memory": return "临时密码（内存）"
+        case "key": return "免密公钥"
+        default: return sshOk == true ? "SSH 已验证" : "已连接本次会话"
+        }
+    }
 }
 
 struct ServerSession: Decodable {
@@ -199,9 +212,24 @@ struct ServerSession: Decodable {
     }
 }
 
+struct KeyInstallResult: Decodable, Equatable {
+    var ok: Bool?
+    var alreadyInstalled: Bool?
+    var hostname: String?
+    var error: String?
+}
+
+struct FleetSyncInfo: Decodable, Equatable {
+    var robotId: String?
+    var hostChanged: Bool?
+    var previousHost: String?
+}
+
 struct ServerSessionPayload: Decodable {
     var ok: Bool?
     var session: ServerSession?
+    var keyInstallResult: KeyInstallResult?
+    var fleetSync: FleetSyncInfo?
 }
 
 struct RunRobotRef: Decodable, Equatable {
@@ -373,6 +401,8 @@ struct SafetyInfo: Decodable {
     var actions: [SafetyActionInfo]?
     var execute: Bool?
     var rules: RulesInfo?
+    /// 含运动动作时由 skills/safety.js 下发的 4 行立即停止方式（单一字符串）。
+    var stopInstructions: String?
 }
 
 struct RepairAttempt: Decodable {
@@ -927,6 +957,165 @@ struct ConnectBody: Encodable {
     var proxy: String?
     /// true：追加到会话已连接机器人列表（同 host 原地更新并保留别名）；false/nil：旧行为，替换全部。
     var append: Bool? = nil
+    /// 台账机器人编号（/api/fleet 中的 id）：用于绑定台账并在动态换址时同步台账地址。
+    var robotId: String? = nil
+    /// 临时密码：仅进入服务端进程内存，不写磁盘/日志/报告。
+    var password: String? = nil
+    /// 连接成功时尝试把本机公钥写入机器人 ~/.ssh/authorized_keys。
+    var installKey: Bool? = nil
+    /// 用户已核对主机指纹变化后，确认用新指纹刷新台账/known_hosts 并重连。
+    var resetHostKey: Bool? = nil
+    var expectedFingerprint: String? = nil
+}
+
+/// 实验室多机设备台账条目（GET /api/fleet）。
+struct FleetRobot: Decodable, Equatable, Identifiable {
+    var id: String
+    var name: String?
+    var host: String?
+    var user: String?
+    var port: Int?
+    var proxy: String?
+    var model: String?
+    var disabledJointIds: [Int]?
+    var notes: String?
+    var hostKeyFingerprint: String?
+    var lastVerifiedAt: String?
+    var lastSelfcheck: FleetSelfcheckRecord?
+    var selfcheck: FleetSelfcheckRecord?
+    var lastMotion: FleetMotionRecord?
+    var updatedAt: String?
+
+    var displayLabel: String {
+        var parts = [id, host ?? "未登记 IP"]
+        if let name, !name.isEmpty, name != id { parts.append(name) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Web/Windows 兼容：部分历史记录叫 selfcheck，新记录叫 lastSelfcheck。
+    var effectiveSelfcheck: FleetSelfcheckRecord? { lastSelfcheck ?? selfcheck }
+}
+
+struct FleetSelfcheckSummary: Decodable, Equatable {
+    var ok: Int?
+    var warn: Int?
+    var fail: Int?
+    var unknown: Int?
+}
+
+struct FleetSelfcheckRecord: Decodable, Equatable {
+    var at: String?
+    var checkedHost: String?
+    var staleForCurrentHost: Bool?
+    var status: String?
+    var hostname: String?
+    var robotModel: String?
+    var summary: FleetSelfcheckSummary?
+    var criticalUnknown: Bool?
+    var criticalUnknownIds: [Int]?
+    var reportPath: String?
+    var error: String?
+}
+
+struct FleetMotionRecord: Decodable, Equatable {
+    var at: String?
+    var inspectionId: String?
+    var verdict: String?
+    var verdictLabel: String?
+    var healthyCount: Int?
+    var testedCount: Int?
+    var passedCount: Int?
+    var confirmedCount: Int?
+    var abnormalJointIds: [Int]?
+    var disabledJointIds: [Int]?
+    var pendingJointIds: [Int]?
+    var pendingObservationJointIds: [Int]?
+    var reportPath: String?
+}
+
+struct FleetSummary: Decodable, Equatable {
+    var total: Int?
+    var checked: Int?
+    var healthy: Int?
+    var warn: Int?
+    var fail: Int?
+    var unreachable: Int?
+    var staleSelfcheck: Int?
+    var withDisabledJoints: Int?
+}
+
+struct FleetPayload: Decodable {
+    var ok: Bool?
+    var robots: [FleetRobot]?
+    var summary: FleetSummary?
+}
+
+/// /api/connect 409（SSH_HOST_KEY_CHANGED / SSH_HOST_KEY_UNVERIFIED）返回的主机指纹挑战。
+struct HostKeyChallenge: Equatable, Identifiable {
+    var id = UUID()
+    var code: String
+    var message: String
+    var host: String
+    var robotId: String
+    var oldFingerprint: String
+    var newFingerprint: String
+    var newFingerprintsDisplay: String
+
+    var canReset: Bool { !newFingerprint.isEmpty }
+
+    static func from(error: APIError, fallbackHost: String, fallbackRobotId: String) -> HostKeyChallenge? {
+        guard error.status == 409,
+              let code = error.code,
+              code == "SSH_HOST_KEY_CHANGED" || code == "SSH_HOST_KEY_UNVERIFIED"
+        else { return nil }
+        let root = error.payload?.objectValue ?? [:]
+        let hk = root["hostKey"]?.objectValue ?? [:]
+        let oldList = fingerprints(
+            root["oldFingerprints"] ?? hk["oldFingerprints"],
+            fallback: hk["recordedFingerprint"]?.stringValue
+                ?? root["recordedFingerprint"]?.stringValue
+                ?? hk["oldFingerprint"]?.stringValue ?? ""
+        )
+        let newList = fingerprints(
+            root["newFingerprints"] ?? hk["newFingerprints"],
+            fallback: hk["currentFingerprint"]?.stringValue
+                ?? root["currentFingerprint"]?.stringValue
+                ?? hk["newFingerprint"]?.stringValue ?? ""
+        )
+        let host = (root["host"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? fallbackHost
+        let robotId = (root["robotId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? fallbackRobotId
+        return HostKeyChallenge(
+            code: code,
+            message: error.message,
+            host: host,
+            robotId: robotId,
+            oldFingerprint: oldList.joined(separator: " / "),
+            newFingerprint: newList.first ?? "",
+            newFingerprintsDisplay: newList.joined(separator: " / ")
+        )
+    }
+
+    private static func fingerprints(_ value: JSONValue?, fallback: String) -> [String] {
+        var out: [String] = []
+        if case .array(let items)? = value {
+            for item in items {
+                if let object = item.objectValue,
+                   let fp = object["fingerprint"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !fp.isEmpty {
+                    out.append(fp)
+                } else if let text = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    out.append(text)
+                }
+            }
+        }
+        if out.isEmpty {
+            let text = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { out.append(text) }
+        }
+        return out
+    }
 }
 
 struct DisconnectBody: Encodable {

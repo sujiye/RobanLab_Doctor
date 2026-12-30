@@ -217,7 +217,7 @@ struct ProposalCard: View {
             HStack(spacing: 6) {
                 Pill(text: proposal.label ?? proposal.action, tone: proposal.safe == false ? "orange" : "violet", symbol: proposal.safe == false ? "exclamationmark.triangle" : "sparkles")
                 Spacer()
-                Text("模型只提议，不执行")
+                Text("建议操作")
                     .font(.system(size: 9))
                     .foregroundStyle(palette.faint)
             }
@@ -278,11 +278,11 @@ struct ProposalCard: View {
     private var proposalFooter: String {
         switch proposal.action {
         case "code_repair":
-            return "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
+            return "点击后进入代码差异预览，确认后再写入并执行静态复测。"
         case "exec_confirm":
-            return "按钮只会打开高危命令确认弹窗；需要你勾选并批准后才执行这一次，模型不会自动执行。"
+            return "点击后打开确认窗口，确认后再执行该命令。"
         default:
-            return "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。"
+            return "点击后进入对应检测或配置流程。"
         }
     }
 }

@@ -239,7 +239,12 @@ extension AppState {
                 targetPath: params?["targetPath"]?.stringValue,
                 edits: CodeEdit.list(from: params?["edits"]),
                 command: params?["command"]?.stringValue,
-                robot: params?["robot"]?.stringValue
+                robot: params?["robot"]?.stringValue,
+                planId: params?["planId"]?.stringValue,
+                mode: params?["mode"]?.stringValue,
+                taskMode: params?["taskMode"]?.stringValue,
+                instruction: params?["instruction"]?.stringValue,
+                params: event.params
             )
             updateModelMessage(id: messageID) { message in
                 message.proposal = proposal
@@ -347,6 +352,11 @@ extension AppState {
                 diagnosis.description = description
             }
             navigate(.diagnosis)
+        case "motion_test":
+            navigate(.motion)
+        case "motion_fault_review":
+            route = .motion
+            await handleMotionProposal(params: proposal.params, fallbackReason: proposal.reason ?? "")
         case "demo":
             await _startActionRun(action: "demo", mode: nil, params: nil, approval: nil, scenario: "camera")
         case "connect_robot":

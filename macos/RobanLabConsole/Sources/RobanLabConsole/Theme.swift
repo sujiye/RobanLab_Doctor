@@ -12,7 +12,10 @@ struct Palette {
     var line: Color
     var lineStrong: Color
     var accent: Color
+    var accentFg: Color
     var accentInk: Color
+    /// 深色主题标记：用于按钮配色分层（浅色/深色下对比度达标的前景色与危险色不同）。
+    var isDark: Bool
     var orange: Color
     var red: Color
     var amber: Color
@@ -29,19 +32,21 @@ struct Palette {
         panel: Color(hex: 0xFBFBF4),
         panelAlt: Color(hex: 0xEEEEE2),
         text: Color(hex: 0x15180F),
-        muted: Color(hex: 0x5D6350),
-        faint: Color(hex: 0x8A8F7B),
-        line: Color(hex: 0xD5D6C6),
-        lineStrong: Color(hex: 0xB9BBA7),
+        muted: Color(hex: 0x4F5544),
+        faint: Color(hex: 0x5F6552),
+        line: Color(hex: 0xB5B7A2),
+        lineStrong: Color(hex: 0x8E917B),
         accent: Color(hex: 0xC5E801),
+        accentFg: Color(hex: 0x4C7A1E),
         accentInk: Color(hex: 0x101400),
-        orange: Color(hex: 0xFF5C00),
+        isDark: false,
+        orange: Color(hex: 0xB83E00),
         red: Color(hex: 0xC93A2B),
-        amber: Color(hex: 0xB97E00),
+        amber: Color(hex: 0x8C5A00),
         blue: Color(hex: 0x2F5C9E),
         violet: Color(hex: 0x6A4FA3),
         ok: Color(hex: 0x4C7A1E),
-        warn: Color(hex: 0xB97E00),
+        warn: Color(hex: 0x8C5A00),
         unknown: Color(hex: 0x2F5C9E),
         terminalBg: Color(hex: 0x15180F),
         terminalText: Color(hex: 0xDCE3C8)
@@ -52,19 +57,21 @@ struct Palette {
         panel: Color(hex: 0x15180F),
         panelAlt: Color(hex: 0x1B1F15),
         text: Color(hex: 0xECEEDF),
-        muted: Color(hex: 0x9DA38D),
-        faint: Color(hex: 0x6E7462),
-        line: Color(hex: 0x2B3020),
-        lineStrong: Color(hex: 0x3D432F),
+        muted: Color(hex: 0xA8AE98),
+        faint: Color(hex: 0x8B927D),
+        line: Color(hex: 0x444B34),
+        lineStrong: Color(hex: 0x636C4D),
         accent: Color(hex: 0xC5E801),
+        accentFg: Color(hex: 0xC5E801),
         accentInk: Color(hex: 0x101400),
-        orange: Color(hex: 0xFF5C00),
-        red: Color(hex: 0xE05A4C),
-        amber: Color(hex: 0xD9A62E),
+        isDark: true,
+        orange: Color(hex: 0xFF7A33),
+        red: Color(hex: 0xE6675A),
+        amber: Color(hex: 0xE0B341),
         blue: Color(hex: 0x7EA3D8),
         violet: Color(hex: 0xA88BD4),
         ok: Color(hex: 0x9DBE5A),
-        warn: Color(hex: 0xD9A62E),
+        warn: Color(hex: 0xE0B341),
         unknown: Color(hex: 0x7EA3D8),
         terminalBg: Color(hex: 0x0A0C08),
         terminalText: Color(hex: 0xDCE3C8)
@@ -195,16 +202,17 @@ struct Pill: View {
     var text: String
     var tone: String = "muted"
     var symbol: String?
+    /// 仅显式开启时转大写（与 Windows 端 Pill.qml 的 uppercase: false 默认一致）。
+    var uppercase: Bool = false
+    /// 正数时限制文本最大宽度并尾部截断；默认不限宽。
+    var maxTextWidth: CGFloat? = nil
 
     var body: some View {
         HStack(spacing: 4) {
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
             }
-            Text(text)
-                .font(.system(size: 10, weight: .semibold))
-                .textCase(.uppercase)
-                .tracking(0.3)
+            pillText
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
@@ -212,6 +220,21 @@ struct Pill: View {
         .background(pillBackground)
         .overlay(Capsule().stroke(pillBorder, lineWidth: 0.8))
         .clipShape(Capsule())
+    }
+
+    @ViewBuilder private var pillText: some View {
+        let base = Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .textCase(uppercase ? .uppercase : nil)
+            .tracking(0.3)
+        if let maxTextWidth, maxTextWidth > 0 {
+            base
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxTextWidth, alignment: .leading)
+        } else {
+            base
+        }
     }
 
     private var color: Color { palette.tone(tone) }
@@ -262,10 +285,14 @@ struct BtnStyle: ButtonStyle {
             .contentShape(Radii.shape(radius))
     }
 
+    private var dangerFill: Color {
+        palette.isDark ? Color(hex: 0xB83226) : palette.red
+    }
+
     private var foreground: Color {
         switch kind {
         case .primary: return palette.accentInk
-        case .amber: return palette.accentInk
+        case .amber: return palette.isDark ? palette.accentInk : .white
         case .danger: return .white
         case .secondary, .ghost: return palette.text
         }
@@ -275,7 +302,7 @@ struct BtnStyle: ButtonStyle {
         switch kind {
         case .primary: return palette.accent
         case .amber: return palette.orange
-        case .danger: return palette.red
+        case .danger: return dangerFill
         case .secondary: return palette.panel
         case .ghost: return .clear
         }
@@ -285,7 +312,7 @@ struct BtnStyle: ButtonStyle {
         switch kind {
         case .primary: return palette.accent
         case .amber: return palette.orange
-        case .danger: return palette.red
+        case .danger: return dangerFill
         case .secondary: return palette.lineStrong
         case .ghost: return .clear
         }

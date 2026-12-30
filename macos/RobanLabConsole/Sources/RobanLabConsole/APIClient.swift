@@ -4,8 +4,19 @@ struct APIError: LocalizedError {
     let message: String
     let status: Int?
     let code: String?
+    /// 服务端错误响应里的完整 JSON（例如 /api/connect 409 附带的 oldFingerprints/newFingerprints）。
+    let payload: JSONValue?
+
+    init(message: String, status: Int?, code: String?, payload: JSONValue? = nil) {
+        self.message = message
+        self.status = status
+        self.code = code
+        self.payload = payload
+    }
 
     var errorDescription: String? { message }
+
+    subscript(key: String) -> JSONValue? { payload?.objectValue?[key] }
 }
 
 /// 与 client/server.js 通信的原生客户端：同源白名单 API + SSE。
@@ -16,6 +27,10 @@ final class APIClient {
     /// 自主 Agent 的 /api/code/diagnose 与 /api/code/generate-fix 服务端最多跑 6 轮模型调用
     /// （每轮单调用 90s）加远端 SSH 检查，中途不返回任何字节；超时必须远大于普通 JSON 请求。
     private let agentSession: URLSession
+    /// 标准运动测试执行（同步长 POST，可被 /api/motion/cancel 中止）单独用 5 分钟超时。
+    private let motionSession: URLSession
+    /// 多机只读对比/修复可能串行执行多轮 SSH 探测与复检，单独用长超时（与 Windows 端一致）。
+    private let fleetSession: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -40,6 +55,18 @@ final class APIClient {
         agentConfig.timeoutIntervalForResource = 900
         agentConfig.waitsForConnectivity = false
         agentSession = URLSession(configuration: agentConfig)
+
+        let motionConfig = URLSessionConfiguration.ephemeral
+        motionConfig.timeoutIntervalForRequest = 300
+        motionConfig.timeoutIntervalForResource = 360
+        motionConfig.waitsForConnectivity = false
+        motionSession = URLSession(configuration: motionConfig)
+
+        let fleetConfig = URLSessionConfiguration.ephemeral
+        fleetConfig.timeoutIntervalForRequest = 4200
+        fleetConfig.timeoutIntervalForResource = 4500
+        fleetConfig.waitsForConnectivity = false
+        fleetSession = URLSession(configuration: fleetConfig)
     }
 
     func updateBaseURL(_ url: URL) {
@@ -80,7 +107,8 @@ final class APIClient {
                 if !text.isEmpty { message += "（\(text)）" }
             }
             let code = object["code"] as? String
-            return APIError(message: message, status: status, code: code)
+            let payload = try? JSONDecoder().decode(JSONValue.self, from: data)
+            return APIError(message: message, status: status, code: code, payload: payload)
         }
         return APIError(message: "请求失败（HTTP \(status ?? 0)）", status: status, code: nil)
     }
@@ -137,6 +165,48 @@ final class APIClient {
 
     func post<T: Decodable>(_ path: String) async throws -> T {
         try await send(makeRequest(path, method: "POST", body: Data("{}".utf8)))
+    }
+
+    func delete<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try await send(makeRequest(path, method: "DELETE", query: query))
+    }
+
+    /// 标准运动测试执行：同步等待整个用例完成（或取消返回），使用 300s 超时会话。
+    func postMotion<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(makeRequest(path, method: "POST", body: data), using: motionSession)
+    }
+
+    /// 多机只读对比/修复：SSH 轮次多、耗时长，使用与 Windows 端对齐的长超时会话。
+    func postFleet<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(makeRequest(path, method: "POST", body: data), using: fleetSession)
+    }
+
+    /// 原始响应 GET（例如 /api/fleet/export?format=csv 返回 text/csv + BOM）。
+    func getRaw(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        let request = makeRequest(path, method: "GET", query: query)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await jsonSession.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError(message: "请求已取消", status: nil, code: nil)
+        } catch let error as URLError where error.code == .timedOut {
+            throw APIError(message: "请求超时：本地服务可能仍在执行，请稍后刷新确认，不要重复提交", status: nil, code: "CLIENT_TIMEOUT")
+        } catch {
+            throw APIError(message: "无法连接本地客户端服务，请确认 node client/server.js 仍在运行", status: nil, code: nil)
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if let status, !(200...299).contains(status) {
+            throw parseError(data, status: status)
+        }
+        // JSON 错误（{ok:false}）仍按错误解析；CSV 等原始文本直接返回全部字节（含 BOM）。
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           object["ok"] as? Bool == false {
+            throw parseError(data, status: status)
+        }
+        return data
     }
 
     // MARK: - SSE：运行事件

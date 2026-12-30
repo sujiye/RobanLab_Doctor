@@ -73,6 +73,17 @@ struct CodeFixBody: Encodable {
     var `protocol`: String?
     var maxRounds: Int?
     var robot: String? = nil
+    /// repair（故障修复，需先诊断）或 modify（按自然语言需求受控修改）。
+    var taskMode: String? = nil
+    var instruction: String? = nil
+}
+
+/// 只读静态检查请求（/api/code/inspect）：不写文件、不写报告。
+struct CodeInspectBody: Encodable {
+    var sessionId: String
+    var targetPath: String
+    var mode: String?
+    var robot: String? = nil
 }
 
 // MARK: - 受控修复响应
@@ -100,6 +111,75 @@ struct CodeInspectSummary: Decodable, Equatable {
     var involvesMotion: Bool?
 }
 
+// MARK: - 课程动作帧静态安全分析
+
+struct CodeActionCall: Decodable, Equatable, Identifiable {
+    var callee: String?
+    var line: Int?
+    var frameCount: Int?
+    var dynamic: Bool?
+    var limitViolations: Int?
+    var speedWarnings: Int?
+    var mirrorWarnings: Int?
+    var standingHipYawWarnings: Int?
+
+    var id: String { "\(line ?? 0)|\(callee ?? "")|\(frameCount ?? 0)" }
+}
+
+struct CodeActionFinding: Decodable, Equatable, Identifiable {
+    var id: String?
+    var ruleId: String?
+    var checkId: String?
+    var severity: String?
+    var category: String?
+    var line: Int?
+    var frame: Int?
+    var jointId: Int?
+    var actualDeg: Double?
+    var limitDeg: [Double]?
+    var speedDegPerSec: Double?
+    var maxSpeedDegPerSec: Double?
+    var message: String?
+    var suggestion: String?
+
+    var key: String { id ?? "\(ruleId ?? "")|\(line ?? 0)|\(frame ?? 0)|\(jointId ?? 0)|\(message ?? "")" }
+    var isBlocking: Bool { severity == "blocking" || severity == "error" }
+    var severityLabel: String { isBlocking ? "阻断" : (severity == "info" ? "提示" : "警告") }
+    var severityTone: String { isBlocking ? "fail" : (severity == "info" ? "muted" : "warn") }
+}
+
+struct CodeActionAnalysis: Decodable, Equatable {
+    var hasActionCalls: Bool?
+    var totalCalls: Int?
+    var totalFrames: Int?
+    var blockingCount: Int?
+    var warningCount: Int?
+    var infoCount: Int?
+    var calls: [CodeActionCall]?
+    var findings: [CodeActionFinding]?
+}
+
+/// /api/code/inspect 返回的只读检查结果。
+struct CodeInspectResult: Decodable, Equatable {
+    var ok: Bool?
+    var mode: String?
+    var targetPath: String?
+    var realPath: String?
+    var baseHash: String?
+    var lineCount: Int?
+    var syntax: CodeSyntaxCheck?
+    var motionRisk: JSONValue?
+    var actionAnalysis: CodeActionAnalysis?
+    var findings: [CodeActionFinding]?
+    var summary: CodeInspectSummary?
+}
+
+struct CodeInspectResponse: Decodable {
+    var ok: Bool?
+    var inspection: CodeInspectResult?
+    var logs: [String]?
+}
+
 struct CodeFindingDeltaItem: Decodable, Equatable {
     var id: String?
     var line: Int?
@@ -122,6 +202,7 @@ struct CodeVerifyBundle: Decodable, Equatable {
     var syntax: CodeSyntaxCheck?
     var findings: [CodeFindingDeltaItem]?
     var motionRisk: JSONValue?
+    var actionAnalysis: CodeActionAnalysis?
 }
 
 struct CodePreview: Decodable, Equatable {
@@ -140,6 +221,9 @@ struct CodePreview: Decodable, Equatable {
     var motionRisk: JSONValue?
     var warnings: [String]?
     var beforeSummary: CodeInspectSummary?
+    var actionAnalysis: CodeActionAnalysis?
+    /// 本次补丁新增的动作帧阻断项（非空时服务端以 422 UNSAFE_ACTION_PATCH 拒绝写入）。
+    var newActionBlocking: [CodeActionFinding]?
     var previewedAt: String?
 }
 
@@ -204,6 +288,7 @@ struct CodeBackupInfo: Decodable, Equatable, Identifiable {
     var id: String
     var appliedAt: String?
     var mode: String?
+    var robotAlias: String?
     var targetPath: String?
     var baseHash: String?
     var newHash: String?
@@ -265,6 +350,8 @@ struct CodeAgentInspection: Decodable, Equatable {
     var baseHash: String?
     var lineCount: Int?
     var syntax: CodeSyntaxCheck?
+    var actionAnalysis: CodeActionAnalysis?
+    var findings: [CodeActionFinding]?
     var summary: CodeInspectSummary?
 }
 
@@ -295,6 +382,8 @@ struct CodeAgentResponse: Decodable {
 /// code-fixer 生成的最小补丁（只在服务端内存预演）。
 struct CodeProposedPatch: Decodable, Equatable {
     var targetPath: String?
+    var taskMode: String?
+    var instruction: String?
     var edits: [CodeEdit]?
     var reason: String?
     var preview: CodePreview?
@@ -302,13 +391,18 @@ struct CodeProposedPatch: Decodable, Equatable {
 
 struct CodeFixerResult: Decodable, Equatable {
     var ok: Bool?
+    var taskMode: String?
     var targetPath: String?
+    var summary: String?
+    var message: String?
+    var inspection: CodeInspectResult?
     var proposedPatch: CodeProposedPatch?
 }
 
 /// /api/code/generate-fix 响应：planId 一次性、20 分钟有效，可直接用于 /api/code/apply。
 struct CodeFixResponse: Decodable {
     var ok: Bool?
+    var taskMode: String?
     var planId: String?
     var expiresAt: Double?
     var fixer: CodeFixerResult?
@@ -323,6 +417,12 @@ struct CodeRepairState {
     /// 多机器人会话：目标机器人别名（nil 表示主机器人）。
     var robotAlias: String? = nil
     var resolvedMode = ""
+    /// 用户请求的代码模式：auto / local / remote。
+    var requestedMode = "auto"
+    /// repair（故障修复）或 modify（按自然语言需求受控修改）。
+    var taskMode = "repair"
+    /// 修改需求，或 repair 模式下可选的现场现象/报错补充。
+    var instruction = ""
     var edits: [CodeEdit] = []
     var reason = ""
     var serverSessionId = ""
@@ -330,6 +430,9 @@ struct CodeRepairState {
     var preview: CodePreview?
     var apply: CodeApply?
     var rollback: CodeRollback?
+    /// 只读检查（/api/code/inspect）结果与课程动作帧静态安全分析。
+    var inspectResult: CodeInspectResult?
+    var actionAnalysis: CodeActionAnalysis?
     var backups: [CodeBackupInfo] = []
     var pendingRollback: CodeBackupInfo?
     var busy = false
@@ -341,6 +444,13 @@ struct CodeRepairState {
     var agentTrace: [CodeAgentTraceItem] = []
     var agentModel = ""
     var agentRoundsUsed: Int?
-    /// Agent 正在执行诊断（与一般 busy 区分，用于文案）。
+    /// Agent 正在执行诊断/生成补丁（与一般 busy 区分，用于文案）。
     var agentRunning = false
+    /// 正在调用模型生成补丁（repair 或 modify）。
+    var generating = false
+
+    /// 优先展示本次预览/检查返回的动作帧分析。
+    var effectiveActionAnalysis: CodeActionAnalysis? {
+        actionAnalysis ?? preview?.actionAnalysis ?? inspectResult?.actionAnalysis
+    }
 }

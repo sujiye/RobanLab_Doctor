@@ -139,32 +139,50 @@ struct SidebarView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
                 .padding(.bottom, 4)
-            ForEach(Route.allCases.filter { $0 != .chat }) { page in
-                Button {
+            sidebarRow(
+                title: "检测与标定",
+                symbol: "figure.run",
+                active: app.inspectRouteActive,
+                badge: nil
+            ) {
+                app.navigate(app.lastInspectRoute)
+            }
+            ForEach([Route.kb, .reports, .fleet]) { page in
+                sidebarRow(
+                    title: page.title,
+                    symbol: page.symbol,
+                    active: app.route == page,
+                    badge: badge(page)
+                ) {
                     app.navigate(page)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: page.symbol)
-                            .font(.system(size: 11))
-                            .frame(width: 16)
-                        Text(page.title)
-                            .font(.system(size: 11.5, weight: app.route == page ? .semibold : .regular))
-                        Spacer()
-                        if let badge = badge(page) {
-                            Text(badge)
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(palette.muted)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(app.route == page ? palette.panelAlt : Color.clear, in: Radii.shape(Radii.small))
-                    .foregroundStyle(palette.text)
-                    .contentShape(Radii.shape(Radii.small))
                 }
-                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func sidebarRow(title: String, symbol: String, active: Bool, badge: String?,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11))
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                Spacer()
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(active ? palette.panelAlt : Color.clear, in: Radii.shape(Radii.small))
+            .foregroundStyle(palette.text)
+            .contentShape(Radii.shape(Radii.small))
+        }
+        .buttonStyle(.plain)
     }
 
     private func badge(_ page: Route) -> String? {
@@ -175,6 +193,9 @@ struct SidebarView: View {
             return nil
         case .reports:
             let count = app.reports.isEmpty ? (app.status?.counts?.reports ?? 0) : app.reports.count
+            return count > 0 ? "\(count)" : nil
+        case .fleet:
+            let count = app.fleet.summary?.total ?? app.fleetRobots.count
             return count > 0 ? "\(count)" : nil
         default:
             return nil
@@ -211,10 +232,25 @@ struct SidebarView: View {
                 }
                 .btn(.ghost, small: true)
                 .help("设置")
+                Button {
+                    app.navigate(.safety)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "shield")
+                            .font(.system(size: 10))
+                        Text("操作安全须知")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .btn(app.route == .safety ? .secondary : .ghost, small: true)
+                .help("操作安全须知")
                 Spacer()
-                Text("v2.0 · Swift")
+                Text("v2.0")
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(palette.faint)
+                    .help("RobanLab Console v2.0 · Swift")
             }
         }
         .padding(12)
