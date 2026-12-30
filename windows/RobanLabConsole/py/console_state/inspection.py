@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """会话内一体化综合体检控制器：静态自检 -> 台账核验 -> 标准运动规划/预演/单次安全确认执行/快速观察 -> 验收报告。"""
 import math
+import threading
+import time
 from PySide6.QtCore import Slot
 from api import APIError
 from formatting import now_ms
@@ -174,6 +176,13 @@ class InspectionMixin:
             self._inspection_gens = g
         return g
 
+    def _insp_cancel_events(self):
+        ev = getattr(self, "_inspection_cancel_events", None)
+        if not isinstance(ev, dict):
+            ev = {}
+            self._inspection_cancel_events = ev
+        return ev
+
     def _get_inspection(self, session_id):
         sid = str(session_id or self.s.get("activeSessionID") or "")
         if not sid:
@@ -233,6 +242,7 @@ class InspectionMixin:
             "fleetSyncState": "checking",
             "fleetRobot": None,
             "inspectionId": None,
+            "planVersion": 1,
             "disabledJointIds": [],
             "steps": [],
             "suspendedUpgradeSteps": [],
@@ -247,6 +257,7 @@ class InspectionMixin:
             "executing": False,
             "observing": False,
             "autoSimulating": False,
+            "retesting": False,
             "halted": False,
             "haltReason": "",
             "pendingObserveStep": None,
@@ -327,7 +338,7 @@ class InspectionMixin:
                     registry = slim_motion_registry(raw_reg)
                     self._inspection_registry = registry
 
-                # 3. 规划标准运动队列（仿真模式不创建真实台账验机批次）
+                # 3. 只读规划标准运动队列（不提前写盘创建台账批次；正式批次在首次实机执行时才创建）
                 server_sid = self._ensure_server_session_ready(session_id)
                 disabled_ids = list((fleet_robot or {}).get("disabledJointIds") or [])
                 req = {
@@ -337,10 +348,10 @@ class InspectionMixin:
                     "includeHead": True,
                     "includeArms": True,
                     "includeLegs": True,
+                    "readOnly": True,
                 }
                 if mode == "remote" and fleet_robot and fleet_robot.get("id"):
                     req["robotId"] = str(fleet_robot["id"])
-                    req["newInspection"] = True
                 plan_data = self.api.post("/api/motion/plan-suite", req, timeout=45)
             except Exception as exc:
                 err = exc.message if isinstance(exc, APIError) else str(exc)
@@ -362,22 +373,24 @@ class InspectionMixin:
                     return
                 if isinstance(plan_data, dict):
                     steps = [s for s in (plan_data.get("steps") or []) if isinstance(s, dict)]
+                    cur["planVersion"] = int(cur.get("planVersion") or 0) + 1
+                    gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
                     cur["steps"] = steps
                     cur["disabledJointIds"] = list(plan_data.get("disabledJointIds") or [])
                     cur["suspendedUpgradeSteps"] = [s for s in (plan_data.get("suspendedUpgradeSteps") or []) if isinstance(s, dict)]
                     cur["manualOrRepair"] = [m for m in (plan_data.get("manualOrRepair") or []) if isinstance(m, dict)]
-                    # 仅实机已登记设备绑定正式台账 inspectionId
-                    if cur.get("mode") == "remote" and fleet_robot and fleet_robot.get("id"):
-                        cur["inspectionId"] = plan_data.get("inspectionId")
-                    else:
-                        cur["inspectionId"] = None
+                    cur["inspectionId"] = None
                     cur["currentIndex"] = 0
                     cur["stepResults"] = {}
                     cur["prepared"] = None
                     cur["preview"] = None
                     cur["pendingObserveStep"] = None
+                    cur["retesting"] = False
                     cur["halted"] = False
                     cur["haltReason"] = ""
+                    cur["report"] = None
+                    cur["reportLoading"] = False
+                    cur["reportError"] = ""
                     cur["error"] = ""
                     self.notify()
                     if steps:
@@ -471,9 +484,16 @@ class InspectionMixin:
             return
         if cur.get("supportMode") == mode:
             return
+        gens = self._insp_gens()
+        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
         cur["supportMode"] = mode
         cur["planning"] = True
         cur["autoSimulating"] = False
+        cur["retesting"] = False
+        cur["inspectionId"] = None
+        cur["report"] = None
+        cur["reportLoading"] = False
+        cur["reportError"] = ""
         self.notify()
         self._inspection_bootstrap_async(session_id, cur["id"])
 
@@ -486,9 +506,16 @@ class InspectionMixin:
             return
         if cur.get("mode") == mode:
             return
+        gens = self._insp_gens()
+        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
         cur["mode"] = mode
         cur["planning"] = True
         cur["autoSimulating"] = False
+        cur["retesting"] = False
+        cur["inspectionId"] = None
+        cur["report"] = None
+        cur["reportLoading"] = False
+        cur["reportError"] = ""
         self.notify()
         self._inspection_bootstrap_async(session_id, cur["id"])
 
@@ -502,6 +529,9 @@ class InspectionMixin:
             return
         cur["pendingObserveStep"] = None
         cur["autoSimulating"] = False
+        cur["halted"] = False
+        cur["haltReason"] = ""
+        cur["retesting"] = True
         self._inspection_prepare_step_async(session_id, cur["id"], index)
 
     @Slot(str)
@@ -565,9 +595,14 @@ class InspectionMixin:
         step_title = str((steps[step_idx] or {}).get("title") or tc.get("title") or test_id) if 0 <= step_idx < len(steps) else test_id
         plan_id = str(prep.get("motionPlanId") or "")
         insp_local_id = cur["id"]
-        inspection_id = cur.get("inspectionId") if (mode == "remote" and cur.get("fleetRobot")) else None
+        has_fleet_robot = isinstance(cur.get("fleetRobot"), dict) and bool((cur.get("fleetRobot") or {}).get("id"))
+        existing_inspection_id = cur.get("inspectionId") if (mode == "remote" and has_fleet_robot) else None
+        support_mode = str(cur.get("supportMode") or "standing")
         robot_id = str(cur.get("robotId") or "") or None
         disabled_ids = list(cur.get("disabledJointIds") or [])
+
+        cancel_ev = threading.Event()
+        self._insp_cancel_events()[plan_id] = cancel_ev
 
         appr = _build_execute_approval(prep, confirmed=True)
         cur["executing"] = True
@@ -577,6 +612,7 @@ class InspectionMixin:
         self.s["activeInspectionMotion"] = {
             "executing": True,
             "canceling": False,
+            "cancelRequested": False,
             "cancelState": None,
             "localSessionId": session_id,
             "serverSessionId": "",
@@ -590,37 +626,64 @@ class InspectionMixin:
         def work():
             slim_rec = None
             err = ""
+            aborted_before_start = False
+            allocated_inspection_id = existing_inspection_id
             try:
-                server_sid = self._ensure_server_session_ready(session_id)
-                am = self.s.get("activeInspectionMotion")
-                if isinstance(am, dict) and am.get("motionPlanId") == plan_id:
-                    am["serverSessionId"] = server_sid
-                payload = {
-                    "sessionId": server_sid,
-                    "motionPlanId": plan_id,
-                    "testId": test_id,
-                    "mode": mode,
-                    "trajectoryHash": prep.get("trajectoryHash") or "",
-                    "confirm": appr["confirm"],
-                    "motionApproved": appr["motionApproved"],
-                    "previewConfirmed": appr["previewConfirmed"],
-                    "operatorPresent": appr["operatorPresent"],
-                    "workspaceClear": appr["workspaceClear"],
-                    "supportConfirmed": appr["supportConfirmed"],
-                    "commissioningApproved": appr["commissioningApproved"],
-                    "stopPlan": appr["stopPlan"],
-                    "suspensionChecklist": appr["suspensionChecklist"],
-                    "disabledJointIds": disabled_ids,
-                    "debug": False,
-                }
-                if mode == "remote" and robot_id:
-                    payload["robotId"] = robot_id
-                if inspection_id:
-                    payload["inspectionId"] = inspection_id
-                rec = self.api.post("/api/motion/execute", payload, timeout=240)
-                slim_rec = slim_motion_record(rec)
+                if cancel_ev.is_set():
+                    aborted_before_start = True
+                else:
+                    server_sid = self._ensure_server_session_ready(session_id)
+                    if cancel_ev.is_set():
+                        aborted_before_start = True
+                    else:
+                        am = self.s.get("activeInspectionMotion")
+                        if isinstance(am, dict) and am.get("motionPlanId") == plan_id:
+                            am["serverSessionId"] = server_sid
+                        # 仅在首次真正发起实机运动时才向台账创建正式验机批次，避免仅规划或切换仿真污染台账
+                        if mode == "remote" and has_fleet_robot and not allocated_inspection_id:
+                            batch = self.api.post("/api/motion/plan-suite", {
+                                "sessionId": server_sid,
+                                "robotId": robot_id,
+                                "supportMode": support_mode,
+                                "disabledJointIds": disabled_ids,
+                                "includeHead": True,
+                                "includeArms": True,
+                                "includeLegs": True,
+                                "newInspection": True,
+                            }, timeout=30)
+                            if isinstance(batch, dict) and batch.get("inspectionId"):
+                                allocated_inspection_id = str(batch["inspectionId"])
+                        if cancel_ev.is_set():
+                            aborted_before_start = True
+                        else:
+                            payload = {
+                                "sessionId": server_sid,
+                                "motionPlanId": plan_id,
+                                "testId": test_id,
+                                "mode": mode,
+                                "trajectoryHash": prep.get("trajectoryHash") or "",
+                                "confirm": appr["confirm"],
+                                "motionApproved": appr["motionApproved"],
+                                "previewConfirmed": appr["previewConfirmed"],
+                                "operatorPresent": appr["operatorPresent"],
+                                "workspaceClear": appr["workspaceClear"],
+                                "supportConfirmed": appr["supportConfirmed"],
+                                "commissioningApproved": appr["commissioningApproved"],
+                                "stopPlan": appr["stopPlan"],
+                                "suspensionChecklist": appr["suspensionChecklist"],
+                                "disabledJointIds": disabled_ids,
+                                "debug": False,
+                            }
+                            if mode == "remote" and robot_id:
+                                payload["robotId"] = robot_id
+                            if allocated_inspection_id:
+                                payload["inspectionId"] = allocated_inspection_id
+                            rec = self.api.post("/api/motion/execute", payload, timeout=240)
+                            slim_rec = slim_motion_record(rec)
             except Exception as exc:
                 err = exc.message if isinstance(exc, APIError) else str(exc)
+            finally:
+                self._insp_cancel_events().pop(plan_id, None)
 
             def apply():
                 self.s["activeInspectionMotion"] = None
@@ -629,12 +692,23 @@ class InspectionMixin:
                     self.notify()
                     return
                 st["executing"] = False
+                if allocated_inspection_id and st.get("mode") == "remote":
+                    st["inspectionId"] = allocated_inspection_id
+                if aborted_before_start:
+                    st["autoSimulating"] = False
+                    st["retesting"] = False
+                    st["halted"] = True
+                    st["haltReason"] = "运动启动前已取消，未向机器人下发动作指令。"
+                    self.notify()
+                    self.toast("已取消运动", "未向机器人下发动作指令", "warn")
+                    return
                 st["prepared"] = None
                 if err:
                     st["error"] = err
                     st["halted"] = True
                     st["haltReason"] = "执行中断：" + err
                     st["autoSimulating"] = False
+                    st["retesting"] = False
                     self.notify()
                     self.toast("运动执行失败", err, "fail")
                     return
@@ -662,6 +736,7 @@ class InspectionMixin:
                     "observed": False,
                 }
                 st["stepResults"][test_id] = step_res
+                st["retesting"] = False
 
                 # 异常、取消、断连或停止状态未确认时必须立即终止自动推进
                 if cancelled or unconfirmed_stop or errors or step_res["verdict"] in ("fail", "abnormal", "aborted"):
@@ -809,39 +884,69 @@ class InspectionMixin:
 
     @Slot()
     def inspection_cancel_active(self):
-        """绑定实际执行中的 serverSessionId + motionPlanId 发起紧急取消，跨会话切换也不会取消错对象。"""
+        """绑定实际执行中的 serverSessionId + motionPlanId 发起紧急取消；保存取消意图、处理注册竞态并在失败时恢复重试能力。"""
         am = self.s.get("activeInspectionMotion")
         if not isinstance(am, dict) or not am.get("executing"):
             return
         if am.get("canceling"):
             return
         local_sid = str(am.get("localSessionId") or "")
-        server_sid = str(am.get("serverSessionId") or "")
         plan_id = str(am.get("motionPlanId") or "")
+        am["cancelRequested"] = True
         am["canceling"] = True
         am["cancelState"] = "cancel_requested"
+        ev = self._insp_cancel_events().get(plan_id)
+        if ev is not None:
+            ev.set()
         cur = self._get_inspection(local_sid)
         if cur:
             cur["autoSimulating"] = False
         self.notify()
-        if not server_sid or not plan_id:
-            return
 
         def work():
-            try:
-                self.api.post("/api/motion/cancel", {
-                    "sessionId": server_sid,
-                    "motionPlanId": plan_id,
-                }, timeout=15)
-            except Exception as exc:
-                msg = exc.message if isinstance(exc, APIError) else str(exc)
-                self.ui(lambda m=msg: self.toast("取消请求反馈", m, "warn"))
+            last_err = ""
+            # 等待执行线程拿到 serverSessionId 或在服务端注册运动（最多约 1.2s），避免启动竞态丢取消
+            for attempt in range(8):
+                active_now = self.s.get("activeInspectionMotion")
+                if not isinstance(active_now, dict) or active_now.get("motionPlanId") != plan_id or not active_now.get("executing"):
+                    return
+                server_sid = str(active_now.get("serverSessionId") or "")
+                if not server_sid:
+                    time.sleep(0.12)
+                    continue
+                try:
+                    self.api.post("/api/motion/cancel", {
+                        "sessionId": server_sid,
+                        "motionPlanId": plan_id,
+                    }, timeout=15)
+                    return
+                except APIError as exc:
+                    if exc.status == 409 and exc.code == "NO_ACTIVE_MOTION" and attempt < 7:
+                        last_err = exc.message
+                        time.sleep(0.15)
+                        continue
+                    last_err = exc.message
+                    break
+                except Exception as exc:
+                    last_err = str(exc)
+                    break
+
+            def restore(msg=last_err):
+                active_now = self.s.get("activeInspectionMotion")
+                if isinstance(active_now, dict) and active_now.get("motionPlanId") == plan_id and active_now.get("executing"):
+                    active_now["canceling"] = False
+                    active_now["cancelState"] = "cancel_failed"
+                    self.notify()
+                    if msg:
+                        self.toast("取消请求未确认，可立即重试", msg, "warn")
+
+            self.ui(restore)
 
         self.bg(work)
 
     @Slot(str)
     def inspection_generate_report(self, session_id):
-        """仅针对已登记实机生成本次批次验收报告。"""
+        """仅针对已登记实机生成本次批次验收报告，严格校验版本与批次归属。"""
         cur = self._get_inspection(session_id)
         if not cur or cur.get("reportLoading"):
             return
@@ -853,6 +958,10 @@ class InspectionMixin:
         inspection_id = cur.get("inspectionId")
         support_mode = str(cur.get("supportMode") or "standing")
         insp_local_id = cur["id"]
+        plan_ver = int(cur.get("planVersion") or 0)
+        gens = self._insp_gens()
+        gen = int(gens.get("report:" + session_id, 0)) + 1
+        gens["report:" + session_id] = gen
         cur["reportLoading"] = True
         cur["reportError"] = ""
         self.notify()
@@ -870,8 +979,12 @@ class InspectionMixin:
                 err = exc.message if isinstance(exc, APIError) else str(exc)
 
             def apply():
+                if int(gens.get("report:" + session_id, 0)) != gen:
+                    return
                 st = self._get_inspection(session_id)
-                if not st or st.get("id") != insp_local_id:
+                if (not st or st.get("id") != insp_local_id or st.get("mode") != "remote"
+                        or int(st.get("planVersion") or 0) != plan_ver
+                        or st.get("inspectionId") != inspection_id):
                     return
                 st["reportLoading"] = False
                 if err:

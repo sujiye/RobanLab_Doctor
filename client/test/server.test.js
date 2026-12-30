@@ -1727,14 +1727,17 @@ test('多模态对话 /api/chat：真实附件构造 image+text 块、visual_evi
     assert.equal(bad.status, 400);
     assert.equal(bad.data.code, 'INVALID_ATTACHMENT_PATH');
 
-    // 4) 已知不支持视觉的模型（deepseek-v4-pro）主动降级提示且不发送 image 块
+    // 4) 已知不支持视觉的模型（deepseek-v4-pro）：必须先发 start 再发 notice，降级后拒绝 visual_evidence 卡片
     await jsonRequest('/api/model/config', 'POST', {
       apiKey: MODEL_TEST_KEY,
       baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
       model: 'deepseek-v4-pro'
     });
     mock.state.chatRequests.length = 0;
-    mock.state.chatQueue.push({ text: '已按文字描述继续分析。' });
+    mock.state.chatQueue.push(
+      { tools: [{ name: 'render_widget', input: { kind: 'visual_evidence', observations: ['不应被接受的假视觉观察'] } }] },
+      { text: '已按文字描述继续分析。' }
+    );
     const proResp = await jsonRequest('/api/chat', 'POST', {
       sessionId,
       messages: [{ role: 'user', content: '帮我分析这张图' }],
@@ -1743,8 +1746,54 @@ test('多模态对话 /api/chat：真实附件构造 image+text 块、visual_evi
     });
     assert.equal(proResp.status, 200);
     const proEvents = (await readSseEvents(proResp)).events;
-    assert.ok(proEvents.some((ev) => ev.type === 'notice' && /不支持直接读图/.test(ev.text)));
+    const startIdx = proEvents.findIndex((ev) => ev.type === 'start');
+    const noticeIdx = proEvents.findIndex((ev) => ev.type === 'notice' && /不支持直接读图/.test(ev.text));
+    assert.ok(startIdx >= 0 && noticeIdx > startIdx, '必须先发 start 再发降级 notice');
     assert.equal(typeof mock.state.chatRequests[0].messages[0].content, 'string');
+    assert.equal(proEvents.some((ev) => ev.type === 'widget' && ev.widget.kind === 'visual_evidence'), false, '纯文本降级后不得生成 visual_evidence 卡片');
+    const visToolDone = proEvents.find((ev) => ev.type === 'tool_done' && ev.name === 'render_widget');
+    assert.ok(visToolDone && visToolDone.ok === false);
+
+    // 5) 上游静默返回 [Unsupported Image] 时：丢弃占位文本、发 notice、剥离视觉上下文并执行干净的纯文本重试
+    await jsonRequest('/api/model/config', 'POST', {
+      apiKey: MODEL_TEST_KEY,
+      baseUrl: `http://127.0.0.1:${mockPort}/anthropic`,
+      model: 'deepseek-flash[1m]'
+    });
+    mock.state.chatRequests.length = 0;
+    mock.state.chatQueue.push(
+      { text: '[Unsupported Image]' },
+      { text: '已切换纯文本分析完成。' }
+    );
+    const unsupResp = await jsonRequest('/api/chat', 'POST', {
+      sessionId,
+      messages: [{ role: 'user', content: '请看看右臂角度' }],
+      attachments: [{ path: up.data.path, name: 'stand.png', mime: 'image/png' }],
+      context: { supportsWidgets: true }
+    });
+    assert.equal(unsupResp.status, 200);
+    const unsupEvents = (await readSseEvents(unsupResp)).events;
+    const deltasText = unsupEvents.filter((ev) => ev.type === 'delta').map((ev) => ev.text).join('');
+    assert.ok(!deltasText.includes('[Unsupported Image]'), '占位符文本不得拼接进最终回答');
+    assert.match(deltasText, /已切换纯文本分析完成/);
+    assert.ok(unsupEvents.some((ev) => ev.type === 'notice' && /未识别所附图片/.test(ev.text)));
+    assert.equal(mock.state.chatRequests.length, 2);
+    assert.equal(typeof mock.state.chatRequests[1].messages[0].content, 'string');
+
+    // 6) 只读运动规划 readOnly=true 不得创建或改写台账 activeInspectionId
+    const regBot = await readJson(await jsonRequest('/api/fleet/robot', 'POST', {
+      id: 'R-RO-01', name: '只读规划验证机', host: '192.0.2.88', user: 'lemon', port: 22
+    }));
+    assert.equal(regBot.status, 200);
+    const roPlan = await readJson(await jsonRequest('/api/motion/plan-suite', 'POST', {
+      robotId: 'R-RO-01', supportMode: 'standing', readOnly: true
+    }));
+    assert.equal(roPlan.status, 200);
+    assert.equal(roPlan.data.readOnly, true);
+    assert.equal(roPlan.data.inspectionId, null);
+    const acceptanceReport = require('../../skills/acceptance-report.js');
+    const histAfterRo = acceptanceReport.readHistory(process.env.ROBAN_DATA_DIR || path.join(__dirname, '..', '..'), 'R-RO-01');
+    assert.equal(histAfterRo.activeInspectionId || null, null, 'readOnly=true 规划不得写入真实台账 activeInspectionId');
   } finally {
     await jsonRequest('/api/model/clear', 'POST', {});
     mock.server.close();

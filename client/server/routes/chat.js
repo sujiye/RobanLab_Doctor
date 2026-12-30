@@ -14,6 +14,12 @@ const EXT_TO_MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 function resolveChatAttachments(rawAttachments) {
   if (!Array.isArray(rawAttachments) || !rawAttachments.length) return [];
   const uploadsDir = dataPath('diagnosis', 'images');
+  let realUploadsDir;
+  try {
+    realUploadsDir = fs.realpathSync(uploadsDir);
+  } catch (_) {
+    throw Object.assign(new Error('附件图片目录尚未初始化'), { statusCode: 404, code: 'ATTACHMENT_NOT_FOUND' });
+  }
   const resolved = [];
   const seen = new Set();
   for (const item of rawAttachments.slice(0, 6)) {
@@ -24,26 +30,40 @@ function resolveChatAttachments(rawAttachments) {
     if (!within(uploadsDir, full)) {
       throw Object.assign(new Error('附件路径超出允许的图片目录'), { statusCode: 400, code: 'INVALID_ATTACHMENT_PATH' });
     }
-    const relPath = dataRel(full);
+    let realFull;
+    try {
+      const lst = fs.lstatSync(full);
+      if (lst.isSymbolicLink()) {
+        throw Object.assign(new Error('附件路径不允许使用符号链接'), { statusCode: 400, code: 'INVALID_ATTACHMENT_PATH' });
+      }
+      realFull = fs.realpathSync(full);
+    } catch (err) {
+      if (err && err.code === 'INVALID_ATTACHMENT_PATH') throw err;
+      throw Object.assign(new Error(`附件图片不存在：${path.basename(full)}`), { statusCode: 404, code: 'ATTACHMENT_NOT_FOUND' });
+    }
+    if (!within(realUploadsDir, realFull)) {
+      throw Object.assign(new Error('附件真实路径超出允许的图片目录'), { statusCode: 400, code: 'INVALID_ATTACHMENT_PATH' });
+    }
+    const relPath = dataRel(realFull);
     if (seen.has(relPath)) continue;
     seen.add(relPath);
     let stat;
     try {
-      stat = fs.statSync(full);
+      stat = fs.statSync(realFull);
     } catch (_) {
-      throw Object.assign(new Error(`附件图片不存在：${path.basename(full)}`), { statusCode: 404, code: 'ATTACHMENT_NOT_FOUND' });
+      throw Object.assign(new Error(`附件图片不存在：${path.basename(realFull)}`), { statusCode: 404, code: 'ATTACHMENT_NOT_FOUND' });
     }
     if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_UPLOAD) {
       throw Object.assign(new Error('附件图片大小不合法'), { statusCode: 400, code: 'INVALID_ATTACHMENT_SIZE' });
     }
-    const buffer = fs.readFileSync(full);
+    const buffer = fs.readFileSync(realFull);
     const ext = detectCompleteImageFormat(buffer);
     if (!ext || !EXT_TO_MIME[ext]) {
       throw Object.assign(new Error('附件不是有效的 PNG / JPEG / WebP 图片'), { statusCode: 400, code: 'INVALID_ATTACHMENT_FORMAT' });
     }
     resolved.push({
       path: relPath,
-      name: String(item.name || path.basename(full)).slice(0, 120),
+      name: String(item.name || path.basename(realFull)).slice(0, 120),
       mediaType: EXT_TO_MIME[ext],
       dataBase64: buffer.toString('base64')
     });

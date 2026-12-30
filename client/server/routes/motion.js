@@ -321,10 +321,23 @@ async function handleMotion(req, res, url) {
       includeLegs: body.includeLegs !== false
     });
 
-    const inspectionId = body.inspectionId
-      ? String(body.inspectionId).trim().slice(0, 64)
-      : (fleetRobot ? (acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).activeInspectionId || `insp-${Date.now().toString(36)}`) : `insp-${Date.now().toString(36)}`);
+    const readOnlyPlan = body.readOnly === true || body.persistInspection === false;
+    const inspectionId = readOnlyPlan
+      ? null
+      : (body.inspectionId
+          ? String(body.inspectionId).trim().slice(0, 64)
+          : (fleetRobot ? (acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).activeInspectionId || `insp-${Date.now().toString(36)}`) : `insp-${Date.now().toString(36)}`));
     const activeConf = resolveActiveConfirmation(session, fleetRobot, null, targetRobotId);
+    if (readOnlyPlan) {
+      return reply({
+        status: 'confirmed',
+        readOnly: true,
+        faultConfirmationId: activeConf ? activeConf.faultConfirmationId : null,
+        robotId: targetRobotId,
+        inspectionId: null,
+        ...plan
+      });
+    }
     if (fleetRobot && body.newInspection === true) {
       const freshId = `insp-${Date.now().toString(36)}`;
       acceptanceReport.setActiveInspectionId(DATA_ROOT, fleetRobot.id, freshId);

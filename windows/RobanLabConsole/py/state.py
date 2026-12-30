@@ -177,6 +177,7 @@ class AppState(
             "calTab": "calibrate",
             "composerText": "",
             "pendingImages": [],
+            "uploadingImages": False,
             "sheet": None,
             "toasts": [],
             "inspectorVisible": False,

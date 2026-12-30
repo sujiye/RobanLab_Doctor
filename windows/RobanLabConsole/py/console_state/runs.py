@@ -177,11 +177,15 @@ class RunsMixin:
     @Slot(str)
     @Slot(str, str)
     @Slot(str, str, 'QVariant', 'QVariant', str)
-    def start_action_run(self, action, mode=None, params=None, approval=None, scenario=None):
+    def start_action_run(self, action, mode=None, params=None, approval=None, scenario=None, session_id=None):
         if self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "同一时间只允许一个机器人任务", "warn")
             return
-        session = self.active_session()
+        if session_id:
+            idx = self.session_index(session_id)
+            session = self.s["sessions"][idx] if idx is not None else None
+        else:
+            session = self.active_session()
         if not session:
             return
         if action == "demo":

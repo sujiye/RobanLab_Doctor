@@ -358,10 +358,10 @@ Item {
                     }
                     Btn {
                         visible: !(root.st.hasRunningRun || root.st.modelBusy)
-                        text: "发送"
+                        text: root.st.uploadingImages === true ? "上传中…" : "发送"
                         iconName: "arrow.up"
                         kind: "primary"
-                        enabled: area.text.trim().length > 0 || root.pending.length > 0
+                        enabled: root.st.uploadingImages !== true && (area.text.trim().length > 0 || root.pending.length > 0)
                         onClicked: app.send_composer_message()
                     }
                 }

@@ -36,6 +36,14 @@ function attachImagesToLastUser(history, attachments) {
   return copy;
 }
 
+function stripVisionContext(ctx) {
+  if (!ctx || typeof ctx !== 'object') return {};
+  const copy = { ...ctx };
+  delete copy.turnImageCount;
+  delete copy.turnImages;
+  return copy;
+}
+
 function createChat({ currentKey, settings, getAttention, redactIps, executeTool, requestStream }) {
   const { normalizeHistory, buildSystemPrompt } = createPromptBuilder(redactIps);
   async function streamChat({ body, send, signal }) {
@@ -43,38 +51,41 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
       throw httpError(428, '模型未配置：请先在客户端填写 API Key', 'MODEL_NOT_CONFIGURED');
     }
     const history = normalizeHistory(body && body.messages);
-    const context = body && body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+    const rawContext = body && body.context && typeof body.context === 'object' && !Array.isArray(body.context)
       ? body.context
       : {};
     const resolvedAttachments = Array.isArray(body && body.resolvedAttachments) ? body.resolvedAttachments : [];
-    const turnAttachments = resolvedAttachments.map((a) => ({ path: a.path, name: a.name }));
     const modelId = String(settings.model || '');
     let sendImages = resolvedAttachments.length > 0;
+    let proactiveNotice = null;
     if (sendImages && TEXT_ONLY_MODEL_RE.test(modelId)) {
       sendImages = false;
-      send({
-        type: 'notice',
-        text: `当前模型（${modelId}）不支持直接读图，本轮已按文字描述继续分析；如需看图诊断，可在顶栏切换支持视觉的模型。`
-      });
+      proactiveNotice = `当前模型（${modelId}）不支持直接读图，本轮已按文字描述继续分析；如需看图诊断，可在顶栏切换支持视觉的模型。`;
     }
-    const robots = contextRobots(context);
+    // 只有真正将图片送入视觉模型时，才保留 turnAttachments 与视觉上下文，防止降级后仍生成"已分析图片"卡片
+    let activeTurnAttachments = sendImages ? resolvedAttachments.map((a) => ({ path: a.path, name: a.name })) : [];
+    let effectiveContext = sendImages ? rawContext : stripVisionContext(rawContext);
+    const robots = contextRobots(effectiveContext);
     const multi = robots.length > 1;
-    const supportsWidgets = context.supportsWidgets === true;
+    const supportsWidgets = effectiveContext.supportsWidgets === true;
     const availableTools = supportsWidgets ? TOOLS : TOOLS.filter((tool) => tool.name !== 'render_widget');
     const primaryAlias = robots.length ? robots[0].alias : 'robot-1';
     const sessionId = body && body.sessionId ? String(body.sessionId).slice(0, 120) : '';
     const attention = getAttention();
-    const system = buildSystemPrompt(context, attention);
+    let system = buildSystemPrompt(effectiveContext, attention);
     const started = Date.now();
     let usage = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0 };
     let conversation = sendImages ? attachImagesToLastUser(history, resolvedAttachments) : history;
     let stopReason = null;
     let widgetCount = 0;
-    let unsupportedImageNoticed = false;
     // 最近一条用户消息纯文本：用于高风险信号门禁（冒烟/焦味等时禁止任何远程工具）。
     const userText = history.length ? String(history[history.length - 1].content || '') : '';
 
+    // 统一先发 start，再发任何 notice，确保事件流顺序稳定
     send({ type: 'start', model: settings.model, provider: providerLabel(settings.baseUrl) });
+    if (proactiveNotice) {
+      send({ type: 'notice', text: proactiveNotice });
+    }
 
     for (let round = 0; ; round += 1) {
       if (MAX_TOOL_ROUNDS > 0 && round >= MAX_TOOL_ROUNDS) break;
@@ -83,14 +94,25 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
       }
       const finalRound = MAX_TOOL_ROUNDS > 0 && round === MAX_TOOL_ROUNDS - 1;
       const closingRound = MAX_TOOL_ROUNDS > 0 && round === MAX_TOOL_ROUNDS - 2;
-      const roundSystem = finalRound
-        ? `${system}\n\n（这是最后一轮：工具已关闭，请基于已收集的证据直接给出最终中文回答，不要再调用工具。）`
+      const makeRoundSystem = (baseSys) => (finalRound
+        ? `${baseSys}\n\n（这是最后一轮：工具已关闭，请基于已收集的证据直接给出最终中文回答，不要再调用工具。）`
         : closingRound
-          ? `${system}\n\n（提示：下一轮将关闭工具。请在本轮集中完成必要的只读查询，并在回复中给出结论与下一步动作卡；不要再开启新的调查方向。）`
-          : system;
+          ? `${baseSys}\n\n（提示：下一轮将关闭工具。请在本轮集中完成必要的只读查询，并在回复中给出结论与下一步动作卡；不要再开启新的调查方向。）`
+          : baseSys);
+      let roundSystem = makeRoundSystem(system);
       let result;
-      try {
-        result = await requestStream({
+      const bufferForVisionCheck = (round === 0 && sendImages);
+      const bufferedDeltas = [];
+      const bufferedThinking = [];
+      const fallbackToTextOnly = async (noticeText) => {
+        sendImages = false;
+        activeTurnAttachments = [];
+        effectiveContext = stripVisionContext(rawContext);
+        system = buildSystemPrompt(effectiveContext, attention);
+        roundSystem = makeRoundSystem(system);
+        conversation = history;
+        send({ type: 'notice', text: noticeText });
+        return requestStream({
           messages: conversation,
           tools: finalRound ? undefined : availableTools,
           system: roundSystem,
@@ -99,38 +121,41 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
           onText: (text) => send({ type: 'delta', text }),
           onThinking: (text) => send({ type: 'thinking', text: cleanText(text, 6000) })
         });
+      };
+      try {
+        result = await requestStream({
+          messages: conversation,
+          tools: finalRound ? undefined : availableTools,
+          system: roundSystem,
+          sessionId,
+          signal,
+          onText: (text) => {
+            if (bufferForVisionCheck) bufferedDeltas.push(text);
+            else send({ type: 'delta', text });
+          },
+          onThinking: (text) => {
+            const cleaned = cleanText(text, 6000);
+            if (bufferForVisionCheck) bufferedThinking.push(cleaned);
+            else send({ type: 'thinking', text: cleaned });
+          }
+        });
+        if (bufferForVisionCheck) {
+          const joinedText = (result.content || [])
+            .filter((b) => b && b.type === 'text')
+            .map((b) => b.text || '')
+            .join('\n');
+          if (/\[Unsupported Image\]/i.test(joinedText)) {
+            result = await fallbackToTextOnly('当前模型未识别所附图片内容，已自动切换为按文字重新分析；如需直接看图，可在顶栏切换支持视觉的模型。');
+          } else {
+            for (const th of bufferedThinking) send({ type: 'thinking', text: th });
+            for (const d of bufferedDeltas) send({ type: 'delta', text: d });
+          }
+        }
       } catch (err) {
-        if (round === 0 && sendImages && (err.status === 400 || err.status === 422 || VISION_UNSUPPORTED_ERR_RE.test(String(err.message || '')))) {
-          sendImages = false;
-          conversation = history;
-          send({
-            type: 'notice',
-            text: '当前模型接口暂不支持图片输入，已自动切换为文字排查；如需直接看图分析，可在顶栏切换支持视觉的模型。'
-          });
-          result = await requestStream({
-            messages: conversation,
-            tools: finalRound ? undefined : availableTools,
-            system: roundSystem,
-            sessionId,
-            signal,
-            onText: (text) => send({ type: 'delta', text }),
-            onThinking: (text) => send({ type: 'thinking', text: cleanText(text, 6000) })
-          });
+        if (bufferForVisionCheck && (err.status === 400 || err.status === 422 || VISION_UNSUPPORTED_ERR_RE.test(String(err.message || '')))) {
+          result = await fallbackToTextOnly('当前模型接口暂不支持图片输入，已自动切换为按文字继续分析；如需直接看图，可在顶栏切换支持视觉的模型。');
         } else {
           throw err;
-        }
-      }
-      if (sendImages && !unsupportedImageNoticed) {
-        const joinedText = (result.content || [])
-          .filter((b) => b && b.type === 'text')
-          .map((b) => b.text || '')
-          .join('\n');
-        if (/\[Unsupported Image\]/i.test(joinedText)) {
-          unsupportedImageNoticed = true;
-          send({
-            type: 'notice',
-            text: '当前模型未识别所附图片内容，已按文字描述给出参考；可在顶栏切换支持视觉的模型后再试。'
-          });
         }
       }
       usage.input_tokens += Number(result.usage.input_tokens || 0);
@@ -178,7 +203,7 @@ function createChat({ currentKey, settings, getAttention, redactIps, executeTool
         const label = baseLabel + (robotTag ? ' · ' + robotTag : '');
         send({ type: 'tool_start', name: tool.name, label, robot: robotTag });
         try {
-          let data = await executeTool(tool.name, tool.input, sessionId, { signal, userText, supportsWidgets, turnAttachments });
+          let data = await executeTool(tool.name, tool.input, sessionId, { signal, userText, supportsWidgets, turnAttachments: activeTurnAttachments });
           if (data && typeof data === 'object' && data.widget && data.result) {
             const widget = data.widget;
             data = { ...data.result };

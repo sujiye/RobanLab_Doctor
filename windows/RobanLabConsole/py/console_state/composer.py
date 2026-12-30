@@ -104,8 +104,8 @@ class ComposerMixin:
         if self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "请等待当前运行结束", "warn")
             return
-        if self.s.get("modelBusy"):
-            self.toast("模型正在回复", "请先等回复结束或停止", "warn")
+        if self.s.get("modelBusy") or self.s.get("uploadingImages"):
+            self.toast("正在处理上一条消息", "请先等上传或回复完成", "warn")
             return
         self.s["composerText"] = ""
         self.composerTextChanged.emit()
@@ -172,8 +172,13 @@ class ComposerMixin:
         self.handle_intent(infer_intent(text))
 
     def _send_chat_with_images(self, sid, user_prompt, raw_images, msg_attachments):
-        """将聊天框内附带的现场图通过 /api/uploads 上传后，留在当前会话完成多模态分析。"""
+        """将聊天框内附带的现场图通过 /api/uploads 上传后，严格留在原发起会话 sid 完成多模态分析。"""
         from api import APIError
+
+        self._upload_gen = getattr(self, "_upload_gen", 0) + 1
+        gen = self._upload_gen
+        self.s["uploadingImages"] = True
+        self.notify()
 
         def work():
             uploaded = []
@@ -198,24 +203,33 @@ class ComposerMixin:
                 err_msg = exc.message if isinstance(exc, APIError) else str(exc)
 
                 def fail(m=err_msg):
+                    if gen == getattr(self, "_upload_gen", 0):
+                        self.s["uploadingImages"] = False
                     self.toast("图片上传失败", m, "fail")
-                    self.append_note("现场图片上传失败：" + m + "。请检查本地服务连接后重试。")
+                    if self.session_index(sid) is not None:
+                        self.append_to_session(sid, {"type": "notice", "text": "现场图片上传失败：" + m + "。请检查本地服务连接后重试。"})
+                    self.notify()
 
                 self.ui(fail)
                 return
 
             def dispatch():
+                if gen == getattr(self, "_upload_gen", 0):
+                    self.s["uploadingImages"] = False
+                if self.session_index(sid) is None:
+                    self.notify()
+                    return
                 ms = self.s.get("modelStatus") or {}
                 if ms.get("configured"):
                     self.notify()
-                    self.send_model_chat(user_prompt, attachments=uploaded)
+                    self.send_model_chat(user_prompt, attachments=uploaded, session_id=sid)
                 else:
-                    # 未配置模型时留在当前会话执行本地只读视觉诊断流，不强行跳页
+                    # 未配置模型时严格在原发起会话 sid 执行本地只读视觉诊断流
                     self.notify()
                     self.start_action_run("visual", params={
                         "description": user_prompt,
                         "images": [u["path"] for u in uploaded],
-                    })
+                    }, session_id=sid)
 
             self.ui(dispatch)
 

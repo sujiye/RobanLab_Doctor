@@ -1878,6 +1878,9 @@ class MotionMixin:
     def motion_run(self):
         """统一的一键运行入口：仿真零确认直跑；实机单勾确认后自动 prepare+execute；Debug 本地模拟。"""
         m = self._motion()
+        if bool((self.s.get("activeInspectionMotion") or {}).get("executing")):
+            self.toast("综合体检运动进行中", "请先等待体检运动结束或点击顶部取消按钮", "warn")
+            return
         if m.get("executing") or m.get("preparing"):
             self.toast("已有运动任务进行中", "请等待当前任务结束或点击立即取消", "warn")
             return
@@ -2251,6 +2254,9 @@ class MotionMixin:
 
     @Slot()
     def motion_execute(self):
+        if bool((self.s.get("activeInspectionMotion") or {}).get("executing")):
+            self.toast("综合体检运动进行中", "请先等待体检运动结束或点击顶部取消按钮", "warn")
+            return
         m = self._motion()
         if m.get("mode") == "debug_remote":
             self.toast("Debug 模式不会下发正式运动指令", "请直接点击「开始模拟实机运行」", "info")

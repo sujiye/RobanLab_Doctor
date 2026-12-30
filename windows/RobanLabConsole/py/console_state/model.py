@@ -79,19 +79,25 @@ class ModelMixin:
     def clear_model_key(self):
         self._clear_model_key_async()
 
-    def _update_model_message(self, message_id, fn):
-        session = self.active_session()
-        if not session:
-            return
-        for item in session.get("messages", []):
-            if item.get("type") == "model":
-                msg = item.get("message") or {}
-                if msg.get("id") == message_id:
-                    fn(msg)
-                    return
+    def _session_for_model(self, session_id=None):
+        if session_id:
+            idx = self.session_index(session_id)
+            return self.s["sessions"][idx] if idx is not None else None
+        return self.active_session()
 
-    def _build_model_history(self, fallback_text):
-        session = self.active_session()
+    def _update_model_message(self, message_id, fn, session_id=None):
+        target = self._session_for_model(session_id)
+        sessions = [target] if target else list(self.s.get("sessions") or [])
+        for session in sessions:
+            for item in session.get("messages", []):
+                if item.get("type") == "model":
+                    msg = item.get("message") or {}
+                    if msg.get("id") == message_id:
+                        fn(msg)
+                        return
+
+    def _build_model_history(self, fallback_text, session_id=None):
+        session = self._session_for_model(session_id)
         items = []
         if session:
             for item in session.get("messages", []):
@@ -133,8 +139,8 @@ class ModelMixin:
             items.append({"role": "user", "content": self._redact_ips(fallback_text or "")[:6000]})
         return items
 
-    def _latest_completed_run(self):
-        aid = self.s.get("activeSessionID")
+    def _latest_completed_run(self, session_id=None):
+        aid = session_id or self.s.get("activeSessionID")
         vals = [
             r for r in self.s["runs"].values()
             if r.get("sessionLocalID") == aid and r.get("status") == "completed" and not r.get("demo")
@@ -143,19 +149,19 @@ class ModelMixin:
             return None
         return max(vals, key=lambda r: r.get("startedAt") or 0)
 
-    def _build_model_context(self):
+    def _build_model_context(self, session_id=None):
         ctx = {"attention_ok": (self.s.get("attention") or {}).get("ok") is True}
         sha = (self.s.get("attention") or {}).get("sha256")
         if sha:
             ctx["attention_sha256"] = sha
-        session = self.active_session()
+        session = self._session_for_model(session_id)
         ctx["connected"] = bool(session and session.get("robot"))
         ms = self.s.get("modelStatus") or {}
         if ms.get("model"):
             ctx["model"] = ms["model"]
         # 本客户端支持模型在回答中嵌入交互活动窗口（render_widget）。
         ctx["supportsWidgets"] = True
-        run = self._latest_completed_run()
+        run = self._latest_completed_run(session_id=session_id)
         if run:
             data = run.get("result") or run.get("data") or {}
             probe = data.get("probe") or {}
@@ -167,7 +173,7 @@ class ModelMixin:
         return ctx
 
     @Slot(str)
-    def send_model_chat(self, text, attachments=None):
+    def send_model_chat(self, text, attachments=None, session_id=None):
         ms = self.s.get("modelStatus") or {}
         if not ms.get("configured"):
             self.s["sheet"] = "model"
@@ -176,9 +182,10 @@ class ModelMixin:
         if self.s.get("modelBusy"):
             self.toast("模型正在回复", "请等上一轮结束或先停止", "warn")
             return
-        session = self.active_session()
+        session = self._session_for_model(session_id)
         if not session:
             return
+        sid = session["id"]
         clean_atts = []
         if isinstance(attachments, list):
             for att in attachments[:6]:
@@ -191,14 +198,13 @@ class ModelMixin:
         msg_id = str(uuid.uuid4())
         message = {"id": msg_id, "text": "", "thinking": "", "tools": [], "widgets": [],
                    "proposal": None, "notices": [], "error": None, "streaming": True}
-        self.append_to_session(session["id"], {"type": "model", "message": message})
+        self.append_to_session(sid, {"type": "model", "message": message})
         self.s["modelBusy"] = True
         self.notify()
-        history = self._build_model_history(text)
-        context = self._build_model_context()
+        history = self._build_model_history(text, session_id=sid)
+        context = self._build_model_context(session_id=sid)
         if clean_atts:
             context["turnImageCount"] = len(clean_atts)
-        sid = session["id"]
         cancel = threading.Event()
         self._chat_cancel = cancel
         holder = {}
@@ -215,14 +221,14 @@ class ModelMixin:
                 if clean_atts:
                     body["attachments"] = clean_atts
                 for event in self.api.chat(body, cancel, holder):
-                    self.ui(lambda ev=event: self.apply_chat(ev, msg_id))
+                    self.ui(lambda ev=event: self.apply_chat(ev, msg_id, session_id=sid))
                     if event.get("type") == "done":
                         break
             except Exception as e:
                 if not cancel.is_set():
-                    self.ui(lambda err=str(e): self._update_model_message(msg_id, lambda m: m.__setitem__("error", err)))
+                    self.ui(lambda err=str(e): self._update_model_message(msg_id, lambda m: m.__setitem__("error", err), session_id=sid))
             def finish():
-                self._update_model_message(msg_id, lambda m: m.__setitem__("streaming", False))
+                self._update_model_message(msg_id, lambda m: m.__setitem__("streaming", False), session_id=sid)
                 self.s["modelBusy"] = False
                 self._chat_cancel = None
                 self._chat_holder = {}
@@ -257,15 +263,15 @@ class ModelMixin:
             self.notify()
         mark()
 
-    def apply_chat(self, event, message_id):
+    def apply_chat(self, event, message_id, session_id=None):
         etype = event.get("type")
         if etype == "delta":
-            self._update_model_message(message_id, lambda m: m.__setitem__("text", (m.get("text") or "") + (event.get("text") or "")))
+            self._update_model_message(message_id, lambda m: m.__setitem__("text", (m.get("text") or "") + (event.get("text") or "")), session_id=session_id)
             # 流式 token 到达很快：数据立即写入，但通知合并限频，避免 UI 线程逐 token 重排。
             self.notify_soon()
             return
         if etype == "thinking":
-            self._update_model_message(message_id, lambda m: m.__setitem__("thinking", (m.get("thinking") or "") + (event.get("text") or "")))
+            self._update_model_message(message_id, lambda m: m.__setitem__("thinking", (m.get("thinking") or "") + (event.get("text") or "")), session_id=session_id)
             self.notify_soon()
             return
         if etype == "tool_start":
@@ -275,7 +281,7 @@ class ModelMixin:
                     "label": event.get("label") or event.get("name") or "工具",
                     "ok": None, "summary": None,
                 })
-            self._update_model_message(message_id, add)
+            self._update_model_message(message_id, add, session_id=session_id)
         elif etype == "tool_done":
             def done(m):
                 tools = m.setdefault("tools", [])
@@ -284,7 +290,7 @@ class ModelMixin:
                         tools[i]["ok"] = event.get("ok")
                         tools[i]["summary"] = event.get("summary")
                         break
-            self._update_model_message(message_id, done)
+            self._update_model_message(message_id, done, session_id=session_id)
         elif etype == "widget":
             widget = event.get("widget")
             if isinstance(widget, dict) and str(widget.get("kind") or "") in ("choices", "motion_panel", "fleet_panel", "visual_evidence"):
@@ -295,7 +301,7 @@ class ModelMixin:
                         lst = m.setdefault("widgets", [])
                         if not any(isinstance(w, dict) and w.get("id") == wid for w in lst):
                             lst.append(snapshot)
-                    self._update_model_message(message_id, add_widget)
+                    self._update_model_message(message_id, add_widget, session_id=session_id)
                     init = getattr(self, "_cw_init_widget", None)
                     if callable(init):
                         init(snapshot)
@@ -325,13 +331,13 @@ class ModelMixin:
                     "supportMode": params_obj.get("supportMode"),
                     "draftId": params_obj.get("draftId"),
                 }
-            self._update_model_message(message_id, prop)
+            self._update_model_message(message_id, prop, session_id=session_id)
         elif etype == "notice":
-            self._update_model_message(message_id, lambda m: m.setdefault("notices", []).append(event.get("text") or ""))
+            self._update_model_message(message_id, lambda m: m.setdefault("notices", []).append(event.get("text") or ""), session_id=session_id)
         elif etype == "error":
-            self._update_model_message(message_id, lambda m: m.__setitem__("error", event.get("message") or "模型调用失败"))
+            self._update_model_message(message_id, lambda m: m.__setitem__("error", event.get("message") or "模型调用失败"), session_id=session_id)
         elif etype == "done":
-            self._update_model_message(message_id, lambda m: m.__setitem__("streaming", False))
+            self._update_model_message(message_id, lambda m: m.__setitem__("streaming", False), session_id=session_id)
             self.s["modelBusy"] = False
         self.notify()
 

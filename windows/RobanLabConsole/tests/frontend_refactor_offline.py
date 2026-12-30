@@ -236,7 +236,7 @@ def main():
     model_msgs = [m["message"] for m in real_sess["messages"] if m.get("type") == "model"]
     assert model_msgs and model_msgs[-1]["widgets"][0]["kind"] == "visual_evidence"
 
-    # 4. 会话内综合体检：静态自检完成 -> 回读台账确认 synced -> 规划与预演 -> 单按钮执行 -> 快速观察自动推进 -> 生成验收报告
+    # 4. 会话内综合体检：静态自检完成 -> 回读台账确认 synced -> 只读规划与预演（不提前写批次）-> 首次实机执行时才分配正式 inspectionId -> 快速观察自动推进 -> 生成验收报告
     st.api.calls.clear()
     fake_selfcheck_run = {
         "id": "run-sc-1", "sessionLocalID": real_sid, "action": "workflow", "mode": "selfcheck",
@@ -247,12 +247,16 @@ def main():
     st._on_selfcheck_finished_for_inspection(real_sid, fake_selfcheck_run)
     insp = st.s["inspections"].get(real_sid)
     assert insp is not None and insp["fleetSyncState"] == "synced"
-    assert insp["inspectionId"] == "insp-real-001"
+    # P1 #5: 仅只读规划，不得提前创建正式台账批次
+    boot_plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
+    assert boot_plan_calls and boot_plan_calls[-1][2].get("readOnly") is True and not boot_plan_calls[-1][2].get("newInspection")
+    assert insp["inspectionId"] is None
     assert len(insp["steps"]) == 2 and insp["prepared"]["testCase"]["testId"] == "CP-HEAD-SWEEP"
     assert st.s["motion"]["prepared"] is None, "会话综合体检不得污染 MotionPage 的全局 state.motion"
 
-    # 执行第 1 步并提交正常观察 -> 自动准备第 2 步
+    # 执行第 1 步（此时才创建正式 inspectionId）并提交正常观察 -> 自动准备第 2 步
     st.inspection_execute_current(real_sid)
+    assert insp["inspectionId"] == "insp-real-001"
     assert insp["pendingObserveStep"]["testId"] == "CP-HEAD-SWEEP"
     st.inspection_submit_observation(real_sid, "normal", {})
     assert insp["currentIndex"] == 1 and insp["prepared"]["testCase"]["testId"] == "CP-ARMS-FULL"
@@ -266,31 +270,89 @@ def main():
     st.inspection_execute_current(real_sid)
     assert insp["halted"] is True and insp["pendingObserveStep"] is None
 
-    # 跨会话取消必须精准绑定实际执行的 serverSessionId + motionPlanId
+    # P0 #1 & #2: 跨会话取消精准绑定 + MotionPage 双向互斥 + 取消失败恢复重试能力
     st.s["activeInspectionMotion"] = {
-        "executing": True, "canceling": False, "cancelState": None,
+        "executing": True, "canceling": False, "cancelRequested": False, "cancelState": None,
         "localSessionId": real_sid, "serverSessionId": "srv-insp-1",
         "motionPlanId": "mplan-CP-ARMS-FULL", "testId": "CP-ARMS-FULL", "stepTitle": "双臂联动", "mode": "remote",
     }
+    st.s["motion"]["selectedCaseId"] = "CP-HEAD-SWEEP"
+    st.s["motion"]["mode"] = "debug_remote"
+    st.s["motion"]["runConfirmed"] = True
+    st.motion_run()
+    assert st.s["motion"]["executing"] is False, "体检实机运动中必须阻止 MotionPage Debug 启动"
+
     st.select_session(demo_sess["id"])
     st.inspection_cancel_active()
     cancel_calls = [c for c in st.api.calls if c[1] == "/api/motion/cancel"]
     assert cancel_calls and cancel_calls[-1][2]["sessionId"] == "srv-insp-1" and cancel_calls[-1][2]["motionPlanId"] == "mplan-CP-ARMS-FULL"
+
+    # 取消接口异常时必须恢复 canceling=False 以便用户重试
+    from api import APIError
+    orig_post = st.api.post
+    def fail_cancel(path, body=None, timeout=30):
+        if path == "/api/motion/cancel":
+            raise APIError("模拟网络超时", status=503, code="TIMEOUT")
+        return orig_post(path, body, timeout)
+    st.api.post = fail_cancel
+    st.s["activeInspectionMotion"]["canceling"] = False
+    st.inspection_cancel_active()
+    assert st.s["activeInspectionMotion"]["canceling"] is False and st.s["activeInspectionMotion"]["cancelState"] == "cancel_failed"
+    st.api.post = orig_post
     st.s["activeInspectionMotion"] = None
 
-    # 正式验收报告仅对已登记实机生成
+    # P1 #8: Demo 会话发起真实连接时必须新建真实会话，保持 Demo 隔离
+    st.select_session(demo_sess["id"])
+    st.s["connectHost"] = "192.0.2.11"
+    st.s["connectUser"] = "lemon"
+    st.s["connectPort"] = "22"
+    st.s["connectAck"] = True
+    st.connect_robot()
+    connected_sess = st.active_session()
+    assert connected_sess["id"] != demo_sess["id"] and connected_sess.get("isDemo") is False
+    assert demo_sess.get("robot") is None and demo_sess.get("isDemo") is True
+
+    # P1 #7: 正式验收报告仅对已登记实机生成，切换模式立即清空旧报告
     st.select_session(real_sid)
     st.inspection_generate_report(real_sid)
     assert insp["report"] and insp["report"]["reportPath"] == "reports/fleet/acceptance-R01.md"
 
-    # 切换仿真模式：不创建真实台账 inspectionId，支持整套仿真自动演练
+    # 切换仿真模式：清空旧报告、使用 readOnly=True 不创建台账批次、支持整套仿真自动演练
     st.api.calls.clear()
     st.inspection_set_mode(real_sid, "simulate")
+    assert insp["report"] is None, "切换模式必须清空旧实机验收报告"
     plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
-    assert plan_calls and "newInspection" not in plan_calls[-1][2]
+    assert plan_calls and plan_calls[-1][2].get("readOnly") is True and "newInspection" not in plan_calls[-1][2]
     assert insp["inspectionId"] is None
     st.inspection_run_all_sim(real_sid)
     assert len(insp["stepResults"]) == 2 and all(v.get("verdict") == "pass" for v in insp["stepResults"].values())
+
+    # P2 #10: 全部步骤完成后重新选择任意步骤，可恢复执行区并重新准备
+    st.inspection_select_step(real_sid, 0)
+    assert insp["retesting"] is True and insp["prepared"]["testCase"]["testId"] == "CP-HEAD-SWEEP"
+
+    # P1 #3: 图片上传期间切换会话，模型回复与附件严格留在原发起会话 A
+    sess_a = st.create_session("会话A", inherit_robot=False, is_demo=False)
+    sess_b = st.create_session("会话B", inherit_robot=False, is_demo=False)
+    st.select_session(sess_a["id"])
+    st.s["modelStatus"] = {"configured": True, "model": "deepseek-flash[1m]"}
+    st.s["pendingImages"] = [{"id": "img-a", "name": "a.png", "mime": "image/png", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}]
+    st.set_composer_text("A会话的图片问题")
+    # 在上传后、分发前切到 B 会话
+    orig_bg = st.bg
+    deferred = []
+    st.bg = lambda fn: deferred.append(fn)
+    st.send_composer_message()
+    assert st.s["uploadingImages"] is True
+    st.select_session(sess_b["id"])
+    st.bg = orig_bg
+    while deferred:
+        fn = deferred.pop(0)
+        fn()
+    assert st.s["uploadingImages"] is False
+    assert any(m.get("type") == "model" for m in sess_a["messages"]), "上传后的模型回复必须落回原发起会话 A"
+    assert not any(m.get("type") == "model" for m in sess_b["messages"]), "不得串发到切换后的会话 B"
+    st.select_session(real_sid)
 
     # 5. 实际 QML 渲染校验（包含新卡片、视觉证据、UserBubble 缩略图与 InspectionCard，零 Qt 警告）
     view = QQuickWidget()

@@ -582,6 +582,9 @@ class ConnectionMixin:
         session = self.active_session()
         if not session:
             return
+        if session.get("isDemo") is True:
+            session = self.create_session("新的诊断会话", inherit_robot=False, is_demo=False)
+            is_multi = len(hosts) > 1
         sid = session["id"]
         base_url = self.api.base_url
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1

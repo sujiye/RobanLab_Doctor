@@ -18,6 +18,10 @@ Rectangle {
     readonly property bool motionIsDebugRun: !!(root.st.motion && root.st.motion.executionKind === "debug_remote")
     readonly property var activeInspectionMotion: (root.st.activeInspectionMotion && typeof root.st.activeInspectionMotion === "object") ? root.st.activeInspectionMotion : null
     readonly property bool inspectionMotionExecuting: !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true)
+    readonly property bool inspectionIsReal: root.inspectionMotionExecuting && (root.activeInspectionMotion && root.activeInspectionMotion.mode === "remote")
+    readonly property bool motionIsReal: root.motionExecuting && !root.motionIsDebugRun
+    // 若存在实机综合体检，全局紧急取消条始终优先绑定实机任务，绝不被本地 Debug 模拟抢占
+    readonly property bool bannerShowsInspection: root.inspectionMotionExecuting && (!root.motionExecuting || (root.inspectionIsReal && !root.motionIsReal))
     readonly property bool anyMotionExecuting: root.motionExecuting || root.inspectionMotionExecuting
     readonly property real motionBannerHeight: root.anyMotionExecuting ? Math.max(48, globalMotionRow.implicitHeight + 16) : 0
 
@@ -40,7 +44,7 @@ Rectangle {
         padding: 0
         z: 9999
         background: Rectangle {
-            color: (root.motionExecuting && root.motionIsDebugRun)
+            color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun)
                 ? (pal.mode === "dark" ? "#261E38" : "#EFEAF8")
                 : (pal.mode === "dark" ? "#3A1816" : "#FCEAE8")
             Rectangle {
@@ -48,7 +52,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: (root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red
+                color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red
             }
         }
         contentItem: Item {
@@ -61,15 +65,17 @@ Rectangle {
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
                 spacing: 10
-                Spinner { size: 13; color: (root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red }
+                Spinner { size: 13; color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red }
                 Text {
                     Layout.fillWidth: true
                     text: {
-                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                        if (root.bannerShowsInspection) {
                             var am = root.activeInspectionMotion || ({});
                             var prefix = am.mode === "simulate" ? "综合体检仿真运动中：" : "综合体检标准运动中：";
                             var label = am.stepTitle || am.testId || "当前动作";
-                            var cancelTail = am.cancelState === "cancel_requested" ? " · 正在取消，等待停止…" : "";
+                            var cancelTail = am.cancelState === "cancel_requested"
+                                ? " · 已发送取消请求，等待停止…"
+                                : (am.cancelState === "cancel_failed" ? " · 取消未确认，请再次点击重试" : "");
                             return prefix + label + cancelTail;
                         }
                         return (root.motionIsDebugRun ? "【Debug 模拟实机】" : "运动测试运行中：")
@@ -83,7 +89,7 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 Btn {
-                    visible: root.motionExecuting && root.st.route !== "motion"
+                    visible: !root.bannerShowsInspection && root.motionExecuting && root.st.route !== "motion"
                     text: "查看运动页"
                     kind: "secondary"
                     onClicked: {
@@ -92,7 +98,7 @@ Rectangle {
                     }
                 }
                 Btn {
-                    visible: root.inspectionMotionExecuting && !root.motionExecuting && (root.st.route !== "chat" || (root.activeInspectionMotion && root.activeInspectionMotion.localSessionId !== root.st.activeSessionID))
+                    visible: root.bannerShowsInspection && (root.st.route !== "chat" || (root.activeInspectionMotion && root.activeInspectionMotion.localSessionId !== root.st.activeSessionID))
                     text: "回到体检会话"
                     kind: "secondary"
                     onClicked: {
@@ -107,21 +113,23 @@ Rectangle {
                 Btn {
                     objectName: "globalMotionCancelBtn"
                     text: {
-                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
-                            return (root.activeInspectionMotion && root.activeInspectionMotion.canceling === true) ? "正在中止…" : "立即取消运动";
+                        if (root.bannerShowsInspection) {
+                            if (root.activeInspectionMotion && root.activeInspectionMotion.canceling === true) return "正在中止…";
+                            if (root.activeInspectionMotion && root.activeInspectionMotion.cancelState === "cancel_failed") return "重试取消运动";
+                            return "立即取消运动";
                         }
                         return (root.st.motion && root.st.motion.canceling === true) ? "正在中止…" : "立即取消运动";
                     }
                     kind: "danger"
                     iconName: "xmark.circle"
                     enabled: {
-                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                        if (root.bannerShowsInspection) {
                             return !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true && root.activeInspectionMotion.canceling !== true);
                         }
                         return !!(root.st.motion && root.st.motion.executing === true && root.st.motion.canceling !== true);
                     }
                     onClicked: {
-                        if (root.inspectionMotionExecuting && !root.motionExecuting) {
+                        if (root.bannerShowsInspection) {
                             if (typeof app.inspection_cancel_active === "function") app.inspection_cancel_active();
                         } else {
                             app.motion_cancel();

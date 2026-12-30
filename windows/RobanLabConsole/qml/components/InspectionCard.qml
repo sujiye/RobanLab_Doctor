@@ -59,6 +59,7 @@ PanelBox {
         return n;
     }
     readonly property bool allStepsDone: root.steps.length > 0 && root.completedCount >= root.steps.length && root.pendingObs === null
+    readonly property bool showActiveStep: root.curStep !== null && root.pendingObs === null && (!root.allStepsDone || (root.insp && root.insp.retesting === true))
 
     property bool showAbnormalForm: false
     property bool flagWrongDir: false
@@ -254,7 +255,7 @@ PanelBox {
 
     // 4. 当前活跃步骤：理想轨迹 3D 预演（Loader 按需挂载，非活跃态卸载）+ 单按钮安全确认
     Rectangle {
-        visible: root.curStep !== null && root.pendingObs === null && !root.allStepsDone
+        visible: root.showActiveStep
         Layout.fillWidth: true
         implicitHeight: activeCol.implicitHeight + 28
         radius: 10
@@ -321,7 +322,7 @@ PanelBox {
             Loader {
                 id: previewLoader
                 Layout.fillWidth: true
-                active: root.isLatestCard && root.previewOpen && root.previewData !== null && root.pendingObs === null && !root.allStepsDone
+                active: root.isLatestCard && root.previewOpen && root.previewData !== null && root.showActiveStep
                 visible: active
                 source: "MotionPreview.qml"
                 onLoaded: {
