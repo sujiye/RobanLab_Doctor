@@ -543,7 +543,7 @@ class ChatWidgetsMixin:
             rid = ""
         self.s["fleetFocusRobotId"] = rid
         self.s["fleetOpenRequest"] = int(self.s.get("fleetOpenRequest") or 0) + 1
-        self.navigate("reports")
+        self.navigate("fleet")
         self.notify()
 
     @Slot()

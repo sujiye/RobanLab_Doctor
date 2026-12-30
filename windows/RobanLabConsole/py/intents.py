@@ -29,6 +29,16 @@ QUICK_ACTIONS = [
         "intent": {"kind": "navigate", "page": "diagnosis"},
     },
     {
+        "id": "motion", "label": "运动测试", "detail": "22 关节 · 故障隔离 · 降级验机 · 预演审批",
+        "symbol": "activity", "slash": "/motion",
+        "intent": {"kind": "navigate", "page": "motion"},
+    },
+    {
+        "id": "fleet", "label": "实验室台账", "detail": "设备登记 · 多机对比 · 批量体检 · 验收报告",
+        "symbol": "network", "slash": "/fleet",
+        "intent": {"kind": "navigate", "page": "fleet"},
+    },
+    {
         "id": "code", "label": "代码修复与修改", "detail": "静态检查脚本、修复参数或按需求改代码",
         "symbol": "terminal", "slash": "/code",
         "intent": {"kind": "code_repair"},
@@ -45,6 +55,7 @@ SLASH_COMMANDS = [
     {"name": "diagnose", "detail": "视觉与现场描述联合诊断", "symbol": "camera", "run": "diagnosis"},
     {"name": "code", "detail": "学生代码静态检查、修复与按需求修改", "symbol": "terminal", "run": "code"},
     {"name": "motion", "detail": "22 关节标准运动测试与降级验机", "symbol": "activity", "run": "motion"},
+    {"name": "fleet", "detail": "实验室台账、多机对比与批量体检", "symbol": "network", "run": "fleet"},
     {"name": "report", "detail": "打开历史报告与多机对比", "symbol": "doc.text", "run": "reports"},
     {"name": "kb", "detail": "浏览四层知识库与调用热力图", "symbol": "book", "run": "kb"},
     {"name": "safety", "detail": "查看操作安全须知", "symbol": "shield", "run": "safety"},
@@ -111,6 +122,8 @@ def infer(raw):
             return intent("code_repair", origin="slash")
         if first == "motion":
             return intent("navigate", page="motion", origin="slash")
+        if first in ("fleet", "ledger"):
+            return intent("navigate", page="fleet", origin="slash")
         if first in ("report", "reports"):
             return intent("navigate", page="reports", origin="slash")
         if first == "kb":
@@ -138,6 +151,8 @@ def infer(raw):
         return intent("navigate", page="diagnosis")
     if rx(r"改代码|修改代码|修代码|修脚本|改脚本|检查代码|代码修复|代码修改|python\s*脚本", re.I):
         return intent("code_repair")
+    if rx(r"台账|实验室.*(设备|机器人)|批量体检|多机.*(对比|比较)|验收报告|fleet", re.I):
+        return intent("navigate", page="fleet")
     if rx(r"运动测试|动作测试|关节运动|测关节|3d\s*预演|降级验机", re.I):
         return intent("navigate", page="motion")
     if rx(r"关节.*识别|识别.*关节|不知道.*(id|编号)|哪个关节", re.I):
@@ -191,7 +206,7 @@ def label(intent_obj):
     if kind == "navigate":
         page = intent_obj.get("page")
         return {"calibration": "零位标定", "diagnosis": "视觉诊断", "motion": "运动测试",
-                "kb": "知识库", "reports": "报告", "safety": "安全须知"}.get(page, "页面")
+                "kb": "知识库", "reports": "报告", "fleet": "实验室台账", "safety": "安全须知"}.get(page, "页面")
     if kind == "demo":
         return "演示"
     if kind == "connect":
@@ -209,7 +224,7 @@ def intent_tone(intent_obj):
         return "orange"
     if kind == "workflow" and intent_obj.get("mode") == "auto":
         return "violet"
-    if kind == "navigate" and intent_obj.get("page") in ("calibration", "diagnosis", "motion"):
+    if kind == "navigate" and intent_obj.get("page") in ("calibration", "diagnosis", "motion", "fleet"):
         return "violet"
     if kind == "code_repair":
         return "violet"

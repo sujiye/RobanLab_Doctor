@@ -35,7 +35,8 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: root.st.route === "chat" ? ((root.active && root.active.title) || "会话") : ({
-                    "kb": "知识库", "reports": "报告", "calibration": "检测与标定 · 零位标定",
+                    "kb": "知识库", "reports": "报告", "fleet": "实验室台账",
+                    "calibration": "检测与标定 · 零位标定",
                     "motion": "检测与标定 · 运动测试", "diagnosis": "检测与标定 · 视觉诊断", "safety": "操作安全须知"
                 }[root.st.route] || "会话")
                 color: pal.text

@@ -101,9 +101,9 @@ Item {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         ColumnLayout {
-            x: Math.max(18, (scroll.availableWidth - width) / 2)
+            x: Math.max(18, (root.width - width) / 2)
             y: 18
-            width: Math.min(1180, scroll.availableWidth - 36)
+            width: Math.min(1180, root.width - 36)
             spacing: 12
 
             InspectSubNav { Layout.fillWidth: true }

@@ -10,7 +10,8 @@ Rectangle {
     readonly property var routes: [
         { id: "inspect", title: "检测与标定", symbol: "activity" },
         { id: "kb", title: "知识库", symbol: "book" },
-        { id: "reports", title: "报告", symbol: "doc.text" }
+        { id: "reports", title: "报告", symbol: "doc.text" },
+        { id: "fleet", title: "实验室台账", symbol: "network" }
     ]
     property string contextSessionId: ""
 
@@ -30,6 +31,11 @@ Rectangle {
         if (page === "reports") {
             var n = (root.st.reports && root.st.reports.length) ? root.st.reports.length : ((root.st.status && root.st.status.counts && root.st.status.counts.reports) || 0);
             return n > 0 ? String(n) : "";
+        }
+        if (page === "fleet") {
+            var sm = root.st.fleetSummary || ({});
+            var total = (sm.total !== undefined && sm.total !== null) ? Number(sm.total) : ((root.st.fleetRobots || []).length);
+            return total > 0 ? String(total) : "";
         }
         return "";
     }

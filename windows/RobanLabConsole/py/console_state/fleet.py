@@ -5,6 +5,21 @@ from pathlib import Path
 from PySide6.QtCore import Slot
 
 
+def _fleet_joints(raw):
+    out = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, bool):
+                continue
+            try:
+                n = int(item)
+            except Exception:
+                continue
+            if 1 <= n <= 22 and n not in out:
+                out.append(n)
+    return sorted(out)
+
+
 class FleetMixin:
     @Slot(str, str, str, str)
     def fleet_action(self, operation, value, host, password):
@@ -24,7 +39,13 @@ class FleetMixin:
             try:
                 if operation == "list":
                     data = self.api.get("/api/fleet")
-                    self.ui(lambda: finish("", robots=data["robots"]))
+                    summary = data.get("summary") if isinstance(data, dict) else None
+                    robots = data.get("robots") if isinstance(data, dict) else []
+                    def apply_list(r=robots, sm=summary):
+                        if isinstance(sm, dict):
+                            self.s["fleetSummary"] = sm
+                        finish("", robots=r)
+                    self.ui(apply_list)
                 elif operation == "add":
                     from ipaddress import IPv4Address
                     data = self.api.post("/api/fleet/robot", {
@@ -242,6 +263,11 @@ class FleetMixin:
                 data = self.api.post("/api/fleet/report", {"robotId": robot_id}, timeout=60)
                 markdown = data.get("markdown") or ""
                 path = data.get("reportPath") or ("reports/fleet/" + robot_id + ".md")
+                fleet = None
+                try:
+                    fleet = self.api.get("/api/fleet", timeout=30)
+                except Exception:
+                    fleet = None
 
                 def apply():
                     self.s["fleetBusy"] = False
@@ -250,6 +276,10 @@ class FleetMixin:
                     self.s["artifactText"] = markdown
                     self.s["artifactError"] = None
                     self.s["sheet"] = "artifact"
+                    if isinstance(fleet, dict):
+                        self.s["fleetRobots"] = fleet.get("robots") or self.s.get("fleetRobots") or []
+                        if isinstance(fleet.get("summary"), dict):
+                            self.s["fleetSummary"] = fleet["summary"]
                     self.notify()
                     self.toast("单机综合验收报告已生成", str(data.get("recommendation") or path)[:200], "ok")
 
@@ -306,5 +336,181 @@ class FleetMixin:
             except Exception as exc:
                 msg = str(exc)
                 self.ui(lambda err=msg: (self.toast("导出失败", err, "fail"), self.s.__setitem__("fleetMessage", "导出失败：" + err), self.notify()))
+
+        self.bg(task)
+
+    # ------------------------------------------------------------------ 独立实验室台账页
+    def _fleet_load_sync(self):
+        try:
+            data = self.api.get("/api/fleet", timeout=30)
+        except Exception as exc:
+            msg = str(exc)
+
+            def fail(err=msg):
+                self.s["fleetMessage"] = "台账读取失败：" + err
+                self.notify()
+
+            self.ui(fail)
+            return
+        if not isinstance(data, dict):
+            return
+
+        def apply():
+            self.s["fleetRobots"] = [r for r in (data.get("robots") or []) if isinstance(r, dict)]
+            summary = data.get("summary")
+            self.s["fleetSummary"] = summary if isinstance(summary, dict) else {}
+            self.notify()
+
+        self.ui(apply)
+
+    @Slot()
+    def fleet_load_list(self):
+        self.bg(self._fleet_load_sync)
+
+    @Slot('QVariant')
+    def fleet_register(self, payload):
+        """登记新设备（实验室台账页）：id/host 必填，可带名称、机型、预设隔离关节与临时 SSH 密码。"""
+        if self.s.get("fleetBusy") or not isinstance(payload, dict):
+            return
+        rid = str(payload.get("id") or "").strip()
+        host = str(payload.get("host") or "").strip()
+        if not rid or not host:
+            self.toast("请填写编号与地址", "", "warn")
+            return
+        body = {"id": rid, "host": host, "createOnly": True}
+        for key in ("name", "model"):
+            val = str(payload.get(key) or "").strip()
+            if val:
+                body[key] = val
+        joints = _fleet_joints(payload.get("disabledJointIds"))
+        if joints:
+            body["disabledJointIds"] = joints
+        password = str(payload.get("password") or "")
+        if password:
+            body["password"] = password
+        self.s.update(fleetBusy=True, fleetMessage="", fleetResult={})
+        self.notify()
+
+        def task():
+            try:
+                data = self.api.post("/api/fleet/robot", body, timeout=30)
+                fleet = data.get("fleet") if isinstance(data, dict) and isinstance(data.get("fleet"), dict) else {}
+
+                def apply():
+                    self.s["fleetBusy"] = False
+                    self.s["fleetRobots"] = fleet.get("robots") or []
+                    summary = fleet.get("summary")
+                    if isinstance(summary, dict):
+                        self.s["fleetSummary"] = summary
+                    self.s["fleetRegisterToken"] = int(self.s.get("fleetRegisterToken") or 0) + 1
+                    self.s["fleetMessage"] = ""
+                    self.notify()
+                    self.toast("设备已登记", rid + " · " + host, "ok")
+
+                self.ui(apply)
+            except Exception as exc:
+                msg = str(exc)
+
+                def fail(err=msg):
+                    self.s["fleetBusy"] = False
+                    self.s["fleetMessage"] = "登记失败：" + err
+                    self.notify()
+                    self.toast("登记失败", err, "fail")
+
+                self.ui(fail)
+
+        self.bg(task)
+
+    @Slot('QVariant')
+    def fleet_save_robot(self, payload):
+        """保存台账编辑（地址、名称、机型、SSH 参数、代理、备注与隔离关节）。"""
+        if self.s.get("fleetBusy") or not isinstance(payload, dict):
+            return
+        rid = str(payload.get("id") or "").strip()
+        host = str(payload.get("host") or "").strip()
+        if not rid or not host:
+            self.toast("请填写编号与地址", "", "warn")
+            return
+        body = {"id": rid, "host": host, "disabledJointIds": _fleet_joints(payload.get("disabledJointIds"))}
+        for key in ("name", "model", "user", "proxy", "notes"):
+            if key in payload and payload.get(key) is not None:
+                body[key] = str(payload.get(key) or "").strip()
+        port_raw = str(payload.get("port") or "").strip()
+        if port_raw:
+            try:
+                port = int(port_raw)
+            except Exception:
+                self.toast("SSH 端口不合法", port_raw, "warn")
+                return
+            if not (1 <= port <= 65535):
+                self.toast("SSH 端口不合法", port_raw, "warn")
+                return
+            body["port"] = port
+        self.s.update(fleetBusy=True, fleetMessage="", fleetResult={})
+        self.notify()
+
+        def task():
+            try:
+                data = self.api.post("/api/fleet/robot", body, timeout=30)
+                fleet = data.get("fleet") if isinstance(data, dict) and isinstance(data.get("fleet"), dict) else {}
+
+                def apply():
+                    self.s["fleetBusy"] = False
+                    self.s["fleetRobots"] = fleet.get("robots") or []
+                    summary = fleet.get("summary")
+                    if isinstance(summary, dict):
+                        self.s["fleetSummary"] = summary
+                    self.s["fleetEditToken"] = int(self.s.get("fleetEditToken") or 0) + 1
+                    self.s["fleetMessage"] = ""
+                    self.notify()
+                    self.toast("台账已更新", rid, "ok")
+
+                self.ui(apply)
+            except Exception as exc:
+                msg = str(exc)
+
+                def fail(err=msg):
+                    self.s["fleetBusy"] = False
+                    self.s["fleetMessage"] = "更新失败：" + err
+                    self.notify()
+                    self.toast("更新失败", err, "fail")
+
+                self.ui(fail)
+
+        self.bg(task)
+
+    @Slot(str)
+    def fleet_read_report(self, robot_id):
+        rid = str(robot_id or "").strip()
+        if not rid:
+            return
+        self.s["fleetMessage"] = "正在读取最近验收报告…"
+        self.notify()
+
+        def task():
+            try:
+                data = self.api.get("/api/fleet/report", {"robotId": rid}, timeout=30)
+                md = data.get("markdown") or "" if isinstance(data, dict) else ""
+                path = (data.get("reportPath") if isinstance(data, dict) else "") or ("reports/fleet/acceptance-" + rid + ".md")
+
+                def apply():
+                    self.s["fleetMessage"] = "已读取最近验收报告：" + path
+                    self.s["artifactPath"] = path
+                    self.s["artifactText"] = md
+                    self.s["artifactError"] = None
+                    self.s["sheet"] = "artifact"
+                    self.notify()
+                    self.toast("已读取最近验收报告", path, "ok")
+
+                self.ui(apply)
+            except Exception as exc:
+                msg = str(exc)
+
+                def fail(err=msg):
+                    self.s["fleetMessage"] = "读取最近验收报告失败：" + err
+                    self.notify()
+                    self.toast("读取最近验收报告失败", err, "fail")
+
+                self.ui(fail)
 
         self.bg(task)

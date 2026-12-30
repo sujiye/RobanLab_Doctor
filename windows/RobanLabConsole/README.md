@@ -21,7 +21,7 @@ windows/RobanLabConsole/
 ├─ qml/
 │  ├─ Main.qml             三栏骨架：Sidebar 246 / 内容 / Inspector 296 + sheet + toast
 │  ├─ components/          Sidebar、Topbar、Welcome、ChatView、ModelMessage、ChatWidget（会话内联活动窗口）、Composer、Inspector、各类结果卡、MotionPreview（内置 3D 预演与轨迹弧线）、MotionDecisionTree（降级决策树）、MotionRuleCard 等
-│  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、CalibrationPage、MotionPage（含总览数据 motionOverviewData.js）、DiagnosisPage、SafetyPage
+│  ├─ pages/               KBPage（热力图/跨层检索）、ReportsPage（含多机台账弹窗）、FleetPage（独立实验室台账页）、CalibrationPage、MotionPage（含总览数据 motionOverviewData.js）、DiagnosisPage、SafetyPage
 │  └─ sheets/              Connect / Settings / Model / Approval / Control / Confirm / Artifact / CaseDetail
 ├─ assets/icon.ico         应用图标
 └─ package_native.py       PyInstaller 打包脚本（含 backend 与 node.exe）
@@ -89,6 +89,7 @@ python package_native.py
 - 「学生代码受控修复」：模型提出 `code_repair` 动作卡（targetPath + edits）后，点击按钮打开修复弹窗，
   显示服务端内存生成的 Unified Diff 预览；点击“确认写入并静态复测”后走一次性 `planId`（20 分钟有效）写入，
   写入前自动备份到目标目录 `.roban-doctor-backups/`，写入后只做静态复测，不会运行脚本；可在“本会话备份”中回滚。
+- 「实验室台账」独立页面：侧栏「实验室台账」或首页快捷动作（共 8 项，含运动测试与实验室台账）进入，支持设备登记/编辑/删除、隔离关节设置、临时 SSH 密码、勾选多机只读对比与受控修复复检、批量体检与失败重试、生成/读取验收报告、公钥安装和 Markdown/CSV 导出；`/fleet`（别名 `ledger`）与自然语言「台账 / 批量体检 / 多机对比 / 验收报告」均可直达。检测与标定三个页面（运动测试/视觉诊断/零位标定）以及实验室台账页统一使用 1180 最大宽度居中布局。
 - 「会话内联活动窗口」：客户端在 `/api/chat` 上下文中声明 `supportsWidgets=true`，模型可调用 `render_widget`
   在回答下方嵌入可交互窗口，经 SSE `widget` 事件下发并即时渲染（每次回复最多 3 个）：
   - `choices`：快捷回复选项，点击即作为下一条用户消息发送（模型未配置时按普通意图处理）；

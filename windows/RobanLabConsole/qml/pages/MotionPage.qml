@@ -383,10 +383,12 @@ Item {
     }
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 12
+        id: pageCol
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.max(0, Math.min(1180, root.width - 36))
+        anchors.topMargin: 18
         anchors.bottomMargin: 12
         spacing: 10
 
@@ -432,8 +434,8 @@ Item {
             // ================= 左侧：常驻 3D 预演 =================
             PanelBox {
                 id: leftPanel
-                Layout.preferredWidth: Math.max(350, Math.min(540, root.width * 0.42))
-                Layout.maximumWidth: 560
+                Layout.preferredWidth: Math.max(340, Math.min(520, pageCol.width * 0.42))
+                Layout.maximumWidth: 520
                 Layout.fillHeight: true
                 padding: 12
                 spacing: 0

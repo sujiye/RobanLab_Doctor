@@ -170,6 +170,8 @@ class ComposerMixin:
             self.open_code_repair_proactive()
         elif run == "motion":
             self.navigate("motion")
+        elif run == "fleet":
+            self.navigate("fleet")
         elif run == "reports":
             self.navigate("reports")
         elif run == "kb":

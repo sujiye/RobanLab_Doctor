@@ -133,6 +133,8 @@ class AppState(
             "fleetResult": {},
             "fleetBatch": None,
             "fleetBootstrapResult": None,
+            "fleetRegisterToken": 0,
+            "fleetEditToken": 0,
             "reports": [],
             "reportContent": None,
             "reportID": None,

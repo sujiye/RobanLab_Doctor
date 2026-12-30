@@ -162,6 +162,7 @@ Rectangle {
                 sourceComponent: root.st.route === "chat" ? chatComp
                     : root.st.route === "kb" ? kbComp
                     : root.st.route === "reports" ? reportsComp
+                    : root.st.route === "fleet" ? fleetComp
                     : root.st.route === "calibration" ? calibrationComp
                     : root.st.route === "motion" ? motionComp
                     : root.st.route === "diagnosis" ? diagnosisComp
@@ -292,6 +293,7 @@ Rectangle {
     Component { id: chatComp; ChatView {} }
     Component { id: kbComp; KBPage {} }
     Component { id: reportsComp; ReportsPage {} }
+    Component { id: fleetComp; FleetPage {} }
     Component { id: calibrationComp; CalibrationPage {} }
     Component { id: motionComp; MotionPage {} }
     Component { id: diagnosisComp; DiagnosisPage {} }

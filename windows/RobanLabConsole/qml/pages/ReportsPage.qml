@@ -63,7 +63,7 @@ Item {
             desc: "查看、检索与导出单机体检、多机对比、视觉诊断与零位标定报告。"
             Row {
                 spacing: 6
-                Btn { text: "多机对比与台账"; small: true; onClicked: fleet.open() }
+                Btn { text: "实验室台账"; small: true; onClicked: app.navigate("fleet") }
                 Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.load_reports(true) }
             }
         }

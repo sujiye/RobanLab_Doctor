@@ -57,6 +57,8 @@ class PagesMixin:
         elif route == "motion":
             if self.s.get("motion", {}).get("registry") is None:
                 self._load_motion_sync(False)
+        elif route == "fleet":
+            self._fleet_load_sync()
 
     @Slot()
     def load_route_data(self):
