@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// 运动预演的实体机器人 3D 场景渲染器（纯 SwiftUI Canvas）。
+/// 运动预演的实体机器人 3D 场景渲染器（纯 SwiftUI Canvas 软渲染）。
 ///
-/// 与 Windows 版 `MotionPreview.qml` 使用同一套透视相机与关节坐标，但把原来的线条骨架升级为
-/// 带体积和明暗的风格化 Roban 人形机器人：
-/// - 壳体部件（躯干梯形胸甲、头部+面罩、上/前臂、大腿/小腿、足板、肩/髋球关节）用平直着色面片与
-///   渐变胶囊/球体绘制，并按相机深度从远到近排序（画家算法）；
-/// - 机身外部语义：地面网格与软阴影、前方 +Z 箭头、悬空吊挂、橙色末端轨迹，
-///   受测 / 避碰 / 隔离关节以彩色定位环 + 标签叠加在最上层；
-/// - 头部水平/俯仰与足部朝向取自 `previewFrames.anglesDeg`（J21/J22、J1/J7），与骨架姿态同步。
+/// 与 Windows 版 `MotionPreview.qml` 使用同一套透视相机与关节坐标，全部机器人部件都是真实的
+/// 三维多边形网格（而不是贴图式渐变线条）：
+/// - 壳体：倒角圆角长方体（头、足板、鞋底、骨盆、背包、颈座）、倒角梯形胸甲；
+/// - 四肢：多边锥形圆柱壳体（上臂/前臂/大腿/小腿/掌部/手指），带袖环；
+/// - 关节：UV 球（肩、髋、腕、踝、指尖）与沿关节轴放置的铰链圆盘（肘、膝、肩部驱动盖）；
+/// - 每个部件都是凸体：按相机方向做背面剔除，再按相机相对主光做色阶着色并合并 Path 批量填充；
+///   部件之间按相机深度从远到近排序（画家算法）；
+/// - 语义叠加：受测 / 避碰 / 隔离关节的定位环、旋转轴销与 `J#` 标签；橙色末端轨迹区分已走/未来；
+///   地面转台、软阴影、前方 +Z 指示、悬空吊挂；头部水平/俯仰与足部朝向由 `previewFrames.anglesDeg` 驱动。
 struct MotionRobotRenderer {
     var pose: MotionSchematicPose
     var frames: [MotionSchematicFrame]
@@ -32,11 +34,9 @@ struct MotionRobotRenderer {
     }
 
     private struct Material {
-        let light: Color
-        let base: Color
-        let shade: Color
-        /// 由暗到亮的平直着色色阶（面片用）。
+        /// 由暗到亮的色阶（面片按法线与主光夹角取色）。
         let ramp: [Color]
+        let base: Color
         let outline: Color
     }
 
@@ -47,18 +47,20 @@ struct MotionRobotRenderer {
     private var shellMaterial: Material {
         if palette.isDark {
             return Material(
-                light: Color(hex: 0xF8F9EF),
-                base: Color(hex: 0xDDE1D0),
-                shade: Color(hex: 0x99A08C),
-                ramp: [Color(hex: 0x8D9480), Color(hex: 0xB9BFAC), Color(hex: 0xDFE3D2), Color(hex: 0xF6F7EC)],
+                ramp: [
+                    Color(hex: 0x868D7A), Color(hex: 0x9CA38F), Color(hex: 0xB5BBA6),
+                    Color(hex: 0xCCD1BE), Color(hex: 0xE2E5D5), Color(hex: 0xF6F7EC)
+                ],
+                base: Color(hex: 0xCDD2C0),
                 outline: ink
             )
         }
         return Material(
-            light: Color(hex: 0xFFFFFF),
-            base: Color(hex: 0xF1F1E6),
-            shade: Color(hex: 0xC8C9B8),
-            ramp: [Color(hex: 0xC6C7B6), Color(hex: 0xE0E1D2), Color(hex: 0xF4F4EA), Color(hex: 0xFFFFFF)],
+            ramp: [
+                Color(hex: 0xBDBFAE), Color(hex: 0xCFD0C1), Color(hex: 0xDEDFD0),
+                Color(hex: 0xEBECE0), Color(hex: 0xF6F6EE), Color(hex: 0xFFFFFF)
+            ],
+            base: Color(hex: 0xE9EADC),
             outline: ink
         )
     }
@@ -66,18 +68,20 @@ struct MotionRobotRenderer {
     private var graphiteMaterial: Material {
         if palette.isDark {
             return Material(
-                light: Color(hex: 0x848D74),
+                ramp: [
+                    Color(hex: 0x1F251B), Color(hex: 0x2D3426), Color(hex: 0x3D4534),
+                    Color(hex: 0x4E5741), Color(hex: 0x616A54), Color(hex: 0x788267)
+                ],
                 base: Color(hex: 0x5A634E),
-                shade: Color(hex: 0x333A2C),
-                ramp: [Color(hex: 0x232A1F), Color(hex: 0x3B4333), Color(hex: 0x56604A), Color(hex: 0x7A836C)],
                 outline: Color(hex: 0x0A0C08)
             )
         }
         return Material(
-            light: Color(hex: 0x7C8472),
+            ramp: [
+                Color(hex: 0x282D22), Color(hex: 0x373D2F), Color(hex: 0x474E3D),
+                Color(hex: 0x59614E), Color(hex: 0x6C7460), Color(hex: 0x838B76)
+            ],
             base: Color(hex: 0x565D4C),
-            shade: Color(hex: 0x31362A),
-            ramp: [Color(hex: 0x2A2F24), Color(hex: 0x434A3A), Color(hex: 0x5E6653), Color(hex: 0x838B75)],
             outline: Color(hex: 0x30352A)
         )
     }
@@ -104,6 +108,7 @@ struct MotionRobotRenderer {
         let size: V3
         let yaw: Double
         let pitch: Double
+        let bevel: Double
         let materialKind: MaterialKind
         let decals: [Decal]
     }
@@ -115,13 +120,18 @@ struct MotionRobotRenderer {
         let bottomHalfDepth: Double
         let topHalfWidth: Double
         let topHalfDepth: Double
+        /// 水平截面四角的倒角（俯视圆角）。
+        let cornerChamfer: Double
+        /// 顶/底边缘的竖向倒角。
+        let verticalBevel: Double
         let materialKind: MaterialKind
         let decals: [Decal]
     }
 
     private enum PartKind {
-        case capsule(a: V3, b: V3, radius: Double, material: MaterialKind)
-        case sphere(center: V3, radius: Double, material: MaterialKind)
+        case limb(a: V3, b: V3, ra: Double, rb: Double, sides: Int, bulge: Double, material: MaterialKind, outlineWidth: CGFloat)
+        case sphere(center: V3, radius: Double, lon: Int, lat: Int, material: MaterialKind, outlineWidth: CGFloat)
+        case disc(center: V3, axis: V3, radius: Double, halfLength: Double, sides: Int, material: MaterialKind, outlineWidth: CGFloat)
         case box(BoxSpec)
         case torso(TorsoSpec)
     }
@@ -132,12 +142,27 @@ struct MotionRobotRenderer {
         let kind: PartKind
     }
 
-    private struct FaceDraw {
-        let points: [V3]
-        let fill: Color
-        let stroke: Color?
-        let lineWidth: CGFloat
-        let depth: Double
+    // MARK: - 相机基向量与光照
+
+    private var cameraBasis: (right: V3, up: V3, viewer: V3) {
+        let cy = cos(camera.yaw), sy = sin(camera.yaw)
+        let cp = cos(camera.pitch), sp = sin(camera.pitch)
+        return (
+            right: V3(cy, 0, -sy),
+            up: V3(-sp * sy, cp, -sp * cy),
+            viewer: V3(cp * sy, sp, cp * cy)
+        )
+    }
+
+    /// 相机世界位置（用于背面剔除）。相机绕机构中心以 `camera.distance` 为半径观察。
+    private var viewerPosition: V3 {
+        cameraBasis.viewer * camera.distance
+    }
+
+    /// 相机相对主光：无论旋转到哪个角度，模型都从左上偏前被照亮。
+    private var lightDirection: V3 {
+        let basis = cameraBasis
+        return MotionSchematicMath.normalized(basis.right * -0.42 + basis.up * 0.60 + basis.viewer * 0.68)
     }
 
     // MARK: - 入口
@@ -163,7 +188,7 @@ struct MotionRobotRenderer {
         drawJointMarkers(context: &context, size: size)
     }
 
-    // MARK: - 地面 / 方向 / 悬吊 / 轨迹
+    // MARK: - 几何辅助
 
     private func pt(_ x: Double, _ y: Double, _ z: Double) -> V3 {
         V3(x, y, z)
@@ -182,6 +207,29 @@ struct MotionRobotRenderer {
         let total = points.reduce(0.0) { $0 + project($1, size: size).depth }
         return total / Double(points.count)
     }
+
+    private func outwardNormal(_ points: [V3], center: V3) -> V3 {
+        guard points.count >= 3 else { return V3(0, 1, 0) }
+        var normal = MotionSchematicMath.cross(points[1] - points[0], points[2] - points[0])
+        let average = points.reduce(V3(0, 0, 0), +) / Double(points.count)
+        if MotionSchematicMath.dot(normal, average - center) < 0 {
+            normal = -normal
+        }
+        return MotionSchematicMath.normalized(normal)
+    }
+
+    private func rampIndex(normal: V3, ramp: [Color]) -> Int {
+        let t = MotionSchematicMath.dot(MotionSchematicMath.normalized(normal), lightDirection)
+        let u = min(1, max(0, (t + 1) / 2))
+        let index = Int((u * Double(ramp.count - 1)).rounded())
+        return min(ramp.count - 1, max(0, index))
+    }
+
+    private func isFacingViewer(_ normal: V3, at center: V3) -> Bool {
+        MotionSchematicMath.dot(normal, viewerPosition - center) > 0
+    }
+
+    // MARK: - 地面 / 方向 / 悬吊 / 轨迹
 
     private func shadowCenter() -> (x: Double, z: Double) {
         let left = pose.endEffectors[6] ?? pose.point(forJointId: 6)
@@ -235,8 +283,7 @@ struct MotionRobotRenderer {
             var path = Path()
             for i in 0..<32 {
                 let a = Double(i) / 32 * 2 * Double.pi
-                let p = pt(center.x + cos(a) * layer.rx, floorY + 0.0008, center.z + sin(a) * layer.rz)
-                let projected = project(p, size: size).point
+                let projected = project(pt(center.x + cos(a) * layer.rx, floorY + 0.0008, center.z + sin(a) * layer.rz), size: size).point
                 if i == 0 { path.move(to: projected) } else { path.addLine(to: projected) }
             }
             path.closeSubpath()
@@ -267,12 +314,11 @@ struct MotionRobotRenderer {
     private func drawHoist(context: inout GraphicsContext, size: CGSize) {
         let hoist = palette.amber
         let barZ = -0.03
-        // 安全吊带从头顶吊梁垂到背包顶部吊点（下端被躯干/背包自然遮挡，读起来像挂在背部）。
+        // 安全吊带从头顶吊梁垂到背包顶部吊点（下端被躯干/背包自然遮挡）。
         for x in [-0.08, 0.08] {
             strokeLine(pt(x, 0.50, barZ), pt(x, 0.265, -0.06), color: hoist.opacity(0.85), width: 1.6, dash: [4, 3], context: &context, size: size)
         }
         strokeLine(pt(-0.135, 0.50, barZ), pt(0.135, 0.50, barZ), color: hoist, width: 2.6, context: &context, size: size)
-        // 吊梁两端的挂环。
         for x in [-0.135, 0.135] {
             drawMarkerCircle(center: project(pt(x, 0.50, barZ), size: size).point, radius: 2.4, fill: palette.panel, stroke: hoist, lineWidth: 1.2, context: &context)
         }
@@ -343,11 +389,10 @@ struct MotionRobotRenderer {
         guard frames.count > 1 else { return }
         let activeEnds = MotionSkeletonTopology.activeTrailEndIds(jointIds: activeJointIds)
         guard !activeEnds.isEmpty,
-              let pose = MotionSchematicSampler.pose(frames: frames, at: simTime) else { return }
+              let sampled = MotionSchematicSampler.pose(frames: frames, at: simTime) else { return }
         for endId in activeEnds.sorted() {
-            guard let raw = pose.endEffectors[endId] else { continue }
-            let projected = project(V3(raw.x, raw.y, raw.z), size: size)
-            let center = projected.point
+            guard let raw = sampled.endEffectors[endId] else { continue }
+            let center = project(V3(raw.x, raw.y, raw.z), size: size).point
             // 菱形标记：与圆形关节定位环区分（当前末端位置）。
             var diamond = Path()
             let r: CGFloat = 4.2
@@ -417,32 +462,102 @@ struct MotionRobotRenderer {
             parts.append(Part(depth: depth, order: parts.count, kind: kind))
         }
 
-        func addBox(center: V3, size: V3, yaw: Double = 0, pitch: Double = 0, material: MaterialKind, decals: [Decal] = []) {
-            let spec = BoxSpec(center: center, size: size, yaw: yaw, pitch: pitch, materialKind: material, decals: decals)
+        func addBox(
+            center: V3,
+            size: V3,
+            yaw: Double = 0,
+            pitch: Double = 0,
+            bevel: Double,
+            material: MaterialKind,
+            decals: [Decal] = []
+        ) {
+            let spec = BoxSpec(
+                center: center,
+                size: size,
+                yaw: yaw,
+                pitch: pitch,
+                bevel: bevel,
+                materialKind: material,
+                decals: decals
+            )
             appendPart(depth: depth(center), kind: .box(spec))
         }
 
-        func addCapsule(_ a: V3, _ b: V3, radius: Double, material: MaterialKind) {
+        func addLimb(
+            _ a: V3,
+            _ b: V3,
+            ra: Double,
+            rb: Double,
+            sides: Int,
+            bulge: Double = 0.035,
+            material: MaterialKind,
+            outlineWidth: CGFloat = 0
+        ) {
             guard MotionSchematicMath.length(b - a) > 0.0008 else { return }
-            appendPart(depth: (depth(a) + depth(b)) / 2, kind: .capsule(a: a, b: b, radius: radius, material: material))
+            appendPart(
+                depth: (depth(a) + depth(b)) / 2,
+                kind: .limb(a: a, b: b, ra: ra, rb: rb, sides: sides, bulge: bulge, material: material, outlineWidth: outlineWidth)
+            )
         }
 
-        func addSphere(_ center: V3, radius: Double, material: MaterialKind) {
-            appendPart(depth: depth(center), kind: .sphere(center: center, radius: radius, material: material))
+        func addSphere(_ center: V3, radius: Double, material: MaterialKind, outlineWidth: CGFloat = 0) {
+            let lon: Int
+            let lat: Int
+            if radius >= 0.030 {
+                lon = 12; lat = 6
+            } else if radius >= 0.018 {
+                lon = 10; lat = 5
+            } else if radius >= 0.010 {
+                lon = 8; lat = 4
+            } else {
+                lon = 6; lat = 3
+            }
+            appendPart(
+                depth: depth(center),
+                kind: .sphere(center: center, radius: radius, lon: lon, lat: lat, material: material, outlineWidth: outlineWidth)
+            )
         }
 
-        // 1. 骨盆 / 腰部（深色机械核心）
-        addBox(center: V3(0, 0.018, 0), size: V3(0.172, 0.064, 0.098), material: .graphite)
+        func addDisc(
+            center: V3,
+            axis: V3,
+            radius: Double,
+            halfLength: Double,
+            sides: Int = 16,
+            material: MaterialKind,
+            outlineWidth: CGFloat = 0.45
+        ) {
+            appendPart(
+                depth: depth(center),
+                kind: .disc(center: center, axis: axis, radius: radius, halfLength: halfLength, sides: sides, material: material, outlineWidth: outlineWidth)
+            )
+        }
 
-        // 2. 胸甲：下窄上宽的梯形壳体 + 胸前装饰面板
+        func addBand(_ a: V3, _ b: V3, t: Double, width: Double, radius: Double, material: MaterialKind) {
+            let axis = b - a
+            let length = MotionSchematicMath.length(axis)
+            guard length > 1e-6 else { return }
+            let dir = axis / length
+            let center = a + axis * t
+            addLimb(center - dir * (width / 2), center + dir * (width / 2), ra: radius, rb: radius, sides: 12, bulge: 0, material: material)
+        }
+
+        // 1. 骨盆（倒角圆角机械核心）
+        addBox(center: V3(0, 0.018, 0), size: V3(0.172, 0.064, 0.098), bevel: 0.012, material: .graphite)
+
+        // 2. 胸甲：带圆角与上下倒边的梯形壳体 + 胸前装饰面板 / 散热格栅
         let torsoBottom = 0.050
         let torsoTop = 0.295
         let bottomHalfWidth = 0.082
         let bottomHalfDepth = 0.050
         let topHalfWidth = 0.132
         let topHalfDepth = 0.066
+        let torsoCornerChamfer = 0.013
+        let torsoVerticalBevel = 0.010
+        let bodyStartY = torsoBottom + torsoVerticalBevel
+        let bodyEndY = torsoTop - torsoVerticalBevel
         func frontZ(_ y: Double) -> Double {
-            let u = (y - torsoBottom) / (torsoTop - torsoBottom)
+            let u = (y - bodyStartY) / (bodyEndY - bodyStartY)
             return bottomHalfDepth + (topHalfDepth - bottomHalfDepth) * u
         }
         let panelBottomY = 0.118
@@ -472,7 +587,6 @@ struct MotionRobotRenderer {
             lineWidth: 0.6
         )
         var torsoDecals: [Decal] = [chestPanel, chestBar]
-        // 下胸三条散热格栅（细节纹理）。
         for index in 0..<3 {
             let y = 0.074 + Double(index) * 0.014
             let z = frontZ(y) + 0.0016
@@ -495,12 +609,14 @@ struct MotionRobotRenderer {
             bottomHalfDepth: bottomHalfDepth,
             topHalfWidth: topHalfWidth,
             topHalfDepth: topHalfDepth,
+            cornerChamfer: torsoCornerChamfer,
+            verticalBevel: torsoVerticalBevel,
             materialKind: .shell,
             decals: torsoDecals
         )
         appendPart(depth: depth(V3(0, (torsoBottom + torsoTop) / 2, 0)), kind: .torso(torsoSpec))
 
-        // 3. 背包 / 电池仓
+        // 3. 背包 / 电池仓（圆角）
         let packBar = Decal(
             points: [
                 V3(-0.030, -0.022, -0.0245),
@@ -512,11 +628,11 @@ struct MotionRobotRenderer {
             stroke: nil,
             lineWidth: 0
         )
-        addBox(center: V3(0, 0.178, -0.090), size: V3(0.148, 0.132, 0.046), material: .graphite, decals: [packBar])
+        addBox(center: V3(0, 0.178, -0.090), size: V3(0.148, 0.132, 0.046), bevel: 0.010, material: .graphite, decals: [packBar])
 
         // 4. 颈座 + 颈部 + 头部（水平 J21 / 俯仰 J22）
-        addBox(center: V3(0, 0.302, -0.002), size: V3(0.098, 0.022, 0.078), material: .graphite)
-        addCapsule(V3(0, 0.288, 0), V3(0, 0.372, 0), radius: 0.021, material: .graphite)
+        addBox(center: V3(0, 0.302, -0.002), size: V3(0.098, 0.022, 0.078), bevel: 0.004, material: .graphite)
+        addLimb(V3(0, 0.288, 0), V3(0, 0.372, 0), ra: 0.021, rb: 0.020, sides: 12, bulge: 0, material: .graphite)
         let headYaw = angleRadians(21)
         let headPitch = angleRadians(22)
         let headCenter = V3(0, 0.408, 0.004)
@@ -544,23 +660,40 @@ struct MotionRobotRenderer {
             stroke: nil,
             lineWidth: 0
         )
-        addBox(center: headCenter, size: headSize, yaw: headYaw, pitch: headPitch, material: .shell, decals: [visor, eyeBar])
+        addBox(
+            center: headCenter,
+            size: headSize,
+            yaw: headYaw,
+            pitch: headPitch,
+            bevel: 0.011,
+            material: .shell,
+            decals: [visor, eyeBar]
+        )
         for side in [-1.0, 1.0] {
-            let local = V3(side * 0.058, -0.002, 0.0)
+            let local = V3(side * 0.057, -0.002, 0.0)
             let ear = headCenter + rotateVector(local, yaw: headYaw, pitch: headPitch)
             addSphere(ear, radius: 0.014, material: .graphite)
         }
 
-        // 5. 手臂（肩球 → 上臂 → 肘 → 前臂 → 腕 → 手爪）
-        func addArm(shoulder: Int, elbow: Int, wrist: Int, tipId: Int) {
+        // 5. 手臂（肩球 + 驱动盖 → 上臂锥筒 → 肘铰链圆盘 → 前臂锥筒 + 袖环 → 腕球 → 掌部 + 双指手爪）
+        func addArm(shoulder: Int, elbow: Int, wrist: Int, tipId: Int, side: Double) {
             guard let pShoulder = joint(shoulder), let pElbow = joint(elbow), let pWrist = joint(wrist) else { return }
             addSphere(pShoulder, radius: 0.040, material: .shell)
-            addCapsule(pShoulder, pElbow, radius: 0.025, material: .shell)
-            addSphere(pElbow, radius: 0.027, material: .graphite)
-            addCapsule(pElbow, pWrist, radius: 0.021, material: .shell)
+            addDisc(
+                center: pShoulder + V3(side * 0.038, 0, 0),
+                axis: V3(1, 0, 0),
+                radius: 0.022,
+                halfLength: 0.008,
+                sides: 16,
+                material: .graphite
+            )
+            addLimb(pShoulder, pElbow, ra: 0.025, rb: 0.021, sides: 12, material: .shell)
+            addDisc(center: pElbow, axis: V3(1, 0, 0), radius: 0.027, halfLength: 0.026, sides: 16, material: .graphite)
+            addLimb(pElbow, pWrist, ra: 0.023, rb: 0.018, sides: 12, material: .shell)
+            addBand(pElbow, pWrist, t: 0.82, width: 0.022, radius: 0.0205, material: .graphite)
             addSphere(pWrist, radius: 0.021, material: .graphite)
             let tip = endEffector(tipId) ?? (pWrist + V3(0, -0.03, 0))
-            addCapsule(pWrist, tip, radius: 0.015, material: .shell)
+            addLimb(pWrist, tip, ra: 0.015, rb: 0.013, sides: 10, bulge: 0, material: .shell)
             addSphere(tip, radius: 0.013, material: .graphite)
 
             var dir = tip - pWrist
@@ -574,27 +707,28 @@ struct MotionRobotRenderer {
                 lateral = MotionSchematicMath.cross(dir, V3(1, 0, 0))
             }
             lateral = MotionSchematicMath.normalized(lateral)
-            for side in [-1.0, 1.0] {
-                let knuckle = tip + dir * 0.020 + lateral * (side * 0.014)
-                let fingerTip = knuckle + dir * 0.021 - lateral * (side * 0.005)
-                addCapsule(tip, knuckle, radius: 0.0065, material: .graphite)
-                addCapsule(knuckle, fingerTip, radius: 0.0060, material: .graphite)
+            for fingerSide in [-1.0, 1.0] {
+                let knuckle = tip + dir * 0.020 + lateral * (fingerSide * 0.014)
+                let fingerTip = knuckle + dir * 0.021 - lateral * (fingerSide * 0.005)
+                addLimb(tip, knuckle, ra: 0.0065, rb: 0.0060, sides: 6, bulge: 0, material: .graphite, outlineWidth: 0.35)
+                addLimb(knuckle, fingerTip, ra: 0.0060, rb: 0.0055, sides: 6, bulge: 0, material: .graphite, outlineWidth: 0.35)
                 addSphere(knuckle, radius: 0.0075, material: .graphite)
                 addSphere(fingerTip, radius: 0.0060, material: .graphite)
             }
         }
-        addArm(shoulder: 13, elbow: 15, wrist: 19, tipId: 19)
-        addArm(shoulder: 16, elbow: 18, wrist: 20, tipId: 20)
+        addArm(shoulder: 13, elbow: 15, wrist: 19, tipId: 19, side: 1)
+        addArm(shoulder: 16, elbow: 18, wrist: 20, tipId: 20, side: -1)
 
-        // 6. 腿（髋球 → 大腿 → 膝 → 小腿 → 踝 → 足板）
+        // 6. 腿（髋球 → 大腿锥筒 → 膝铰链圆盘 → 小腿锥筒 + 袖环 → 踝球 → 踝连杆 → 圆角足板 + 鞋底）
         func addLeg(hip: Int, knee: Int, ankle: Int, footRoot: Int, rootAngleJoint: Int) {
             guard let pHip = joint(hip), let pKnee = joint(knee), let pAnkle = joint(ankle), let pFootRoot = joint(footRoot) else { return }
             addSphere(pHip, radius: 0.036, material: .shell)
-            addCapsule(pHip, pKnee, radius: 0.035, material: .shell)
-            addSphere(pKnee, radius: 0.031, material: .graphite)
-            addCapsule(pKnee, pAnkle, radius: 0.026, material: .shell)
+            addLimb(pHip, pKnee, ra: 0.036, rb: 0.031, sides: 14, material: .shell)
+            addDisc(center: pKnee, axis: V3(1, 0, 0), radius: 0.031, halfLength: 0.032, sides: 18, material: .graphite)
+            addLimb(pKnee, pAnkle, ra: 0.027, rb: 0.023, sides: 12, material: .shell)
+            addBand(pKnee, pAnkle, t: 0.80, width: 0.026, radius: 0.025, material: .graphite)
             addSphere(pAnkle, radius: 0.024, material: .graphite)
-            addCapsule(pAnkle, pFootRoot, radius: 0.020, material: .shell)
+            addLimb(pAnkle, pFootRoot, ra: 0.021, rb: 0.019, sides: 10, bulge: 0, material: .shell)
             addSphere(pFootRoot, radius: 0.018, material: .graphite)
             let tip = endEffector(footRoot) ?? (pFootRoot + V3(0, -0.027, 0))
             let footYaw = angleRadians(rootAngleJoint)
@@ -602,20 +736,21 @@ struct MotionRobotRenderer {
             let footSize = V3(0.078, 0.044, 0.132)
             let toeCap = Decal(
                 points: [
-                    V3(-0.030, -0.021, 0.0672),
-                    V3(0.030, -0.021, 0.0672),
-                    V3(0.030, -0.004, 0.0672),
-                    V3(-0.030, -0.004, 0.0672)
+                    V3(-0.027, -0.011, 0.0668),
+                    V3(0.027, -0.011, 0.0668),
+                    V3(0.027, -0.001, 0.0668),
+                    V3(-0.027, -0.001, 0.0668)
                 ],
                 fill: graphiteMaterial.base,
                 stroke: nil,
                 lineWidth: 0
             )
-            addBox(center: footCenter, size: footSize, yaw: footYaw, material: .shell, decals: [toeCap])
+            addBox(center: footCenter, size: footSize, yaw: footYaw, bevel: 0.010, material: .shell, decals: [toeCap])
             addBox(
                 center: V3(tip.x, tip.y - 0.0065, tip.z + 0.020),
                 size: V3(0.082, 0.011, 0.138),
                 yaw: footYaw,
+                bevel: 0.003,
                 material: .graphite
             )
         }
@@ -627,33 +762,38 @@ struct MotionRobotRenderer {
 
     // MARK: - 部件绘制
 
-    private var lightDirection: V3 {
-        MotionSchematicMath.normalized(V3(-0.40, 0.82, 0.55))
-    }
-
-    private func faceColor(normal: V3, ramp: [Color]) -> Color {
-        let t = MotionSchematicMath.dot(MotionSchematicMath.normalized(normal), lightDirection)
-        let u = min(1, max(0, (t + 1) / 2))
-        let index = min(ramp.count - 1, max(0, Int((u * Double(ramp.count - 1)).rounded())))
-        return ramp[index]
-    }
-
-    private func outwardNormal(_ points: [V3], center: V3) -> V3 {
-        guard points.count >= 3 else { return V3(0, 1, 0) }
-        var n = MotionSchematicMath.cross(points[1] - points[0], points[2] - points[0])
-        let average = points.reduce(V3(0, 0, 0), +) / Double(points.count)
-        if MotionSchematicMath.dot(n, average - center) < 0 {
-            n = -n
-        }
-        return MotionSchematicMath.normalized(n)
-    }
-
     private func draw(part: Part, context: inout GraphicsContext, size: CGSize) {
         switch part.kind {
-        case .capsule(let a, let b, let radius, let kind):
-            drawCapsule(a: a, b: b, radius: radius, material: material(kind), context: &context, size: size)
-        case .sphere(let center, let radius, let kind):
-            drawSphere(center: center, radius: radius, material: material(kind), context: &context, size: size)
+        case .limb(let a, let b, let ra, let rb, let sides, let bulge, let kind, let outlineWidth):
+            let faces = limbFaces(a: a, b: b, ra: ra, rb: rb, sides: sides, bulge: bulge)
+            drawConvexFaces(
+                faces,
+                center: (a + b) / 2,
+                material: material(kind),
+                outlineWidth: outlineWidth,
+                context: &context,
+                size: size
+            )
+        case .sphere(let center, let radius, let lon, let lat, let kind, let outlineWidth):
+            let faces = sphereFaces(center: center, radius: radius, lon: lon, lat: lat)
+            drawConvexFaces(
+                faces,
+                center: center,
+                material: material(kind),
+                outlineWidth: outlineWidth,
+                context: &context,
+                size: size
+            )
+        case .disc(let center, let axis, let radius, let halfLength, let sides, let kind, let outlineWidth):
+            let faces = discFaces(center: center, axis: axis, radius: radius, halfLength: halfLength, sides: sides)
+            drawConvexFaces(
+                faces,
+                center: center,
+                material: material(kind),
+                outlineWidth: outlineWidth,
+                context: &context,
+                size: size
+            )
         case .box(let spec):
             drawBox(spec, context: &context, size: size)
         case .torso(let spec):
@@ -661,66 +801,229 @@ struct MotionRobotRenderer {
         }
     }
 
-    private func drawCapsule(a: V3, b: V3, radius: Double, material: Material, context: inout GraphicsContext, size: CGSize) {
-        let pa = project(a, size: size)
-        let pb = project(b, size: size)
-        let width = max(2.2, CGFloat(radius * 2 * (pa.scale + pb.scale) / 2))
-        let dx = pb.x - pa.x
-        let dy = pb.y - pa.y
-        let length = (dx * dx + dy * dy).squareRoot()
-        var path = Path()
-        path.move(to: pa.point)
-        path.addLine(to: pb.point)
-        // 描边 → 让壳体和深色关节边界清晰，像技术插画。
-        context.stroke(path, with: .color(material.outline), style: StrokeStyle(lineWidth: width + 1.6, lineCap: .round))
-
-        var nx: CGFloat = 0
-        var ny: CGFloat = 0
-        if length > 0.001 {
-            nx = -dy / length
-            ny = dx / length
-        } else {
-            nx = 0
-            ny = -1
+    /// 凸体网格通用绘制：背面剔除 + 相机相对主光色阶着色 + 按色阶合并 Path 批量填充。
+    private func drawConvexFaces(
+        _ worldFaces: [[V3]],
+        center: V3,
+        material: Material,
+        outlineWidth: CGFloat,
+        context: inout GraphicsContext,
+        size: CGSize
+    ) {
+        guard !worldFaces.isEmpty else { return }
+        var paths = [Path](repeating: Path(), count: material.ramp.count)
+        var used = [Bool](repeating: false, count: material.ramp.count)
+        var visibleCount = 0
+        let viewer = viewerPosition
+        for face in worldFaces where face.count >= 3 {
+            let normal = outwardNormal(face, center: center)
+            let average = face.reduce(V3(0, 0, 0), +) / Double(face.count)
+            guard MotionSchematicMath.dot(normal, viewer - average) > 0 else { continue }
+            let bucket = rampIndex(normal: normal, ramp: material.ramp)
+            let first = project(face[0], size: size).point
+            paths[bucket].move(to: first)
+            for p in face.dropFirst() {
+                paths[bucket].addLine(to: project(p, size: size).point)
+            }
+            paths[bucket].closeSubpath()
+            used[bucket] = true
+            visibleCount += 1
         }
-        // 亮面朝左上（屏幕坐标 y 向下，所以取 ny < 0 的一侧）。
-        if ny > 0 || (abs(ny) < 0.001 && nx > 0) {
-            nx = -nx
-            ny = -ny
+        guard visibleCount > 0 else { return }
+        for index in material.ramp.indices where used[index] {
+            context.fill(paths[index], with: .color(material.ramp[index]))
+            if outlineWidth > 0 {
+                context.stroke(
+                    paths[index],
+                    with: .color(material.outline),
+                    style: StrokeStyle(lineWidth: outlineWidth, lineJoin: .round)
+                )
+            }
         }
-        let mid = CGPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2)
-        let half = width / 2
-        let start = CGPoint(x: mid.x + nx * half, y: mid.y + ny * half)
-        let end = CGPoint(x: mid.x - nx * half, y: mid.y - ny * half)
-        let gradient = Gradient(stops: [
-            .init(color: material.light, location: 0),
-            .init(color: material.base, location: 0.46),
-            .init(color: material.shade, location: 1)
-        ])
-        context.stroke(
-            path,
-            with: .linearGradient(gradient, startPoint: start, endPoint: end),
-            style: StrokeStyle(lineWidth: width, lineCap: .round)
-        )
     }
 
-    private func drawSphere(center: V3, radius: Double, material: Material, context: inout GraphicsContext, size: CGSize) {
-        let projected = project(center, size: size)
-        let r = max(2.0, CGFloat(radius * projected.scale))
-        let rect = CGRect(x: projected.x - r, y: projected.y - r, width: r * 2, height: r * 2)
-        let circle = Path(ellipseIn: rect)
-        let highlight = CGPoint(x: projected.x - r * 0.34, y: projected.y - r * 0.36)
-        let gradient = Gradient(stops: [
-            .init(color: material.light, location: 0),
-            .init(color: material.base, location: 0.50),
-            .init(color: material.shade, location: 1)
-        ])
-        context.fill(
-            circle,
-            with: .radialGradient(gradient, center: highlight, startRadius: 0, endRadius: r * 1.55)
-        )
-        context.stroke(circle, with: .color(material.outline), style: StrokeStyle(lineWidth: 0.9))
+    // MARK: 网格生成
+
+    /// 倒角长方体（26 面：6 个内缩主面 + 12 个棱倒角 + 8 个角三角面），局部坐标。
+    private func chamferedBoxFaces(half: V3, bevel: Double) -> [[V3]] {
+        let hx = abs(half.x), hy = abs(half.y), hz = abs(half.z)
+        let c = min(max(bevel, 0), min(hx, min(hy, hz)) * 0.45)
+        guard c > 1e-5 else {
+            return [
+                [V3(-hx, -hy, hz), V3(hx, -hy, hz), V3(hx, hy, hz), V3(-hx, hy, hz)],
+                [V3(hx, -hy, -hz), V3(-hx, -hy, -hz), V3(-hx, hy, -hz), V3(hx, hy, -hz)],
+                [V3(hx, -hy, hz), V3(hx, -hy, -hz), V3(hx, hy, -hz), V3(hx, hy, hz)],
+                [V3(-hx, -hy, -hz), V3(-hx, -hy, hz), V3(-hx, hy, hz), V3(-hx, hy, -hz)],
+                [V3(-hx, hy, hz), V3(hx, hy, hz), V3(hx, hy, -hz), V3(-hx, hy, -hz)],
+                [V3(-hx, -hy, -hz), V3(hx, -hy, -hz), V3(hx, -hy, hz), V3(-hx, -hy, hz)]
+            ]
+        }
+        let ax = hx - c
+        let ay = hy - c
+        let az = hz - c
+        func vx(_ sx: Double, _ sy: Double, _ sz: Double) -> V3 { V3(sx * hx, sy * ay, sz * az) }
+        func vy(_ sx: Double, _ sy: Double, _ sz: Double) -> V3 { V3(sx * ax, sy * hy, sz * az) }
+        func vz(_ sx: Double, _ sy: Double, _ sz: Double) -> V3 { V3(sx * ax, sy * ay, sz * hz) }
+        var faces: [[V3]] = []
+        // 8 个角三角面
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    faces.append([vx(sx, sy, sz), vy(sx, sy, sz), vz(sx, sy, sz)])
+                }
+            }
+        }
+        // 6 个内缩主面
+        for sx in [-1.0, 1.0] {
+            faces.append([vx(sx, -1, -1), vx(sx, 1, -1), vx(sx, 1, 1), vx(sx, -1, 1)])
+        }
+        for sy in [-1.0, 1.0] {
+            faces.append([vy(-1, sy, -1), vy(1, sy, -1), vy(1, sy, 1), vy(-1, sy, 1)])
+        }
+        for sz in [-1.0, 1.0] {
+            faces.append([vz(-1, -1, sz), vz(1, -1, sz), vz(1, 1, sz), vz(-1, 1, sz)])
+        }
+        // 12 条棱倒角面
+        for sy in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                faces.append([vy(-1, sy, sz), vy(1, sy, sz), vz(1, sy, sz), vz(-1, sy, sz)])
+            }
+        }
+        for sx in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                faces.append([vx(sx, -1, sz), vx(sx, 1, sz), vz(sx, 1, sz), vz(sx, -1, sz)])
+            }
+        }
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                faces.append([vx(sx, sy, -1), vx(sx, sy, 1), vy(sx, sy, 1), vy(sx, sy, -1)])
+            }
+        }
+        return faces
     }
+
+    /// 圆角梯形胸甲网格（8 边倒角截面 × 4 圈：底倒边 / 底 / 顶 / 顶倒边）。
+    private func torsoFaces(_ spec: TorsoSpec) -> [[V3]] {
+        let bottom = spec.bottom
+        let top = spec.top
+        let height = max(top.y - bottom.y, 1e-4)
+        let vertical = min(spec.verticalBevel, height * 0.2)
+
+        func ring(_ y: Double, _ width: Double, _ depth: Double) -> [V3] {
+            let w = max(width, 1e-4)
+            let d = max(depth, 1e-4)
+            let c = min(spec.cornerChamfer, min(w, d) * 0.55)
+            return [
+                V3(w - c, y, d),
+                V3(w, y, d - c),
+                V3(w, y, -(d - c)),
+                V3(w - c, y, -d),
+                V3(-(w - c), y, -d),
+                V3(-w, y, -(d - c)),
+                V3(-w, y, d - c),
+                V3(-(w - c), y, d)
+            ]
+        }
+
+        let r0 = ring(bottom.y, spec.bottomHalfWidth - vertical, spec.bottomHalfDepth - vertical)
+        let r1 = ring(bottom.y + vertical, spec.bottomHalfWidth, spec.bottomHalfDepth)
+        let r2 = ring(top.y - vertical, spec.topHalfWidth, spec.topHalfDepth)
+        let r3 = ring(top.y, spec.topHalfWidth - vertical, spec.topHalfDepth - vertical)
+        let rings = [r0, r1, r2, r3]
+        var faces: [[V3]] = []
+        for k in 0..<(rings.count - 1) {
+            for i in 0..<8 {
+                let j = (i + 1) % 8
+                faces.append([rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]])
+            }
+        }
+        faces.append(r0)
+        faces.append(r3)
+        return faces
+    }
+
+    /// 锥形圆柱（多边）侧面网格：可选轻微鼓形，两端开口（由关节球/座遮挡）。
+    private func limbFaces(a: V3, b: V3, ra: Double, rb: Double, sides: Int, bulge: Double) -> [[V3]] {
+        let axis = b - a
+        let length = MotionSchematicMath.length(axis)
+        guard length > 1e-6, sides >= 3 else { return [] }
+        let dir = axis / length
+        let reference = abs(dir.y) > 0.9 ? V3(0, 0, 1) : V3(0, 1, 0)
+        let u = MotionSchematicMath.normalized(MotionSchematicMath.cross(dir, reference))
+        let v = MotionSchematicMath.normalized(MotionSchematicMath.cross(dir, u))
+        let ringT: [Double] = [0.0, 0.5, 1.0]
+        var rings: [[V3]] = []
+        for t in ringT {
+            let radius = (ra + (rb - ra) * t) * (1 + bulge * sin(Double.pi * t))
+            let center = a + axis * t
+            var ring: [V3] = []
+            for s in 0..<sides {
+                let theta = Double(s) / Double(sides) * 2 * Double.pi
+                ring.append(center + (u * cos(theta) + v * sin(theta)) * radius)
+            }
+            rings.append(ring)
+        }
+        var faces: [[V3]] = []
+        for k in 0..<(rings.count - 1) {
+            for s in 0..<sides {
+                let next = (s + 1) % sides
+                faces.append([rings[k][s], rings[k][next], rings[k + 1][next], rings[k + 1][s]])
+            }
+        }
+        return faces
+    }
+
+    /// UV 球网格（经纬细分）。
+    private func sphereFaces(center: V3, radius: Double, lon: Int, lat: Int) -> [[V3]] {
+        let lonCount = max(4, lon)
+        let latCount = max(2, lat)
+        func point(_ i: Int, _ j: Int) -> V3 {
+            let theta = Double(i % lonCount) / Double(lonCount) * 2 * Double.pi
+            let phi = -Double.pi / 2 + Double(j) / Double(latCount) * Double.pi
+            let cp = cos(phi)
+            return center + V3(cos(theta) * cp, sin(phi), sin(theta) * cp) * radius
+        }
+        var faces: [[V3]] = []
+        for j in 0..<latCount {
+            for i in 0..<lonCount {
+                if j == 0 {
+                    faces.append([point(i, 0), point(i + 1, 1), point(i, 1)])
+                } else if j == latCount - 1 {
+                    faces.append([point(i, j), point(i + 1, j), point(i + 1, latCount)])
+                } else {
+                    faces.append([point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)])
+                }
+            }
+        }
+        return faces
+    }
+
+    /// 铰链圆盘 / 短圆柱网格（沿轴两侧端面 + 侧面）。
+    private func discFaces(center: V3, axis: V3, radius: Double, halfLength: Double, sides: Int) -> [[V3]] {
+        let n = max(6, sides)
+        let dir = MotionSchematicMath.normalized(axis)
+        let reference = abs(dir.y) > 0.9 ? V3(0, 0, 1) : V3(0, 1, 0)
+        let u = MotionSchematicMath.normalized(MotionSchematicMath.cross(dir, reference))
+        let v = MotionSchematicMath.normalized(MotionSchematicMath.cross(dir, u))
+        var front: [V3] = []
+        var back: [V3] = []
+        for s in 0..<n {
+            let theta = Double(s) / Double(n) * 2 * Double.pi
+            let radial = (u * cos(theta) + v * sin(theta)) * radius
+            front.append(center + dir * halfLength + radial)
+            back.append(center - dir * halfLength + radial)
+        }
+        var faces: [[V3]] = []
+        for s in 0..<n {
+            let next = (s + 1) % n
+            faces.append([back[s], back[next], front[next], front[s]])
+        }
+        faces.append(front)
+        faces.append(back)
+        return faces
+    }
+
+    // MARK: 组合体绘制
 
     private func boxTransform(_ local: V3, spec: BoxSpec) -> V3 {
         spec.center + rotateVector(local, yaw: spec.yaw, pitch: spec.pitch)
@@ -728,97 +1031,43 @@ struct MotionRobotRenderer {
 
     private func drawBox(_ spec: BoxSpec, context: inout GraphicsContext, size: CGSize) {
         let material = material(spec.materialKind)
-        let hx = spec.size.x / 2
-        let hy = spec.size.y / 2
-        let hz = spec.size.z / 2
-        let localFaces: [[V3]] = [
-            [V3(-hx, -hy, hz), V3(hx, -hy, hz), V3(hx, hy, hz), V3(-hx, hy, hz)],
-            [V3(hx, -hy, -hz), V3(-hx, -hy, -hz), V3(-hx, hy, -hz), V3(hx, hy, -hz)],
-            [V3(hx, -hy, hz), V3(hx, -hy, -hz), V3(hx, hy, -hz), V3(hx, hy, hz)],
-            [V3(-hx, -hy, -hz), V3(-hx, -hy, hz), V3(-hx, hy, hz), V3(-hx, hy, -hz)],
-            [V3(-hx, hy, hz), V3(hx, hy, hz), V3(hx, hy, -hz), V3(-hx, hy, -hz)],
-            [V3(-hx, -hy, -hz), V3(hx, -hy, -hz), V3(hx, -hy, hz), V3(-hx, -hy, hz)]
-        ]
-        var faces: [FaceDraw] = []
-        for local in localFaces {
-            let world = local.map { boxTransform($0, spec: spec) }
-            let normal = outwardNormal(world, center: spec.center)
-            faces.append(FaceDraw(
-                points: world,
-                fill: faceColor(normal: normal, ramp: material.ramp),
-                stroke: material.outline,
-                lineWidth: 0.75,
-                depth: depth(of: world, size: size)
-            ))
-        }
+        let localFaces = chamferedBoxFaces(half: spec.size / 2, bevel: spec.bevel)
+        let worldFaces = localFaces.map { face in face.map { boxTransform($0, spec: spec) } }
+        drawConvexFaces(
+            worldFaces,
+            center: spec.center,
+            material: material,
+            outlineWidth: 0.55,
+            context: &context,
+            size: size
+        )
+        // 贴面细节：仅在朝向相机时绘制。
         for decal in spec.decals {
             let world = decal.points.map { boxTransform($0, spec: spec) }
-            faces.append(FaceDraw(
-                points: world,
-                fill: decal.fill,
-                stroke: decal.stroke,
-                lineWidth: decal.lineWidth,
-                depth: depth(of: world, size: size)
-            ))
-        }
-        faces.sort { $0.depth < $1.depth }
-        for face in faces {
-            drawPolygon(face.points, fill: face.fill, stroke: face.stroke, lineWidth: face.lineWidth, context: &context, size: size)
+            let average = world.reduce(V3(0, 0, 0), +) / Double(world.count)
+            let normal = outwardNormal(world, center: spec.center)
+            guard isFacingViewer(normal, at: average) else { continue }
+            drawPolygon(world, fill: decal.fill, stroke: decal.stroke, lineWidth: decal.lineWidth, context: &context, size: size)
         }
     }
 
     private func drawTorso(_ spec: TorsoSpec, context: inout GraphicsContext, size: CGSize) {
         let material = material(spec.materialKind)
-        let b = spec.bottom
-        let t = spec.top
-        let bw = spec.bottomHalfWidth
-        let bd = spec.bottomHalfDepth
-        let tw = spec.topHalfWidth
-        let td = spec.topHalfDepth
-        let bottom: [V3] = [
-            V3(b.x - bw, b.y, b.z - bd),
-            V3(b.x + bw, b.y, b.z - bd),
-            V3(b.x + bw, b.y, b.z + bd),
-            V3(b.x - bw, b.y, b.z + bd)
-        ]
-        let top: [V3] = [
-            V3(t.x - tw, t.y, t.z - td),
-            V3(t.x + tw, t.y, t.z - td),
-            V3(t.x + tw, t.y, t.z + td),
-            V3(t.x - tw, t.y, t.z + td)
-        ]
-        let facesLocal: [[V3]] = [
-            [bottom[3], bottom[2], top[2], top[3]], // front +z
-            [bottom[1], bottom[0], top[0], top[1]], // back -z
-            [bottom[2], bottom[1], top[1], top[2]], // right +x
-            [bottom[0], bottom[3], top[3], top[0]], // left -x
-            [top[3], top[2], top[1], top[0]],       // top +y
-            [bottom[0], bottom[1], bottom[2], bottom[3]] // bottom -y
-        ]
-        let center = V3(0, (b.y + t.y) / 2, 0)
-        var faces: [FaceDraw] = []
-        for local in facesLocal {
-            let normal = outwardNormal(local, center: center)
-            faces.append(FaceDraw(
-                points: local,
-                fill: faceColor(normal: normal, ramp: material.ramp),
-                stroke: material.outline,
-                lineWidth: 0.8,
-                depth: depth(of: local, size: size)
-            ))
-        }
+        let center = V3(0, (spec.bottom.y + spec.top.y) / 2, 0)
+        let faces = torsoFaces(spec)
+        drawConvexFaces(
+            faces,
+            center: center,
+            material: material,
+            outlineWidth: 0.55,
+            context: &context,
+            size: size
+        )
         for decal in spec.decals {
-            faces.append(FaceDraw(
-                points: decal.points,
-                fill: decal.fill,
-                stroke: decal.stroke,
-                lineWidth: decal.lineWidth,
-                depth: depth(of: decal.points, size: size)
-            ))
-        }
-        faces.sort { $0.depth < $1.depth }
-        for face in faces {
-            drawPolygon(face.points, fill: face.fill, stroke: face.stroke, lineWidth: face.lineWidth, context: &context, size: size)
+            let average = decal.points.reduce(V3(0, 0, 0), +) / Double(decal.points.count)
+            let normal = outwardNormal(decal.points, center: center)
+            guard isFacingViewer(normal, at: average) else { continue }
+            drawPolygon(decal.points, fill: decal.fill, stroke: decal.stroke, lineWidth: decal.lineWidth, context: &context, size: size)
         }
     }
 
