@@ -66,7 +66,7 @@ const COMPONENTS = {
     autoRepairable: true,
     targets: ['camera_chin', 'chin_camera_node', 'expected_nodes'],
     locks: ['camera.chin', 'usb:camera'],
-    preconditions: { bodyhubState: ['preReady', 'pause'], masterId: 0, usbCam: 'OK' },
+    preconditions: { bodyhubState: ['preReady', 'pause'], masterId: 0, usbCam: 'OK', chinLaunch: 'OK' },
     verification: { topic: '/chin_camera/image', minHz: 5, seconds: 5 },
     generatedPlaybook: [
       { action: 'restart-chin-camera' },

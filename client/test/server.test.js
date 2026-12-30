@@ -731,6 +731,27 @@ test('分层知识库 HTTP API：/api/knowledge/catalog、/search 与 /heatmap �
   assert.ok(!mapJson.includes('CN_QUOTE_PASS'), '热力图不得回显中文引号密码');
   assert.ok(!mapJson.includes('CnPass123'), '热力图不得回显中文 JSON 键密码');
   assert.ok(!mapJson.includes('PartTwo'), '热力图不得回显含转义引号的密码');
+
+  // 课程视图过滤 + 精确原文接口 /api/knowledge/item 闭环
+  const courseCatalog = await readJson(await jsonRequest('/api/knowledge/catalog?scope=course', 'GET'));
+  assert.equal(courseCatalog.status, 200);
+  assert.equal(courseCatalog.data.K1.robotProfiles.length, 2);
+  assert.equal(courseCatalog.data.K3.documents.length, 17);
+  assert.ok(courseCatalog.data.K3.documents.every((d) => d.sourceKind !== 'project_design'));
+
+  const k3Item = await readJson(await jsonRequest('/api/knowledge/item?layer=K3&id=' + encodeURIComponent('Roban零点调试-1-') + '&page=2&courseOnly=1', 'GET'));
+  assert.equal(k3Item.status, 200);
+  assert.equal(k3Item.data.navigation.page, 2);
+  assert.ok(k3Item.data.sources.some((s) => s.kind === 'pdf' && s.relativePath === 'manuals/pdf/Roban零点调试(1).pdf'));
+
+  const hiddenProj = await readJson(await jsonRequest('/api/knowledge/item?layer=K3&id=' + encodeURIComponent('RobanLab_Doctor_技术调研报告_v1.0') + '&courseOnly=1', 'GET'));
+  assert.equal(hiddenProj.status, 404);
+
+  const badPage = await readJson(await jsonRequest('/api/knowledge/item?layer=K3&id=INDEX&page=0', 'GET'));
+  assert.equal(badPage.status, 400);
+
+  const badGroup = await readJson(await jsonRequest('/api/knowledge/heatmap?callerGroup=invalid', 'GET'));
+  assert.equal(badGroup.status, 400);
 });
 
 test('ROBAN_KB_DIR 环境变量优先级高于 ROBAN_DATA_DIR/kb', async () => {

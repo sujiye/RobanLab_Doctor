@@ -259,7 +259,7 @@
     "chin_launch_path": {
       "baseline": "hardware.cameras.chin",
       "citation": "《ROBAN机器人使用入门》 p.7；《Roban_教员培训手册》 p.59–60",
-      "manualAdvice": "下巴相机 launch 文件缺失时人工核对 ~/robot_ros_application 目录完整性，再考虑更新代码仓库。"
+      "manualAdvice": "请核对 ~/robot_ros_application 与 ~/robot_ros_application_newest 下的 catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch；若 /chin_camera/image 帧率正常，仅表示自动重启受限而非相机硬件故障。"
     },
     "mic_array": {
       "baseline": "hardware.cameras.microphoneArray",

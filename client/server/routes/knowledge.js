@@ -23,6 +23,8 @@ async function handleKnowledge(req, res, url) {
     const daysRaw = url.searchParams.get('days');
     const limitRaw = url.searchParams.get('limit');
     const callerRaw = url.searchParams.get('caller') || '';
+    const callerGroupRaw = String(url.searchParams.get('callerGroup') || '').trim().toLowerCase();
+    const scopeRaw = String(url.searchParams.get('scope') || '').trim().toLowerCase();
     const layerRaw = String(url.searchParams.get('layer') || '').trim().toUpperCase();
     const days = daysRaw != null && daysRaw !== '' ? Number(daysRaw) : null;
     const limit = limitRaw != null && limitRaw !== '' ? Number(limitRaw) : 50;
@@ -38,10 +40,20 @@ async function handleKnowledge(req, res, url) {
       sendError(res, 400, 'layer 参数仅支持 K1、K2、K3 或 K4');
       return true;
     }
+    if (callerGroupRaw && !['all', 'chat', 'diagnostic'].includes(callerGroupRaw)) {
+      sendError(res, 400, 'callerGroup 参数仅支持 all、chat 或 diagnostic');
+      return true;
+    }
+    if (scopeRaw && !['all', 'course'].includes(scopeRaw)) {
+      sendError(res, 400, 'scope 参数仅支持 all 或 course');
+      return true;
+    }
     const heatmap = knowledgeTelemetry.buildHeatmap({
       kbDir: KB_ROOT,
       days,
       caller: callerRaw || undefined,
+      callerGroup: callerGroupRaw && callerGroupRaw !== 'all' ? callerGroupRaw : undefined,
+      scope: scopeRaw || undefined,
       layer: layerRaw || undefined,
       limit
     });
@@ -93,7 +105,47 @@ async function handleKnowledge(req, res, url) {
   }
 
   if (req.method === 'GET' && pathname === '/api/knowledge/catalog') {
-    sendJson(res, 200, { ok: true, ...knowledgeEngine.getCatalog({ kbDir: KB_ROOT }) });
+    const scopeRaw = String(url.searchParams.get('scope') || '').trim().toLowerCase();
+    if (scopeRaw && !['all', 'course'].includes(scopeRaw)) {
+      sendError(res, 400, 'scope 参数仅支持 all 或 course');
+      return true;
+    }
+    sendJson(res, 200, { ok: true, ...knowledgeEngine.getCatalog({ kbDir: KB_ROOT, scope: scopeRaw || undefined }) });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/knowledge/item') {
+    const layer = String(url.searchParams.get('layer') || '').trim().toUpperCase();
+    const id = String(url.searchParams.get('id') || '').trim();
+    const sourceKind = String(url.searchParams.get('sourceKind') || '').trim();
+    const pageRaw = url.searchParams.get('page');
+    const courseOnly = url.searchParams.get('courseOnly') === '1' || url.searchParams.get('scope') === 'course';
+    let page = null;
+    if (pageRaw != null && pageRaw !== '') {
+      if (String(pageRaw).toLowerCase() === 'all') {
+        page = 'all';
+      } else {
+        const p = Number(pageRaw);
+        if (!Number.isInteger(p) || p < 1 || p > 2000) {
+          sendError(res, 400, 'page 参数必须为正整数或 all');
+          return true;
+        }
+        page = p;
+      }
+    }
+    const item = knowledgeEngine.readKnowledgeItem({
+      layer,
+      id,
+      sourceKind,
+      page,
+      kbDir: KB_ROOT,
+      courseOnly
+    });
+    if (!item.ok) {
+      sendError(res, item.statusCode || 404, item.error || '未找到知识条目');
+      return true;
+    }
+    sendJson(res, 200, item);
     return true;
   }
 }

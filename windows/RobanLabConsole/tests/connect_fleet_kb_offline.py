@@ -53,6 +53,19 @@ class StubAPI:
             return {"robots": [dict(r) for r in self.robots], "summary": {"total": len(self.robots)}}
         if path == "/api/knowledge/catalog":
             return dict(self.catalog)
+        if path == "/api/knowledge/item":
+            q = query or {}
+            return {
+                "ok": True,
+                "layer": q.get("layer", "K3"),
+                "id": q.get("id", "ROBAN机器人使用入门"),
+                "sourceKind": q.get("sourceKind", "official_manual"),
+                "title": q.get("id", "ROBAN机器人使用入门"),
+                "subtitle": "第 1 / 43 页",
+                "content": {"format": "markdown", "markdown": "# 示例正文", "rawText": "# 示例正文", "data": None},
+                "navigation": {"page": int(q.get("page") or 1), "pageCount": 43, "hasPages": True, "needsLook": False, "missingFigures": 0, "sections": []},
+                "sources": [{"kind": "markdown", "root": "knowledge", "relativePath": "manuals/text/ROBAN机器人使用入门.md", "available": True}],
+            }
         if path == "/api/status":
             return {"ok": True, "counts": {"kbCases": 9, "reports": 0}}
         if path.startswith("/api/sessions/"):
@@ -200,18 +213,21 @@ def main():
     api = StubAPI(catalog)
     st.api = api
 
-    # 1) KBPage.qml: K1/K2/K3 V4Sequence fix
+    # 1) KBPage.qml: 课程视图过滤（隐藏 roban_unknown 与 project_design）与 V4Sequence 转换验证
     st.s["kbCatalog"] = catalog
     st.s["kb"] = {"cases": [{"id": f"c{i}", "title": f"case-{i}"} for i in range(9)], "events": [], "summary": {"cases": 9}}
     st.notify()
     kb_w = load_qml("qml/pages/KBPage.qml", st, pal, fmt)
     kb_root = kb_w.rootObject()
-    assert len(to_py(kb_root.property("k1Profiles"))) == 3, to_py(kb_root.property("k1Profiles"))
-    assert len(to_py(kb_root.property("k2Experiments"))) == 8, to_py(kb_root.property("k2Experiments"))
-    assert len(to_py(kb_root.property("k3Documents"))) == 19, to_py(kb_root.property("k3Documents"))
+    k1_list = to_py(kb_root.property("k1Profiles"))
+    k2_list = to_py(kb_root.property("k2Experiments"))
+    k3_list = to_py(kb_root.property("k3Documents"))
+    assert len(k1_list) == 2 and all(p.get("profileId") != "roban_unknown" for p in k1_list), k1_list
+    assert len(k2_list) == 8, k2_list
+    assert len(k3_list) == 17 and all(d.get("sourceKind") != "project_design" for d in k3_list), k3_list
     assert kb_root.property("k4Count") == 9
     kb_w.close()
-    print("PASS: KBPage K1=3, K2=8, K3=19, K4=9")
+    print("PASS: KBPage course-filtered K1=2, K2=8, K3=17, K4=9")
 
     # 2) FleetPage.qml: QML JS object -> QVariantMap registration & edit + batch secret field width > 0
     fleet_w = load_qml("qml/pages/FleetPage.qml", st, pal, fmt)

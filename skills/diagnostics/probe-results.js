@@ -125,13 +125,19 @@ function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
   }
 
   if (tests.includes('camera_chin')) {
+    const rosUnavailable = raw.LIVE_ROS_ENV === 'MISSING' || raw.LIVE_ROS_MASTER === 'FAIL';
     const nodeOk = raw.LIVE_CHIN_NODE === 'OK';
     const usbOk = raw.LIVE_USB_CAM === 'OK';
     const hz = num(raw.LIVE_CHIN_HZ);
     const frame = frameSummary(raw.LIVE_CHIN_FRAME);
     let status;
     let detail;
-    if (!nodeOk && hz === null) {
+    if (rosUnavailable) {
+      status = 'unknown';
+      detail = raw.LIVE_ROS_ENV === 'MISSING'
+        ? '下巴相机实测：未加载到有效 ROS 环境，无法判定相机节点状态'
+        : `下巴相机实测：ROS Master 不可达，无法判定相机状态（/dev/usb_cam ${usbOk ? '存在' : '不存在'}）`;
+    } else if (!nodeOk && hz === null) {
       status = 'fail';
       detail = `下巴相机实测：/chin_camera 节点不可访问且话题无数据；/dev/usb_cam ${usbOk ? '存在' : '不存在'}`;
     } else if (hz === null) {

@@ -11,7 +11,8 @@ const {
 const { searchManuals } = require('./knowledge/manuals.js');
 const { searchKbCases } = require('./knowledge/cases.js');
 const { loadK3Index } = require('./knowledge/indexer.js');
-const { readJsonSafe, BASELINE_PATH, TOPICS_SERVICES_PATH, resolveKbDir } = require('./knowledge/sources.js');
+const { readKnowledgeItem, enrichK3Documents, listK1CatalogDetails } = require('./knowledge/reader.js');
+const { resolveKbDir } = require('./knowledge/sources.js');
 const { tokenizeQuery } = require('./knowledge/tokens.js');
 
 /**
@@ -210,8 +211,7 @@ function assembleContext(opts = {}) {
 
 function getCatalog(opts = {}) {
   const index = loadK3Index();
-  const baseline = readJsonSafe(BASELINE_PATH, null);
-  const topics = readJsonSafe(TOPICS_SERVICES_PATH, { nodes: [] }) || { nodes: [] };
+  const courseOnly = String(opts.scope || '').trim().toLowerCase() === 'course';
   const kbDir = resolveKbDir(opts.kbDir);
   const casesDir = path.join(kbDir, 'cases');
   let caseCount = 0;
@@ -219,24 +219,26 @@ function getCatalog(opts = {}) {
     caseCount = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).length;
   } catch (_) { /* ignore */ }
 
+  const k1Details = listK1CatalogDetails({ courseOnly });
+  const docs = enrichK3Documents(index.docsMeta, { courseOnly });
+  const visibleChunks = courseOnly
+    ? index.chunks.filter((c) => c.sourceKind !== 'project_design')
+    : index.chunks;
+
   return {
+    scope: courseOnly ? 'course' : 'all',
     layers: telemetry.LAYERS,
     domains: telemetry.DOMAINS,
-    K1: {
-      robotProfiles: listRobotProfiles(),
-      baselineSchemaVersion: baseline ? baseline.schemaVersion : null,
-      rosNodesCount: (topics.nodes || []).length,
-      interfaceCount: (loadRobotProfilesData().interfaces || []).length
-    },
+    K1: k1Details,
     K2: {
       experiments: listExperimentProfiles()
     },
     K3: {
-      documents: index.docsMeta,
-      totalChunks: index.chunks.length,
-      officialManualsCount: index.docsMeta.filter((d) => d.sourceKind === 'official_manual').length,
-      sourceDigestsCount: index.docsMeta.filter((d) => d.sourceKind === 'source_digest').length,
-      projectDocsCount: index.docsMeta.filter((d) => d.sourceKind === 'project_design').length
+      documents: docs,
+      totalChunks: visibleChunks.length,
+      officialManualsCount: docs.filter((d) => d.sourceKind === 'official_manual').length,
+      sourceDigestsCount: docs.filter((d) => d.sourceKind === 'source_digest').length,
+      projectDocsCount: docs.filter((d) => d.sourceKind === 'project_design').length
     },
     K4: {
       casesCount: caseCount
@@ -257,5 +259,6 @@ module.exports = {
   getExperimentProfile,
   assembleContext,
   getCatalog,
+  readKnowledgeItem,
   loadK3Index
 };

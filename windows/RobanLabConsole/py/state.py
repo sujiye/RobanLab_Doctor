@@ -92,6 +92,8 @@ class AppState(
         self._auto_reconnect_attempted = False
         self._connect_password = ""
         self._kb_source_gen = 0
+        self._kb_search_gen = 0
+        self._kb_item_gen = 0
         self._motion_exec_gen = 0
         self._motion_case_gen = 0
         self._motion_prep_gen = 0
@@ -125,9 +127,17 @@ class AppState(
             "kbHeatmapLoading": False,
             "kbHeatmapError": "",
             "kbHeatmapDays": "",
+            "kbHeatmapCallerGroup": "",
             "kbSearchQuery": "",
             "kbSearchResult": None,
             "kbSearchLoading": False,
+            "kbViewMode": "browse",
+            "kbItem": None,
+            "kbItemLoading": False,
+            "kbItemError": "",
+            "kbItemSelection": None,
+            "kbShowRawText": False,
+            "kbLocalFilesAvailable": True,
             "kbSourceDetail": None,
             "kbSourceLoading": False,
             "motion": self._empty_motion(),

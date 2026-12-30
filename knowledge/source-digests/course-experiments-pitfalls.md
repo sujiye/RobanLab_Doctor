@@ -14,9 +14,12 @@
 
 ## 2. 视觉实验常见问题（颜色识别 / 红球检测 / 人脸手势）
 
-- **下巴相机黑屏或无图像**：
-  - 先区分硬件枚举（`/dev/usb_cam` 是否存在）与 ROS 节点存活（`/chin_camera` 是否响应、`/chin_camera/image` 频率是否 >= 5 Hz）。
-  - 若设备节点存在但 ROS 节点失联，常为启动顺序竞态，可按白名单重启非运动节点验证；若短时间复发且 `rosout` 出现 `VIDIOC_DQBUF error 19 (No such device)`，通常是 USB 线缆或供电接触不良，需人工检查硬件。
+- **下巴相机黑屏、无图像或频繁报错**：
+  - 先区分四类常见场景，避免把环境或启动过程误判为硬件损坏：
+    1. **ROS 环境未加载或 Master 未就绪**：Roban 1.0（Kinetic）与 Roban 2.0（Noetic）需分别加载对应 `/opt/ros/<distro>/setup.bash`，工作空间需同时兼容 `~/robot_ros_application` 与 `~/robot_ros_application_newest`。
+    2. **开机宽限期内**：上电约 40–120 秒内节点仍在依次启动，短暂未出图应稍后复检。
+    3. **节点退出但 `/dev/usb_cam` 存在**：常为启动顺序竞态，可在空闲态通过专用 `chin_cam.launch` 重启 `/chin_camera` 验证；注意不要拿整机 `camera.launch` 替代（会同时重启深度相机）。
+    4. **重启后短时间复发或 `/dev/usb_cam` 消失**：若 `rosout` 出现 `VIDIOC_DQBUF error 19 (No such device)` 且 `dmesg` 出现 USB 断开重枚举，通常是 USB 线缆、接口或供电接触不良，需人工检查硬件。
 - **头部 RealSense D435 识别提醒**：
   - 老版 `usb.ids` 下 `lsusb` 常显示 `8086:0b07 Intel Corp.`，只要彩色流 `/camera/color/image_raw` 正常（>= 5 Hz），不属于线缆故障。
 - **有画面但识别失败（算法/参数层）**：

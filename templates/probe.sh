@@ -15,8 +15,27 @@ for distro in kinetic noetic melodic; do
     break
   fi
 done
-if [ -f "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" ]; then
-  . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash"
+
+REPO_DIR=""
+for cand in "$HOME/robot_ros_application" "$HOME/robot_ros_application_newest"; do
+  if [ -f "$cand/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch" ]; then
+    REPO_DIR="$cand"
+    break
+  fi
+done
+if [ -z "$REPO_DIR" ]; then
+  for cand in "$HOME/robot_ros_application" "$HOME/robot_ros_application_newest"; do
+    if [ -d "$cand" ]; then
+      REPO_DIR="$cand"
+      break
+    fi
+  done
+fi
+if [ -z "$REPO_DIR" ]; then
+  REPO_DIR="$HOME/robot_ros_application"
+fi
+if [ -f "$REPO_DIR/catkin_ws/devel/setup.bash" ]; then
+  . "$REPO_DIR/catkin_ws/devel/setup.bash"
 fi
 
 echo "HOST=$(hostname 2>/dev/null)"
@@ -34,7 +53,7 @@ echo "VIDEO_NODE_COUNT=$(ls /dev/video* 2>/dev/null | wc -l | tr -d ' ')"
 # ---- 机型与代码新鲜度（《Roban机器人版本查询手册》p.1-2；《教员手册》p.9-10） ----
 echo "OS_RELEASE=$(lsb_release -d 2>/dev/null | sed 's/^Description:[[:space:]]*//' | tr '\n' ' ')"
 echo "ROS_DISTRO=${ROS_DISTRO:-UNKNOWN}"
-REPO_DIR="$HOME/robot_ros_application"
+echo "RESOLVED_WORKSPACE=$REPO_DIR"
 echo "REPO_DIR=$([ -d "$REPO_DIR" ] && echo OK || echo MISSING)"
 REPO_DATE="$(cd "$REPO_DIR" 2>/dev/null && git log -1 --date=short --format=%cd 2>/dev/null)"
 echo "REPO_COMMIT_DATE=${REPO_DATE:-NO_REPO}"
@@ -47,7 +66,15 @@ echo "AUTOLOGIN_USER=$(grep -E '^[[:space:]]*autologin-user=' "$LIGHTDM" 2>/dev/
 echo "AUTOLOGIN_TIMEOUT=$(grep -E '^[[:space:]]*autologin-user-timeout=' "$LIGHTDM" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '[:space:]')"
 echo "START_SCRIPT=$([ -f "$REPO_DIR/scripts/start.sh" ] && echo OK || echo MISSING)"
 echo "ROSCORE_PROCS=$(pgrep -f 'roscore|roslaunch' 2>/dev/null | wc -l | tr -d ' ')"
-echo "CHIN_LAUNCH=$([ -f "$REPO_DIR/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch" ] && echo OK || echo MISSING)"
+CHIN_LAUNCH_FILE=""
+for cand in "$REPO_DIR" "$HOME/robot_ros_application" "$HOME/robot_ros_application_newest"; do
+  if [ -f "$cand/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch" ]; then
+    CHIN_LAUNCH_FILE="$cand/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch"
+    break
+  fi
+done
+echo "CHIN_LAUNCH=$([ -n "$CHIN_LAUNCH_FILE" ] && echo OK || echo MISSING)"
+echo "CHIN_LAUNCH_PATH=${CHIN_LAUNCH_FILE:-MISSING}"
 
 # ---- 零点参数文件（《Roban查零点步骤》p.1；《教员手册》p.37） ----
 OFFICIAL_OFFSET="$HOME/.lejuconfig/offset.yaml"

@@ -172,12 +172,18 @@ function officialBaselineChecks(probe) {
   });
 
   if (probe.chinLaunch === 'OK') {
-    items.push({ id: 'chin_launch_path', status: 'ok', detail: '下巴相机 launch 文件存在（白名单修复可用）' });
+    items.push({ id: 'chin_launch_path', status: 'ok', detail: '下巴相机专用 launch 文件存在（白名单重启可用）' });
+  } else if (probe.rates && probe.rates.chinCamera != null && probe.rates.chinCamera >= 5) {
+    items.push({
+      id: 'chin_launch_path',
+      status: 'warn',
+      detail: '下巴相机当前出图正常，但未找到专用 chin_cam.launch（仅影响自动重启能力，不影响当前采集）'
+    });
   } else {
     items.push({
       id: 'chin_launch_path',
       status: 'warn',
-      detail: '官方下巴相机 launch 文件不存在，自动修复动作无法执行，需人工核对路径'
+      detail: '未在 ~/robot_ros_application 或 ~/robot_ros_application_newest 找到下巴相机专用 launch 文件，自动重启不可用，需人工核对工作空间路径'
     });
   }
 

@@ -108,6 +108,8 @@ function readUsageEventsMeta(opts = {}) {
     ? nowMs - Number(opts.days) * 24 * 60 * 60 * 1000
     : null;
   const callerFilter = opts.caller ? String(opts.caller).trim().toLowerCase() : null;
+  const callerGroup = opts.callerGroup ? String(opts.callerGroup).trim().toLowerCase() : null;
+  const scope = opts.scope ? String(opts.scope).trim().toLowerCase() : null;
   const layerFilter = opts.layer ? normalizeLayer(opts.layer) : null;
 
   const events = [];
@@ -119,8 +121,16 @@ function readUsageEventsMeta(opts = {}) {
         const t = Date.parse(parsed.ts || '');
         if (!Number.isFinite(t) || t < cutoffMs || t > nowMs + 60000) continue;
       }
-      if (callerFilter && String(parsed.caller || '').toLowerCase() !== callerFilter) continue;
+      const evCaller = String(parsed.caller || '').toLowerCase();
+      if (callerFilter && evCaller !== callerFilter) continue;
+      if (callerGroup === 'chat' && evCaller !== 'chat_model') continue;
+      if (callerGroup === 'diagnostic' && (evCaller === 'chat_model' || evCaller === 'api_search')) continue;
       if (layerFilter && normalizeLayer(parsed.layer) !== layerFilter) continue;
+      if (scope === 'course') {
+        const sk = String(parsed.sourceKind || '').toLowerCase();
+        const tid = String(parsed.targetId || '');
+        if (sk === 'project_design' || tid === 'roban_unknown' || tid.startsWith('RobanLab_Doctor_')) continue;
+      }
       events.push(normalizeEvent(parsed));
     } catch (_) {
       // 跳过损坏行，不阻断聚合

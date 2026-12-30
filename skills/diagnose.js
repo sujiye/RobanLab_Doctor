@@ -75,47 +75,70 @@ function build(probe, checks) {
 
   const chin = pick(checks, 'camera_chin');
   const chinNode = pick(checks, 'chin_camera_node');
-  if (chin && chin.status === 'fail') {
-    hypotheses.push({
-      id: 'chin-camera-startup-order',
-      statement:
-        '下巴相机节点可能在 /dev/usb_cam 建立之前启动，随后退出；' +
-        '设备节点现在存在，重启非运动相机节点可以验证这个假设。',
-      evidence: [
-        `camera_chin=${chin.status}`,
-        `chin_camera_node=${chinNode ? chinNode.status : 'unknown'}`,
-        `usb_cam=${probe.usbCam}`,
-        `dead_processes=${probe.logs.deadProcesses}`
-      ],
-      confidence: 'high'
-    });
-
-    const stateOk = ['preReady', 'pause'].includes(probe.bodyhubState);
-    const ownerOk = probe.masterId === 0;
-    if (probe.usbCam === 'OK' && stateOk && ownerOk) {
-      repairCandidates.push({
-        action: 'restart-chin-camera',
-        level: 'L2',
-        title: '重启下巴相机节点',
-        reason: '非运动节点重启；不触碰 BodyHub、舵机扭矩或关节位置。',
-        preconditions: {
-          bodyhub_state: probe.bodyhubState,
-          master_id: probe.masterId,
-          usb_cam: probe.usbCam
-        },
-        verification: {
-          topic: '/chin_camera/image',
-          min_hz: 5,
-          min_seconds: 5
-        },
-        automatic: false,
-        requires_confirm: true
+  if (chin && chin.status === 'fail' && probe.rosMaster === 'OK') {
+    if (probe.usbCam !== 'OK') {
+      hypotheses.push({
+        id: 'chin-camera-usb-missing',
+        statement:
+          '未检测到 /dev/usb_cam 设备节点且下巴相机无图像，更可能是 USB 线缆松动、供电异常或相机硬件未枚举。',
+        evidence: [
+          `camera_chin=${chin.status}`,
+          `chin_camera_node=${chinNode ? chinNode.status : 'unknown'}`,
+          `usb_cam=${probe.usbCam}`
+        ],
+        confidence: 'high'
       });
+      pushTodo(needsUserInput, '人工检查下巴相机 USB 线缆、接头与供电，确认 /dev/usb_cam 重新出现后再复检。');
     } else {
-      needsUserInput.push(
-        '下巴相机当前不满足安全重启条件（BodyHub 状态/控制者/设备）。' +
-        '请先确认机器人处于空闲状态并无人占用控制权。'
-      );
+      hypotheses.push({
+        id: 'chin-camera-startup-order',
+        statement:
+          '下巴相机节点可能在 /dev/usb_cam 建立之前启动，随后退出；' +
+          '设备节点现在存在，重启非运动相机节点可以验证这个假设。',
+        evidence: [
+          `camera_chin=${chin.status}`,
+          `chin_camera_node=${chinNode ? chinNode.status : 'unknown'}`,
+          `usb_cam=${probe.usbCam}`,
+          `dead_processes=${probe.logs.deadProcesses}`
+        ],
+        confidence: 'high'
+      });
+
+      const stateOk = ['preReady', 'pause'].includes(probe.bodyhubState);
+      const ownerOk = probe.masterId === 0;
+      const launchOk = probe.chinLaunch !== 'MISSING';
+      if (stateOk && ownerOk && launchOk) {
+        repairCandidates.push({
+          action: 'restart-chin-camera',
+          level: 'L2',
+          title: '重启下巴相机节点',
+          reason: '非运动节点重启；不触碰 BodyHub、舵机扭矩或关节位置。',
+          preconditions: {
+            bodyhub_state: probe.bodyhubState,
+            master_id: probe.masterId,
+            usb_cam: probe.usbCam,
+            chin_launch: probe.chinLaunch || 'OK'
+          },
+          verification: {
+            topic: '/chin_camera/image',
+            min_hz: 5,
+            min_seconds: 5
+          },
+          automatic: false,
+          requires_confirm: true
+        });
+      } else if (!launchOk) {
+        pushTodo(
+          needsUserInput,
+          '未在 ~/robot_ros_application 或 ~/robot_ros_application_newest 找到专用 chin_cam.launch，暂无法执行白名单重启，请人工核对工作空间路径。'
+        );
+      } else {
+        pushTodo(
+          needsUserInput,
+          '下巴相机当前不满足安全重启条件（BodyHub 状态/控制者/设备）。' +
+          '请先确认机器人处于空闲状态并无人占用控制权。'
+        );
+      }
     }
   }
 

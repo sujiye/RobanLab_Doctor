@@ -167,6 +167,9 @@ function evaluatePreconditions(preconditions, probe) {
   if (preconditions.usbCam && probe.usbCam !== preconditions.usbCam) {
     reasons.push(`/dev/usb_cam=${probe.usbCam}，要求 ${preconditions.usbCam}`);
   }
+  if (preconditions.chinLaunch && probe.chinLaunch !== undefined && probe.chinLaunch !== preconditions.chinLaunch) {
+    reasons.push(`chin_cam.launch=${probe.chinLaunch}，要求 ${preconditions.chinLaunch}`);
+  }
   return { ok: reasons.length === 0, reasons };
 }
 

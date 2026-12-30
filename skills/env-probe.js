@@ -112,7 +112,9 @@ function buildProbe(raw) {
       stairOffset: raw.STAIR_OFFSET || 'MISSING'
     },
     // 修复脚本可用性（白名单动作依赖该 launch 文件）
+    resolvedWorkspace: raw.RESOLVED_WORKSPACE || '',
     chinLaunch: raw.CHIN_LAUNCH || 'MISSING',
+    chinLaunchPath: raw.CHIN_LAUNCH_PATH || 'MISSING',
     // 官方自检程序：静态识别，不执行
     officialCheck: {
       path: raw.OFFICIAL_CHECK_PATH || 'MISSING',

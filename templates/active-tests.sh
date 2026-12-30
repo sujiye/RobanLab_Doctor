@@ -24,6 +24,8 @@ done
 echo "LIVE_HOST=$(hostname 2>/dev/null)"
 echo "LIVE_TIME=$(date '+%F %T %z' 2>/dev/null)"
 echo "LIVE_TESTS_RUN=$ACTIVE_TESTS"
+echo "LIVE_ROS_ENV=$(command -v rosnode >/dev/null 2>&1 && echo OK || echo MISSING)"
+echo "LIVE_ROS_MASTER=$(timeout 4 rosnode list >/dev/null 2>&1 && echo OK || echo FAIL)"
 
 # ---- BodyHub 状态（只读服务调用） ----
 if has_test bodyhub || has_test joints || has_test servo_scan; then

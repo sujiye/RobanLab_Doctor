@@ -20,25 +20,62 @@ const inputs = {
   confirm: 'boolean，默认 false；true 才真正执行'
 };
 
+const CHIN_LAUNCH_REL = 'catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch';
+
 const ACTIONS = {
   'restart-chin-camera': {
     title: '重启下巴相机节点',
-    launchPath:
-      '/home/lemon/robot_ros_application/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch',
+    launchRelPath: CHIN_LAUNCH_REL,
+    launchPath: `$HOME/robot_ros_application/${CHIN_LAUNCH_REL}`,
     topic: '/chin_camera/image',
     minHz: 5
   }
 };
 
 const REMOTE_SCRIPT = `
-LAUNCH="/home/lemon/robot_ros_application/catkin_ws/src/ros_actions_node/scripts/botec/chin_cam.launch"
+export ROS_MASTER_URI="\${ROS_MASTER_URI:-http://localhost:11311}"
 
-if [ -f /opt/ros/kinetic/setup.bash ]; then
-  . /opt/ros/kinetic/setup.bash
+RESOLVED_ROS_DISTRO=""
+for distro in kinetic noetic melodic; do
+  if [ -f "/opt/ros/$distro/setup.bash" ]; then
+    . "/opt/ros/$distro/setup.bash"
+    RESOLVED_ROS_DISTRO="$distro"
+    break
+  fi
+done
+
+RESOLVED_WORKSPACE=""
+LAUNCH=""
+for ws_root in "$HOME/robot_ros_application" "$HOME/robot_ros_application_newest"; do
+  if [ -f "$ws_root/${CHIN_LAUNCH_REL}" ]; then
+    RESOLVED_WORKSPACE="$ws_root"
+    LAUNCH="$ws_root/${CHIN_LAUNCH_REL}"
+    break
+  fi
+done
+if [ -z "$RESOLVED_WORKSPACE" ]; then
+  for ws_root in "$HOME/robot_ros_application" "$HOME/robot_ros_application_newest"; do
+    if [ -d "$ws_root" ]; then
+      RESOLVED_WORKSPACE="$ws_root"
+      break
+    fi
+  done
 fi
-if [ -f "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" ]; then
-  . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash"
+if [ -n "$RESOLVED_WORKSPACE" ] && [ -f "$RESOLVED_WORKSPACE/catkin_ws/devel/setup.bash" ]; then
+  . "$RESOLVED_WORKSPACE/catkin_ws/devel/setup.bash"
 fi
+
+echo "RESOLVED_ROS_DISTRO=\${RESOLVED_ROS_DISTRO:-MISSING}"
+echo "RESOLVED_WORKSPACE=\${RESOLVED_WORKSPACE:-MISSING}"
+echo "RESOLVED_LAUNCH=\${LAUNCH:-MISSING}"
+echo "CHIN_LAUNCH=$([ -n "$LAUNCH" ] && [ -f "$LAUNCH" ] && echo OK || echo MISSING)"
+
+if ! command -v rosservice >/dev/null 2>&1 || ! command -v roslaunch >/dev/null 2>&1; then
+  echo "ROS_ENV=MISSING"
+  echo "REPAIR_STATUS=aborted_ros_env"
+  exit 6
+fi
+echo "ROS_ENV=OK"
 
 STATE="$(timeout 5 rosservice call /MediumSize/BodyHub/GetStatus 'str: repair' 2>/dev/null | awk '/^data:/{gsub(/"/,"",$2); print $2; exit}')"
 MASTER_ID="$(timeout 5 rosservice call /MediumSize/BodyHub/GetMasterID 'str: repair' 2>/dev/null | awk '/^data:/{print $2; exit}')"
@@ -52,11 +89,16 @@ fi
 
 BEFORE_RATE="$(timeout 5 rostopic hz /chin_camera/image 2>/dev/null | awk '/average rate/{rate=$3; found=1} END{if(found) print rate; else print "NO_DATA"}')"
 
-echo "BODYHUB_STATE=$STATE"
-echo "MASTER_ID=$MASTER_ID"
+echo "BODYHUB_STATE=\${STATE:-UNKNOWN}"
+echo "MASTER_ID=\${MASTER_ID:-UNKNOWN}"
 echo "USB_CAM=$USB_CAM"
 echo "CHIN_NODE=$CHIN_NODE"
 echo "BEFORE_RATE=$BEFORE_RATE"
+
+if [ -z "$LAUNCH" ] || [ ! -f "$LAUNCH" ]; then
+  echo "REPAIR_STATUS=aborted_missing_launch"
+  exit 6
+fi
 
 if [ "$APPLY" != "1" ]; then
   echo "PLAN=roslaunch $LAUNCH"
@@ -65,7 +107,9 @@ if [ "$APPLY" != "1" ]; then
 fi
 
 case "$STATE" in
-  walking|running|error)
+  preReady|pause)
+    ;;
+  *)
     echo "REPAIR_STATUS=aborted_bodyhub_state"
     exit 5
     ;;
@@ -100,10 +144,24 @@ done
 echo "NODE_STARTED=$STARTED"
 
 sleep 2
-AFTER_RATE="$(timeout 6 rostopic hz /chin_camera/image 2>/dev/null | awk '/average rate/{rate=$3; found=1} END{if(found) print rate; else print "NO_DATA"}')"
+HZ_OUT="$(timeout 7 rostopic hz /chin_camera/image 2>/dev/null)"
+AFTER_STATS="$(printf '%s\n' "$HZ_OUT" | awk '/average rate/{r=$3+0; n+=1; last=r; if(n==1 || r<min) min=r} END{if(n>0) printf "%d %.3f %.3f", n, min, last; else printf "0 NO_DATA NO_DATA"}')"
+AFTER_SAMPLES="$(printf '%s' "$AFTER_STATS" | awk '{print $1}')"
+AFTER_MIN_RATE="$(printf '%s' "$AFTER_STATS" | awk '{print $2}')"
+AFTER_RATE="$(printf '%s' "$AFTER_STATS" | awk '{print $3}')"
+if timeout 3 rosnode ping -c 1 /chin_camera 2>&1 | grep -q 'xmlrpc reply'; then
+  AFTER_NODE_ALIVE=1
+else
+  AFTER_NODE_ALIVE=0
+fi
+echo "AFTER_SAMPLES=$AFTER_SAMPLES"
+echo "AFTER_MIN_RATE=$AFTER_MIN_RATE"
 echo "AFTER_RATE=$AFTER_RATE"
+echo "AFTER_NODE_ALIVE=$AFTER_NODE_ALIVE"
 
-if [ "$STARTED" = "1" ] && [ "$AFTER_RATE" != "NO_DATA" ] && awk -v r="$AFTER_RATE" 'BEGIN{exit !(r+0>=5)}'; then
+if [ "$STARTED" = "1" ] && [ "$AFTER_NODE_ALIVE" = "1" ] && [ "$AFTER_SAMPLES" -ge 3 ] \
+   && [ "$AFTER_MIN_RATE" != "NO_DATA" ] && [ "$AFTER_RATE" != "NO_DATA" ] \
+   && awk -v m="$AFTER_MIN_RATE" -v r="$AFTER_RATE" 'BEGIN{exit !(m+0>=5 && r+0>=5)}'; then
   echo "REPAIR_STATUS=success"
   exit 0
 fi
@@ -120,6 +178,12 @@ function extractLogTail(stdout) {
   const end = stdout.indexOf('LOG_TAIL_END');
   if (begin === -1 || end === -1 || end <= begin) return '';
   return stdout.slice(begin + 'LOG_TAIL_BEGIN'.length, end).trim();
+}
+
+function parseOptionalNumber(raw) {
+  if (raw == null || raw === '' || raw === 'NO_DATA' || raw === 'UNKNOWN') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
 }
 
 async function run(ctx, { action = 'restart-chin-camera', confirm = false } = {}) {
@@ -159,24 +223,34 @@ async function run(ctx, { action = 'restart-chin-camera', confirm = false } = {}
     timeoutMs: 120000
   });
   const kv = envProbe.parseKv(res.stdout + '\n' + res.stderr);
-  const status = kv.REPAIR_STATUS || (res.code === 0 ? 'success' : 'failed');
+  // 缺少明确 REPAIR_STATUS 时不得仅凭退出码 0 判成功
+  const status = kv.REPAIR_STATUS || 'failed';
 
   const result = {
     action,
     title: spec.title,
     status,
     dry_run: !confirm,
-    plan: kv.PLAN || `roslaunch ${spec.launchPath}`,
+    plan: kv.PLAN || (kv.RESOLVED_LAUNCH && kv.RESOLVED_LAUNCH !== 'MISSING' ? `roslaunch ${kv.RESOLVED_LAUNCH}` : `roslaunch ${spec.launchPath}`),
+    resolved: {
+      ros_distro: kv.RESOLVED_ROS_DISTRO || 'UNKNOWN',
+      workspace: kv.RESOLVED_WORKSPACE || 'MISSING',
+      launch_path: kv.RESOLVED_LAUNCH || 'MISSING',
+      ros_env: kv.ROS_ENV || 'UNKNOWN'
+    },
     before: {
       bodyhub_state: kv.BODYHUB_STATE || 'UNKNOWN',
-      master_id: kv.MASTER_ID == null ? null : Number(kv.MASTER_ID),
+      master_id: parseOptionalNumber(kv.MASTER_ID),
       usb_cam: kv.USB_CAM || 'MISSING',
       chin_node: kv.CHIN_NODE || 'UNREACHABLE',
-      rate_hz: kv.BEFORE_RATE === 'NO_DATA' ? null : Number(kv.BEFORE_RATE)
+      rate_hz: parseOptionalNumber(kv.BEFORE_RATE)
     },
     after: {
       node_started: kv.NODE_STARTED === '1',
-      rate_hz: kv.AFTER_RATE === 'NO_DATA' ? null : Number(kv.AFTER_RATE)
+      node_alive: kv.AFTER_NODE_ALIVE === '1',
+      samples: parseOptionalNumber(kv.AFTER_SAMPLES),
+      min_rate_hz: parseOptionalNumber(kv.AFTER_MIN_RATE),
+      rate_hz: parseOptionalNumber(kv.AFTER_RATE)
     },
     verification: {
       topic: spec.topic,
@@ -192,4 +266,4 @@ async function run(ctx, { action = 'restart-chin-camera', confirm = false } = {}
   return { state: { repair: result }, ...result };
 }
 
-module.exports = { id, title, description, inputs, run, ACTIONS };
+module.exports = { id, title, description, inputs, run, ACTIONS, REMOTE_SCRIPT };

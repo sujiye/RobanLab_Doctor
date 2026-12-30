@@ -25,9 +25,8 @@
 | 拆机（后壳、头部、音响、胸前、腿部舵机、脚部） | 《Roban拆机培训》 | p.1–24（**图示为主**，文本层很薄） | 后壳→电源充电接口/开关键（红=正、黑=负）→自定义按钮（蓝色数据线）→音响两螺丝→胸前灯+传感器→头部→六麦克风阵列→RealSense 深度相机→腿部/胯部/脚部螺丝 |
 | 哪个节点发布/订阅哪些 topic、service | `manuals/topics-services.json`（源自《所有节点 topic 和 service 整理》） | p.1–3 | 见下方“三、节点与数据流” |
 | SLAM 建图、楼梯案例、图形化编程、比赛程序常见问题 | 《教员手册》 p.28–84 | 楼梯 p.34–48；SLAM p.51–70；FAQ p.76–84 | `sudo -S bash bodyhub.sh`；`rosnode list` 确认 start.sh 是否已开机启动；「communicate with master!」报错→手动 `~/robot_ros_application/scripts/start.sh` |
-| 本项目（RobanLab Doctor）自身的方案与计划 | 《RobanLab_Doctor_产品设计技术方案与研发计划_v2_修改版》 | p.1–11 | 产品/研发方案，不是机器人运维手册；引用时区分「官方」与「我们的方案」 |
 
-## 二、文档清单（12 份）
+## 二、官方手册清单（10 份）
 
 > 阅读对象是 `manuals/text/*.md`（已由 PDF 转换为 Markdown，含标题/列表/代码块，
 > 并在图片页就地嵌入 PNG 链接）。原件仅作存档，不需要再解析 PDF。
@@ -44,16 +43,8 @@
 | `Roban机器人离线镜像刷新手册.pdf` | 12 | `text/Roban机器人离线镜像刷新手册.md` | **全部 12 页** |
 | `Roban开机无法自动进入系统(1).pdf` | 1 | `text/Roban开机无法自动进入系统-1-.md` | 无 |
 | `所有节点 topic 和 service 整理.pdf` | 3 | `text/所有节点-topic-和-service-整理.md` | 无 |
-| `RobanLab_Doctor_产品设计技术方案与研发计划_v2_修改版.pdf` | 11 | `text/RobanLab_Doctor_产品设计技术方案与研发计划_v2_修改版.md` | 无（文本层完整） |
-| `RobanLab_Doctor_技术调研报告_v1.0.pdf` | 23 | `text/RobanLab_Doctor_技术调研报告_v1.0.md` | 无（文本层完整） |
 
-> 末两份是**本项目自己的报告**（产品方案 / 技术调研，红皮书），不是官方运维手册：
-> 引用时须区分「官方规定」与「我们的方案」。
-
-共 **218 页**（12 份）；**107 页**需看图（文本层 <160 字符），`manuals/figures/` 下共 **207 张**
-PNG，页级元数据在 `manuals/pages.json`（`doc` / `slug` / `page` / `chars` / `hasImages` /
-`needsLook` / `figure` / `preview`）。`manifest.json` 的 `chars` 是**真实字符数**（不含空白/换行），
-比旧口径偏低属正常。
+共 **184 页**（10 份官方手册）；**107 页**需看图（文本层 <160 字符），页级元数据在 `manuals/pages.json`（`doc` / `slug` / `page` / `chars` / `hasImages` / `needsLook` / `figure` / `preview`）。
 
 > PNG 数（207）> 需看图页数（107）：渲染器把「文本薄 **或** 含图」的页都出图，多出的 100 张
 > 文本够用、仅备查——**该不该开图只看 `needsLook`**，不要只看 `hasImages`。

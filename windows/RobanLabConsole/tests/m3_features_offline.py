@@ -81,8 +81,23 @@ class StubAPI:
             if q == "__FORCE_ERR__":
                 raise APIError("模拟检索服务异常", status=500, code="SEARCH_ERR")
             return {"query": q, "domain": "camera", "layers": {
-                "K3": [{"id": "doc-cam", "title": q or "下巴相机排查", "snippet": "检查 USB 节点与摄像头帧率", "score": 9.2, "page": 12}]
+                "K3": [{"id": "doc-cam", "doc": "doc-cam", "title": q or "下巴相机排查", "snippet": "检查 USB 节点与摄像头帧率", "score": 9.2, "page": 12}]
             }}
+        if path == "/api/knowledge/item":
+            q = query or {}
+            if q.get("id") == "doc-err":
+                raise APIError("模拟原文读取失败", status=404, code="ITEM_ERR")
+            return {
+                "ok": True,
+                "layer": q.get("layer", "K3"),
+                "id": q.get("id", "ROBAN机器人使用入门"),
+                "sourceKind": q.get("sourceKind", "official_manual"),
+                "title": q.get("id", "ROBAN机器人使用入门"),
+                "subtitle": "第 1 / 43 页",
+                "content": {"format": "markdown", "markdown": "# 模拟原文\n\n测试正文内容", "rawText": "# 模拟原文\n\n测试正文内容", "data": None},
+                "navigation": {"page": int(q.get("page") or 1), "pageCount": 43, "hasPages": True, "needsLook": False, "missingFigures": 0, "sections": []},
+                "sources": [{"kind": "markdown", "root": "knowledge", "relativePath": "manuals/text/ROBAN机器人使用入门.md", "available": True}],
+            }
         if path == "/api/report" and (query or {}).get("id") == "err-report":
             raise APIError("模拟报告读取失败", status=500, code="REPORT_ERR")
         if path == "/api/kb":
@@ -1955,17 +1970,24 @@ def main():
     st.disconnect_robot()
     assert st.active_session()["robot"] is None
 
-    # 2. KBPage: 保留 days + recordTelemetry=0 + 迟到溯源回调不得覆盖关闭状态或新查询
+    # 2. KBPage: 手动检索传 includeProjectDocs=0 与 recordTelemetry=0（不污染热力图），清空查询取消迟到响应，原文精确读取支持页码且迟到响应不得覆盖新项
+    st.api.calls.clear()
     st.s["kbHeatmapDays"] = "7"
     st.s["kbSearchQuery"] = "下巴相机"
     st.kb_search()
+    search_calls_kb = [c for c in st.api.calls if c[1] == "/api/knowledge/search"]
+    assert search_calls_kb and search_calls_kb[-1][2].get("includeProjectDocs") == "0" and search_calls_kb[-1][2].get("recordTelemetry") == "0", search_calls_kb
+    assert not any(c[1] == "/api/knowledge/heatmap" for c in st.api.calls), "手动知识检索不得触发热力图污染刷新"
+    st.kb_clear_search()
+    assert st.s["kbSearchQuery"] == "" and st.s["kbSearchResult"] is None
+    st.load_kb_heatmap("7", "chat")
     hm_calls = [c for c in st.api.calls if c[1] == "/api/knowledge/heatmap"]
-    assert hm_calls[-1][2].get("days") == "7"
+    assert hm_calls[-1][2].get("days") == "7" and hm_calls[-1][2].get("callerGroup") == "chat" and hm_calls[-1][2].get("scope") == "course", hm_calls
     st._defer_bg = True
-    st.kb_inspect_source("K3", "旧来源")
-    st.kb_clear_source_detail()
+    st.kb_open_item("K3", "旧来源", "official_manual", 2)
+    st.kb_open_item("K3", "新来源", "official_manual", 5)
     st.flush_bg()
-    assert st.s["kbSourceDetail"] is None, "关闭详情后迟到的溯源响应不得重新打开"
+    assert st.s["kbItemSelection"]["id"] == "新来源" and st.s["kbItemSelection"]["page"] == 5, st.s["kbItemSelection"]
     st._defer_bg = False
 
     # 3. Motion: 单勾确认协议映射（未勾选拦截、单勾后完整映射协议/试运行/7 项吊挂清单、仿真零确认一键运行）+ executor_stopped/controlReleased=False + 迟到 cancel_requested 防护 + 执行中切换用例保留取消状态
@@ -2587,23 +2609,23 @@ def main():
     exec_calls = [c for c in st.api.calls if c[1] == "/api/motion/execute"]
     assert exec_calls and exec_calls[-1][2].get("disabledJointIds") == [14], f"execute 必须锁定 prepared.disabledJointIds 快照，实际为 {exec_calls}"
 
-    # P0-3 回归：K1/K2 优先展示目录本体(isPrimary=True) + 相关资料(relatedItems)；详情报错展示 error；热力图代次防覆盖；报告读取报错记录 reportError
+    # P0-3 回归：精确原文读取切换至资料阅读视图并写入 kbItem / kbItemError；热力图代次防覆盖；报告读取报错记录 reportError
     st.s["kbCatalog"] = {
-        "K1": {"robotProfiles": [{"profileId": "roban_1_0", "robotModel": "Roban 1.0", "os": "Ubuntu 16.04", "rosDistro": "kinetic", "preferredPython": "python", "reviewStatus": "verified_with_lab_unit"}]},
+        "K1": {"robotProfiles": [{"profileId": "roban_1_0", "robotModel": "Roban 1.0", "os": "Ubuntu 16.04", "rosDistro": "kinetic", "preferredPython": "python"}]},
         "K2": {"experiments": [{"id": "exp1", "name": "通用实验前整机只读自检", "mode": "hardware", "courseWeeks": ["第1周"], "summary": "覆盖 SSH 与 BodyHub 检查", "relatedPackages": ["bodyhub_new"]}]},
         "K3": {"documents": [{"doc": "ROBAN机器人使用入门", "title": "ROBAN机器人使用入门", "sourceKind": "official_manual", "pages": 43}]},
         "K4": {"casesCount": 6},
     }
-    st.kb_inspect_source("K1", "Roban 1.0", "roban_1_0")
-    sd_k1 = st.s["kbSourceDetail"]
-    assert sd_k1 and sd_k1["items"] and sd_k1["items"][0].get("isPrimary") is True and "Roban 1.0" in sd_k1["items"][0]["title"], sd_k1
-    st.kb_inspect_source("K2", "通用实验前整机只读自检", "exp1")
-    sd_k2 = st.s["kbSourceDetail"]
-    assert sd_k2 and sd_k2["items"] and sd_k2["items"][0].get("isPrimary") is True and "通用实验前整机只读自检" in sd_k2["items"][0]["title"], sd_k2
-    st.kb_inspect_source("K3", "__FORCE_ERR__", "doc-err")
-    sd_err = st.s["kbSourceDetail"]
-    assert sd_err and sd_err.get("error"), f"K3 接口报错必须填充 kbSourceDetail.error，实际为 {sd_err}"
-    st.kb_clear_source_detail()
+    st.kb_set_view_mode("usage")
+    assert st.s["kbViewMode"] == "usage"
+    st.kb_open_item("K1", "roban_1_0", "robot_profile", 0)
+    assert st.s["kbViewMode"] == "browse" and st.s["kbItem"] and st.s["kbItem"]["id"] == "roban_1_0", st.s["kbItem"]
+    st.kb_open_item("K2", "exp1", "experiment_profile", 0)
+    assert st.s["kbItem"] and st.s["kbItem"]["id"] == "exp1", st.s["kbItem"]
+    st.kb_open_item("K3", "doc-err", "official_manual", 1)
+    assert st.s["kbItemError"] and st.s["kbItem"] is None, f"K3 原文接口报错必须填充 kbItemError 并清空旧 kbItem，实际为 {st.s['kbItemError']} / {st.s['kbItem']}"
+    st.kb_open_item("K3", "ROBAN机器人使用入门", "official_manual", 1)
+    assert st.s["kbItemError"] == "" and st.s["kbItem"]["id"] == "ROBAN机器人使用入门"
     # 热力图窗口切换请求代次防旧响应覆盖
     st._defer_bg = True
     st.load_kb_heatmap("90")
@@ -2615,18 +2637,6 @@ def main():
     st.s["kbHeatmap"]["_tag"] = "7d"
     old_hm_cb()
     assert st.s["kbHeatmap"].get("_tag") == "7d", "旧时间窗口的热力图响应不得覆盖新窗口"
-    # P1-2 回归：旧跨层检索附带的热力图响应不得覆盖新时间窗口的热力图
-    st._defer_bg = True
-    st.s["kbSearchQuery"] = "下巴相机"
-    st.kb_search()
-    old_search_cb = st._queued_bg.pop(0)
-    st.load_kb_heatmap("7")
-    new_hm_cb2 = st._queued_bg.pop(0)
-    st._defer_bg = False
-    new_hm_cb2()
-    st.s["kbHeatmap"]["_tag"] = "7d_win"
-    old_search_cb()
-    assert st.s["kbHeatmap"].get("_tag") == "7d_win", "旧跨层检索附带的热力图不得覆盖新时间窗口"
     # 报告读取失败写入 reportError 而非永久转圈
     st.load_report("err-report")
     assert st.s.get("reportError"), "报告加载失败必须记录 reportError"
@@ -2667,11 +2677,17 @@ def main():
     st.send_composer_message()
     assert st.s["route"] == "diagnosis" and st.s["lastInspectRoute"] == "diagnosis"
 
-    # 精确溯源：K3 传 doc 参数给 /api/knowledge/search
+    # 精确原文读取：K3 调用 /api/knowledge/item 并传 layer/id/page/courseOnly=1
     st.api.calls.clear()
-    st.kb_inspect_source("K3", "ROBAN机器人使用入门", "ROBAN机器人使用入门")
-    search_calls = [c for c in st.api.calls if c[1] == "/api/knowledge/search"]
-    assert search_calls and search_calls[-1][2].get("doc") == "ROBAN机器人使用入门", search_calls
+    st.kb_open_item("K3", "ROBAN机器人使用入门", "official_manual", 6)
+    item_calls = [c for c in st.api.calls if c[1] == "/api/knowledge/item"]
+    assert item_calls and item_calls[-1][2].get("id") == "ROBAN机器人使用入门" and item_calls[-1][2].get("page") == 6 and item_calls[-1][2].get("courseOnly") == "1", item_calls
+    # 本地源文件安全边界：合法相对路径解析成功，穿越/绝对路径/非法扩展名拦截
+    ok_path, ok_err = st._resolve_kb_local_file("knowledge", "robot-profiles.json")
+    assert ok_path is not None and ok_err == "", (ok_path, ok_err)
+    for bad_rel in ("../README.md", "/etc/passwd", "C:\\Windows\\win.ini", "manuals/pdf/a.exe", "a:stream.md"):
+        bp, berr = st._resolve_kb_local_file("knowledge", bad_rel)
+        assert bp is None and berr, f"非法路径必须被拦截：{bad_rel}"
 
     # 全站 QML -> Python @Slot 签名与参数个数完整性自动校验
     import re as _re
@@ -2911,8 +2927,19 @@ QtObject {
     welcome_qml = (ROOT / "qml/components/Welcome.qml").read_text(encoding="utf-8")
     assert "IP 仅驻留内存" not in welcome_qml and "安全红线每次校验" not in welcome_qml
     kb_qml = (ROOT / "qml/pages/KBPage.qml").read_text(encoding="utf-8")
+    kb_reader_qml = (ROOT / "qml/components/KBReaderPane.qml").read_text(encoding="utf-8")
+    search_box_qml = (ROOT / "qml/components/SearchBox.qml").read_text(encoding="utf-8")
     assert "catalog.K1.robotProfiles" in kb_qml and "catalog.K2.experiments" in kb_qml and "catalog.K3.documents" in kb_qml
-    assert "needs_hardware_spot_check" in kb_qml and "unverified_fallback" in kb_qml and "official_index" in kb_qml
+    assert "roban_unknown" in kb_qml and "project_design" in kb_qml
+    assert "实机已核对" not in kb_qml and "待实机复核" not in kb_qml and "通用兜底档案" not in kb_qml and "项目设计" not in kb_qml
+    assert "实机已核对" not in kb_reader_qml and "待实机复核" not in kb_reader_qml and "通用兜底档案" not in kb_reader_qml
+    assert "fmt.dateTimeIso(" in kb_qml and "fmt.dateTime(modelData.ts)" not in kb_qml
+    assert "signal cleared()" in search_box_qml and "signal accepted(" in search_box_qml
+    assert "Qt.openUrlExternally" not in kb_reader_qml
+    for qname, qsrc in (("KBPage.qml", kb_qml), ("KBReaderPane.qml", kb_reader_qml), ("SearchBox.qml", search_box_qml)):
+        kb_tiny = [int(x) for x in re.findall(r"font\.pixelSize:\s*(\d+)", qsrc) if int(x) < 12]
+        assert not kb_tiny, f"{qname} 不得存在小于 12px 的字号：{kb_tiny}"
+        assert "Array.isArray(" not in qsrc, f"{qname} 禁止使用 Array.isArray，统一用 L.list(...)"
     assert "相关度 " not in kb_qml and "searchResult.domain" not in kb_qml
     # Round 4c 静态防回归：无 ATTENTION 原文折叠、无哈希露出、无 hourglass 未注册图标、无内部路径、CaseDetailBody 隐藏降级可自动
     safety_qml = (ROOT / "qml/pages/SafetyPage.qml").read_text(encoding="utf-8")

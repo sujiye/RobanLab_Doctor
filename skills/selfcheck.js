@@ -202,12 +202,18 @@ function evaluate(probe) {
     rateCheck(checks, 'camera_color', rates.cameraColor, 5, 'RealSense 彩色图');
   }
 
-  if (rates.chinCamera == null) {
-    if (probe.chinCameraNode !== 'OK') {
+  if (probe.rosMaster !== 'OK') {
+    add(checks, 'camera_chin', 'unknown', 'ROS Master 不可访问，无法判定下巴相机状态');
+  } else if (rates.chinCamera == null) {
+    if (justBooted) {
+      add(checks, 'camera_chin', 'warn',
+        `下巴相机暂未出图；开机不足 ${BOOT_GRACE_SECONDS} s，节点仍在启动中，暂不判故障`,
+        { uptimeSeconds: probe.uptimeSeconds, usbCam: probe.usbCam });
+    } else if (probe.usbCam !== 'OK') {
+      add(checks, 'camera_chin', 'fail', '下巴相机设备 /dev/usb_cam 不存在且无图像数据');
+    } else if (probe.chinCameraNode !== 'OK') {
       add(checks, 'camera_chin', 'fail',
         '下巴相机无数据且节点不可访问；/dev/usb_cam 存在时是安全重启候选');
-    } else if (probe.usbCam !== 'OK') {
-      add(checks, 'camera_chin', 'fail', '下巴相机设备 /dev/usb_cam 不存在');
     } else {
       add(checks, 'camera_chin', 'warn', '下巴相机节点在线但无数据');
     }
@@ -256,9 +262,17 @@ function evaluate(probe) {
   else if (probe.ntpSynced === 'no') add(checks, 'time_sync', 'warn', 'NTP 未同步');
   else add(checks, 'time_sync', 'unknown', '无法确认 NTP 状态');
 
-  add(checks, 'chin_camera_node',
-    probe.chinCameraNode === 'OK' ? 'ok' : 'warn',
-    probe.chinCameraNode === 'OK' ? '/chin_camera 节点可访问' : '/chin_camera 节点不可访问');
+  if (probe.rosMaster !== 'OK') {
+    add(checks, 'chin_camera_node', 'unknown', 'ROS Master 不可访问，无法探测 /chin_camera 节点');
+  } else if (probe.chinCameraNode === 'OK') {
+    add(checks, 'chin_camera_node', 'ok', '/chin_camera 节点可访问');
+  } else if (justBooted) {
+    add(checks, 'chin_camera_node', 'warn', `/chin_camera 节点暂不可访问（开机不足 ${BOOT_GRACE_SECONDS} s，等待启动完成）`);
+  } else if (rates.chinCamera != null && rates.chinCamera >= 5) {
+    add(checks, 'chin_camera_node', 'warn', '/chin_camera/image 有正常数据流，但 /chin_camera 节点 ping 未响应，请复查发布者');
+  } else {
+    add(checks, 'chin_camera_node', 'warn', '/chin_camera 节点不可访问');
+  }
 
   add(checks, 'realsense_node',
     probe.realsenseNode === 'OK' ? 'ok' : 'fail',

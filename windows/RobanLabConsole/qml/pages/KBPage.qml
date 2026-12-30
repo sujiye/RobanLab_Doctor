@@ -8,36 +8,53 @@ Item {
     id: root
     readonly property var st: app.stateStore.data
     readonly property var kb: st.kb || null
-    readonly property var cases: kb ? (kb.cases || []) : []
-    readonly property var events: kb ? (kb.events || []) : []
-    readonly property var summary: kb ? (kb.summary || {}) : {}
+    readonly property var cases: kb ? L.list(kb.cases) : []
+    readonly property var events: kb ? L.list(kb.events) : []
     readonly property var hm: st.kbHeatmap || null
     readonly property var catalog: st.kbCatalog || null
-    readonly property var sourceDetail: st.kbSourceDetail || null
-    readonly property var hmRows: hm ? ((hm.axes && hm.axes.rows) || []) : []
-    readonly property var hmCols: hm ? ((hm.axes && hm.axes.cols) || []) : []
+    readonly property var hmRows: hm ? L.list(hm.axes ? hm.axes.rows : null) : []
+    readonly property var hmCols: hm ? L.list(hm.axes ? hm.axes.cols : null) : []
     readonly property var searchResult: st.kbSearchResult || null
+    readonly property string viewMode: String(st.kbViewMode || "browse")
+    readonly property var activeItem: st.kbItem || null
+    readonly property var activeSelection: st.kbItemSelection || null
 
-    readonly property var k1Profiles: L.list(catalog && catalog.K1 ? catalog.K1.robotProfiles : null)
+    // 课程视图过滤：仅保留真实机型档案与课程官方资料
+    readonly property var k1Profiles: {
+        var raw = L.list(catalog && catalog.K1 ? catalog.K1.robotProfiles : null);
+        return raw.filter(function(p) { return p && String(p.profileId || "") !== "roban_unknown"; });
+    }
+    readonly property var k1RosNodes: L.list(catalog && catalog.K1 ? catalog.K1.rosNodes : null)
+    readonly property var k1Interfaces: L.list(catalog && catalog.K1 ? catalog.K1.interfaces : null)
     readonly property var k2Experiments: L.list(catalog && catalog.K2 ? catalog.K2.experiments : null)
-    readonly property var k3Documents: L.list(catalog && catalog.K3 ? catalog.K3.documents : null)
-    readonly property int k4Count: (catalog && catalog.K4 && catalog.K4.casesCount !== undefined && catalog.K4.casesCount !== null) ? Number(catalog.K4.casesCount) : root.cases.length
+    readonly property var k3Documents: {
+        var raw = L.list(catalog && catalog.K3 ? catalog.K3.documents : null);
+        return raw.filter(function(d) { return d && String(d.sourceKind || "") !== "project_design"; });
+    }
+    readonly property int k4Count: (catalog && catalog.K4 && catalog.K4.casesCount !== undefined && catalog.K4.casesCount !== null)
+        ? Number(catalog.K4.casesCount) : root.cases.length
 
-    property string activeLayerTab: "k1"
+    property string activeLayerTab: "k3"
+    property string k1SubFilter: "all"
     property string k3Filter: "all"
-    property bool expandK3Docs: false
-    property bool expandK4Cases: false
+    property bool narrowShowReader: false
+    property bool expandTopItems: false
+    property bool expandRecentCitations: false
+    property bool expandRepairEvents: false
+    property var activeHeatCell: null
+    property var activeCitedPages: []
+
+    readonly property bool isNarrow: root.width < 920
 
     readonly property var dayOptions: [
-        { key: "all", label: "全部时间" }, { key: "7", label: "最近 7 天" },
-        { key: "30", label: "最近 30 天" }, { key: "90", label: "最近 90 天" }
+        { key: "all", label: "全部时间" },
+        { key: "7", label: "最近 7 天" },
+        { key: "30", label: "最近 30 天" },
+        { key: "90", label: "最近 90 天" }
     ]
 
     function _srgbLin(c) {
         return c <= 0.03928 ? (c / 12.92) : Math.pow((c + 0.055) / 1.055, 2.4);
-    }
-    function _colorLuma(c) {
-        return 0.2126 * root._srgbLin(c.r) + 0.7152 * root._srgbLin(c.g) + 0.0722 * root._srgbLin(c.b);
     }
     function compositedLuma(bg, fg, alpha) {
         var r = bg.r * (1 - alpha) + fg.r * alpha;
@@ -53,102 +70,38 @@ Item {
     function heatCellInk(bg, fg, alpha) {
         if (alpha <= 0) return pal.text;
         var bgL = root.compositedLuma(bg, fg, alpha);
-        var darkInk = Qt.color("#000000");
-        var lightInk = Qt.color("#FFFFFF");
         return root._contrastRatio(bgL, 0.0) >= root._contrastRatio(bgL, 1.0)
-            ? darkInk : lightInk;
+            ? Qt.color("#000000") : Qt.color("#FFFFFF");
     }
     function formatPages(item) {
         if (!item) return "";
         var pages = L.list(item.pages);
-        if (pages.length > 0) {
-            return "p." + pages.slice(0, 5).join(", ");
-        }
-        if (item.page !== undefined && item.page !== null && String(item.page) !== "") {
-            return "p." + item.page;
-        }
+        if (pages.length > 0) return "p." + pages.slice(0, 4).join(", ");
+        if (item.page !== undefined && item.page !== null && String(item.page) !== "") return "p." + item.page;
         return "";
     }
     function sourceKindLabel(kind) {
         if (kind === "official_manual") return "官方手册";
-        if (kind === "official_index") return "官方速查索引";
+        if (kind === "official_index") return "速查索引";
         if (kind === "source_digest") return "源码摘要";
-        if (kind === "project_design") return "项目设计";
-        return "文档资料";
-    }
-    function reviewStatusLabel(stVal) {
-        if (stVal === "verified_with_lab_unit") return "实机已核对";
-        if (stVal === "needs_hardware_spot_check") return "待实机复核";
-        if (stVal === "unverified_fallback") return "通用兜底档案";
-        if (stVal === "pending_lab_verification") return "待实机复核";
-        return "已建档";
-    }
-    function reviewStatusTone(stVal) {
-        if (stVal === "verified_with_lab_unit") return "ok";
-        if (stVal === "needs_hardware_spot_check" || stVal === "pending_lab_verification") return "warn";
-        if (stVal === "unverified_fallback") return "muted";
-        return "blue";
+        return "课程资料";
     }
     function filteredK3Docs() {
         var f = root.k3Filter || "all";
         if (f === "all") return root.k3Documents;
         return root.k3Documents.filter(function(d) { return d && d.sourceKind === f; });
     }
-    function visibleK3Docs() {
-        var list = root.filteredK3Docs();
-        return root.expandK3Docs ? list : list.slice(0, 8);
-    }
-    function heatCell(layerId, colId) {
-        var matrix = (root.hm && root.hm.matrix) || [];
-        for (var i = 0; i < matrix.length; i++) {
-            if (matrix[i].rowId === layerId && matrix[i].colId === colId) return matrix[i];
-        }
-        return { calls: 0, hits: 0, citations: 0, hitRate: null, intensity: 0, topCitations: [] };
-    }
-    function heatLayerSummary(layerId) {
-        var ls = (root.hm && root.hm.layerSummary) || [];
-        for (var i = 0; i < ls.length; i++) if (ls[i].layer === layerId) return ls[i];
-        return { calls: 0, hits: 0, citations: 0, hitRate: null };
-    }
-    function heatTip(layer, col) {
-        var cell = root.heatCell(layer.id, col.id);
-        if (!cell.calls) return (layer.shortLabel || layer.id) + " × " + col.label + "：暂无调用";
-        var txt = (layer.shortLabel || layer.id) + " × " + col.label + "\n检索 " + cell.calls + " 次 · 命中 " + cell.hits + " 次";
-        if (cell.citations) txt += " · 引用 " + cell.citations + " 条";
-        if (cell.hitRate !== null && cell.hitRate !== undefined) txt += " · 命中率 " + cell.hitRate + "%";
-        var tops = cell.topCitations || [];
-        if (tops.length) txt += "\n代表引用：" + tops.map(function(t){
-            var pg = root.formatPages(t);
-            return (t.targetTitle || t.title || t.targetId || t.id || "") + (pg ? " " + pg : "") + " ×" + (t.calls || 1);
-        }).join("；");
-        return txt;
-    }
-    function searchHits() {
-        var res = root.searchResult;
-        if (!res || !res.layers) return [];
-        var out = [];
-        var keys = Object.keys(res.layers);
-        for (var k = 0; k < keys.length; k++) {
-            var list = res.layers[keys[k]] || [];
-            for (var i = 0; i < list.length && i < 4; i++) {
-                var item = list[i] || {};
-                out.push({ layer: keys[k], title: item.title || item.id || "", snippet: item.snippet || "", score: item.score, sourceKind: item.sourceKind, page: item.page });
-            }
-        }
-        out.sort(function(a, b) { return Number(b.score || 0) - Number(a.score || 0); });
-        return out.slice(0, 8);
-    }
-
     function filteredCases() {
         var query = String(root.st.kbQuery || "").trim().toLowerCase();
         var seg = root.st.kbSegment || "all";
         var out = [];
         for (var i = 0; i < root.cases.length; i++) {
             var item = root.cases[i];
+            if (!item) continue;
             if (query.length > 0) {
-                var hay = [item.title, item.component, item.id, item.notes].filter(function(x){ return x !== null && x !== undefined; }).join(" ");
-                hay += " " + (item.checkIds || []).join(" ");
-                hay += " " + (item.caveats || []).join(" ");
+                var hay = [item.title, item.component, item.id, item.notes].filter(function(x) { return x !== null && x !== undefined; }).join(" ");
+                hay += " " + L.list(item.checkIds).join(" ");
+                hay += " " + L.list(item.caveats).join(" ");
                 if (hay.toLowerCase().indexOf(query) < 0) continue;
             }
             if (seg === "auto" && (item.autoRepairable !== true || item.degraded === true)) continue;
@@ -159,1146 +112,1328 @@ Item {
         }
         return out;
     }
-    function visibleCases() {
-        var list = root.filteredCases();
-        if (root.expandK4Cases || String(root.st.kbQuery || "").trim().length > 0) return list;
-        return list.slice(0, 5);
+    function k1DirectoryItems() {
+        var f = root.k1SubFilter || "all";
+        var out = [];
+        if (f === "all" || f === "profile") {
+            for (var i = 0; i < root.k1Profiles.length; i++) {
+                var p = root.k1Profiles[i];
+                out.push({
+                    layer: "K1",
+                    id: String(p.profileId || ""),
+                    sourceKind: "robot_profile",
+                    tag: "机型档案",
+                    tagTone: "blue",
+                    title: String(p.robotModel || p.profileId || ""),
+                    sub: (p.os || "—") + " · ROS " + (p.rosDistro || "—")
+                });
+            }
+            out.push({
+                layer: "K1",
+                id: "bodyhub_state_machine",
+                sourceKind: "state_machine",
+                tag: "状态机",
+                tagTone: "violet",
+                title: "BodyHub 10 态状态机",
+                sub: "状态码枚举、stop/reset 流转与安全前置条件"
+            });
+            out.push({
+                layer: "K1",
+                id: "official_baseline",
+                sourceKind: "official_baseline",
+                tag: "官方基线",
+                tagTone: "ok",
+                title: "Roban 官方硬件与开机基线",
+                sub: "版本判据、开机加锁、零点与硬件规格"
+            });
+        }
+        if (f === "all" || f === "node") {
+            for (var j = 0; j < root.k1RosNodes.length; j++) {
+                var n = root.k1RosNodes[j];
+                out.push({
+                    layer: "K1",
+                    id: String(n.id || ("ros-node:" + (n.node || ""))),
+                    sourceKind: "topics_services",
+                    tag: "ROS 节点",
+                    tagTone: "muted",
+                    title: String(n.node || ""),
+                    sub: "话题 " + (n.publicationsCount || 0) + " · 服务 " + (n.servicesCount || 0)
+                });
+            }
+        }
+        if (f === "all" || f === "interface") {
+            for (var k = 0; k < root.k1Interfaces.length; k++) {
+                var inf = root.k1Interfaces[k];
+                var rl = String(inf.riskLevel || "");
+                out.push({
+                    layer: "K1",
+                    id: String(inf.id || inf.name || ""),
+                    sourceKind: "robot_interface",
+                    tag: rl || "接口",
+                    tagTone: rl.indexOf("R3") === 0 ? "fail" : (rl === "R2" ? "warn" : (rl === "R1" ? "blue" : "ok")),
+                    title: String(inf.name || ""),
+                    sub: String(inf.note || inf.type || "")
+                });
+            }
+        }
+        return out;
+    }
+    function groupedSearchHits() {
+        var res = root.searchResult;
+        if (!res || !res.layers) return [];
+        var order = [
+            { key: "K3", label: "K3 官方手册与源码" },
+            { key: "K2", label: "K2 课程实验" },
+            { key: "K1", label: "K1 设备与接口" },
+            { key: "K4", label: "K4 故障案例" }
+        ];
+        var groups = [];
+        for (var i = 0; i < order.length; i++) {
+            var lay = order[i].key;
+            var rawList = L.list(res.layers[lay]);
+            var items = [];
+            for (var j = 0; j < rawList.length; j++) {
+                var it = rawList[j] || {};
+                if (lay === "K3" && String(it.sourceKind || "") === "project_design") continue;
+                if (lay === "K1" && String(it.id || "") === "roban_unknown") continue;
+                items.push({
+                    layer: lay,
+                    id: String(it.doc || it.id || ""),
+                    sourceKind: String(it.sourceKind || ""),
+                    title: String(it.title || it.doc || it.id || ""),
+                    snippet: String(it.snippet || "").slice(0, 140),
+                    page: it.page ? Number(it.page) : 0,
+                    section: String(it.section || "")
+                });
+            }
+            if (items.length > 0) {
+                groups.push({ layer: lay, label: order[i].label, items: items });
+            }
+        }
+        return groups;
+    }
+    function totalSearchHitsCount() {
+        var gs = root.groupedSearchHits();
+        var n = 0;
+        for (var i = 0; i < gs.length; i++) n += gs[i].items.length;
+        return n;
+    }
+    function isSelected(layer, id) {
+        if (!root.activeSelection) return false;
+        return String(root.activeSelection.layer || "") === String(layer || "")
+            && String(root.activeSelection.id || "") === String(id || "");
+    }
+    function openKnowledgeEntry(layer, id, sourceKind, page, citedPagesList) {
+        var lay = String(layer || "").toUpperCase();
+        var tid = String(id || "");
+        if (!lay || !tid) return;
+        root.activeCitedPages = citedPagesList ? L.list(citedPagesList) : [];
+        if (lay === "K1") root.activeLayerTab = "k1";
+        else if (lay === "K2") root.activeLayerTab = "k2";
+        else if (lay === "K3") root.activeLayerTab = "k3";
+        else if (lay === "K4") root.activeLayerTab = "k4";
+        if (root.isNarrow) root.narrowShowReader = true;
+        app.kb_open_item(lay, tid, String(sourceKind || ""), Number(page || 0));
+    }
+    function heatCell(layerId, colId) {
+        var matrix = L.list(root.hm ? root.hm.matrix : null);
+        for (var i = 0; i < matrix.length; i++) {
+            if (matrix[i].rowId === layerId && matrix[i].colId === colId) return matrix[i];
+        }
+        return { calls: 0, hits: 0, citations: 0, hitRate: null, intensity: 0, topCitations: [] };
+    }
+    function heatLayerSummary(layerId) {
+        var ls = L.list(root.hm ? root.hm.layerSummary : null);
+        for (var i = 0; i < ls.length; i++) {
+            if (ls[i].layer === layerId) return ls[i];
+        }
+        return { calls: 0, hits: 0, citations: 0, hitRate: null };
+    }
+    function citationMetaLine(ev) {
+        if (!ev) return "";
+        var parts = [];
+        var tsText = ev.ts ? fmt.dateTimeIso(String(ev.ts)) : "";
+        if (tsText) parts.push(tsText);
+        var domText = String(ev.domainLabel || ev.domain || "").trim();
+        if (domText) parts.push(domText);
+        var qText = String(ev.query || "").trim();
+        if (qText) parts.push("「" + qText.slice(0, 40) + "」");
+        return parts.join(" · ");
     }
     function eventLabel(kind) {
         if (kind === "repair-attempt") return "修复尝试";
-        if (kind === "recurrence") return "短时间内再次出现";
+        if (kind === "recurrence") return "冷却期复发";
         if (kind === "learn") return "经验更新";
-        return kind || "事件";
+        return kind || "记录";
     }
 
-    // 知识条目摘要弹窗（点击任意 K1/K2/K3 条目或热力图引用即弹出，不再沉在页面底部）
-    Popup {
-        id: sourceDetailPopup
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(760, parent ? parent.width - 48 : 700)
-        height: Math.min(540, parent ? parent.height - 48 : 480)
-        visible: root.sourceDetail !== null
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 16
-        onClosed: Qt.callLater(function() { if (root.sourceDetail !== null) app.kb_clear_source_detail(); })
-        background: Rectangle {
-            color: pal.panel
-            radius: 12
-            border.width: 1
-            border.color: pal.lineStrong
-        }
-        contentItem: ColumnLayout {
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
+    ColumnLayout {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.topMargin: 18
+        anchors.bottomMargin: 18
+        width: Math.min(1380, root.width - 36)
+        spacing: 14
+
+        // 页头 + 双视图切换
+        PageHeader {
+            Layout.fillWidth: true
+            kicker: "KNOWLEDGE BASE"
+            title: "知识库"
+            Row {
                 spacing: 8
-                Pill {
-                    visible: !!(root.sourceDetail && root.sourceDetail.layer)
-                    text: root.sourceDetail ? (root.sourceDetail.layer || "") : ""
-                    tone: "accent"
+                Btn {
+                    text: "资料阅读"
+                    iconName: "book"
+                    kind: root.viewMode === "browse" ? "primary" : "secondary"
+                    onClicked: app.kb_set_view_mode("browse")
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: root.sourceDetail ? ("条目摘要：" + (root.sourceDetail.query || "")) : ""
-                    color: pal.text
-                    font.pixelSize: 15
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
+                Btn {
+                    text: "调用记录"
+                    iconName: "activity"
+                    kind: root.viewMode === "usage" ? "primary" : "secondary"
+                    onClicked: app.kb_set_view_mode("usage")
                 }
-                Btn { text: "关闭"; iconName: "xmark"; kind: "ghost"; small: true; onClicked: app.kb_clear_source_detail() }
-            }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
-            RowLayout {
-                visible: root.st.kbSourceLoading === true
-                Layout.fillWidth: true
-                spacing: 8
-                Spinner { size: 12; color: pal.accent }
-                Text { text: "正在读取对应知识条目…"; color: pal.muted; font.pixelSize: 13 }
-            }
-            ScrollView {
-                visible: root.st.kbSourceLoading !== true
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ColumnLayout {
-                    width: parent.width - 8
-                    spacing: 10
-                    Callout {
-                        visible: !!(root.sourceDetail && (root.sourceDetail.error || "").length > 0)
-                        Layout.fillWidth: true
-                        tone: "fail"
-                        symbol: "exclamationmark.triangle"
-                        text: "详情读取失败：" + (root.sourceDetail ? (root.sourceDetail.error || "") : "")
-                    }
-                    Repeater {
-                        model: root.sourceDetail ? (root.sourceDetail.items || []) : []
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: sdCol.implicitHeight + 16
-                            radius: 8
-                            color: pal.panelAlt
-                            border.width: 1
-                            border.color: pal.line
-                            ColumnLayout {
-                                id: sdCol
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 8
-                                spacing: 4
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Pill { text: modelData.layer || ""; tone: modelData.isPrimary ? "accent" : "muted" }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (modelData.title || modelData.id || "") + (modelData.page ? " · p." + modelData.page : "")
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                                Text {
-                                    visible: (modelData.snippet || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: modelData.snippet || ""
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                    }
-                    SectionTitle {
-                        visible: !!(root.sourceDetail && (root.sourceDetail.relatedItems || []).length > 0)
-                        symbol: "book"
-                        text: "相关资料"
-                    }
-                    Repeater {
-                        model: root.sourceDetail ? (root.sourceDetail.relatedItems || []) : []
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: relCol.implicitHeight + 16
-                            radius: 8
-                            color: pal.panel
-                            border.width: 1
-                            border.color: pal.line
-                            ColumnLayout {
-                                id: relCol
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 8
-                                spacing: 4
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Pill { text: modelData.layer || ""; tone: "muted" }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (modelData.title || modelData.id || "") + (modelData.page ? " · p." + modelData.page : "")
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                                Text {
-                                    visible: (modelData.snippet || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: modelData.snippet || ""
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                    }
-                    EmptyState {
-                        visible: root.st.kbSourceLoading !== true && root.sourceDetail !== null
-                                 && (root.sourceDetail.error || "").length === 0
-                                 && (root.sourceDetail.items || []).length === 0
-                                 && (root.sourceDetail.relatedItems || []).length === 0
-                        Layout.fillWidth: true
-                        symbol: "doc.text"
-                        title: "未找到匹配摘要"
-                        detail: "请尝试在跨层知识检索中输入更具体的关键词。"
-                    }
+                Btn {
+                    text: "刷新"
+                    iconName: "arrow.clockwise"
+                    kind: "secondary"
+                    onClicked: app.refresh_kb_payload()
                 }
             }
         }
-    }
 
-    ScrollView {
-        id: scroll
-        anchors.fill: parent
-        clip: true
-        contentWidth: availableWidth
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
+        // ==================== 视图 1：资料阅读（搜索 + 主从分栏） ====================
         ColumnLayout {
-            id: content
-            x: Math.max(18, (scroll.availableWidth - width) / 2)
-            y: 18
-            width: Math.min(1100, scroll.availableWidth - 36)
+            visible: root.viewMode === "browse"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             spacing: 14
 
-            PageHeader {
-                Layout.fillWidth: true
-                kicker: "KNOWLEDGE BASE"
-                title: "知识库"
-                desc: "集中浏览与检索 Roban 机型档案、课程实验资料、官方手册源码与历史排障案例。"
-                Row {
-                    spacing: 6
-                    Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.refresh_kb_payload() }
-                }
-            }
-
-            // 跨层检索（/api/knowledge/search）
+            // 顶部跨层检索栏
             PanelBox {
-                visible: root.kb !== null || root.catalog !== null
                 Layout.fillWidth: true
+                padding: 16
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
-                    Icon { name: "magnifyingglass"; color: pal.muted; size: 12 }
-                    ColumnLayout {
-                        spacing: 1
-                        Text { text: "跨层知识检索"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                    }
-                    Item { Layout.fillWidth: true }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 10
                     SearchBox {
                         Layout.fillWidth: true
-                        placeholder: "例如：下巴相机 / 零点 / StateJump / 舵机温度 / 代码报错"
+                        placeholder: "搜索课程资料、官方手册、ROS 接口或故障案例（如：下巴相机 / 零点 / StateJump）"
                         text: root.st.kbSearchQuery || ""
-                        onEdited: function(t) { app.set_ui("kbSearchQuery", t); }
+                        onEdited: function(t) {
+                            app.set_ui("kbSearchQuery", t);
+                            if (String(t || "").trim().length === 0 && root.searchResult !== null) {
+                                app.kb_clear_search();
+                            }
+                        }
+                        onAccepted: function() { app.kb_search(); }
+                        onCleared: function() { app.kb_clear_search(); }
                     }
                     Btn {
-                        text: root.st.kbSearchLoading === true ? "检索中…" : "跨层检索"
+                        text: root.st.kbSearchLoading === true ? "检索中…" : "搜索"
+                        iconName: "magnifyingglass"
                         kind: "primary"
-                        small: true
                         enabled: root.st.kbSearchLoading !== true
                         onClicked: app.kb_search()
                     }
                 }
                 Text {
-                    visible: root.searchResult !== null
                     Layout.fillWidth: true
-                    text: root.searchResult ? ("查询「" + (root.searchResult.query || root.st.kbSearchQuery || "") + "」 · 共找到 " + root.searchHits().length + " 条相关结果") : ""
+                    text: "本地四层词法相关性检索，点击结果即可定位原文并打开本地源文件；手动浏览与检索不计入 AI 调用统计。"
                     color: pal.muted
-                    font.pixelSize: 12
-                }
-                ColumnLayout {
-                    visible: root.searchHits().length > 0
-                    Layout.fillWidth: true
-                    spacing: 5
-                    Repeater {
-                        model: root.searchHits()
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: hitCol.implicitHeight + 12
-                            radius: 6
-                            color: pal.panelAlt
-                            ColumnLayout {
-                                id: hitCol
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 6
-                                spacing: 2
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 5
-                                    Pill { text: modelData.layer || ""; tone: "muted" }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.title || ""
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                                Text {
-                                    visible: (modelData.snippet || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: String(modelData.snippet || "").slice(0, 260)
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                    }
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
                 }
             }
 
-            // 四层领域知识分类标签页浏览（K1 / K2 / K3 / K4）
-            PanelBox {
-                visible: root.kb !== null || root.catalog !== null || root.st.kbCatalogLoading === true || (root.st.kbCatalogError || "").length > 0
+            // 主从分栏区（宽屏左右分栏，窄屏目录与阅读器往返切换）
+            RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                Layout.fillHeight: true
+                spacing: 14
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Icon { name: "book"; color: pal.muted; size: 12 }
-                    Text { text: "四层知识目录浏览"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        visible: root.catalog !== null && root.catalog.K1 !== undefined
-                        text: "ROS 节点 " + ((root.catalog && root.catalog.K1 && root.catalog.K1.rosNodesCount) || 0)
-                              + " · 接口 " + ((root.catalog && root.catalog.K1 && root.catalog.K1.interfaceCount) || 0)
-                        color: pal.faint
-                        font.pixelSize: 12
-                    }
-                }
+                // -------- 左侧目录 / 搜索结果面板 --------
+                PanelBox {
+                    visible: !root.isNarrow || !root.narrowShowReader
+                    Layout.preferredWidth: root.isNarrow ? parent.width : 360
+                    Layout.fillWidth: root.isNarrow
+                    Layout.fillHeight: true
+                    padding: 16
+                    spacing: 12
 
-                Callout {
-                    visible: (root.st.kbCatalogError || "").length > 0 && root.catalog === null
-                    Layout.fillWidth: true
-                    tone: "fail"
-                    symbol: "exclamationmark.triangle"
-                    text: "目录加载失败：" + (root.st.kbCatalogError || "")
-                }
+                    // 搜索结果模式
+                    ColumnLayout {
+                        visible: root.searchResult !== null
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 10
 
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: [
-                            { id: "k1", label: "K1 机型与系统档案", count: root.k1Profiles.length },
-                            { id: "k2", label: "K2 课程实验", count: root.k2Experiments.length },
-                            { id: "k3", label: "K3 官方手册与源码", count: root.k3Documents.length },
-                            { id: "k4", label: "K4 故障案例", count: root.k4Count }
-                        ]
-                        delegate: Btn {
-                            required property var modelData
-                            text: modelData.label + " (" + modelData.count + ")"
-                            kind: root.activeLayerTab === modelData.id ? "primary" : "secondary"
-                            small: true
-                            onClicked: {
-                                root.activeLayerTab = modelData.id;
-                                if (root.sourceDetail !== null) app.kb_clear_source_detail();
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: "检索结果（" + root.totalSearchHitsCount() + " 条）"
+                                color: pal.text
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Btn {
+                                text: "返回目录"
+                                iconName: "xmark"
+                                kind: "secondary"
+                                small: true
+                                onClicked: app.kb_clear_search()
                             }
                         }
-                    }
-                }
 
-                // -------- K1 设备档案 --------
-                ColumnLayout {
-                    visible: root.activeLayerTab === "k1"
-                    Layout.fillWidth: true
-                    spacing: 6
-                    RowLayout {
-                        visible: root.st.kbCatalogLoading === true && root.k1Profiles.length === 0
-                        spacing: 6
-                        Spinner { size: 10; color: pal.accent }
-                        Text { text: "正在加载设备档案…"; color: pal.muted; font.pixelSize: 13 }
-                    }
-                    EmptyState {
-                        visible: root.k1Profiles.length === 0 && root.st.kbCatalogLoading !== true && (root.st.kbCatalogError || "").length === 0
-                        Layout.fillWidth: true
-                        symbol: "cpu"
-                        title: "暂无机型档案数据"
-                        detail: "连接本地服务后将自动加载 Roban 各代机型规格档案。"
-                    }
-                    Repeater {
-                        model: root.k1Profiles
-                        delegate: Rectangle {
-                            id: k1Row
-                            required property var modelData
+                        ScrollView {
                             Layout.fillWidth: true
-                            implicitHeight: k1Col.implicitHeight + 16
-                            radius: 8
-                            color: k1Mouse.containsMouse ? pal.panelAlt : pal.panel
-                            border.width: 1
-                            border.color: pal.line
-                            ColumnLayout {
-                                id: k1Col
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 8
-                                spacing: 4
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Text {
-                                        text: k1Row.modelData.robotModel || k1Row.modelData.profileId || "Roban 机型"
-                                        color: pal.text
-                                        font.pixelSize: 14
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Pill {
-                                        text: root.reviewStatusLabel(k1Row.modelData.reviewStatus)
-                                        tone: root.reviewStatusTone(k1Row.modelData.reviewStatus)
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text { text: "点击查看详情"; color: pal.faint; font.pixelSize: 11 }
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "系统：" + (k1Row.modelData.os || "—")
-                                          + " · ROS：" + (k1Row.modelData.rosDistro || "—")
-                                          + " · 默认 Python：" + (k1Row.modelData.preferredPython || "—")
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                            MouseArea {
-                                id: k1Mouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.kb_inspect_source("K1", k1Row.modelData.robotModel || k1Row.modelData.profileId || "", k1Row.modelData.profileId || "")
-                            }
-                        }
-                    }
-                }
+                            Layout.fillHeight: true
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                // -------- K2 课程实验 --------
-                ColumnLayout {
-                    visible: root.activeLayerTab === "k2"
-                    Layout.fillWidth: true
-                    spacing: 6
-                    RowLayout {
-                        visible: root.st.kbCatalogLoading === true && root.k2Experiments.length === 0
-                        spacing: 6
-                        Spinner { size: 10; color: pal.accent }
-                        Text { text: "正在加载课程实验清单…"; color: pal.muted; font.pixelSize: 13 }
-                    }
-                    EmptyState {
-                        visible: root.k2Experiments.length === 0 && root.st.kbCatalogLoading !== true && (root.st.kbCatalogError || "").length === 0
-                        Layout.fillWidth: true
-                        symbol: "book"
-                        title: "暂无课程实验档案"
-                        detail: "连接本地服务后将自动加载课程实验清单。"
-                    }
-                    Repeater {
-                        model: root.k2Experiments
-                        delegate: Rectangle {
-                            id: k2Row
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: k2Col.implicitHeight + 16
-                            radius: 8
-                            color: k2Mouse.containsMouse ? pal.panelAlt : pal.panel
-                            border.width: 1
-                            border.color: pal.line
                             ColumnLayout {
-                                id: k2Col
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 8
-                                spacing: 4
-                                RowLayout {
+                                width: parent.width - 4
+                                spacing: 10
+
+                                EmptyState {
+                                    visible: root.totalSearchHitsCount() === 0
                                     Layout.fillWidth: true
-                                    spacing: 6
-                                    Text {
+                                    symbol: "magnifyingglass"
+                                    title: "未找到匹配条目"
+                                    detail: "请更换关键词，或点击右上角返回四层目录浏览。"
+                                }
+
+                                Repeater {
+                                    model: root.groupedSearchHits()
+                                    delegate: ColumnLayout {
+                                        id: grpCol
+                                        required property var modelData
                                         Layout.fillWidth: true
-                                        text: k2Row.modelData.name || k2Row.modelData.id || ""
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap
-                                    }
-                                    Pill {
-                                        visible: L.list(k2Row.modelData.courseWeeks).length > 0
-                                        text: L.list(k2Row.modelData.courseWeeks).join(" / ")
-                                        tone: "muted"
-                                    }
-                                    Pill {
-                                        text: k2Row.modelData.mode === "hardware" ? "实机实验" : "仿真实验"
-                                        tone: k2Row.modelData.mode === "hardware" ? "blue" : "violet"
+                                        spacing: 6
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: String(grpCol.modelData.label || "") + " (" + grpCol.modelData.items.length + ")"
+                                            color: pal.muted
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                        }
+
+                                        Repeater {
+                                            model: grpCol.modelData.items
+                                            delegate: Rectangle {
+                                                id: hitCard
+                                                required property var modelData
+                                                readonly property bool active: root.isSelected(modelData.layer, modelData.id)
+                                                Layout.fillWidth: true
+                                                implicitHeight: hitInner.implicitHeight + 20
+                                                radius: 8
+                                                color: active ? pal.panelAlt : (hitMouse.containsMouse ? pal.panelAlt : pal.panel)
+                                                border.width: active ? 2 : 1
+                                                border.color: active ? pal.accent : pal.line
+
+                                                ColumnLayout {
+                                                    id: hitInner
+                                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                    anchors.margins: 10
+                                                    spacing: 4
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: String(hitCard.modelData.title || "")
+                                                            color: pal.text
+                                                            font.pixelSize: 14
+                                                            font.weight: Font.DemiBold
+                                                            wrapMode: Text.Wrap
+                                                            maximumLineCount: 2
+                                                            elide: Text.ElideRight
+                                                        }
+                                                        Pill {
+                                                            visible: Number(hitCard.modelData.page || 0) > 0
+                                                            text: "p." + hitCard.modelData.page
+                                                            tone: "blue"
+                                                        }
+                                                    }
+                                                    Text {
+                                                        visible: String(hitCard.modelData.snippet || "").length > 0
+                                                        Layout.fillWidth: true
+                                                        text: String(hitCard.modelData.snippet || "")
+                                                        color: pal.muted
+                                                        font.pixelSize: 12
+                                                        wrapMode: Text.Wrap
+                                                        maximumLineCount: 2
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                                MouseArea {
+                                                    id: hitMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: root.openKnowledgeEntry(
+                                                        hitCard.modelData.layer,
+                                                        hitCard.modelData.id,
+                                                        hitCard.modelData.sourceKind,
+                                                        hitCard.modelData.page,
+                                                        hitCard.modelData.page > 0 ? [hitCard.modelData.page] : []
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                Text {
-                                    visible: (k2Row.modelData.summary || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: k2Row.modelData.summary || ""
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                                Text {
-                                    visible: L.list(k2Row.modelData.relatedPackages).length > 0
-                                    Layout.fillWidth: true
-                                    text: "关联包：" + L.list(k2Row.modelData.relatedPackages).join("、")
-                                    color: pal.faint
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            MouseArea {
-                                id: k2Mouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.kb_inspect_source("K2", k2Row.modelData.name || k2Row.modelData.id || "", k2Row.modelData.id || "")
                             }
                         }
                     }
-                }
 
-                // -------- K3 官方手册与源码 --------
-                ColumnLayout {
-                    visible: root.activeLayerTab === "k3"
-                    Layout.fillWidth: true
-                    spacing: 8
-                    RowLayout {
+                    // 四层目录浏览模式
+                    ColumnLayout {
+                        visible: root.searchResult === null
                         Layout.fillWidth: true
-                        spacing: 8
+                        Layout.fillHeight: true
+                        spacing: 12
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Repeater {
+                                model: [
+                                    { id: "k3", label: "文档", count: root.k3Documents.length },
+                                    { id: "k1", label: "设备与接口", count: root.k1Profiles.length + root.k1RosNodes.length + root.k1Interfaces.length + 2 },
+                                    { id: "k2", label: "课程实验", count: root.k2Experiments.length },
+                                    { id: "k4", label: "故障案例", count: root.k4Count }
+                                ]
+                                delegate: Btn {
+                                    required property var modelData
+                                    text: modelData.label + " (" + modelData.count + ")"
+                                    kind: root.activeLayerTab === modelData.id ? "primary" : "secondary"
+                                    small: true
+                                    onClicked: root.activeLayerTab = modelData.id
+                                }
+                            }
+                        }
+
+                        // K3 二级筛选
                         SegmentChips {
+                            visible: root.activeLayerTab === "k3"
                             options: [
                                 ["all", "全部"],
                                 ["official_manual", "官方手册"],
-                                ["official_index", "官方速查索引"],
                                 ["source_digest", "源码摘要"],
-                                ["project_design", "项目设计"]
+                                ["official_index", "速查索引"]
                             ]
                             selection: root.k3Filter
-                            onSelected: function(key) { root.k3Filter = key; root.expandK3Docs = false; }
+                            onSelected: function(key) { root.k3Filter = key; }
                         }
-                        Item { Layout.fillWidth: true }
-                        Text {
-                            text: "共 " + root.filteredK3Docs().length + " 份文档 · 点击条目查看摘要"
-                            color: pal.faint
-                            font.pixelSize: 12
+
+                        // K1 二级筛选
+                        SegmentChips {
+                            visible: root.activeLayerTab === "k1"
+                            options: [
+                                ["all", "全部"],
+                                ["profile", "机型与基线"],
+                                ["node", "ROS 节点"],
+                                ["interface", "控制接口"]
+                            ]
+                            selection: root.k1SubFilter
+                            onSelected: function(key) { root.k1SubFilter = key; }
                         }
-                    }
-                    RowLayout {
-                        visible: root.st.kbCatalogLoading === true && root.k3Documents.length === 0
-                        spacing: 6
-                        Spinner { size: 10; color: pal.accent }
-                        Text { text: "正在加载文档目录…"; color: pal.muted; font.pixelSize: 13 }
-                    }
-                    EmptyState {
-                        visible: root.filteredK3Docs().length === 0 && root.st.kbCatalogLoading !== true && (root.st.kbCatalogError || "").length === 0
-                        Layout.fillWidth: true
-                        symbol: "doc.text"
-                        title: "该分类下暂无文档"
-                        detail: "可切换上方分类或点击刷新重新加载目录。"
-                    }
-                    Repeater {
-                        model: root.visibleK3Docs()
-                        delegate: Rectangle {
-                            id: k3Row
-                            required property var modelData
+
+                        // K4 本地筛选
+                        ColumnLayout {
+                            visible: root.activeLayerTab === "k4"
                             Layout.fillWidth: true
-                            implicitHeight: k3Inner.implicitHeight + 14
-                            radius: 7
-                            color: k3Mouse.containsMouse ? pal.panelAlt : pal.panel
-                            border.width: 1
-                            border.color: pal.line
-                            RowLayout {
-                                id: k3Inner
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                spacing: 8
-                                Pill {
-                                    text: root.sourceKindLabel(k3Row.modelData.sourceKind)
-                                    tone: k3Row.modelData.sourceKind === "official_manual" ? "blue"
-                                          : (k3Row.modelData.sourceKind === "official_index" ? "ok"
-                                          : (k3Row.modelData.sourceKind === "source_digest" ? "violet" : "muted"))
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: k3Row.modelData.title || k3Row.modelData.doc || ""
-                                    color: pal.text
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    visible: Number(k3Row.modelData.pages || 0) > 0
-                                    text: String(k3Row.modelData.pages) + " 页"
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                }
+                            spacing: 8
+                            SearchBox {
+                                Layout.fillWidth: true
+                                placeholder: "筛选故障案例…"
+                                text: root.st.kbQuery || ""
+                                onEdited: function(t) { app.set_ui("kbQuery", t); }
+                                onCleared: function() { app.set_ui("kbQuery", ""); }
                             }
-                            MouseArea {
-                                id: k3Mouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.kb_inspect_source("K3", k3Row.modelData.title || k3Row.modelData.doc || "", k3Row.modelData.doc || "")
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                SegmentChips {
+                                    options: [["all", "全部"], ["auto", "可自动"], ["manual", "人工"], ["degraded", "暂停自动"], ["learned", "习得"]]
+                                    selection: root.st.kbSegment || "all"
+                                    onSelected: function(key) { app.set_ui("kbSegment", key); }
+                                }
                             }
                         }
-                    }
-                    Btn {
-                        visible: root.filteredK3Docs().length > 8
-                        text: root.expandK3Docs ? "收起文档列表" : ("展开全部 " + root.filteredK3Docs().length + " 份文档")
-                        kind: "secondary"
-                        small: true
-                        onClicked: root.expandK3Docs = !root.expandK3Docs
+
+                        Callout {
+                            visible: (root.st.kbCatalogError || "").length > 0 && root.catalog === null
+                            Layout.fillWidth: true
+                            tone: "fail"
+                            symbol: "exclamationmark.triangle"
+                            text: "目录加载失败：" + (root.st.kbCatalogError || "")
+                        }
+
+                        // 左侧列表滚动区
+                        ScrollView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                            ColumnLayout {
+                                width: parent.width - 4
+                                spacing: 8
+
+                                // --- K3 文档清单 ---
+                                Repeater {
+                                    model: root.activeLayerTab === "k3" ? root.filteredK3Docs() : []
+                                    delegate: Rectangle {
+                                        id: k3Card
+                                        required property var modelData
+                                        readonly property bool active: root.isSelected("K3", modelData.doc)
+                                        Layout.fillWidth: true
+                                        implicitHeight: k3Inner.implicitHeight + 20
+                                        radius: 8
+                                        color: active ? pal.panelAlt : (k3Mouse.containsMouse ? pal.panelAlt : pal.panel)
+                                        border.width: active ? 2 : 1
+                                        border.color: active ? pal.accent : pal.line
+
+                                        ColumnLayout {
+                                            id: k3Inner
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                            anchors.margins: 10
+                                            spacing: 6
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(k3Card.modelData.title || k3Card.modelData.doc || "")
+                                                color: pal.text
+                                                font.pixelSize: 14
+                                                font.weight: active ? Font.Bold : Font.DemiBold
+                                                wrapMode: Text.Wrap
+                                            }
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Pill {
+                                                    text: root.sourceKindLabel(k3Card.modelData.sourceKind)
+                                                    tone: k3Card.modelData.sourceKind === "official_manual" ? "blue"
+                                                        : (k3Card.modelData.sourceKind === "source_digest" ? "violet" : "ok")
+                                                }
+                                                Pill {
+                                                    visible: Boolean(k3Card.modelData.hasPdf)
+                                                    text: "PDF"
+                                                    tone: "muted"
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Text {
+                                                    visible: Number(k3Card.modelData.pages || 0) > 0
+                                                    text: String(k3Card.modelData.pages) + " 页"
+                                                    color: pal.muted
+                                                    font.pixelSize: 12
+                                                }
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: k3Mouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.openKnowledgeEntry(
+                                                "K3",
+                                                k3Card.modelData.doc,
+                                                k3Card.modelData.sourceKind,
+                                                Number(k3Card.modelData.pages || 0) > 0 ? 1 : 0,
+                                                []
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // --- K1 设备与接口清单（无 UNKNOWN、无核对状态标签） ---
+                                Repeater {
+                                    model: root.activeLayerTab === "k1" ? root.k1DirectoryItems() : []
+                                    delegate: Rectangle {
+                                        id: k1Card
+                                        required property var modelData
+                                        readonly property bool active: root.isSelected("K1", modelData.id)
+                                        Layout.fillWidth: true
+                                        implicitHeight: k1Inner.implicitHeight + 20
+                                        radius: 8
+                                        color: active ? pal.panelAlt : (k1Mouse.containsMouse ? pal.panelAlt : pal.panel)
+                                        border.width: active ? 2 : 1
+                                        border.color: active ? pal.accent : pal.line
+
+                                        ColumnLayout {
+                                            id: k1Inner
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                            anchors.margins: 10
+                                            spacing: 5
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Pill { text: String(k1Card.modelData.tag || ""); tone: String(k1Card.modelData.tagTone || "muted") }
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: String(k1Card.modelData.title || "")
+                                                    color: pal.text
+                                                    font.pixelSize: 14
+                                                    font.weight: active ? Font.Bold : Font.DemiBold
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                            Text {
+                                                visible: String(k1Card.modelData.sub || "").length > 0
+                                                Layout.fillWidth: true
+                                                text: String(k1Card.modelData.sub || "")
+                                                color: pal.muted
+                                                font.pixelSize: 12
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 2
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: k1Mouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.openKnowledgeEntry("K1", k1Card.modelData.id, k1Card.modelData.sourceKind, 0, [])
+                                        }
+                                    }
+                                }
+
+                                // --- K2 课程实验清单 ---
+                                Repeater {
+                                    model: root.activeLayerTab === "k2" ? root.k2Experiments : []
+                                    delegate: Rectangle {
+                                        id: k2Card
+                                        required property var modelData
+                                        readonly property bool active: root.isSelected("K2", modelData.id)
+                                        Layout.fillWidth: true
+                                        implicitHeight: k2Inner.implicitHeight + 20
+                                        radius: 8
+                                        color: active ? pal.panelAlt : (k2Mouse.containsMouse ? pal.panelAlt : pal.panel)
+                                        border.width: active ? 2 : 1
+                                        border.color: active ? pal.accent : pal.line
+
+                                        ColumnLayout {
+                                            id: k2Inner
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                            anchors.margins: 10
+                                            spacing: 6
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(k2Card.modelData.name || k2Card.modelData.id || "")
+                                                color: pal.text
+                                                font.pixelSize: 14
+                                                font.weight: active ? Font.Bold : Font.DemiBold
+                                                wrapMode: Text.Wrap
+                                            }
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Pill {
+                                                    visible: L.list(k2Card.modelData.courseWeeks).length > 0
+                                                    text: L.list(k2Card.modelData.courseWeeks).join(" / ")
+                                                    tone: "muted"
+                                                }
+                                                Pill {
+                                                    text: k2Card.modelData.mode === "hardware" ? "实机实验" : "仿真实验"
+                                                    tone: k2Card.modelData.mode === "hardware" ? "blue" : "violet"
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: k2Mouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.openKnowledgeEntry("K2", k2Card.modelData.id, "experiment_profile", 0, [])
+                                        }
+                                    }
+                                }
+
+                                // --- K4 故障案例清单 ---
+                                Repeater {
+                                    model: root.activeLayerTab === "k4" ? root.filteredCases() : []
+                                    delegate: Rectangle {
+                                        id: k4Card
+                                        required property var modelData
+                                        readonly property bool active: root.isSelected("K4", modelData.id)
+                                        Layout.fillWidth: true
+                                        implicitHeight: k4Inner.implicitHeight + 20
+                                        radius: 8
+                                        color: active ? pal.panelAlt : (k4Mouse.containsMouse ? pal.panelAlt : pal.panel)
+                                        border.width: active ? 2 : 1
+                                        border.color: active ? pal.accent : pal.line
+
+                                        ColumnLayout {
+                                            id: k4Inner
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                            anchors.margins: 10
+                                            spacing: 6
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(k4Card.modelData.title || k4Card.modelData.id || "")
+                                                color: pal.text
+                                                font.pixelSize: 14
+                                                font.weight: active ? Font.Bold : Font.DemiBold
+                                                wrapMode: Text.Wrap
+                                            }
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Pill { text: String(k4Card.modelData.component || "通用"); tone: "muted" }
+                                                Pill {
+                                                    visible: k4Card.modelData.degraded === true
+                                                    text: "暂停自动采用"
+                                                    tone: "fail"
+                                                }
+                                                Pill {
+                                                    visible: k4Card.modelData.degraded !== true
+                                                    text: k4Card.modelData.autoRepairable === true ? "可自动" : "人工处理"
+                                                    tone: k4Card.modelData.autoRepairable === true ? "accent" : "blue"
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: k4Mouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.openKnowledgeEntry("K4", k4Card.modelData.id, "kb_case", 0, [])
+                                        }
+                                    }
+                                }
+
+                                EmptyState {
+                                    visible: (root.activeLayerTab === "k3" && root.filteredK3Docs().length === 0)
+                                             || (root.activeLayerTab === "k2" && root.k2Experiments.length === 0)
+                                             || (root.activeLayerTab === "k4" && root.filteredCases().length === 0)
+                                    Layout.fillWidth: true
+                                    symbol: "doc.text"
+                                    title: "当前分类暂无条目"
+                                    detail: "可切换分类筛选或点击右上角刷新重新加载。"
+                                }
+                            }
+                        }
                     }
                 }
 
-                // -------- K4 故障案例（紧凑列表 + 筛选 + 默认展开前 5 条） --------
-                ColumnLayout {
-                    visible: root.activeLayerTab === "k4"
+                // -------- 右侧原文件阅读器 --------
+                KBReaderPane {
+                    visible: !root.isNarrow || root.narrowShowReader
                     Layout.fillWidth: true
-                    spacing: 8
+                    Layout.fillHeight: true
+                    item: root.activeItem
+                    loading: root.st.kbItemLoading === true
+                    errorText: String(root.st.kbItemError || "")
+                    localFilesAvailable: root.st.kbLocalFilesAvailable !== false
+                    narrowMode: root.isNarrow
+                    showRawText: root.st.kbShowRawText === true
+                    citedPages: root.activeCitedPages
+                    onBackRequested: root.narrowShowReader = false
+                    onOpenPage: function(p) {
+                        if (root.activeItem && root.activeItem.layer === "K3") {
+                            app.kb_open_item("K3", String(root.activeItem.id || ""), String(root.activeItem.sourceKind || ""), p);
+                        }
+                    }
+                    onJumpToManual: function(doc) {
+                        root.openKnowledgeEntry("K3", doc, "", 1, []);
+                    }
+                    onToggleRawText: app.set_ui("kbShowRawText", !(root.st.kbShowRawText === true))
+                }
+            }
+        }
+
+        // ==================== 视图 2：AI 知识库调用记录与热力图 ====================
+        ScrollView {
+            visible: root.viewMode === "usage"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            ColumnLayout {
+                width: Math.max(240, parent.width - 8)
+                spacing: 14
+
+                PanelBox {
+                    Layout.fillWidth: true
+                    padding: 16
+                    spacing: 14
+
+                    // 标题与筛选栏
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        RowLayout {
+                            spacing: 8
+                            Icon { name: "activity"; color: pal.muted; size: 14 }
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "AI 知识库调用分布"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                Text { text: "核对 AI 对话与诊断流程实际检索了哪些层级与故障域知识"; color: pal.muted; font.pixelSize: 13 }
+                            }
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        SegmentChips {
+                            options: [["all", "全部调用"], ["chat", "AI 对话"], ["diagnostic", "诊断流程"]]
+                            selection: (root.st.kbHeatmapCallerGroup && root.st.kbHeatmapCallerGroup.length > 0) ? root.st.kbHeatmapCallerGroup : "all"
+                            onSelected: function(key) { app.load_kb_heatmap(root.st.kbHeatmapDays || "", key); }
+                        }
+                        SelectField {
+                            width: 140
+                            options: root.dayOptions
+                            currentKey: root.st.kbHeatmapDays ? String(root.st.kbHeatmapDays) : "all"
+                            onPicked: function(key) { app.load_kb_heatmap(key === "all" ? "" : key, root.st.kbHeatmapCallerGroup || "all"); }
+                        }
+                        Btn {
+                            text: root.st.kbHeatmapLoading === true ? "加载中…" : "刷新统计"
+                            iconName: "arrow.clockwise"
+                            kind: "secondary"
+                            small: true
+                            enabled: root.st.kbHeatmapLoading !== true
+                            onClicked: app.load_kb_heatmap(root.st.kbHeatmapDays || "", root.st.kbHeatmapCallerGroup || "all")
+                        }
+                    }
 
                     Callout {
-                        visible: (root.st.kbError || "").length > 0 && root.kb === null
+                        visible: (root.st.kbHeatmapError || "").length > 0 && root.hm === null
                         Layout.fillWidth: true
                         tone: "fail"
                         symbol: "exclamationmark.triangle"
-                        text: "案例库加载失败：" + (root.st.kbError || "")
+                        text: "调用统计加载失败：" + (root.st.kbHeatmapError || "")
                     }
+
+                    EmptyState {
+                        visible: root.hm === null && root.st.kbHeatmapLoading !== true && (root.st.kbHeatmapError || "").length === 0
+                        Layout.fillWidth: true
+                        symbol: "activity"
+                        title: "暂无调用记录"
+                        detail: "执行自检、代码诊断或 AI 对话问答后，这里会汇总知识库真实调用情况。"
+                    }
+
+                    // 4 项核心指标
+                    RowLayout {
+                        visible: root.hm !== null
+                        Layout.fillWidth: true
+                        spacing: 10
+                        StatTile {
+                            label: "检索请求"
+                            value: String((root.hm && root.hm.totals && root.hm.totals.totalCalls) || 0)
+                            sub: "命中 " + ((root.hm && root.hm.totals && root.hm.totals.totalHits) || 0) + " 次 · 命中率 "
+                                 + ((root.hm && root.hm.totals && root.hm.totals.hitRate !== null && root.hm.totals.hitRate !== undefined) ? (root.hm.totals.hitRate + "%") : "—")
+                        }
+                        StatTile {
+                            label: "返回引用"
+                            value: String((root.hm && root.hm.totals && root.hm.totals.totalCitations) || 0)
+                            sub: "工具返回引用条数"
+                        }
+                        StatTile {
+                            label: "覆盖条目"
+                            value: String((root.hm && root.hm.totals && root.hm.totals.uniqueTargets) || 0)
+                            sub: "活跃知识层 " + ((root.hm && root.hm.totals && root.hm.totals.activeLayers) || 0) + " / " + root.hmRows.length
+                        }
+                        StatTile {
+                            label: "单格峰值"
+                            value: String((root.hm && root.hm.totals && root.hm.totals.maxCellCalls) || 0)
+                            sub: "颜色越深调用越集中"
+                        }
+                    }
+
+                    // 4×9 热力图矩阵（支持窄屏局部横向滚动）
+                    Flickable {
+                        id: hmScroll
+                        visible: root.hm !== null && root.hmRows.length > 0 && root.hmCols.length > 0
+                        Layout.fillWidth: true
+                        implicitHeight: heatMatrixCol.implicitHeight + 8
+                        contentWidth: Math.max(width, 132 + (root.hmCols.length + 1) * 76)
+                        contentHeight: heatMatrixCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        ColumnLayout {
+                            id: heatMatrixCol
+                            width: hmScroll.contentWidth
+                            spacing: 4
+                            readonly property real cellW: Math.max(72, Math.floor((heatMatrixCol.width - 132 - (root.hmCols.length + 1) * 4) / (root.hmCols.length + 1)))
+
+                            Row {
+                                spacing: 4
+                                Text {
+                                    width: 132
+                                    height: 34
+                                    text: "知识层 \\ 故障域"
+                                    color: pal.muted
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                Repeater {
+                                    model: root.hmCols
+                                    delegate: Item {
+                                        id: hmColHdr
+                                        required property var modelData
+                                        width: heatMatrixCol.cellW
+                                        height: 34
+                                        Text {
+                                            anchors.fill: parent
+                                            text: hmColHdr.modelData.label || hmColHdr.modelData.id || ""
+                                            color: pal.muted
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                            elide: Text.ElideRight
+                                        }
+                                        MouseArea { id: hmColMouse; anchors.fill: parent; hoverEnabled: true }
+                                        ToolTip.visible: hmColMouse.containsMouse && (hmColHdr.modelData.label || "").length > 0
+                                        ToolTip.text: hmColHdr.modelData.label || hmColHdr.modelData.id || ""
+                                    }
+                                }
+                                Text {
+                                    width: heatMatrixCol.cellW
+                                    height: 34
+                                    text: "合计"
+                                    color: pal.muted
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+
+                            Repeater {
+                                model: root.hmRows
+                                delegate: Row {
+                                    id: heatRow
+                                    required property var modelData
+                                    spacing: 4
+                                    Text {
+                                        width: 132
+                                        height: 44
+                                        text: modelData.shortLabel || modelData.label || modelData.id || ""
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Repeater {
+                                        model: root.hmCols
+                                        delegate: Rectangle {
+                                            id: heatCellRect
+                                            required property var modelData
+                                            readonly property var cell: {
+                                                var h = root.hm;
+                                                return root.heatCell(heatRow.modelData.id, modelData.id);
+                                            }
+                                            readonly property real cellAlpha: (heatCellRect.cell && heatCellRect.cell.calls > 0) ? Math.max(0.14, Number(heatCellRect.cell.intensity || 0) * 0.8) : 0
+                                            readonly property color cellFg: root.heatCellInk(pal.panel, pal.accent, heatCellRect.cellAlpha)
+                                            width: heatMatrixCol.cellW
+                                            height: 44
+                                            radius: 6
+                                            color: "transparent"
+                                            border.width: 1
+                                            border.color: pal.line
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 6
+                                                visible: heatCellRect.cellAlpha > 0
+                                                color: pal.accent
+                                                opacity: heatCellRect.cellAlpha
+                                            }
+                                            Column {
+                                                anchors.centerIn: parent
+                                                spacing: 1
+                                                Text {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: heatCellRect.cell && heatCellRect.cell.calls ? String(heatCellRect.cell.calls) : "·"
+                                                    color: heatCellRect.cellFg
+                                                    font.pixelSize: 13
+                                                    font.family: "Consolas"
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                Text {
+                                                    visible: heatCellRect.cell && heatCellRect.cell.calls > 0
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    text: heatCellRect.cell && heatCellRect.cell.hitRate !== null && heatCellRect.cell.hitRate !== undefined ? (heatCellRect.cell.hitRate + "%") : ""
+                                                    color: heatCellRect.cellFg
+                                                    font.pixelSize: 12
+                                                    font.family: "Consolas"
+                                                }
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: (heatCellRect.cell && L.list(heatCellRect.cell.topCitations).length > 0) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                onClicked: {
+                                                    var tops = L.list(heatCellRect.cell ? heatCellRect.cell.topCitations : null);
+                                                    if (tops.length === 0) {
+                                                        root.activeHeatCell = null;
+                                                        return;
+                                                    }
+                                                    if (tops.length === 1) {
+                                                        var only = tops[0];
+                                                        var pgs = L.list(only.pages);
+                                                        root.activeHeatCell = null;
+                                                        root.openKnowledgeEntry(
+                                                            heatRow.modelData.id,
+                                                            only.targetId || only.id || "",
+                                                            only.sourceKind || "",
+                                                            pgs.length > 0 ? Number(pgs[0]) : 0,
+                                                            pgs
+                                                        );
+                                                    } else {
+                                                        root.activeHeatCell = {
+                                                            layerId: heatRow.modelData.id,
+                                                            title: (heatRow.modelData.shortLabel || heatRow.modelData.id) + " × " + (heatCellRect.modelData.label || heatCellRect.modelData.id),
+                                                            citations: tops
+                                                        };
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: heatMatrixCol.cellW
+                                        height: 44
+                                        radius: 6
+                                        color: pal.panelAlt
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: {
+                                                var ls = root.heatLayerSummary(modelData.id);
+                                                return String(ls.calls || 0) + (ls.hitRate !== null && ls.hitRate !== undefined ? "\n" + ls.hitRate + "%" : "");
+                                            }
+                                            color: pal.muted
+                                            font.pixelSize: 12
+                                            font.family: "Consolas"
+                                            horizontalAlignment: Text.AlignHCenter
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 多引用格子的轻量候选跳转条
+                    Rectangle {
+                        visible: root.activeHeatCell !== null
+                        Layout.fillWidth: true
+                        implicitHeight: cellPickCol.implicitHeight + 24
+                        radius: 8
+                        color: pal.panelAlt
+                        border.width: 1
+                        border.color: pal.lineStrong
+                        ColumnLayout {
+                            id: cellPickCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.activeHeatCell ? ("选择「" + root.activeHeatCell.title + "」中的引用原文：") : ""
+                                    color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold
+                                }
+                                Btn { text: "关闭"; iconName: "xmark"; kind: "ghost"; small: true; onClicked: root.activeHeatCell = null }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Repeater {
+                                    model: root.activeHeatCell ? L.list(root.activeHeatCell.citations) : []
+                                    delegate: Btn {
+                                        required property var modelData
+                                        readonly property var pgs: L.list(modelData.pages)
+                                        text: String(modelData.targetTitle || modelData.targetId || "") + (pgs.length > 0 ? " (p." + pgs[0] + ")" : "") + " ×" + (modelData.calls || 1)
+                                        kind: "secondary"
+                                        small: true
+                                        onClicked: {
+                                            var lid = root.activeHeatCell ? root.activeHeatCell.layerId : "";
+                                            root.activeHeatCell = null;
+                                            root.openKnowledgeEntry(lid, modelData.targetId || "", modelData.sourceKind || "", pgs.length > 0 ? Number(pgs[0]) : 0, pgs);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { visible: root.hm !== null; Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
+
+                    // 热力图下方：精简版高频引用（默认 3 条）+ 最近引用（默认 4 条）
+                    RowLayout {
+                        visible: root.hm !== null
+                        Layout.fillWidth: true
+                        spacing: 16
+
+                        ColumnLayout {
+                            id: topItemsCol
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
+                            spacing: 8
+
+                            readonly property var allTopItems: root.hm ? L.list(root.hm.topItems) : []
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "高频引用条目"; color: pal.text; font.pixelSize: 15; font.weight: Font.DemiBold }
+                                Item { Layout.fillWidth: true }
+                                Btn {
+                                    visible: topItemsCol.allTopItems.length > 3
+                                    text: root.expandTopItems ? "收起" : ("展开全部 (" + Math.min(8, topItemsCol.allTopItems.length) + ")")
+                                    kind: "ghost"
+                                    small: true
+                                    onClicked: root.expandTopItems = !root.expandTopItems
+                                }
+                            }
+
+                            Repeater {
+                                model: topItemsCol.allTopItems.slice(0, root.expandTopItems ? 8 : 3)
+                                delegate: Rectangle {
+                                    id: topItemRow
+                                    required property var modelData
+                                    readonly property string displayTitle: String(modelData.title || modelData.targetTitle || modelData.id || modelData.targetId || "—")
+                                    readonly property string pageStr: root.formatPages(modelData)
+                                    readonly property var pgs: L.list(modelData.pages)
+                                    Layout.fillWidth: true
+                                    implicitHeight: topItemInner.implicitHeight + 16
+                                    radius: 8
+                                    color: topItemMouse.containsMouse ? pal.panelAlt : pal.panel
+                                    border.width: 1
+                                    border.color: pal.line
+
+                                    RowLayout {
+                                        id: topItemInner
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        anchors.margins: 8
+                                        spacing: 8
+                                        Pill { text: String(topItemRow.modelData.layer || ""); tone: "muted" }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: topItemRow.displayTitle + (topItemRow.pageStr ? " · " + topItemRow.pageStr : "")
+                                            color: pal.text
+                                            font.pixelSize: 13
+                                            font.weight: Font.Medium
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Text {
+                                            text: "×" + String(topItemRow.modelData.calls || 0)
+                                            color: pal.muted
+                                            font.pixelSize: 13
+                                            font.family: "Consolas"
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: topItemMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openKnowledgeEntry(
+                                            topItemRow.modelData.layer || "",
+                                            topItemRow.modelData.id || topItemRow.modelData.targetId || "",
+                                            topItemRow.modelData.sourceKind || "",
+                                            topItemRow.pgs.length > 0 ? Number(topItemRow.pgs[0]) : 0,
+                                            topItemRow.pgs
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: topItemsCol.allTopItems.length === 0
+                                text: "暂无引用记录"
+                                color: pal.muted
+                                font.pixelSize: 13
+                            }
+                        }
+
+                        ColumnLayout {
+                            id: recentCitationsCol
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
+                            spacing: 8
+
+                            readonly property var allRecent: root.hm ? L.list(root.hm.recentCitations) : []
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "最近引用记录"
+                                    color: pal.text
+                                    font.pixelSize: 15
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                Btn {
+                                    visible: recentCitationsCol.allRecent.length > 4
+                                    text: root.expandRecentCitations ? "收起" : ("展开更多 (" + Math.min(10, recentCitationsCol.allRecent.length) + ")")
+                                    kind: "ghost"
+                                    small: true
+                                    onClicked: root.expandRecentCitations = !root.expandRecentCitations
+                                }
+                            }
+
+                            Repeater {
+                                model: recentCitationsCol.allRecent.slice(0, root.expandRecentCitations ? 10 : 4)
+                                delegate: Rectangle {
+                                    id: recRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: recCol.implicitHeight + 16
+                                    radius: 8
+                                    color: recMouse.containsMouse ? pal.panelAlt : pal.panel
+                                    border.width: 1
+                                    border.color: pal.line
+
+                                    ColumnLayout {
+                                        id: recCol
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        anchors.margins: 8
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            Pill { text: recRow.modelData.layer || ""; tone: "muted" }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(recRow.modelData.targetTitle || recRow.modelData.targetId || "—")
+                                                      + (recRow.modelData.page ? " · p." + recRow.modelData.page : "")
+                                                color: pal.text
+                                                font.pixelSize: 13
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                        Text {
+                                            visible: root.citationMetaLine(recRow.modelData).length > 0
+                                            Layout.fillWidth: true
+                                            text: root.citationMetaLine(recRow.modelData)
+                                            color: pal.muted
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: recMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openKnowledgeEntry(
+                                            recRow.modelData.layer || "",
+                                            recRow.modelData.targetId || "",
+                                            recRow.modelData.sourceKind || "",
+                                            recRow.modelData.page ? Number(recRow.modelData.page) : 0,
+                                            recRow.modelData.page ? [Number(recRow.modelData.page)] : []
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: recentCitationsCol.allRecent.length === 0
+                                text: "执行自检、代码诊断或 AI 对话后，这里会显示最近引用。"
+                                color: pal.muted
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+                }
+
+                // 修复历史记录（默认折叠，置底不喧宾夺主）
+                PanelBox {
+                    visible: root.events.length > 0
+                    Layout.fillWidth: true
+                    padding: 16
+                    spacing: 10
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
-                        SearchBox {
-                            Layout.preferredWidth: 280
-                            Layout.maximumWidth: 320
-                            placeholder: "搜索案例、组件、检查项…"
-                            text: root.st.kbQuery || ""
-                            onEdited: function(t) { app.set_ui("kbQuery", t); }
-                        }
-                        SegmentChips {
-                            options: [["all", "全部"], ["auto", "可自动"], ["manual", "人工"], ["degraded", "暂停自动"], ["learned", "习得"]]
-                            selection: root.st.kbSegment || "all"
-                            onSelected: function(key) { app.set_ui("kbSegment", key); }
-                        }
+                        Icon { name: "terminal"; color: pal.muted; size: 14 }
+                        Text { text: "修复历史记录"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Pill { text: String(root.events.length) + " 条"; tone: "muted" }
                         Item { Layout.fillWidth: true }
-                        Text {
-                            text: "匹配 " + root.filteredCases().length + " / " + root.cases.length + " 条"
-                            color: pal.faint
-                            font.pixelSize: 12
-                            font.family: "Consolas"
+                        Btn {
+                            text: root.expandRepairEvents ? "收起" : "展开查看"
+                            kind: "secondary"
+                            small: true
+                            onClicked: root.expandRepairEvents = !root.expandRepairEvents
                         }
                     }
 
-                    RowLayout {
-                        visible: root.st.kbLoading === true && root.cases.length === 0
-                        spacing: 6
-                        Spinner { size: 10; color: pal.accent }
-                        Text { text: "正在加载故障案例…"; color: pal.muted; font.pixelSize: 13 }
-                    }
-                    EmptyState {
-                        visible: root.filteredCases().length === 0 && root.st.kbLoading !== true && (root.st.kbError || "").length === 0
+                    ColumnLayout {
+                        visible: root.expandRepairEvents
                         Layout.fillWidth: true
-                        symbol: "magnifyingglass"
-                        title: "没有匹配的案例"
-                        detail: "换一个关键词，或切换筛选条件。"
-                    }
-
-                    Repeater {
-                        model: root.visibleCases()
-                        delegate: Rectangle {
-                            id: k4Row
-                            required property var modelData
-                            readonly property int attempts: (modelData.stats && modelData.stats.attempts) || 0
-                            readonly property int successes: (modelData.stats && modelData.stats.successes) || 0
-                            readonly property int rate: attempts > 0 ? Math.floor(successes / attempts * 100) : 0
-                            Layout.fillWidth: true
-                            implicitHeight: k4Inner.implicitHeight + 16
-                            radius: 8
-                            color: k4Mouse.containsMouse ? pal.panelAlt : pal.panel
-                            border.width: 1
-                            border.color: pal.line
-                            RowLayout {
-                                id: k4Inner
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                spacing: 10
+                        spacing: 8
+                        Repeater {
+                            model: root.events.slice(0, 10)
+                            delegate: Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: evCol.implicitHeight + 18
+                                radius: 8
+                                color: pal.panelAlt
+                                border.width: 1
+                                border.color: pal.line
                                 ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 2
+                                    id: evCol
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.margins: 9
+                                    spacing: 4
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
-                                        Pill { text: k4Row.modelData.component || "通用"; tone: "muted" }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: k4Row.modelData.title || ""
-                                            color: pal.text
-                                            font.pixelSize: 13
-                                            font.weight: Font.DemiBold
-                                            elide: Text.ElideRight
+                                        Text { text: root.eventLabel(modelData.kind); color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                        Pill {
+                                            visible: !!modelData.status
+                                            text: modelData.status === "success" ? "成功" : (modelData.status === "failed" ? "失败" : (modelData.status === "blocked" ? "已阻断" : String(modelData.status || "")))
+                                            tone: modelData.status === "success" ? "ok" : (modelData.status === "failed" ? "fail" : "warn")
                                         }
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (k4Row.modelData.source === "seed" ? "预置案例" : "现场习得")
-                                              + " · " + (k4Row.attempts > 0 ? ("历史成功 " + k4Row.successes + "/" + k4Row.attempts + " (" + k4Row.rate + "%)") : "尚无运行记录")
-                                              + ((k4Row.modelData.recurrences || 0) > 0 ? (" · 复发 " + k4Row.modelData.recurrences + " 次") : "")
-                                        color: pal.faint
-                                        font.pixelSize: 11
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                                Pill {
-                                    visible: k4Row.modelData.degraded === true
-                                    text: "暂停自动采用"
-                                    tone: "fail"
-                                }
-                                Pill {
-                                    visible: k4Row.modelData.degraded !== true
-                                    text: k4Row.modelData.autoRepairable === true ? "可自动" : "人工处理"
-                                    tone: k4Row.modelData.autoRepairable === true ? "accent" : "blue"
-                                }
-                            }
-                            MouseArea {
-                                id: k4Mouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.open_case(k4Row.modelData)
-                            }
-                        }
-                    }
-
-                    Btn {
-                        visible: root.filteredCases().length > 5 && String(root.st.kbQuery || "").trim().length === 0
-                        text: root.expandK4Cases ? "收起案例列表" : ("展开全部 " + root.filteredCases().length + " 条案例")
-                        kind: "secondary"
-                        small: true
-                        onClicked: root.expandK4Cases = !root.expandK4Cases
-                    }
-                }
-            }
-
-            // 知识调用热力图（/api/knowledge/heatmap）
-            PanelBox {
-                visible: root.kb !== null || root.hm !== null || root.st.kbHeatmapLoading === true || (root.st.kbHeatmapError || "").length > 0
-                Layout.fillWidth: true
-                spacing: 10
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Icon { name: "activity"; color: pal.muted; size: 12 }
-                    ColumnLayout {
-                        spacing: 1
-                        Text { text: "知识调用热力图"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                        Text { text: "K1–K4 知识层 × 故障域 · 真实检索与文档引用统计"; color: pal.faint; font.pixelSize: 12 }
-                    }
-                    Item { Layout.fillWidth: true }
-                    SelectField {
-                        Layout.preferredWidth: 130
-                        options: root.dayOptions
-                        currentKey: root.st.kbHeatmapDays ? String(root.st.kbHeatmapDays) : "all"
-                        onPicked: function(key) { app.load_kb_heatmap(key === "all" ? "" : key); }
-                    }
-                    Btn {
-                        text: root.st.kbHeatmapLoading === true ? "加载中…" : "刷新热力图"
-                        kind: "secondary"
-                        small: true
-                        enabled: root.st.kbHeatmapLoading !== true
-                        onClicked: app.load_kb_heatmap(root.st.kbHeatmapDays || "")
-                    }
-                }
-                Callout {
-                    visible: (root.st.kbHeatmapError || "").length > 0 && root.hm === null
-                    Layout.fillWidth: true
-                    tone: "fail"
-                    symbol: "exclamationmark.triangle"
-                    text: "热力图加载失败：" + (root.st.kbHeatmapError || "")
-                }
-                EmptyState {
-                    visible: root.hm === null && root.st.kbHeatmapLoading !== true && (root.st.kbHeatmapError || "").length === 0
-                    Layout.fillWidth: true
-                    symbol: "activity"
-                    title: "暂无热力图数据"
-                    detail: "执行自检、代码诊断、知识检索或模型问答后会自动累积调用记录。"
-                }
-                RowLayout {
-                    visible: root.hm !== null
-                    Layout.fillWidth: true
-                    spacing: 8
-                    StatTile {
-                        label: "检索请求"
-                        value: String((root.hm && root.hm.totals && root.hm.totals.totalCalls) || 0)
-                        sub: "命中 " + ((root.hm && root.hm.totals && root.hm.totals.totalHits) || 0) + " 次 · 命中率 " + ((root.hm && root.hm.totals && root.hm.totals.hitRate !== null && root.hm.totals.hitRate !== undefined) ? (root.hm.totals.hitRate + "%") : "—")
-                    }
-                    StatTile {
-                        label: "真实文档引用"
-                        value: String((root.hm && root.hm.totals && root.hm.totals.totalCitations) || 0)
-                        sub: "累计引用次数"
-                    }
-                    StatTile {
-                        label: "覆盖条目"
-                        value: String((root.hm && root.hm.totals && root.hm.totals.uniqueTargets) || 0)
-                        sub: "活跃层 " + ((root.hm && root.hm.totals && root.hm.totals.activeLayers) || 0) + " / " + root.hmRows.length
-                    }
-                    StatTile {
-                        label: "单格峰值"
-                        value: String((root.hm && root.hm.totals && root.hm.totals.maxCellCalls) || 0)
-                        sub: "颜色越深检索越密集"
-                    }
-                }
-                ColumnLayout {
-                    id: heatMatrixCol
-                    visible: root.hm !== null && root.hmRows.length > 0 && root.hmCols.length > 0
-                    Layout.fillWidth: true
-                    spacing: 2
-                    readonly property real cellW: Math.max(46, Math.floor((heatMatrixCol.width - 112 - (root.hmCols.length + 1) * 2) / (root.hmCols.length + 1)))
-                    Row {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Text {
-                            width: 112
-                            height: 30
-                            text: "知识层 \\ 故障域"
-                            color: pal.faint
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        Repeater {
-                            model: root.hmCols
-                            delegate: Item {
-                                id: hmColHdr
-                                required property var modelData
-                                width: heatMatrixCol.cellW
-                                height: 30
-                                Text {
-                                    anchors.fill: parent
-                                    text: hmColHdr.modelData.label || hmColHdr.modelData.id || ""
-                                    color: pal.muted
-                                    font.pixelSize: 11
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    elide: Text.ElideRight
-                                }
-                                MouseArea {
-                                    id: hmColMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                }
-                                ToolTip.visible: hmColMouse.containsMouse && (hmColHdr.modelData.label || "").length > 0
-                                ToolTip.text: hmColHdr.modelData.label || hmColHdr.modelData.id || ""
-                            }
-                        }
-                        Text {
-                            width: heatMatrixCol.cellW
-                            height: 30
-                            text: "合计"
-                            color: pal.muted
-                            font.pixelSize: 11
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                    Repeater {
-                        model: root.hmRows
-                        delegate: Row {
-                            id: heatRow
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                width: 112
-                                height: 38
-                                text: modelData.shortLabel || modelData.label || modelData.id || ""
-                                color: pal.text
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                verticalAlignment: Text.AlignVCenter
-                                wrapMode: Text.Wrap
-                            }
-                            Repeater {
-                                model: root.hmCols
-                                delegate: Rectangle {
-                                    id: heatCellRect
-                                    required property var modelData
-                                    readonly property var cell: {
-                                        var h = root.hm;
-                                        return root.heatCell(heatRow.modelData.id, modelData.id);
-                                    }
-                                    readonly property real cellAlpha: (heatCellRect.cell && heatCellRect.cell.calls > 0) ? Math.max(0.14, Number(heatCellRect.cell.intensity || 0) * 0.8) : 0
-                                    readonly property color cellFg: root.heatCellInk(pal.panel, pal.accent, heatCellRect.cellAlpha)
-                                    width: heatMatrixCol.cellW
-                                    height: 38
-                                    radius: 4
-                                    color: "transparent"
-                                    border.width: 1
-                                    border.color: pal.line
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 4
-                                        visible: heatCellRect.cellAlpha > 0
-                                        color: pal.accent
-                                        opacity: heatCellRect.cellAlpha
-                                    }
-                                    Column {
-                                        anchors.centerIn: parent
-                                        spacing: 0
+                                        Btn {
+                                            visible: !!modelData.caseId
+                                            text: "查看案例：" + String(modelData.caseId || "")
+                                            kind: "ghost"
+                                            small: true
+                                            onClicked: root.openKnowledgeEntry("K4", String(modelData.caseId || ""), "kb_case", 0, [])
+                                        }
+                                        Item { Layout.fillWidth: true }
                                         Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: heatCellRect.cell && heatCellRect.cell.calls ? String(heatCellRect.cell.calls) : "·"
-                                            color: heatCellRect.cellFg
+                                            text: modelData.ts ? fmt.dateTimeIso(String(modelData.ts)) : ""
+                                            color: pal.muted
                                             font.pixelSize: 12
-                                            font.family: "Consolas"
-                                            font.weight: Font.DemiBold
-                                        }
-                                        Text {
-                                            visible: heatCellRect.cell && heatCellRect.cell.calls > 0
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: heatCellRect.cell && heatCellRect.cell.hitRate !== null && heatCellRect.cell.hitRate !== undefined ? (heatCellRect.cell.hitRate + "%") : ""
-                                            color: heatCellRect.cellFg
-                                            font.pixelSize: 11
-                                            font.family: "Consolas"
                                         }
                                     }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            var tops = (heatCellRect.cell && heatCellRect.cell.topCitations) || [];
-                                            if (tops.length > 0) {
-                                                var first = tops[0];
-                                                app.kb_inspect_source(
-                                                    heatRow.modelData.id,
-                                                    first.targetTitle || first.title || first.targetId || heatCellRect.modelData.label || "",
-                                                    first.targetId || first.id || ""
-                                                );
-                                            }
-                                            app.toast(
-                                                (heatRow.modelData.shortLabel || heatRow.modelData.id) + " × " + (heatCellRect.modelData.label || heatCellRect.modelData.id),
-                                                root.heatTip(heatRow.modelData, heatCellRect.modelData),
-                                                "info"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                width: heatMatrixCol.cellW
-                                height: 38
-                                radius: 4
-                                color: pal.panelAlt
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: {
-                                        var ls = root.heatLayerSummary(modelData.id);
-                                        return String(ls.calls || 0) + (ls.hitRate !== null && ls.hitRate !== undefined ? "\n" + ls.hitRate + "%" : "");
-                                    }
-                                    color: pal.muted
-                                    font.pixelSize: 11
-                                    font.family: "Consolas"
-                                    horizontalAlignment: Text.AlignHCenter
-                                }
-                            }
-                        }
-                    }
-                }
-                RowLayout {
-                    visible: root.hm !== null
-                    Layout.fillWidth: true
-                    spacing: 14
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 4
-                        Text { text: "高频引用条目（点击查看摘要）"; color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        Repeater {
-                            model: root.hm ? (root.hm.topItems || []).slice(0, 8) : []
-                            delegate: Rectangle {
-                                id: topItemRow
-                                required property var modelData
-                                readonly property string displayTitle: modelData.title || modelData.targetTitle || modelData.id || modelData.targetId || "—"
-                                readonly property string pageStr: root.formatPages(modelData)
-                                Layout.fillWidth: true
-                                implicitHeight: topItemTxt.implicitHeight + 8
-                                radius: 4
-                                color: topItemMouse.containsMouse ? pal.panelAlt : "transparent"
-                                Text {
-                                    id: topItemTxt
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    anchors.rightMargin: 4
-                                    text: "[" + (modelData.layer || "") + "] " + topItemRow.displayTitle + " · 引用 " + (modelData.calls || 0) + " 次" + (topItemRow.pageStr ? " · " + topItemRow.pageStr : "")
-                                    color: pal.text
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                                MouseArea {
-                                    id: topItemMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: app.kb_inspect_source(
-                                        topItemRow.modelData.layer || "",
-                                        topItemRow.displayTitle,
-                                        topItemRow.modelData.id || topItemRow.modelData.targetId || ""
-                                    )
-                                }
-                            }
-                        }
-                        Text {
-                            visible: !root.hm || (root.hm.topItems || []).length === 0
-                            text: "暂无引用记录"
-                            color: pal.faint
-                            font.pixelSize: 12
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 4
-                        Text {
-                            text: "最近引用记录" + (root.hm ? "（最近 " + ((root.hm.recentCitations || []).length) + " 条）" : "")
-                            color: pal.text
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                        }
-                        Repeater {
-                            model: root.hm ? (root.hm.recentCitations || []).slice(0, 10) : []
-                            delegate: ColumnLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 1
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 5
-                                    Pill { text: modelData.hit ? "命中" : "未命中"; tone: modelData.hit ? "ok" : "warn" }
-                                    Pill { text: modelData.layer || ""; tone: "muted" }
                                     Text {
+                                        visible: String(modelData.note || "").length > 0
                                         Layout.fillWidth: true
-                                        text: (modelData.targetTitle || modelData.targetId || "—") + (modelData.page ? " · p." + modelData.page : "")
-                                        color: pal.text
-                                        font.pixelSize: 12
-                                        elide: Text.ElideRight
+                                        text: String(modelData.note || "")
+                                        color: pal.muted
+                                        font.pixelSize: 13
+                                        wrapMode: Text.Wrap
                                     }
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: (modelData.ts ? fmt.dateTime(modelData.ts) : "") + " · " + (modelData.domainLabel || modelData.domain || "") + (modelData.query ? " · 「" + String(modelData.query).slice(0, 50) + "」" : "")
-                                    color: pal.faint
-                                    font.pixelSize: 11
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                        Text {
-                            visible: !root.hm || (root.hm.recentCitations || []).length === 0
-                            text: "执行自检、代码诊断或知识检索后这里会出现引用记录。"
-                            color: pal.faint
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
-            }
-
-            // loading / error / empty（不再因单接口失败永久转圈）
-            PanelBox {
-                visible: root.kb === null && root.catalog === null && root.hm === null
-                Layout.fillWidth: true
-                spacing: 8
-                RowLayout {
-                    visible: root.st.kbLoading === true || root.st.kbCatalogLoading === true
-                    spacing: 6
-                    Spinner { size: 10; color: pal.accent }
-                    Text { text: "正在加载知识库…"; color: pal.muted; font.pixelSize: 13 }
-                }
-                EmptyState {
-                    visible: root.st.kbLoading !== true && root.st.kbCatalogLoading !== true
-                    Layout.fillWidth: true
-                    symbol: "book"
-                    title: (root.st.kbError || root.st.kbCatalogError) ? "知识库加载失败" : "知识库暂未加载"
-                    detail: (root.st.kbError || root.st.kbCatalogError)
-                            ? String(root.st.kbError || root.st.kbCatalogError)
-                            : "请确认本地客户端服务已启动，然后点击上方刷新。"
-                }
-            }
-
-            // events panel
-            PanelBox {
-                visible: root.kb !== null && root.events.length > 0
-                Layout.fillWidth: true
-                spacing: 8
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Icon { name: "terminal"; color: pal.muted; size: 12 }
-                    ColumnLayout {
-                        spacing: 1
-                        Text { text: "修复历史记录"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                        Text { text: "记录每次修复尝试与经验更新结果"; color: pal.faint; font.pixelSize: 12 }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Pill { text: "最近 " + Math.min(12, root.events.length) + " 条"; tone: "muted" }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: root.events.slice(0, 12)
-                        delegate: RowLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 7
-                            Rectangle {
-                                width: 5; height: 5; radius: 3
-                                color: modelData.status === "failed" ? pal.red : (modelData.status === "success" ? pal.ok : pal.faint)
-                                Layout.alignment: Qt.AlignTop
-                                Layout.topMargin: 4
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 5
-                                    Text { text: root.eventLabel(modelData.kind); color: pal.text; font.pixelSize: 12; font.weight: Font.Medium }
-                                    Pill { visible: !!modelData.unitId; text: modelData.unitId || ""; tone: "muted" }
-                                    Pill {
-                                        visible: !!modelData.status
-                                        text: modelData.status === "success" ? "成功" : (modelData.status === "failed" ? "失败" : (modelData.status === "blocked" ? "已阻断" : (modelData.status || "")))
-                                        tone: modelData.status === "success" ? "ok" : modelData.status === "failed" ? "fail" : "warn"
-                                    }
-                                    Text {
-                                        visible: !!modelData.caseId
-                                        text: modelData.caseId || ""
-                                        color: pal.blue
-                                        font.pixelSize: 11
-                                        font.family: "Consolas"
-                                    }
-                                }
-                                Text {
-                                    text: (modelData.ts ? fmt.dateTimeIso(modelData.ts) : "") + ((modelData.durationMs || 0) > 0 ? ("  " + Math.floor(modelData.durationMs / 1000) + "s") : "")
-                                    color: pal.faint
-                                    font.pixelSize: 11
-                                    Layout.fillWidth: true
-                                }
-                                Text {
-                                    visible: (modelData.note || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: modelData.note || ""
-                                    color: pal.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
                                 }
                             }
                         }
