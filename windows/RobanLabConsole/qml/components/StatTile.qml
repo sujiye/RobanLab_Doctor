@@ -31,7 +31,7 @@ Rectangle {
             color: pal.text
             font.pixelSize: 22
             font.weight: Font.Bold
-            font.family: "Consolas"
+            font.family: /^[0-9A-Za-z\s.%+\-\/:—]+$/.test(root.value) ? "Consolas" : Qt.application.font.family
         }
         Text {
             width: parent.width

@@ -8,14 +8,17 @@ Rectangle {
 
     readonly property var st: app.stateStore.data
     readonly property var routes: [
+        { id: "inspect", title: "检测与标定", symbol: "activity" },
         { id: "kb", title: "知识库", symbol: "book" },
-        { id: "reports", title: "报告", symbol: "doc.text" },
-        { id: "calibration", title: "零位标定", symbol: "slider.horizontal.3" },
-        { id: "motion", title: "运动测试", symbol: "activity" },
-        { id: "diagnosis", title: "视觉诊断", symbol: "camera" },
-        { id: "safety", title: "安全规则", symbol: "shield" }
+        { id: "reports", title: "报告", symbol: "doc.text" }
     ]
     property string contextSessionId: ""
+
+    function routeActive(itemId) {
+        var r = root.st.route || "";
+        if (itemId === "inspect") return r === "motion" || r === "diagnosis" || r === "calibration";
+        return r === itemId;
+    }
 
     function badge(page) {
         if (page === "kb") {
@@ -219,7 +222,7 @@ Rectangle {
                 delegate: Rectangle {
                     id: navItem
                     required property var modelData
-                    readonly property bool active: root.st.route === navItem.modelData.id
+                    readonly property bool active: root.routeActive(navItem.modelData.id)
                     width: root.width
                     height: 30
                     color: "transparent"
@@ -294,6 +297,13 @@ Rectangle {
                 spacing: 6
                 Btn { iconName: root.st.settings.theme === "light" ? "moon" : "sun.max"; kind: "ghost"; small: true; onClicked: app.toggle_theme() }
                 Btn { iconName: "gearshape"; kind: "ghost"; small: true; onClicked: app.open_sheet("settings") }
+                Btn {
+                    text: "操作安全须知"
+                    iconName: "shield"
+                    kind: root.st.route === "safety" ? "secondary" : "ghost"
+                    small: true
+                    onClicked: app.navigate("safety")
+                }
                 Item { Layout.fillWidth: true }
                 Text { text: "v2.0"; color: pal.faint; font.pixelSize: 11; font.family: "Consolas" }
             }

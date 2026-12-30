@@ -43,7 +43,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "API Key 仅驻留在本机客户端服务进程内存中，不写入磁盘、偏好、报告或知识库；关闭本地服务后需重新输入，环境变量密钥会自动读取。"
+            text: "API Key 仅保存在本机运行中的服务端内存中，关闭服务后清除；环境变量中配置的密钥会自动加载。"
         }
 
         LabeledField {
@@ -124,16 +124,9 @@ ScrollView {
             text: scroll.test && scroll.test.ok !== true ? ("连通失败：" + (scroll.test.error || "未知错误")) : ""
         }
 
-        Callout {
-            Layout.fillWidth: true
-            tone: "warn"
-            symbol: "exclamationmark.triangle"
-            text: "发送给模型的上下文不包含机器人 IP 与主机名，知识库与报告内容会自动做 IPv4 脱敏。"
-        }
-
         Text {
             Layout.fillWidth: true
-            text: "模型可自主调用只读工作流、靶向实测、代码诊断与 SSH 查询工具取证，高危命令与真实修复均需人工逐次确认。"
+            text: "接入模型后可辅助调用只读探测、代码诊断与知识检索工具，高风险命令与写入操作均需确认后执行。"
             color: pal.faint
             font.pixelSize: 12
             wrapMode: Text.Wrap

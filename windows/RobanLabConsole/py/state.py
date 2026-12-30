@@ -4,7 +4,7 @@ import threading
 import traceback
 import warnings
 from pathlib import Path
-from PySide6.QtCore import QCoreApplication, QObject, Property, Signal, QTimer, QThread, Qt
+from PySide6.QtCore import QCoreApplication, QObject, Property, Signal, Slot, QTimer, QThread, Qt
 from PySide6.QtQml import QQmlPropertyMap
 from api import APIClient
 from formatting import now_ms
@@ -105,9 +105,14 @@ class AppState(
             "modelSaving": False,
             "modelTestBusy": False,
             "kb": None,
+            "kbLoading": False,
+            "kbError": "",
             "kbCatalog": None,
+            "kbCatalogLoading": False,
+            "kbCatalogError": "",
             "kbHeatmap": None,
             "kbHeatmapLoading": False,
+            "kbHeatmapError": "",
             "kbHeatmapDays": "",
             "kbSearchQuery": "",
             "kbSearchResult": None,
@@ -124,6 +129,7 @@ class AppState(
             "reports": [],
             "reportContent": None,
             "reportID": None,
+            "reportError": "",
             "calibrationData": None,
             "artifactPath": "",
             "artifactText": "",
@@ -134,6 +140,7 @@ class AppState(
             "runList": [],
             "currentRunID": None,
             "route": "chat",
+            "lastInspectRoute": "motion",
             "calTab": "calibrate",
             "composerText": "",
             "pendingImages": [],
@@ -348,8 +355,9 @@ class AppState(
         active = self.active_session()
         runs = s.get("runs", {})
         running = next((r for r in runs.values() if r.get("status") == "running"), None)
+        motion_exec = bool((s.get("motion") or {}).get("executing"))
         s["activeSession"] = active
-        s["hasRunningRun"] = running is not None
+        s["hasRunningRun"] = (running is not None) or motion_exec
         s["runningRun"] = running
         s["currentRun"] = runs.get(s.get("currentRunID"))
         s["approvalPlan"] = active.get("lastPlan") if active else None
@@ -367,8 +375,11 @@ class AppState(
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------ toast
+    @Slot(str)
+    @Slot(str, str)
+    @Slot(str, str, str)
     def toast(self, title, message="", tone="info"):
-        item = {"id": new_id(), "title": str(title or ""), "message": str(message or ""), "tone": tone}
+        item = {"id": new_id(), "title": str(title or ""), "message": str(message or ""), "tone": str(tone or "info")}
         self.s["toasts"].append(item)
         self.notify()
         QTimer.singleShot(4500, lambda i=item["id"]: self._remove_toast(i))

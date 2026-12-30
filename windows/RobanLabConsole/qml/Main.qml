@@ -10,11 +10,87 @@ Rectangle {
     id: root
     color: pal.bg
     readonly property var st: app.stateStore.data
+    readonly property bool motionExecuting: !!(root.st.motion && root.st.motion.executing === true)
+    readonly property real motionBannerHeight: root.motionExecuting ? Math.max(44, globalMotionRow.implicitHeight + 15) : 0
 
     BlueprintBackground { anchors.fill: parent; z: 0 }
 
+    // 跨页面常驻运动执行与紧急取消条（挂载在 Overlay.overlay 且 z: 9999，高于任意模态 Popup/Sheet，确保一键急停）
+    Popup {
+        id: globalMotionBanner
+        objectName: "globalMotionBanner"
+        parent: Overlay.overlay || root
+        visible: root.motionExecuting
+        modal: false
+        focus: false
+        dim: false
+        closePolicy: Popup.NoAutoClose
+        x: 0
+        y: 0
+        width: parent ? parent.width : root.width
+        height: root.motionBannerHeight
+        padding: 0
+        z: 9999
+        background: Rectangle {
+            color: pal.mode === "dark" ? "#3A1816" : "#FCEAE8"
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: pal.red
+            }
+        }
+        contentItem: Item {
+            implicitHeight: globalMotionRow.implicitHeight + 14
+            RowLayout {
+                id: globalMotionRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 10
+                Spinner { size: 12; color: pal.red }
+                Text {
+                    Layout.fillWidth: true
+                    text: "运动测试运行中："
+                          + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前计划")
+                          + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 已发出取消请求，等待停止…" : "")
+                    color: pal.text
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Btn {
+                    visible: root.st.route !== "motion"
+                    text: "查看运动页"
+                    kind: "secondary"
+                    small: true
+                    onClicked: {
+                        if (root.st.sheet) app.close_sheet();
+                        app.navigate("motion");
+                    }
+                }
+                Btn {
+                    objectName: "globalMotionCancelBtn"
+                    text: (root.st.motion && root.st.motion.canceling === true) ? "正在中止…" : "立即取消运动"
+                    kind: "danger"
+                    small: true
+                    iconName: "xmark.circle"
+                    enabled: !!(root.st.motion && root.st.motion.executing === true && root.st.motion.canceling !== true)
+                    onClicked: app.motion_cancel()
+                }
+            }
+        }
+    }
+
     RowLayout {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.topMargin: root.motionBannerHeight
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         spacing: 0
         z: 1
 
@@ -115,11 +191,16 @@ Rectangle {
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton }
         Loader {
             id: sheetLoader
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: root.motionBannerHeight / 2
             active: root.st.sheet !== null && root.st.sheet !== undefined
             sourceComponent: sheetComp
             onLoaded: {
-                if (item) item.kind = root.st.sheet;
+                if (item) {
+                    item.kind = root.st.sheet;
+                    item.bannerH = Qt.binding(function() { return root.motionBannerHeight; });
+                }
             }
         }
         Connections {

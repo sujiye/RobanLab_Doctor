@@ -7,7 +7,6 @@ ResultCard {
     property var result: ({})
     readonly property var safety: L.obj(result.safety)
     readonly property bool approved: safety.approved === true
-    readonly property var rules: L.obj(safety.rules)
     readonly property var violations: L.list(safety.violations)
     readonly property var motion: L.list(safety.motionActions)
     readonly property var actions: L.list(safety.actions)
@@ -16,32 +15,21 @@ ResultCard {
     symbol: "shield"
     tone: approved ? "accent" : "fail"
     title: "安全审查"
-    sub: "每次运行前由代码重新校验安全红线规则"
+    sub: approved ? "本次操作已通过执行前安全检查" : "存在需要处理的安全阻断项"
     pills: [{ text: approved ? "已通过" : "已阻断", tone: approved ? "ok" : "fail" }]
     bodySpacing: 8
 
-    ColumnLayout {
+    KVRow {
         Layout.fillWidth: true
-        spacing: 4
-        KVRow { Layout.fillWidth: true; key: "规则文件"; value: root.shortPath(root.rules.path); mono: true }
-        KVRow {
-            Layout.fillWidth: true
-            key: "SHA-256"
-            mono: true
-            value: {
-                var s = String(root.rules.sha256 || "");
-                return s.length > 0 ? s.slice(0, 24) + "…" : "";
-            }
-        }
-        KVRow { Layout.fillWidth: true; key: "读取时间"; value: root.rules.loadedAt ? fmt.dateTimeIso(root.rules.loadedAt) : "—" }
-        KVRow { Layout.fillWidth: true; key: "执行模式"; value: root.safety.execute === true ? "真实执行" : "计划 / 安全演练" }
+        key: "执行模式"
+        value: root.safety.execute === true ? "真实执行" : "计划预演"
     }
 
     Callout {
         visible: root.motion.length > 0
         Layout.fillWidth: true
         tone: "warn"
-        text: "包含 " + root.motion.length + " 个运动动作。必须逐次批准并给出立即停止方式。"
+        text: "包含 " + root.motion.length + " 个运动动作，需逐次确认并填写现场停止方式。"
         symbol: "exclamationmark.triangle"
     }
 
@@ -49,7 +37,7 @@ ResultCard {
         visible: root.actions.length > 0
         Layout.fillWidth: true
         spacing: 3
-        SectionTitle { symbol: "lock"; text: "动作分类" }
+        SectionTitle { symbol: "lock"; text: "受影响动作" }
         Repeater {
             model: root.actions.slice(0, 8)
             delegate: RowLayout {
@@ -68,7 +56,7 @@ ResultCard {
                 Pill { visible: actRow.modelData.forbidden === true; text: "禁止"; tone: "fail" }
                 Pill { visible: actRow.modelData.forbidden !== true && actRow.modelData.motion === true; text: "运动"; tone: "orange" }
                 Pill { visible: actRow.modelData.forbidden !== true && actRow.modelData.motion !== true && actRow.modelData.allowed === true; text: "允许"; tone: "ok" }
-                Pill { visible: actRow.modelData.forbidden !== true && actRow.modelData.motion !== true && actRow.modelData.allowed !== true; text: "未授权"; tone: "warn" }
+                Pill { visible: actRow.modelData.forbidden !== true && actRow.modelData.motion !== true && actRow.modelData.allowed !== true; text: "待授权"; tone: "warn" }
             }
         }
     }
@@ -80,12 +68,7 @@ ResultCard {
         symbol: "xmark.circle"
         text: {
             var text = root.violations.map(function (v) { return (v.action || "动作") + "：" + (v.reason || ""); }).join("；");
-            return "违规 " + root.violations.length + " 项：" + text;
+            return "阻断 " + root.violations.length + " 项：" + text;
         }
-    }
-
-    function shortPath(path) {
-        var parts = String(path || "ATTENTION/ATTENTION.md").split("/");
-        return parts.slice(-2).join("/");
     }
 }

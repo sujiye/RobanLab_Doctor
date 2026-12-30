@@ -70,8 +70,8 @@ ScrollView {
             tone: scroll.motion.length > 0 ? "fail" : "warn"
             symbol: "exclamationmark.triangle"
             text: scroll.motion.length > 0
-                  ? "这一步会真正让机器人运动。请确认机器人已支撑、动作范围/速度/时长和现场人员，并按下方要求逐次批准、填写立即停止方式。"
-                  : "这一步会真正接触机器人。白名单动作不会让关节运动，但会改变机器人上的进程状态。执行前请确认现场安全。"
+                  ? "本计划包含关节运动操作。请确认机器人已支撑、周边净空且现场人员就位，并填写立即停止方式。"
+                  : "本计划将对机器人执行恢复操作并随后复检，请确认现场状态后继续。"
         }
 
         SectionTitle { symbol: "bolt"; text: "将执行的动作" }
@@ -202,7 +202,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "checkmark.shield"
-            text: "服务端会再次校验：计划必须在 20 分钟内、机器人地址一致、没有阻断或违规项且已勾选确认。任何一项不满足都会拒绝执行，本计划只会被消费一次。"
+            text: "确认后将核对计划有效期与目标机器人状态，按列表顺序执行并自动复检。"
         }
     }
 }

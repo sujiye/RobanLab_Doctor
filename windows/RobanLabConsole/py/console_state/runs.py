@@ -172,6 +172,8 @@ class RunsMixin:
         safety = plan.get("safety") or {}
         return safety.get("approved") is False or bool(safety.get("violations"))
 
+    @Slot(str)
+    @Slot(str, str)
     @Slot(str, str, 'QVariant', 'QVariant', str)
     def start_action_run(self, action, mode=None, params=None, approval=None, scenario=None):
         if self.s.get("hasRunningRun"):
@@ -187,7 +189,7 @@ class RunsMixin:
             return
         att = self.s.get("attention") or {}
         if needs_robot and att.get("ok") is not True:
-            self.toast("ATTENTION 不可读取", "所有机器人操作已被阻止", "fail")
+            self.toast("安全配置读取失败", "请刷新状态或联系管理员", "fail")
             return
         sid = session["id"]
         settings = {"concurrency": self.settings.get("concurrency", 3)}

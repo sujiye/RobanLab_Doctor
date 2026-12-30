@@ -9,7 +9,7 @@ Rectangle {
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
     readonly property var robots: {
-        var list = (active && Array.isArray(active.robots)) ? active.robots : [];
+        var list = (active && active.robots && active.robots.length) ? active.robots : [];
         if (!list.length && robot) list = [robot];
         return list;
     }
@@ -34,8 +34,8 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: root.st.route === "chat" ? ((root.active && root.active.title) || "会话") : ({
-                    "kb": "知识库", "reports": "报告", "calibration": "零位标定",
-                    "motion": "运动测试", "diagnosis": "视觉诊断", "safety": "安全规则"
+                    "kb": "知识库", "reports": "报告", "calibration": "检测与标定 · 零位标定",
+                    "motion": "检测与标定 · 运动测试", "diagnosis": "检测与标定 · 视觉诊断", "safety": "操作安全须知"
                 }[root.st.route] || "会话")
                 color: pal.text
                 font.pixelSize: 16
@@ -47,10 +47,10 @@ Rectangle {
                     "chat": "对话诊断 · 工具取证与受控操作",
                     "kb": "K1–K4 分层领域知识与检索统计",
                     "reports": "单机体检、多机对比与标定报告",
-                    "calibration": "人工在环零位测量与偏移复检",
+                    "calibration": "零位测量、偏移补丁生成与复检",
                     "motion": "22 关节标准动作与降级验机",
-                    "diagnosis": "现场主诉、实拍照片与只读探测交叉分析",
-                    "safety": "最高优先级安全红线与分级确认门禁"
+                    "diagnosis": "现场主诉、实拍照片与运行数据交叉分析",
+                    "safety": "实验室操作安全须知与风险确认分级"
                 }[root.st.route] || "Roban 机器人桌面诊断控制台")
                 color: pal.muted
                 font.pixelSize: 12
@@ -84,15 +84,16 @@ Rectangle {
             }
         }
 
-        // ATTENTION pill
+        // 安全规则异常告警（正常态不常驻显示）
         Item {
-            implicitWidth: attPill.implicitWidth
-            implicitHeight: attPill.implicitHeight
+            visible: root.st.attention !== null && root.st.attention !== undefined && root.st.attention.ok === false
+            implicitWidth: visible ? attPill.implicitWidth : 0
+            implicitHeight: visible ? attPill.implicitHeight : 0
             Pill {
                 id: attPill
-                text: (root.st.attention && root.st.attention.ok === true) ? "安全规则 ✓" : "安全规则 ×"
-                tone: (root.st.attention && root.st.attention.ok === true) ? "accent" : "fail"
-                symbol: "shield"
+                text: "安全配置异常"
+                tone: "fail"
+                symbol: "exclamationmark.triangle"
             }
             MouseArea {
                 anchors.fill: parent
@@ -107,6 +108,7 @@ Rectangle {
             implicitHeight: modelPill.implicitHeight
             Pill {
                 id: modelPill
+                maxTextWidth: 150
                 text: {
                     if (!root.model) return "模型";
                     if (root.model.configured) return root.model.model || "模型";
@@ -128,6 +130,7 @@ Rectangle {
             implicitHeight: robotPill.implicitHeight
             Pill {
                 id: robotPill
+                maxTextWidth: 140
                 text: root.robots.length > 1 ? (root.robots.length + " 台已连接") : (root.robot ? root.robot.host : "未连接")
                 tone: root.robots.length > 0 ? "ok" : "muted"
                 symbol: "wifi"

@@ -31,7 +31,7 @@ ColumnLayout {
         tone: root.planBlocked ? "fail" : "orange"
         title: "零位标定 · ID" + (root.joint !== undefined && root.joint !== null ? String(root.joint) : "—")
         sub: (root.pick(root.plan ? root.plan.layer : null, root.measurement ? root.measurement.layer : null) || "pose")
-             + " 层 · 人工在环 · " + (root.measurement && root.measurement.source === "phone" ? "手机测量" : "人工测量")
+             + " 层 · 人工确认 · " + (root.measurement && root.measurement.source === "phone" ? "手机测量" : "人工测量")
         pills: [{ text: root.planBlocked ? "已阻断" : "仅计算偏移", tone: root.planBlocked ? "fail" : "orange" }]
         bodySpacing: 6
 
@@ -74,10 +74,10 @@ ColumnLayout {
         Layout.fillWidth: true
         symbol: "bolt"
         tone: "amber"
-        title: "候选 offset 已生成"
+        title: "零位偏移补丁已生成"
         sub: (root.offset ? (root.offset.layer || "pose") : "pose") + " 层 · ID"
              + (root.offset && root.offset.jointId !== undefined && root.offset.jointId !== null ? String(root.offset.jointId) : "—")
-             + " · 只生成补丁，不写机器人"
+             + " · 已生成偏移补丁与应用脚本"
         pills: [{ text: "需人工应用", tone: "orange" }]
         bodySpacing: 10
 
@@ -125,9 +125,9 @@ ColumnLayout {
             spacing: 4
             Repeater {
                 model: [
-                    "由你审阅 " + fmt.fileName(root.offset ? (root.offset.applyScriptPath || "") : "") + "，在机器人上手动运行。",
-                    "手动重启 BodyHub（或在厂家流程下重新加载 offset）。agent 不会重启。",
-                    "把关节放回同一参考姿态，再运行 offset 复检并人工目视确认。"
+                    "在机器人上审阅并运行 " + fmt.fileName(root.offset ? (root.offset.applyScriptPath || "") : "") + " 应用偏移补丁。",
+                    "重启 BodyHub 或按厂家流程重新加载 offset 配置。",
+                    "将关节回到参考姿态，运行 offset 复检并现场核对机械角度。"
                 ]
                 delegate: RowLayout {
                     id: stepRow
@@ -163,7 +163,7 @@ ColumnLayout {
             ArtifactButton { path: root.offset ? (root.offset.patchPath || "") : ""; label: "候选 offset 补丁" }
             ArtifactButton {
                 path: root.offset ? (root.offset.applyScriptPath || "") : ""
-                label: "人工 apply 脚本（agent 不执行）"
+                label: "手动应用脚本（apply-offset）"
                 symbol: "terminal"
             }
         }
@@ -206,7 +206,7 @@ ColumnLayout {
         Callout {
             Layout.fillWidth: true
             tone: "info"
-            text: "offset 数值匹配不等于机械零点正确：仍需人工在参考姿态复测实际角度。"
+            text: "数值匹配后，请在参考姿态下目视复核关节机械位置。"
             symbol: "eye"
         }
     }

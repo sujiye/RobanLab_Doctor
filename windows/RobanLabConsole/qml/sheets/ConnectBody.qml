@@ -10,7 +10,7 @@ ScrollView {
     readonly property var robot: st.activeSession ? (st.activeSession.robot || null) : null
     readonly property var robots: {
         var a = st.activeSession;
-        var list = (a && Array.isArray(a.robots)) ? a.robots : [];
+        var list = (a && a.robots && a.robots.length) ? a.robots : [];
         if (!list.length && robot) list = [robot];
         return list;
     }
@@ -116,7 +116,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "shield"
-            text: "地址与凭据仅驻留在当前会话内存，不写入知识库、报告或本地偏好；断开连接或退出客户端即清除。支持同时连接最多 8 台机器人：保留已连接设备，继续填写新 IP 即可追加；同一 IP / 编号会原地更新。"
+            text: "连接地址与临时密码仅保存在当前会话内存中，断开连接或关闭客户端后清除。支持同时连接最多 8 台机器人：保留已连接设备，继续填写新 IP 即可追加；同一 IP / 编号会原地更新。"
         }
 
         // 台账快捷选择与机器人编号（支持动态 IP 换址同步）
@@ -364,7 +364,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "info"
             symbol: "lock"
-            text: "认证顺序：优先尝试本机 SSH 免密公钥；若尚未安装公钥，则按需使用上方临时密码或本地 .env / 环境变量中配置的实验室口令，建议勾选安装公钥以彻底免密。"
+            text: "优先使用本机 SSH 公钥免密连接；也可输入临时密码或读取本地 .env 配置，勾选安装公钥后即可免密重连。"
         }
     }
 }

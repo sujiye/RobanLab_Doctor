@@ -38,7 +38,7 @@ Rectangle {
                 symbol: root.proposal.safe === false ? "exclamationmark.triangle" : "sparkles"
             }
             Item { Layout.fillWidth: true }
-            Text { text: "模型只提议，不执行"; color: pal.faint; font.pixelSize: 11 }
+            Text { text: "建议操作"; color: pal.faint; font.pixelSize: 11 }
         }
         SelectableText {
             visible: (root.proposal.reason || "").length > 0
@@ -116,10 +116,10 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: root.isCodeRepair
-                  ? "按钮只会生成只读 Diff 预览；写入前还需再次确认，模型不会直接改文件。"
+                  ? "点击后进入代码差异预览，确认后再写入并执行静态复测。"
                   : (root.isExecConfirm
-                     ? "按钮会打开人工确认弹窗；只有你勾选确认后才执行这一次。"
-                     : "按钮会进入客户端安全流程（连接/计划/审批）；模型不会自动运行。")
+                     ? "点击后打开确认窗口，确认后再执行该命令。"
+                     : "点击后进入对应检测或配置流程。")
             color: pal.faint
             font.pixelSize: 11
             wrapMode: Text.Wrap

@@ -5,23 +5,23 @@ from PySide6.QtGui import QColor
 
 LIGHT = {
     "bg": "#F3F3EA", "panel": "#FBFBF4", "panelAlt": "#EEEEE2",
-    "text": "#15180F", "muted": "#5D6350", "faint": "#8A8F7B",
-    "line": "#D5D6C6", "lineStrong": "#B9BBA7",
+    "text": "#15180F", "muted": "#4F5544", "faint": "#5F6552",
+    "line": "#B5B7A2", "lineStrong": "#8E917B",
     "accent": "#C5E801", "accentFg": "#4C7A1E", "accentInk": "#101400",
-    "orange": "#FF5C00", "red": "#C93A2B", "amber": "#B97E00",
+    "orange": "#B83E00", "red": "#C93A2B", "amber": "#8C5A00",
     "blue": "#2F5C9E", "violet": "#6A4FA3",
-    "ok": "#4C7A1E", "warn": "#B97E00", "unknown": "#2F5C9E",
+    "ok": "#4C7A1E", "warn": "#8C5A00", "unknown": "#2F5C9E",
     "terminalBg": "#15180F", "terminalText": "#DCE3C8",
 }
 
 DARK = {
     "bg": "#0D0F0B", "panel": "#15180F", "panelAlt": "#1B1F15",
-    "text": "#ECEEDF", "muted": "#9DA38D", "faint": "#6E7462",
-    "line": "#2B3020", "lineStrong": "#3D432F",
+    "text": "#ECEEDF", "muted": "#A8AE98", "faint": "#8B927D",
+    "line": "#444B34", "lineStrong": "#636C4D",
     "accent": "#C5E801", "accentFg": "#C5E801", "accentInk": "#101400",
-    "orange": "#FF5C00", "red": "#E05A4C", "amber": "#D9A62E",
+    "orange": "#FF7A33", "red": "#E6675A", "amber": "#E0B341",
     "blue": "#7EA3D8", "violet": "#A88BD4",
-    "ok": "#9DBE5A", "warn": "#D9A62E", "unknown": "#7EA3D8",
+    "ok": "#9DBE5A", "warn": "#E0B341", "unknown": "#7EA3D8",
     "terminalBg": "#0A0C08", "terminalText": "#DCE3C8",
 }
 

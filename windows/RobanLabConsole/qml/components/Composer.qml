@@ -107,17 +107,26 @@ Item {
                 spacing: 6
 
                 RowLayout {
-                    visible: root.st.hasRunningRun && root.running !== null
+                    visible: root.st.hasRunningRun
                     Layout.fillWidth: true
                     spacing: 6
                     Spinner { size: 10; color: pal.accent }
                     Text {
-                        text: root.running ? ("正在运行：" + root.running.label) : ""
+                        text: root.running
+                            ? ("正在运行：" + root.running.label)
+                            : ((root.st.motion && root.st.motion.executing)
+                                ? ("运动测试运行中：" + (root.st.motion.executingTestId || "当前计划"))
+                                : "任务运行中…")
                         color: pal.muted
                         font.pixelSize: 12
                     }
                     Item { Layout.fillWidth: true }
-                    Btn { text: "停止运行…"; kind: "ghost"; small: true; onClicked: app.request_cancel_run() }
+                    Btn {
+                        text: (root.st.motion && root.st.motion.executing && root.running === null) ? "立即取消运动" : "停止运行…"
+                        kind: "ghost"
+                        small: true
+                        onClicked: (root.st.motion && root.st.motion.executing && root.running === null) ? app.motion_cancel() : app.request_cancel_run()
+                    }
                 }
 
                 RowLayout {

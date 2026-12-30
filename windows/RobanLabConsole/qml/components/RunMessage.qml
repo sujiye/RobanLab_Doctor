@@ -22,8 +22,8 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 8
         Icon {
-            name: root.run && root.run.status === "running" ? "hourglass" : "waveform.path.ecg"
-            color: root.run && root.run.status === "running" ? pal.accent : pal.muted
+            name: root.run && root.run.status === "running" ? "clock" : "waveform.path.ecg"
+            color: root.run && root.run.status === "running" ? pal.accentFg : pal.muted
             size: 11
         }
         Text {
@@ -36,13 +36,6 @@ ColumnLayout {
         Pill {
             text: root.run && root.run.status === "running" ? "运行中" : ((root.run && root.run.status === "completed") ? "完成" : "失败")
             tone: root.run && root.run.status === "running" ? "accent" : ((root.run && root.run.status === "completed") ? "ok" : "fail")
-        }
-        Text {
-            visible: !!(root.run && root.run.rules && root.run.rules.sha256)
-            text: root.run && root.run.rules && root.run.rules.sha256 ? ("rules " + String(root.run.rules.sha256).slice(0, 8)) : ""
-            color: pal.faint
-            font.pixelSize: 11
-            font.family: "Consolas"
         }
         Item { Layout.fillWidth: true }
         Text {

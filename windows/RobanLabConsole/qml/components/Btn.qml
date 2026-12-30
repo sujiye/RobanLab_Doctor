@@ -9,15 +9,16 @@ Rectangle {
     property bool small: false
     signal clicked()
 
-    readonly property color fg: kind === "primary" || kind === "amber" ? pal.accentInk
+    readonly property color fg: kind === "primary" ? pal.accentInk
+        : kind === "amber" ? (pal.mode === "dark" ? pal.accentInk : "#ffffff")
         : kind === "danger" ? "#ffffff" : pal.text
     readonly property color bgColor: kind === "primary" ? pal.accent
         : kind === "amber" ? pal.orange
-        : kind === "danger" ? pal.red
+        : kind === "danger" ? (pal.mode === "dark" ? "#B83226" : pal.red)
         : kind === "secondary" ? pal.panel : "transparent"
     readonly property color bdColor: kind === "primary" ? pal.accent
         : kind === "amber" ? pal.orange
-        : kind === "danger" ? pal.red
+        : kind === "danger" ? (pal.mode === "dark" ? "#B83226" : pal.red)
         : kind === "secondary" ? pal.lineStrong : "transparent"
     readonly property real hpad: small ? 10 : 14
     readonly property real vpad: small ? 5 : 7

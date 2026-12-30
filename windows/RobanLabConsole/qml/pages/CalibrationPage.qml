@@ -67,15 +67,16 @@ Item {
             width: Math.min(1180, scroll.availableWidth - 36)
             spacing: 12
 
+            InspectSubNav { Layout.fillWidth: true }
+
             PageHeader {
                 Layout.fillWidth: true
                 kicker: "CALIBRATION"
-                title: "零位标定"
-                desc: "软件读不到机械零位。这里只做“人工测量 + 自动计算 + 生成补丁”，apply 和重启 BodyHub 必须由你手动完成。"
+                title: "关节零位与偏移标定"
+                desc: "结合人工或手机测量计算关节零位偏移量，生成偏移补丁脚本并支持标定后复检。"
                 Row {
                     spacing: 6
                     Btn { text: "刷新产物"; kind: "secondary"; small: true; onClicked: app.load_calibration(true) }
-                    Btn { text: "安全边界"; kind: "ghost"; small: true; onClicked: app.navigate("safety") }
                 }
             }
 
@@ -83,7 +84,7 @@ Item {
             Row {
                 spacing: 4
                 Btn {
-                    text: "零位标定"; iconName: "slider.horizontal.3"; small: true
+                    text: "偏移计算"; iconName: "slider.horizontal.3"; small: true
                     kind: root.calTab === "calibrate" ? "primary" : "secondary"
                     onClicked: app.set_ui("calTab", "calibrate")
                 }
@@ -120,10 +121,10 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text { Layout.fillWidth: true; text: "生成候选 offset"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
-                            Text { Layout.fillWidth: true; text: "只读取 offset 与生成补丁，不写机器人"; color: pal.faint; font.pixelSize: 12  }
+                            Text { Layout.fillWidth: true; text: "生成零位偏移补丁"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                            Text { Layout.fillWidth: true; text: "计算零位偏差并生成偏移补丁与手动应用脚本"; color: pal.faint; font.pixelSize: 12  }
                         }
-                        Pill { text: "人工在环"; tone: "orange" }
+                        Pill { text: "人工确认"; tone: "orange" }
                     }
 
                     LabeledField {
@@ -272,16 +273,9 @@ Item {
 
                     Btn {
                         Layout.fillWidth: true
-                        text: "生成候选 offset"
+                        text: "生成零位偏移补丁"
                         kind: "amber"
                         onClicked: app.submit_calibration()
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: "不会写 offset、不会重启 BodyHub、不会让关节运动"
-                        color: pal.faint
-                        font.pixelSize: 11
                     }
                 }
 
@@ -327,7 +321,7 @@ Item {
                             Layout.fillWidth: true
                             symbol: "slider.horizontal.3"
                             title: "还没有标定结果"
-                            detail: "在左侧选择关节并填写期望/实测角度，生成候选 offset；过程不会写机器人。"
+                            detail: "在左侧选择关节并填写期望与实测角度，计算偏差并生成候选 offset 补丁。"
                         }
                     }
 
@@ -343,10 +337,10 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
-                                Text { Layout.fillWidth: true; text: "apply 之后复检"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
-                                Text { Layout.fillWidth: true; text: "只读读取当前 offset 并比对；不校验机械真值"; color: pal.faint; font.pixelSize: 12  }
+                                Text { Layout.fillWidth: true; text: "应用补丁后复检"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold  }
+                                Text { Layout.fillWidth: true; text: "读取当前 offset 并核对是否与目标值一致"; color: pal.faint; font.pixelSize: 12  }
                             }
-                            Pill { text: "人工在环"; tone: "orange" }
+                            Pill { text: "人工确认"; tone: "orange" }
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -487,7 +481,7 @@ Item {
                         Callout {
                             Layout.fillWidth: true
                             tone: "warn"
-                            text: "控制读不是运动。只执行 StateJump setStatus → reset 刷新缓存，不发布运动、不改扭矩；但会短暂占用 BodyHub 状态机，每次都必须由你批准。"
+                            text: "读取时将短暂刷新 22 个关节角度并自动释放状态机，每一步均需现场确认机器人已支撑稳固。"
                             symbol: "exclamationmark.triangle"
                         }
                         ColumnLayout {
@@ -694,7 +688,7 @@ Item {
                         Callout {
                             Layout.fillWidth: true
                             tone: "info"
-                            text: "手机页面只做人工测量辅助：手机要固定、画面要有基座参考线；手持单张照片不能当绝对零位真值。"
+                            text: "测量时请固定手机并确保画面包含基座参考线，便于计算相对角度并用于标定参考。"
                             symbol: "info.circle"
                         }
                     }

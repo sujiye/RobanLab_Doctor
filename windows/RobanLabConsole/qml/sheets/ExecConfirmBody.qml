@@ -29,7 +29,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "fail"
             symbol: "exclamationmark.triangle"
-            text: "这是一条需要人工批准的高危命令。ATTENTION 规则 2/4：只有你本人确认理解命令内容、影响范围和风险后才可执行；涉及运动/状态切换时必须先确认机器人已支撑、现场有人能按急停，并知道如何立即停止。"
+            text: "这是一条高风险命令，请确认已理解命令内容与影响范围后再执行；如涉及运动或状态切换，请先确认机器人已支撑稳固且现场监护人与急停就绪。"
         }
 
         PanelBox {
@@ -83,7 +83,7 @@ ScrollView {
             }
             Text {
                 Layout.fillWidth: true
-                text: "命令会在当前已连接的机器人上通过 SSH 执行一次；不会改动服务端白名单或 ATTENTION 规则。"
+                text: "确认后将在当前已连接机器人上执行一次，执行完成后在下方显示输出。"
                 color: pal.faint
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -94,7 +94,7 @@ ScrollView {
             checked: scroll.ack
             enabled: !scroll.busy && !scroll.done
             title: "我已阅读上述命令，并确认由我个人批准执行这一次"
-            subtitle: "批准仅对本次命令有效；执行中使用远端 timeout 限时，输出会以只读方式显示在下方。"
+            subtitle: "批准仅对本次命令有效，执行完成后在下方显示输出。"
             onToggled: function (value) { app.set_exec_ack(value) }
         }
 
@@ -102,7 +102,7 @@ ScrollView {
             visible: scroll.busy
             Layout.fillWidth: true
             tone: "info"
-            symbol: "hourglass"
+            symbol: "clock"
             text: "正在机器人上执行已批准的命令…"
         }
 

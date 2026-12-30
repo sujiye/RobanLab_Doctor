@@ -168,12 +168,16 @@ class ConnectionMixin:
             raise APIError("本地会话不存在")
         session = self.s["sessions"][idx]
         existing = session.get("serverId")
+        title = session.get("title")
+        robot_snap = dict(session.get("robot")) if isinstance(session.get("robot"), dict) else None
         if existing:
             try:
                 payload = self.api.get(f"/api/sessions/{existing}", timeout=10)
                 srv = payload.get("session") if isinstance(payload, dict) else None
+                cur_idx = self.session_index(sid)
                 if srv:
-                    local_robots = self._session_robots(session)
+                    cur_session = self.s["sessions"][cur_idx] if cur_idx is not None else session
+                    local_robots = self._session_robots(cur_session)
                     server_robots = srv.get("robots") if isinstance(srv.get("robots"), list) and srv.get("robots") else []
                     if not server_robots and isinstance(srv.get("robot"), dict):
                         server_robots = [srv.get("robot")]
@@ -183,39 +187,48 @@ class ConnectionMixin:
                     server_ids = sorted(
                         (str(r.get("host") or ""), str(r.get("port") or "")) for r in server_robots if isinstance(r, dict)
                     )
-                    if local_ids and local_ids != server_ids:
-                        session["serverConnectKey"] = None
+                    if local_ids and local_ids != server_ids and cur_idx is not None:
+                        self.s["sessions"][cur_idx]["serverConnectKey"] = None
                 else:
-                    session["serverId"] = None
-                    session["serverConnectKey"] = None
+                    if cur_idx is not None:
+                        self.s["sessions"][cur_idx]["serverId"] = None
+                        self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
             except APIError as e:
                 if e.status == 404:
-                    session["serverId"] = None
-                    session["serverConnectKey"] = None
+                    cur_idx = self.session_index(sid)
+                    if cur_idx is not None:
+                        self.s["sessions"][cur_idx]["serverId"] = None
+                        self.s["sessions"][cur_idx]["serverConnectKey"] = None
                     existing = None
                 # 校验本身网络失败时不强制重建，保留原 id 让实际请求返回真实错误。
             except Exception:
                 pass
         if not existing:
-            created = self.api.post("/api/sessions", {"title": session.get("title")})
+            created = self.api.post("/api/sessions", {"title": title})
             server = created.get("session") if isinstance(created, dict) else None
             if not server:
                 raise APIError("服务端未返回会话")
-            session["serverId"] = server.get("id")
-            session["serverConnectKey"] = None
-            self.s["sessions"][idx] = session
-        return self.s["sessions"][idx].get("serverId") or ""
+            new_id = server.get("id") or ""
+            cur_idx = self.session_index(sid)
+            if cur_idx is not None:
+                self.s["sessions"][cur_idx]["serverId"] = new_id
+                self.s["sessions"][cur_idx]["serverConnectKey"] = None
+            return new_id
+        return existing or ""
 
     def _ensure_server_session_ready(self, sid):
         server_id = self._ensure_server_session_id(sid)
         idx = self.session_index(sid)
+        if idx is None:
+            return server_id or ""
         session = self.s["sessions"][idx]
         robots = self._session_robots(session)
         if robots and server_id:
             key = self._robots_key(robots)
             if session.get("serverConnectKey") != key:
                 pwd_map = session.get("sshPasswordsMem") if isinstance(session.get("sshPasswordsMem"), dict) else {}
+                mem_pwd = session.get("sshPasswordMem") or ""
                 last_session = None
                 for pos, robot in enumerate(robots):
                     body = {
@@ -231,25 +244,27 @@ class ConnectionMixin:
                     if pos > 0:
                         body["append"] = True
                     host_key = str(robot.get("host") or "")
-                    mem_pwd = pwd_map.get(host_key)
-                    if not mem_pwd and pos == 0 and session.get("sshPasswordMem"):
-                        mem_pwd = session.get("sshPasswordMem")
-                    if mem_pwd:
-                        body["password"] = mem_pwd
+                    host_pwd = pwd_map.get(host_key)
+                    if not host_pwd and pos == 0 and mem_pwd:
+                        host_pwd = mem_pwd
+                    if host_pwd:
+                        body["password"] = host_pwd
                     payload = self.api.post("/api/connect", body)
                     if isinstance(payload, dict) and isinstance(payload.get("session"), dict):
                         last_session = payload.get("session")
-                if isinstance(last_session, dict):
-                    srobots = last_session.get("robots") if isinstance(last_session.get("robots"), list) else None
-                    if srobots:
-                        session["robots"] = [dict(r) for r in srobots if isinstance(r, dict)]
-                        session["robot"] = session["robots"][0] if session["robots"] else None
-                    elif isinstance(last_session.get("robot"), dict):
-                        session["robot"] = last_session.get("robot")
-                        if not session.get("robots"):
-                            session["robots"] = [session["robot"]]
-                session["serverConnectKey"] = key
-        self.s["sessions"][idx] = session
+                cur_idx = self.session_index(sid)
+                if cur_idx is not None:
+                    cur_session = self.s["sessions"][cur_idx]
+                    if isinstance(last_session, dict):
+                        srobots = last_session.get("robots") if isinstance(last_session.get("robots"), list) else None
+                        if srobots:
+                            cur_session["robots"] = [dict(r) for r in srobots if isinstance(r, dict)]
+                            cur_session["robot"] = cur_session["robots"][0] if cur_session["robots"] else None
+                        elif isinstance(last_session.get("robot"), dict):
+                            cur_session["robot"] = last_session.get("robot")
+                            if not cur_session.get("robots"):
+                                cur_session["robots"] = [cur_session["robot"]]
+                    cur_session["serverConnectKey"] = key
         return server_id or ""
 
     @Slot()

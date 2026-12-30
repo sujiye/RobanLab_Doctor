@@ -13,10 +13,10 @@ ScrollView {
     readonly property string phase: req.phase || "baseline"
     readonly property string joint: (req.jointId !== undefined && req.jointId !== null) ? ("ID" + req.jointId) : "指定关节"
     readonly property string phaseDesc: phase === "diff"
-        ? "再次刷新并读取 22 个关节，比较变化量识别你刚转动的关节。"
+        ? "再次读取 22 个关节角度，比较变化量以识别刚转动的关节。"
         : (phase === "zero"
-           ? "刷新并读取指定关节的软件角度，作为候选 offset 的实际角度。"
-           : "刷新并读取 22 个关节实测角（StateJump setStatus → reset 触发 ReadJointValue 刷新缓存），同时保存为后续比较基线。")
+           ? "读取指定关节当前的零位角度，作为偏移补丁的实际角度。"
+           : "刷新并读取 22 个关节当前角度，保存为后续对比基线。")
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -45,7 +45,7 @@ ScrollView {
             Layout.fillWidth: true
             tone: "warn"
             symbol: "exclamationmark.triangle"
-            text: "控制读会短暂占用 BodyHub 状态机。只执行 StateJump setStatus → reset 触发 ReadJointValue 刷新，不发布运动、不改扭矩、不写 offset、不重启节点。"
+            text: "本次读取将短暂刷新 22 个关节角度并自动释放状态机，请确认机器人已支撑稳固。"
         }
 
         ColumnLayout {
@@ -53,9 +53,9 @@ ScrollView {
             spacing: 4
             KVRow { Layout.fillWidth: true; key: "本次阶段"; value: scroll.phaseDesc }
             KVRow { Layout.fillWidth: true; key: "目标关节"; value: scroll.joint; mono: true }
-            KVRow { Layout.fillWidth: true; key: "前置条件"; value: "机器人已支撑 · BodyHub preReady · masterID=0" }
-            KVRow { Layout.fillWidth: true; key: "退出保护"; value: "脚本 trap 确保 reset；结束后检查状态回到 preReady、masterID=0" }
-            KVRow { Layout.fillWidth: true; key: "立即停止"; value: "硬件急停/断电优先；前台终端 Ctrl-C。关闭客户端或断开 SSH 不算停止。" }
+            KVRow { Layout.fillWidth: true; key: "前置条件"; value: "机器人已支撑稳固，处于就绪待机状态" }
+            KVRow { Layout.fillWidth: true; key: "自动恢复"; value: "读取完成后自动释放状态机并回到待机状态" }
+            KVRow { Layout.fillWidth: true; key: "立即停止"; value: "物理停止请使用硬件急停或断电开关。" }
         }
 
         Callout {
@@ -68,7 +68,7 @@ ScrollView {
         CheckLine {
             checked: scroll.st.controlChecked === true
             title: "我确认机器人已支撑、现场安全，并批准这一次控制读"
-            subtitle: "不运动、不改扭矩；只是刷新并读取关节角。"
+            subtitle: "执行后自动释放状态机并返回最新关节角。"
             onToggled: function (value) { app.set_ui("controlChecked", value) }
         }
     }

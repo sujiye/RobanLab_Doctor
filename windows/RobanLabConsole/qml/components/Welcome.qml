@@ -8,7 +8,7 @@ ColumnLayout {
     readonly property var active: st.activeSession || null
     readonly property var robot: active ? active.robot : null
     readonly property var robots: {
-        var list = (active && Array.isArray(active.robots)) ? active.robots : [];
+        var list = (active && active.robots && active.robots.length) ? active.robots : [];
         if (!list.length && robot) list = [robot];
         return list;
     }
@@ -37,7 +37,7 @@ ColumnLayout {
                     font.letterSpacing: 0.3
                 }
                 Text {
-                    text: "本机诊断工作台 · 证据优先 · 安全先于效率 · 人工在环"
+                    text: "Roban 机器人桌面诊断与实验辅助控制台"
                     color: pal.muted
                     font.pixelSize: 14
                 }
@@ -46,7 +46,7 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: "先对机器人做只读自检与证据采集，需要修复或修改脚本时先生成预览计划，再由你逐次确认执行。"
+            text: "支持硬件只读体检、22 关节运动测试、分层知识检索、视觉故障分析与学生脚本受控修改。"
             color: pal.muted
             font.pixelSize: 14
             lineHeight: 1.18
@@ -71,7 +71,6 @@ ColumnLayout {
                     font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
-                Pill { text: "IP 仅驻留内存"; tone: "accent"; symbol: "lock" }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -102,7 +101,7 @@ ColumnLayout {
             }
         Text {
             Layout.fillWidth: true
-            text: "不要从历史报告、知识库或旧会话里找地址；确认后立即通过 SSH 验证，再运行只读自检。"
+            text: "输入机器人当前 IP，或点「连接…」从实验室台账快速选择设备。"
             color: pal.faint
             font.pixelSize: 12
             wrapMode: Text.Wrap
@@ -189,21 +188,11 @@ ColumnLayout {
                 Text { Layout.fillWidth: true; text: "接入模型（可选）"; color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold  }
                 Text {
                     Layout.fillWidth: true
-                    text: "模型可自主调用只读工具取证并提交动作卡；API Key 只保存在本地服务进程内存。"
+                    text: "接入模型后可辅助调用只读探测、代码诊断与知识检索工具，密钥仅保存在当前运行的服务进程内存。"
                     color: pal.muted; font.pixelSize: 12; wrapMode: Text.Wrap
                 }
             }
             Btn { text: "模型与 API Key"; kind: "secondary"; small: true; onClicked: app.open_sheet("model") }
         }
-    }
-
-    // trust strip
-    Row {
-        Layout.topMargin: 2
-        spacing: 6
-        Pill { text: "安全红线每次校验"; tone: "muted"; symbol: "shield" }
-        Pill { text: "白名单修复"; tone: "muted"; symbol: "checkmark.shield" }
-        Pill { text: "计划一次性消费"; tone: "muted"; symbol: "clock" }
-        Pill { text: "运动逐次批准"; tone: "muted"; symbol: "hand.raised" }
     }
 }

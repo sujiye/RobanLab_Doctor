@@ -33,7 +33,7 @@ class ComposerMixin:
                     self.s["connectInstallKey"] = False
             self.notify()
 
-    @Slot(str, 'QVariant')
+    @Slot(str, str, 'QVariant')
     def set_form_field(self, which, field, value):
         if which == "calibration" and field in self.s["calibrationForm"]:
             self.s["calibrationForm"][field] = value
@@ -84,14 +84,19 @@ class ComposerMixin:
         self.s["composerText"] = ""
         self.composerTextChanged.emit()
         if pending:
-            self.s["diagnosis"]["images"].extend(pending)
+            existing = list(self.s["diagnosis"].get("images") or [])
+            remaining = max(0, 6 - len(existing))
+            added = pending[:remaining]
+            dropped = len(pending) - len(added)
+            existing.extend(added)
+            self.s["diagnosis"]["images"] = existing
             self.s["pendingImages"] = []
+            if dropped > 0:
+                self.toast("最多上传 6 张图片", f"诊断页已保留前 6 张，其余 {dropped} 张未添加", "warn")
             if text:
                 desc = self.s["diagnosis"].get("description") or ""
                 self.s["diagnosis"]["description"] = (desc + "\n" + text) if desc else text
-            self.s["route"] = "diagnosis"
-            self.notify()
-            self.load_route_data()
+            self.navigate("diagnosis")
             return
         sid = self.s.get("activeSessionID")
         if not sid:
@@ -137,13 +142,14 @@ class ComposerMixin:
         self.handle_intent(infer_intent(text))
 
     def execute_slash(self, text):
-        name = text[1:].split(" ", 1)[0] if len(text) > 1 else ""
+        raw_name = text[1:].split(" ", 1)[0] if len(text) > 1 else ""
+        name = raw_name.strip().lower()
         if name == "probe":
             self.start_action_run("workflow", "probe")
             return
         cmd = command_named(name)
         if not cmd:
-            self.append_note(f"未知命令 /{name}。可以试试 /selfcheck、/plan、/auto、/calibrate、/diagnose。")
+            self.append_note(f"未知命令 /{raw_name}。可以试试 /selfcheck、/plan、/auto、/calibrate、/diagnose。")
             return
         run = cmd.get("run")
         if run == "selfcheck":

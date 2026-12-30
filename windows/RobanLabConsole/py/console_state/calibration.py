@@ -6,7 +6,7 @@ class CalibrationMixin:
     def submit_calibration(self):
         att = self.s.get("attention") or {}
         if att.get("ok") is not True:
-            self.toast("ATTENTION 不可读取", "所有机器人操作已被阻止", "fail")
+            self.toast("安全配置读取失败", "请刷新状态或联系管理员", "fail")
             return
         session = self.active_session()
         if not session or not session.get("robot"):
@@ -42,7 +42,7 @@ class CalibrationMixin:
     def submit_calibration_verify(self):
         att = self.s.get("attention") or {}
         if att.get("ok") is not True:
-            self.toast("ATTENTION 不可读取", "所有机器人操作已被阻止", "fail")
+            self.toast("安全配置读取失败", "请刷新状态或联系管理员", "fail")
             return
         session = self.active_session()
         if not session or not session.get("robot"):
