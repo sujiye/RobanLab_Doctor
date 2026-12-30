@@ -14,7 +14,7 @@ const ALL_JOINTS = Array.from({ length: 22 }, (_, i) => i + 1);
 const VALID_SUPPORT_MODES = ['standing', 'suspended', 'ground_then_suspended'];
 
 function caseById(testId) {
-  return registry.list().cases.find(c => c.testId === testId) || null;
+  return registry.getCase(testId);
 }
 
 function normalizeDisabledJoints(list) {
@@ -46,6 +46,8 @@ function makeStep(testId, group, reason, { degraded = false, params = null, note
     group,
     testId: c.testId,
     title: registry.caseTitle(c) || c.testId,
+    catalogGroup: c.catalogGroup,
+    durationSec: c.durationSec,
     jointIds: [...c.jointIds],
     testedJointIds: [...(c.testedJointIds || c.jointIds)],
     clearanceJointIds: [...(c.clearanceJointIds || [])],
@@ -55,6 +57,7 @@ function makeStep(testId, group, reason, { degraded = false, params = null, note
     degraded,
     recommendedParams: defaultParams,
     decisionReason: reason,
+    ...(c.usageHint ? { usageHint: c.usageHint } : {}),
     ...(degraded ? { clearanceNotice: '执行前现场目视确认已隔离关节处于安全静止位且运动路径无碰撞风险。' } : {}),
     ...(note ? { note } : {})
   };
@@ -183,17 +186,16 @@ function planArms(disabledSet) {
   const armAll = [13, 14, 15, 16, 17, 18, 19, 20];
   const anyArmFault = armAll.some(id => disabledSet.has(id));
   if (!anyArmFault) {
-    const sGrip = makeStep('CP-GRIPPERS-SYNC', 'arms', '双臂与双爪全部正常，执行双爪同步前抬测试。');
-    const sArms = makeStep('CP-ARMS-FULL', 'arms', '双臂 6 轴正常，执行双臂镜像完整联动。');
+    const sArms = makeStep('CP-ARMS-FULL', 'arms', '双臂与双爪 8 轴正常，执行双臂与双爪合并全幅联动。');
     return {
-      steps: [sGrip, sArms],
+      steps: [sArms],
       manualOrRepair: [],
       nodes: [{
         group: 'arms',
         branch: 'arms_full',
         disabled: [],
-        reason: '双臂与双爪全部正常，执行 CP-GRIPPERS-SYNC + CP-ARMS-FULL。',
-        steps: [sGrip.testId, sArms.testId]
+        reason: '双臂与双爪 8 轴全部正常，单步执行合并版 CP-ARMS-FULL。',
+        steps: [sArms.testId]
       }]
     };
   }
@@ -438,32 +440,31 @@ function planLegs(disabledSet, supportMode) {
 
   // standing 或 ground_then_suspended：平地闭链要求全部 12 腿部承重轴完好
   if (!anyLegDisabled) {
-    const sSway = makeStep('CP-LEGS-SWAY-STAND', 'legs_roll', '平地双脚贴地且承重轴完好，执行平行四边形左右侧摆（2, 6, 8, 12）。');
-    const sSquat = makeStep('CP-LEGS-SQUAT-STAND', 'legs_pitch', '平地双脚贴地且承重轴完好，执行闭链同步深蹲（3, 4, 5, 9, 10, 11）。');
-    const sYaw = makeStep('CP-LEGS-YAW-STAGED', 'legs_yaw', 'J1、J7 髋偏航须提离或吊挂悬空后执行（约 14 秒）。');
+    const sStand = makeStep('CP-LEGS-STAND-FULL', 'legs_standing', '平地双脚贴地且 12 承重轴完好，单步执行闭链深蹲（18°/s）与回正低速侧摆（6°/s），覆盖平地 10 轴。');
+    const sRollYaw = makeStep('CP-LEGS-ROLL-YAW-SUSPENDED', 'legs_roll_yaw', '平地完成后仅需悬空执行一次分腿滚转偏航（20.7 秒），补齐 J1、J7 即覆盖全部 22 轴；日常无需再跑悬空矢状面。');
 
     if (supportMode === 'ground_then_suspended') {
       return {
-        steps: [sSway, sSquat, sYaw],
-        suspendedUpgradeSteps: [sYaw],
+        steps: [sStand, sRollYaw],
+        suspendedUpgradeSteps: [sRollYaw],
         blockedInCurrentMode: [],
         manualOrRepair: [],
         nodes: [
-          { group: 'legs_standing', branch: 'legs_standing_20_ok', disabled: [], reason: '双腿 12 轴正常，平地完成侧摆与深蹲 10 轴，随后悬空补测 J1、J7。', steps: [sSway.testId, sSquat.testId, sYaw.testId] }
+          { group: 'legs_standing', branch: 'legs_standing_20_ok', disabled: [], reason: '双腿 12 轴正常，平地合并完成深蹲与侧摆 10 轴，随后悬空执行一次分腿偏航滚转补齐 J1、J7。', steps: [sStand.testId, sRollYaw.testId] }
         ]
       };
     }
 
     return {
-      steps: [sSway, sSquat],
-      suspendedUpgradeSteps: [sYaw],
+      steps: [sStand],
+      suspendedUpgradeSteps: [sRollYaw],
       blockedInCurrentMode: [
-        { jointId: 1, reason: '髋偏航关节平地踩地无法旋转，需提离或吊挂悬空后运行 CP-LEGS-YAW-STAGED。', suggestedTestId: 'CP-LEGS-YAW-STAGED' },
-        { jointId: 7, reason: '髋偏航关节平地踩地无法旋转，需提离或吊挂悬空后运行 CP-LEGS-YAW-STAGED。', suggestedTestId: 'CP-LEGS-YAW-STAGED' }
+        { jointId: 1, reason: '髋偏航关节平地踩地无法旋转，需提离或吊挂悬空后运行 CP-LEGS-ROLL-YAW-SUSPENDED。', suggestedTestId: 'CP-LEGS-ROLL-YAW-SUSPENDED' },
+        { jointId: 7, reason: '髋偏航关节平地踩地无法旋转，需提离或吊挂悬空后运行 CP-LEGS-ROLL-YAW-SUSPENDED。', suggestedTestId: 'CP-LEGS-ROLL-YAW-SUSPENDED' }
       ],
       manualOrRepair: [],
       nodes: [
-        { group: 'legs_standing', branch: 'legs_standing_20_ok', disabled: [], reason: '平地执行双腿侧摆与深蹲 10 轴；J1、J7 需提离或吊挂后补测。', steps: [sSway.testId, sSquat.testId] }
+        { group: 'legs_standing', branch: 'legs_standing_20_ok', disabled: [], reason: '平地合并执行深蹲与侧摆 10 轴；J1、J7 需提离或吊挂后运行 CP-LEGS-ROLL-YAW-SUSPENDED 补测。', steps: [sStand.testId] }
       ]
     };
   }

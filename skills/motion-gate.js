@@ -40,7 +40,7 @@ function checkDisabled(c, ...sources) {
 
 function checkLifecycle(c, params, a) {
   const standing = c.requiresSuspension === false && c.supportProfile === 'flat_ground_standing_guarded' &&
-    c.mode === 'coupled' && ['closed_chain_squat', 'parallelogram_lateral_sway'].includes(c.kinematicConstraint);
+    c.mode === 'coupled' && ['closed_chain_squat', 'parallelogram_lateral_sway', 'closed_chain_stand_combined'].includes(c.kinematicConstraint);
   if (c.requiresSuspension || (!standing && c.jointIds.some(id => id <= 12))) {
     if (!suspensionKeys.every(k => a.suspensionChecklist?.[k] === true)) fail('SUSPENSION_REQUIRED');
     if (a.mode === 'remote' && !approved(c) &&

@@ -37,14 +37,14 @@ test('3D skeleton mapping places arms on correct sides and keeps feet co-planar 
   assert.ok(spreadPose.endEffectors[19].x > initPose.endEffectors[19].x);
   assert.ok(spreadPose.endEffectors[20].x < initPose.endEffectors[20].x);
 
-  // 全程深蹲双脚前后与高度对称
-  const squat = registry.prepare('CP-LEGS-SQUAT-STAND').plan;
-  for (const s of squat.samples) {
+  // 全程平地站立合并（深蹲段双脚前后与高度对称，侧摆段双脚等高共面）
+  const stand = registry.prepare('CP-LEGS-STAND-FULL').plan;
+  for (const s of stand.samples) {
     const ang = initAngles.slice();
     for (const [k, v] of Object.entries(s.targets)) ang[Number(k) - 1] = v;
     const p = registry.computeSchematicPose(ang);
     assert.ok(Math.abs(p.endEffectors[6].z - p.endEffectors[12].z) < 1e-6);
-    assert.ok(Math.abs(p.endEffectors[6].y - p.endEffectors[12].y) < 1e-6);
+    assert.ok(Math.abs(p.endEffectors[6].y - p.endEffectors[12].y) < 0.005);
   }
 });
 
@@ -73,7 +73,7 @@ test('degradation decision tree handles all 22 single-joint failures across all 
       }
       // 腿部任一关节坏损时，平地模式不得安排任何平地闭链腿部用例
       if (jointId <= 12 && supportMode === 'standing') {
-        assert.ok(!plan.steps.some(s => s.testId === 'CP-LEGS-SQUAT-STAND' || s.testId === 'CP-LEGS-SWAY-STAND'));
+        assert.ok(!plan.steps.some(s => s.testId === 'CP-LEGS-STAND-FULL'));
         assert.ok(plan.needsSuspension);
       }
     }
@@ -156,18 +156,24 @@ test('controlled suspended commissioning enforces 7-item checklist and commissio
     );
   }
 
-  // draft 单轴悬空仍禁止实机运行
-  const draftPrepared = flow.prepare(ctx, { testId: 'SJ-04', mode: 'remote' });
+  // draft 生命周期即使吊挂齐全仍禁止实机运行
+  const suspPrepared = flow.prepare(ctx, { testId: 'CP-LEGS-PITCH-SUSPENDED', mode: 'remote' });
   assert.throws(
-    () => gate.run(ctx, { prepared: draftPrepared, approval: { ...baseApproval, testId: 'SJ-04', trajectoryHash: draftPrepared.trajectoryHash } }),
+    () => gate.checkLifecycle({ ...suspPrepared.testCase, lifecycle: 'draft', allowCommissioning: false }, suspPrepared.params, {
+      ...baseApproval,
+      testId: 'CP-LEGS-PITCH-SUSPENDED',
+      trajectoryHash: suspPrepared.trajectoryHash
+    }),
     /CASE_NOT_APPROVED/
   );
 
-  // 承重支撑依赖：禁用 J4 必须阻断平地侧摆 CP-LEGS-SWAY-STAND
-  assert.throws(
-    () => flow.prepare({ ...ctx, disabledJointIds: [4] }, { testId: 'CP-LEGS-SWAY-STAND', mode: 'remote' }),
-    { code: 'JOINT_DISABLED', statusCode: 409 }
-  );
+  // 承重支撑依赖：禁用 J4 或 J1 必须阻断平地合并站立 CP-LEGS-STAND-FULL
+  for (const jid of [1, 4]) {
+    assert.throws(
+      () => flow.prepare({ ...ctx, disabledJointIds: [jid] }, { testId: 'CP-LEGS-STAND-FULL', mode: 'remote' }),
+      { code: 'JOINT_DISABLED', statusCode: 409 }
+    );
+  }
 });
 
 test('CLI motion-test-adapter enforces one-time plan consumption and rejects replay', (t) => {
@@ -1065,4 +1071,56 @@ test('cross-batch observation never overwrites active batch ledger and static se
   assert.equal(robotAfter.lastMotion.inspectionId, 'batch-B');
   assert.equal(robotAfter.lastMotion.overallStatus, '建议报修换机');
   assert.equal(robotAfter.lastMotion.reportPath, rB.reportPath);
+});
+
+test('pruned 37+12 catalog, default 4-step 22-axis plan, gripper faults and 64 roll-yaw subsets', () => {
+  // 1) 健康默认路径精确匹配 4 步并覆盖 22/22 轴
+  const defPlan = degrade.planInspectionSuite({ disabledJointIds: [], supportMode: 'ground_then_suspended' });
+  assert.deepEqual(defPlan.steps.map(s => s.testId), [
+    'CP-HEAD-SWEEP',
+    'CP-ARMS-FULL',
+    'CP-LEGS-STAND-FULL',
+    'CP-LEGS-ROLL-YAW-SUSPENDED'
+  ]);
+  assert.equal(defPlan.coverage.testableNow, 22);
+  assert.equal(defPlan.coverage.uncovered, 0);
+
+  // 2) 健康平地覆盖 20/22，待悬空仅 J1、J7 且升级推荐 CP-LEGS-ROLL-YAW-SUSPENDED
+  const standPlan = degrade.planInspectionSuite({ disabledJointIds: [], supportMode: 'standing' });
+  assert.deepEqual(standPlan.steps.map(s => s.testId), ['CP-HEAD-SWEEP', 'CP-ARMS-FULL', 'CP-LEGS-STAND-FULL']);
+  assert.equal(standPlan.coverage.testableNow, 20);
+  assert.deepEqual(standPlan.pendingSuspensionJointIds, [1, 7]);
+  assert.deepEqual(standPlan.suspendedUpgradeSteps.map(s => s.testId), ['CP-LEGS-ROLL-YAW-SUSPENDED']);
+
+  // 3) J19/J20 单坏与双坏
+  const j19 = degrade.planInspectionSuite({ disabledJointIds: [19], includeHead: false, includeLegs: false });
+  assert.deepEqual(j19.steps.map(s => s.testId), ['CP-ARM-LEFT-FULL', 'CP-GRIPPER-LEFT-ONLY', 'CP-ARM-RIGHT-FULL']);
+  const j20 = degrade.planInspectionSuite({ disabledJointIds: [20], includeHead: false, includeLegs: false });
+  assert.deepEqual(j20.steps.map(s => s.testId), ['CP-ARM-LEFT-FULL', 'CP-ARM-RIGHT-FULL', 'CP-GRIPPER-RIGHT-ONLY']);
+  const j1920 = degrade.planInspectionSuite({ disabledJointIds: [19, 20], includeHead: false, includeLegs: false });
+  assert.deepEqual(j1920.steps.map(s => s.testId), ['CP-ARM-LEFT-FULL', 'CP-ARM-RIGHT-FULL']);
+
+  // 4) 滚转偏航组全部 64 种隔离组合零遗漏且所有返回步骤均可 prepare
+  const ry = [1, 2, 6, 7, 8, 12];
+  for (let mask = 0; mask < 64; mask++) {
+    const dis = ry.filter((_, i) => (mask >> i) & 1);
+    const p = degrade.planInspectionSuite({ disabledJointIds: dis, supportMode: 'suspended' });
+    assert.equal(p.coverage.uncovered, 0, `mask=${mask} 存在未归类关节`);
+    for (const step of p.steps) {
+      assert.ok(registry.getCase(step.testId), `步骤 ${step.testId} 必须可解析`);
+      for (const d of dis) assert.ok(!step.jointIds.includes(d));
+    }
+  }
+
+  // 5) 公开目录 37 项不含历史草案与 planner_only，但 12 条自动排程专用均可 prepare
+  const listed = registry.list();
+  assert.equal(listed.cases.length, 37);
+  assert.equal(listed.plannerOnlyCount, 12);
+  assert.ok(listed.cases.every(c => c.catalogGroup !== 'planner_only'));
+  assert.ok(!listed.cases.some(c => /^(SJ-0|SJ-1[0-2]|AX-|LG-|RP-|CP-LR-|CP-GRIPPERS-SYNC|CP-LEGS-SQUAT-STAND|CP-LEGS-SWAY-STAND|CP-ARM-RIGHT-ALT|CP-LEGS-SUSPENDED-FULL|CP-LEGS-YAW-STAGED)/.test(c.testId)));
+  const plannerOnly = registry.allExecutableCases().filter(c => c.catalogGroup === 'planner_only');
+  assert.equal(plannerOnly.length, 12);
+  for (const c of plannerOnly) {
+    assert.ok(registry.prepare(c.testId).plan.samples.length > 2);
+  }
 });

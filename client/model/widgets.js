@@ -91,9 +91,13 @@ function buildMotionWidget(args, deps, sessionId) {
   }
   plan = plan && typeof plan === 'object' ? plan : {};
 
-  const registry = require('../../skills/motion-registry').run({});
+  const motionRegistry = require('../../skills/motion-registry');
+  const registry = motionRegistry.run({});
   const cases = Array.isArray(registry && registry.cases) ? registry.cases : [];
-  const byId = new Map(cases.map((item) => [item && item.testId, item]).filter(([key]) => Boolean(key)));
+  const executable = typeof motionRegistry.allExecutableCases === 'function'
+    ? motionRegistry.allExecutableCases()
+    : cases;
+  const byId = new Map(executable.map((item) => [item && item.testId, item]).filter(([key]) => Boolean(key)));
 
   let testId = clip(args.testId, 40);
   if (testId) {
@@ -103,7 +107,7 @@ function buildMotionWidget(args, deps, sessionId) {
   } else {
     const firstStep = Array.isArray(plan.steps) ? plan.steps[0] : null;
     const stepTestId = firstStep && firstStep.testId ? String(firstStep.testId).trim() : '';
-    testId = stepTestId && byId.has(stepTestId) ? stepTestId : 'SJ-01';
+    testId = stepTestId && byId.has(stepTestId) ? stepTestId : 'CP-HEAD-SWEEP';
     if (!byId.has(testId) && cases[0]) testId = cases[0].testId;
   }
 

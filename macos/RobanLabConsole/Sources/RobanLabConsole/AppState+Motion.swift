@@ -51,12 +51,27 @@ extension AppState {
             let registry: MotionRegistry = try await api.get("/api/motion/registry")
             motion.registry = registry
             let cases = registry.allCases
-            if !cases.contains(where: { $0.testId == motion.selectedCaseId }) {
-                motion.selectedCaseId = cases.first?.testId ?? "SJ-01"
+            let inPublic = cases.contains(where: { $0.testId == motion.selectedCaseId })
+            let planIds = Set(((motion.plan?.allSteps ?? []) + (motion.plan?.suspendedUpgradeSteps ?? [])).compactMap(\.testId))
+            let inActiveFlow = !motion.selectedCaseId.isEmpty && (
+                planIds.contains(motion.selectedCaseId)
+                || motion.prepared?.testCase?.testId == motion.selectedCaseId
+                || motion.casePreview?.testCase?.testId == motion.selectedCaseId
+            )
+            var selectionChanged = false
+            if !inPublic && !inActiveFlow {
+                let nextId = cases.first?.testId ?? "CP-HEAD-SWEEP"
+                selectionChanged = nextId != motion.selectedCaseId
+                motion.selectedCaseId = nextId
+                if selectionChanged {
+                    motion.prepared = nil
+                    motion.casePreview = nil
+                    motion.prepareError = nil
+                }
             }
             motion.loading = false
             await loadMotionExecutions()
-            if !motion.selectedCaseId.isEmpty {
+            if !motion.selectedCaseId.isEmpty && (selectionChanged || motion.casePreview == nil) {
                 await selectMotionCase(motion.selectedCaseId)
             }
         } catch {

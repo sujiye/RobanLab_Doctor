@@ -1,6 +1,6 @@
 # 22 关节标准运动测试
 
-本目录定义 22 关节映射与 45 项基础标准轨迹，并由 `skills/motion-registry.js` 按镜像模板确定性展开 33 项单侧、合并悬空与中间关节损坏降级用例（共 78 项）。`skills/motion-joint-parser.js` 支持自然语言故障关节申报解析，`skills/motion-degrade.js` 提供确定性降级决策树，`skills/acceptance-report.js` 聚合静态自检与 22 轴实机运动结果生成单机综合验收报告（落盘至 `<DATA_ROOT>/reports/fleet/`）。
+本目录定义 22 关节映射与 14 项基础标准轨迹，并由 `skills/motion-registry.js` 按镜像模板确定性展开为 **37 项公开目录用例 + 12 项多故障自动排程专用路线（共 49 项生产有效轨迹）**。公开目录分为 4 组：标准验机（5 项）、手臂降级（8 项）、腿部降级（14 项）与上肢单轴点测（10 项）。`skills/motion-joint-parser.js` 支持自然语言故障关节申报解析，`skills/motion-degrade.js` 提供确定性降级决策树，`skills/acceptance-report.js` 聚合静态自检与 22 轴实机运动结果生成单机综合验收报告（落盘至 `<DATA_ROOT>/reports/fleet/`）。
 
 ## 离线复现
 
@@ -30,17 +30,17 @@ CLI 从标准输入读取 JSON。`prepare` 将一次性计划保存至 `<DATA_RO
 
 CLI 和 HTTP 的 prepare、execute 均接受顶层 disabledJointIds 数组，例如 `{"testId":"CP-ARM-LEFT-FULL","params":{"scale":0.5},"disabledJointIds":[14]}`。预演与执行的禁用集合取并集，命中返回 JOINT_DISABLED（409）并自动推荐备用用例（recommendedAlternatives，首选不含禁用关节的同部位 simulation_checked 用例）。每个新计划需重新提供故障清单。该机制只限制测试目标轴，BodyHub 状态切换仍可能影响其他关节。
 
-### 新增用例（第二阶段）
+### 合并与精简后的核心用例
 
-- **CP-ARM-RIGHT-ALT**（13/15/19，simulation_checked，stable_supported_body）：右臂备用路线。14 号（右肩外展）坏损/屏蔽时不使用 `CP-ARMS-FULL`，改测健康关节 13（右肩前举）、15（右肘）、19（右手）：肩前摆 -75° → 后摆 30° → 回中 → 前摆屈肘 -75° → 伸肘 → 张爪 -30° → 合爪，最高 20°/s。`alternativeFor` 覆盖 CP-ARMS-FULL / RP-ARMS-REFERENCE / AX-R-SHOULDER-ABD / SJ-14。
-- **CP-LEGS-SUSPENDED-FULL**（1–12，draft，approved_dynamic_suspension，allowCommissioning=false）：完全悬空态双腿大幅度联动——1/7 髋偏航 ±30°、膝 -10°↔-95°（右侧镜像 10°↔95°）大行程屈伸、髋外展 -28°/28° 分腿与踝联动，最高 12°/s，含 12 秒余量约 65 秒。必须完成 7 项吊挂确认（dynamicLoadApproved / anchorInspected / legClearance / cablesClear / stableSuspension / supervisorAndEmergencyStop / suspendedOnly）才能预演/仿真；仍为 draft，实机试运行会被 CASE_NOT_APPROVED 拒绝，需现场核验与教师批准后升级。平地闭链方案 CP-LEGS-SQUAT-STAND / CP-LEGS-SWAY-STAND 保持不变。
+默认 `ground_then_suspended` 模式下，**4 步即可覆盖全部 22/22 关节**（总轨迹约 114.5 秒，仅需 1 次悬空）：
 
-新用例的 targetWaypoints 使用按关节 ID 索引的绝对角度。params.scale 取 0.25 至 1，默认 1，替代 amplitudeDeg。执行时如重传 params，必须与预演一致。各段以 50 Hz 三次平滑插值，默认停留 400 ms，夹爪为 500 ms，侧摆为 600 ms。带 stagingPoseDeg 时，先完整进入预备姿态，再以该姿态为基准缩放扫动，最后经预备姿态回位。其余用例以初始姿态为基准。总时长含 12 秒余量不得超过 120 秒。
+1. **`CP-HEAD-SWEEP`**（21/22，平地，20°/s，22.54 s）：头部先水平左右转头 ±45°，再上下俯仰 +30°/−14°。
+2. **`CP-ARMS-FULL`**（13–20，v2，平地，臂 20°/s · 爪 18°/s，48.74 s）：合并双臂与双爪 8 轴联动。先双肩侧展 ±45° 预备，依次完成前摆 75° / 后摆 −30° / 回中 / 前摆 30° 屈伸肘 75°，在伸肘后的高净空前举位直接完成 1 次双爪张开（±30°）与闭合（保持 500 ms），再肩回中完成侧展 ±10° 并经预备位回初姿。
+3. **`CP-LEGS-STAND-FULL`**（2–6, 8–12，平地站立闭链，深蹲 18°/s · 侧摆 6°/s，22.58 s）：合并平地深蹲与左右侧摆。先 18°/s 完成伸膝起身、屈膝下蹲与回站立初姿停稳（600 ms），再以 6°/s（保持 600 ms）完成正向侧摆、反向侧摆与自动回位。全过程在 Node 与 Python 两端强制满足 `q3+q4−q5=0`、左右镜像、`Δ2=Δ6=Δ8=Δ12` 以及俯仰与滚转严格互斥，12 个腿部承重轴任一隔离即拦截平地闭链并转入悬空降级。
+4. **`CP-LEGS-ROLL-YAW-SUSPENDED`**（1,2,6,7,8,12，悬空，17°/s，20.68 s）：一次分腿 ±20° 连续测完双髋偏航 ±26° 与双踝滚转 ±16°。平地完成后仅需悬空跑此 1 项即补齐 J1、J7 并完成全部 22 轴验机。
+5. **悬空专项 `CP-LEGS-PITCH-SUSPENDED`**（3,4,5,9,10,11，悬空，22°/s，14.90 s）：覆盖接近伸直 `(3,-6,-3)` 至大屈曲 `(55,-90,-37)` 及屈曲位踝反转。日常完成平地站立联动后一般不用跑，仅在机器人无法平地站立或专门测试平地蹲不到的悬空大行程时使用。单侧髋滚转损坏时自动切换 `CP-LEGS-ROLL-YAW-RIGHT/LEFT-CLEARANCE`（14°/s，19.82 s）；单臂外展/前举/肘部单轴损坏自动切换对应 `NO-ABD` / `NO-FLEX` / `NO-ELBOW` 降级路线。
 
-1. CP-HEAD-SWEEP 先转头再俯仰。CP-GRIPPERS-SYNC 以最高 18°/s 同步开合两次，默认角度为 0° → −32° → 0° → −32° → 0°。
-2. CP-ARMS-FULL 和 CP-ARM-LEFT-FULL 以左肩 J17 为 45°、右肩 J14 为 −45° 准备。默认左肩 J16 依次摆到 75°、−30°、0°，再前摆到 30°，左肘 J18 屈至 75°。伸肘回中后，J17 单独侧展至 10°，再经准备姿态回位。双臂用例中右臂镜像运动。后者只下发 16 至 18 号关节。
-3. CP-LEGS-SQUAT-STAND 保持 q3 + q4 − q5 = 0 并镜像右腿。CP-LEGS-SWAY-STAND 保持 2、6、8、12 号增量相等，默认相对初始角度侧摆 ±9°，最高 6°/s。两项均需平地、双足贴地和现场防跌保护。
-4. 悬空腿部主用例采用两组紧凑大行程设计：`CP-LEGS-PITCH-SUSPENDED`（22°/s、约 14.9 秒，覆盖接近伸直 `(3,-6,-3)` 至大屈曲 `(55,-90,-37)` 及屈曲位踝反转）与 `CP-LEGS-ROLL-YAW-SUSPENDED`（17°/s、约 20.7 秒，一次分腿 ±20° 连测双髋偏航 ±26° 与双踝滚转 ±16°）；单侧髋滚转损坏时采用 `CP-LEGS-ROLL-YAW-RIGHT/LEFT-CLEARANCE`（14°/s、约 19.8 秒），平地后仅补测 J1/J7 时沿用 `CP-LEGS-YAW-STAGED`（16°/s、约 14.0 秒）。
+`targetWaypoints` 使用按关节 ID 索引的绝对角度，并支持段级 `speedDegPerSec` 与 `holdMs`（无 `stagingPoseDeg` 时自动回位继承末尾段速与保持时间）。`params.scale` 取 0.25 至 1，默认 1，替代 `amplitudeDeg`。执行时如重传 `params`，必须与预演一致。各段以 50 Hz 三次平滑插值，总时长含 12 秒余量不得超过 120 秒。
 
 mirrorPairs 中 [a,b,s] 表示 q_b = s × q_a。result.startSymmetry 和 evaluation.symmetry 给出起点偏差，maxTrackingResidualDeg 为反馈镜像残差扣除计划残差后的最大绝对值。可选 /imu/Torso 的首个有效样本作为基线，imuSummary 记录横滚和俯仰最大漂移。站立用例横滚超过 6° 或俯仰超过 8° 判异常。缺少 IMU 时 available 为 false。该指标仅供事后评估，无法主动防跌。
 

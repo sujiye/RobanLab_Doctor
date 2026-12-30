@@ -108,17 +108,43 @@ function renderPlan(m) {
   </div>`;
 }
 
-function renderCaseList(m, cases) {
+const DEFAULT_CATALOG_GROUPS = [
+  { key: 'primary', label: '标准验机', count: 5 },
+  { key: 'degraded_arm', label: '手臂降级', count: 8 },
+  { key: 'degraded_leg', label: '腿部降级', count: 14 },
+  { key: 'single_upper', label: '上肢单轴', count: 10 }
+];
+
+function renderCaseList(m, cases, catalogGroups) {
   const selected = m.selectedCaseId;
-  return `<div class="motion-case-list" style="max-height:260px;overflow:auto;border:1px solid var(--line)">
-    ${cases.map((item) => {
-      const active = item.testId === selected;
-      return `<button class="motion-case-row ${active ? 'is-active' : ''}" data-action="motion-select-case" data-case="${esc(item.testId)}" style="display:flex;width:100%;gap:8px;align-items:center;text-align:left;padding:7px 9px;border:0;border-bottom:1px solid var(--line);background:${active ? 'var(--surface-2)' : 'transparent'};cursor:pointer">
-        <span class="mono" style="width:170px;font-weight:700">${esc(item.testId)}</span>
-        <span class="small faint" style="flex:1">J${(item.jointIds || []).join(', J')}${item.requiresSuspension ? ' · 需吊挂' : ''}${item.mode === 'coupled' ? ' · 联动' : ''}</span>
-        ${pill(LIFECYCLE_LABEL[item.lifecycle] || item.lifecycle || '未知', lifecycleTone(item.lifecycle))}
-      </button>`;
-    }).join('')}
+  const groups = (catalogGroups && catalogGroups.length) ? catalogGroups : DEFAULT_CATALOG_GROUPS;
+  const currentGroup = m.catalogGroup || 'primary';
+  const visibleCases = cases.filter((item) => (item.catalogGroup || 'primary') === currentGroup);
+  return `<div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      ${groups.map((g) => `<button class="btn ${currentGroup === g.key ? 'btn-primary' : 'btn-outline'} btn-xs" data-action="motion-filter-group" data-group="${esc(g.key)}">${esc(g.label)} (${esc(g.count)})</button>`).join('')}
+    </div>
+    ${currentGroup === 'primary' ? '<div class="small faint" style="margin-bottom:6px">日常全检仅需前 4 项（约 115s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。</div>' : ''}
+    <div class="motion-case-list" style="max-height:290px;overflow:auto;border:1px solid var(--line)">
+      ${visibleCases.map((item) => {
+        const active = item.testId === selected;
+        return `<button class="motion-case-row ${active ? 'is-active' : ''}" data-action="motion-select-case" data-case="${esc(item.testId)}" style="display:flex;width:100%;gap:8px;align-items:flex-start;text-align:left;padding:8px 9px;border:0;border-bottom:1px solid var(--line);background:${active ? 'var(--surface-2)' : 'transparent'};cursor:pointer">
+          <div style="min-width:170px">
+            <div class="mono" style="font-weight:700">${esc(item.testId)}</div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">
+              ${item.requiresSuspension ? pill('悬空', 'warn') : pill('平地', 'ok')}
+              ${item.isSuspendedSpecial ? pill('悬空专项', 'muted') : ''}
+            </div>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div class="small">${esc(item.note || item.title || '')}</div>
+            ${item.usageHint ? `<div class="small" style="color:var(--amber, #b45309);margin-top:2px">${esc(item.usageHint)}</div>` : ''}
+            <div class="small faint mono" style="margin-top:2px">J${(item.testedJointIds || item.jointIds || []).join(', J')}${item.speedSummary ? ' · ' + esc(item.speedSummary) : ''}${item.durationSec != null ? ' · ' + esc(item.durationSec) + 's' : ''}</div>
+          </div>
+          ${pill(LIFECYCLE_LABEL[item.lifecycle] || item.lifecycle || '未知', lifecycleTone(item.lifecycle))}
+        </button>`;
+      }).join('')}
+    </div>
   </div>`;
 }
 
@@ -138,6 +164,7 @@ function renderCasePreview(m) {
       ${pill(`模式 ${tc.mode || '—'}`, 'muted')}
     </div>
     <div class="small" style="line-height:1.9">
+      ${tc.usageHint ? `<div class="callout callout-warn" style="margin-bottom:6px"><div>${esc(tc.usageHint)}</div></div>` : ''}
       <div>目标关节：<strong>${esc(jointList(tc.jointIds || c.testedJointIds || []))}</strong>${(c.supportJointIds || []).length ? ` · 支撑/关联关节 ${esc(jointList(c.supportJointIds))}` : ''}</div>
       <div>支撑条件：${esc(tc.supportProfile || '—')} · 轨迹帧 ${frames.length} · 计划采样 ${((c.plan && c.plan.samples) || []).length} · 超时 ${esc((c.plan && c.plan.timeoutSec) || '—')}s</div>
       ${tc.trajectorySpec ? `<div>默认幅度 ${esc(tc.trajectorySpec.amplitudeDeg ?? '—')}° · 最高速度 ${esc(tc.trajectorySpec.maxSpeedDegPerSec ?? '—')}°/s${tc.trajectorySpec.scale ? ` · 默认缩放 ${esc(tc.trajectorySpec.scale)}` : ''}</div>` : ''}
@@ -304,7 +331,7 @@ function renderMotionPage(state) {
     ${header}
     <div class="kb-stats" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
       <div class="stat-tile"><div class="label">关节</div><div class="value">${joints.length}</div><div class="sub">J1–J22 映射</div></div>
-      <div class="stat-tile"><div class="label">标准/降级用例</div><div class="value">${cases.length}</div><div class="sub">${counts.approved} 实机批准 · ${counts.sim} 仿真验证 · ${counts.draft} 草案</div></div>
+      <div class="stat-tile"><div class="label">公开目录用例</div><div class="value">${cases.length}</div><div class="sub">5 项标准验机 · 其余按需降级</div></div>
       <div class="stat-tile"><div class="label">隔离关节</div><div class="value">${selectedJoints.size}</div><div class="sub">${selectedJoints.size ? esc(jointList([...selectedJoints].sort((a, b) => a - b))) : '全健康'}</div></div>
       <div class="stat-tile"><div class="label">支撑模式</div><div class="value">${(SUPPORT_MODES || []).length}</div><div class="sub">${esc(SUPPORT_MODES.find(([k]) => k === m.supportMode)?.[1] || m.supportMode)}</div></div>
     </div>
@@ -367,7 +394,7 @@ function renderMotionPage(state) {
       <div class="panel-head">${icon('activity')}<div><div class="panel-title">用例预演与执行</div><div class="panel-sub">先选用例生成一次性预演计划，再经现场逐次审批后执行；仿真模式不接触机器人</div></div></div>
       <div class="panel-body">
         <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:12px" class="motion-two-col">
-          <div>${renderCaseList(m, cases)}</div>
+          <div>${renderCaseList(m, cases, reg.catalogGroups)}</div>
           <div>${renderCasePreview(m)}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
@@ -391,12 +418,12 @@ function renderMotionPage(state) {
 
     ${renderExecutions(m)}
 
-    <div class="panel" style="margin-top:14px">
-      <div class="panel-head">${icon('cpu')}<div><div class="panel-title">3D 运动示意与降级决策树总览</div><div class="panel-sub">运动用例与降级决策树总览 · 可交互 3D 预演 / 通俗动作速查 / 决策树</div></div></div>
+    <details class="panel" style="margin-top:14px">
+      <summary class="panel-head" style="cursor:pointer;list-style:none">${icon('cpu')}<div><div class="panel-title">3D 运动示意与降级决策树总览（点击展开）</div><div class="panel-sub">可交互 3D 预演 / 通俗动作速查 / 决策树</div></div></summary>
       <div class="panel-body" style="padding:0">
-        <iframe src="/motion-overview.html" title="运动用例与降级决策树总览" style="display:block;width:100%;height:760px;border:0;background:#fff"></iframe>
+        <iframe src="/motion-overview.html" loading="lazy" title="运动用例与降级决策树总览" style="display:block;width:100%;height:760px;border:0;background:#fff"></iframe>
       </div>
-    </div>
+    </details>
   </div>`;
 }
 

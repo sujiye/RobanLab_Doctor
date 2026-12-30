@@ -137,12 +137,87 @@ def symmetry(p, angles):
 
 
 def check_chain(p, q):
-    if p['testId'] == 'CP-LEGS-SQUAT-STAND':
+    constraint = p.get('kinematicConstraint')
+    tid = p['testId']
+    if constraint == 'closed_chain_stand_combined' or tid == 'CP-LEGS-STAND-FULL':
+        check(abs(q['3'] + q['4'] - q['5']) < 1e-6 and
+              abs(q['9'] + q['10'] - q['11']) < 1e-6 and
+              all(abs(q[str(i)] + q[str(i + 6)]) < 1e-6 for i in (3, 4, 5)), 'KINEMATIC_CONSTRAINT')
+        offsets = [q[str(i)] - INIT[i - 1] for i in (2, 6, 8, 12)]
+        check(max(offsets) - min(offsets) < 1e-6, 'KINEMATIC_CONSTRAINT')
+        pitch_active = any(abs(q[str(i)] - INIT[i - 1]) > 1e-6 for i in (3, 4, 5, 9, 10, 11))
+        roll_active = any(abs(q[str(i)] - INIT[i - 1]) > 1e-6 for i in (2, 6, 8, 12))
+        check(not (pitch_active and roll_active), 'KINEMATIC_CONSTRAINT')
+    elif constraint == 'closed_chain_squat' or tid == 'CP-LEGS-SQUAT-STAND':
         check(abs(q['3']+q['4']-q['5']) < 1e-6 and
               all(abs(q[str(i)]+q[str(i+6)]) < 1e-6 for i in (3, 4, 5)), 'KINEMATIC_CONSTRAINT')
-    elif p['testId'] == 'CP-LEGS-SWAY-STAND':
+    elif constraint == 'parallelogram_lateral_sway' or tid == 'CP-LEGS-SWAY-STAND':
         offsets = [q[str(i)]-INIT[i-1] for i in (2, 6, 8, 12)]
         check(max(offsets)-min(offsets) < 1e-6, 'KINEMATIC_CONSTRAINT')
+
+
+def is_stand_combined(p):
+    return p.get('kinematicConstraint') == 'closed_chain_stand_combined' or p.get('testId') == 'CP-LEGS-STAND-FULL'
+
+
+def axis_step_speed_limit(p, k, base_limit):
+    limit = base_limit
+    if is_stand_combined(p) and k in ('2', '6', '8', '12'):
+        limit = min(limit, 6.0)
+    elif p.get('testId') == 'CP-ARMS-FULL' and k in ('19', '20'):
+        limit = min(limit, 18.0)
+    return limit
+
+
+def validate_phase_timeline(p, samples, speed, max_axis_speed):
+    timeline = p.get('phaseTimeline')
+    if is_stand_combined(p):
+        check(isinstance(timeline, list) and len(timeline) >= 6, 'TIMING')
+    if timeline is None:
+        return
+    check(isinstance(timeline, list), 'TIMING')
+    if not timeline:
+        check(not is_stand_combined(p), 'TIMING')
+        return
+    prev_end = 0.0
+    has_sub_speed = False
+    for idx, seg in enumerate(timeline):
+        check(isinstance(seg, dict), 'TIMING')
+        start_s = seg.get('startSec')
+        reach_s = seg.get('reachSec')
+        end_s = seg.get('holdEndSec')
+        check(finite(start_s) and finite(end_s) and start_s <= end_s, 'TIMING')
+        if reach_s is not None:
+            check(finite(reach_s) and start_s - 1e-6 <= reach_s <= end_s + 1e-6, 'TIMING')
+        if idx == 0:
+            check(abs(start_s) < 1e-6, 'TIMING')
+        else:
+            check(abs(start_s - prev_end) < 1e-6, 'TIMING')
+        seg_speed = seg.get('speedDegPerSec')
+        if is_stand_combined(p):
+            check(seg_speed is not None, 'SPEED_EXCEEDED')
+        if seg_speed is not None:
+            check(finite(seg_speed) and 0 < seg_speed <= speed and seg_speed <= max_axis_speed, 'SPEED_EXCEEDED')
+            if seg_speed < speed - 1e-9:
+                has_sub_speed = True
+        prev_end = end_s
+    if is_stand_combined(p) or has_sub_speed:
+        check(abs(prev_end - samples[-1]['t']) < 1e-6, 'TIMING')
+
+
+def segment_speed_limit(p, t_cur):
+    limit = p['maxSpeedDegPerSec']
+    timeline = p.get('phaseTimeline')
+    if isinstance(timeline, list) and timeline:
+        for seg in timeline:
+            start_s = seg.get('startSec')
+            end_s = seg.get('holdEndSec')
+            if finite(start_s) and finite(end_s) and start_s < t_cur <= end_s + 1e-9:
+                seg_speed = seg.get('speedDegPerSec')
+                return min(limit, seg_speed) if finite(seg_speed) else limit
+        if is_stand_combined(p):
+            raise ValueError('TIMING')
+    return limit
 
 
 def check(condition, message):
@@ -170,9 +245,11 @@ def validate(p):
     check(p.get('ctlId', 98) == 98 and (p['transport'] == 'jointControl' or
           (p['transport'] == 'headPosition' and ids == [21, 22])), 'TRANSPORT')
     speed = p['maxSpeedDegPerSec']
-    check(finite(speed) and 0 < speed <= min(BOUNDS[i-1][2] for i in ids), 'SPEED_EXCEEDED')
+    max_axis_speed = min(BOUNDS[i-1][2] for i in ids)
+    check(finite(speed) and 0 < speed <= max_axis_speed, 'SPEED_EXCEEDED')
     check(finite(p['startPoseToleranceDeg']) and 0 <= p['startPoseToleranceDeg'] <= 5, 'TOLERANCE')
     check(finite(p['timeoutSec']) and 0 < p['timeoutSec'] <= 120 and 2 <= len(samples) <= 12000, 'TIMEOUT')
+    validate_phase_timeline(p, samples, speed, max_axis_speed)
     keys = set(map(str, ids))
     for i in ids:
         lo, hi = p['softLimits'][str(i)]
@@ -183,11 +260,13 @@ def validate(p):
         t, targets = sample['t'], sample['targets']
         check(finite(t) and (0.00999 <= t-prev['t'] <= 0.02001 if prev else t == 0), 'TIMING')
         check(set(targets) == keys, 'JOINT_SET')
+        step_speed = segment_speed_limit(p, t) if prev else speed
         for k, q in targets.items():
             lo, hi = p['softLimits'][k]
             check(finite(q) and lo < q < hi, 'LIMIT_EXCEEDED')
             if prev:
-                check(abs(q-prev['targets'][k]) <= speed*(t-prev['t'])+1e-7, 'SPEED_EXCEEDED')
+                k_limit = axis_step_speed_limit(p, k, step_speed)
+                check(abs(q-prev['targets'][k]) <= k_limit*(t-prev['t'])+1e-7, 'SPEED_EXCEEDED')
             else:
                 check(abs(q-INIT[int(k)-1]) < 1e-6, 'START_POSE')
         check_chain(p, targets)
@@ -489,8 +568,12 @@ def ros_run(p, out):
             due = epoch + s['t']
             if n:
                 previous = out['targetSeries'][-1]
-                step = max(abs(q - previous['targets'][k]) for k, q in s['targets'].items())
-                due = max(due, epoch + previous['t'] + step / p['maxSpeedDegPerSec'])
+                step_speed = segment_speed_limit(p, s['t'])
+                min_dt = max(
+                    abs(q - previous['targets'][k]) / axis_step_speed_limit(p, k, step_speed)
+                    for k, q in s['targets'].items()
+                )
+                due = max(due, epoch + previous['t'] + min_dt)
             # 控制权检查放在等待之前：服务调用耗时由剩余等待时间吸收，
             # 避免逐帧累积为指令流延迟（原实现 sleep 后才调用 master()，
             # 帧耗时会持续叠加，运行约 8~10 秒后触发延迟中止）。

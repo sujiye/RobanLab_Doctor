@@ -106,10 +106,22 @@ def slim_motion_execution_list(items):
 
 def slim_motion_registry(reg):
     if not isinstance(reg, dict):
-        return {"joints": [], "cases": [], "coverage": {}, "suspensionKeys": [], "symptomCatalog": []}
-    case_keys = ("testId", "version", "jointIds", "testedJointIds", "clearanceJointIds",
-                 "supportJointIds", "mode", "lifecycle", "requiresSuspension", "supportProfile",
-                 "allowCommissioning", "observationChecklist")
+        return {
+            "joints": [],
+            "cases": [],
+            "catalogGroups": [],
+            "plannerOnlyCount": 0,
+            "coverage": {},
+            "suspensionKeys": [],
+            "symptomCatalog": [],
+        }
+    case_keys = (
+        "testId", "title", "version", "jointIds", "testedJointIds", "clearanceJointIds",
+        "supportJointIds", "mode", "lifecycle", "requiresSuspension", "supportProfile",
+        "kinematicConstraint", "allowCommissioning", "observationChecklist",
+        "catalogGroup", "catalogOrder", "durationSec", "hwStatus", "note",
+        "speedSummary", "isSuspendedSpecial", "usageHint",
+    )
     cases = [{k: c.get(k) for k in case_keys} for c in (reg.get("cases") or []) if isinstance(c, dict)]
     joints = []
     for j in (reg.get("joints") or []):
@@ -127,6 +139,8 @@ def slim_motion_registry(reg):
     return {
         "joints": joints,
         "cases": cases,
+        "catalogGroups": reg.get("catalogGroups") or [],
+        "plannerOnlyCount": reg.get("plannerOnlyCount") or 0,
         "coverage": reg.get("coverage") or {},
         "suspensionKeys": reg.get("suspensionKeys") or [],
         "symptomCatalog": reg.get("symptomCatalog") or [],
@@ -140,9 +154,11 @@ def slim_motion_case(preview):
     plan = preview.get("plan") if isinstance(preview.get("plan"), dict) else {}
     tc = preview.get("testCase") if isinstance(preview.get("testCase"), dict) else {}
     slim_tc = {k: tc.get(k) for k in (
-        "testId", "version", "jointIds", "mode", "lifecycle", "requiresSuspension",
-        "supportProfile", "allowCommissioning", "trajectorySpec", "thresholds", "observationChecklist",
-        "testedJointIds", "clearanceJointIds", "supportJointIds",
+        "testId", "title", "version", "jointIds", "mode", "lifecycle", "requiresSuspension",
+        "supportProfile", "kinematicConstraint", "allowCommissioning", "trajectorySpec", "thresholds",
+        "observationChecklist", "testedJointIds", "clearanceJointIds", "supportJointIds",
+        "catalogGroup", "durationSec", "hwStatus", "note", "speedSummary",
+        "isSuspendedSpecial", "usageHint",
     )}
     return {
         "testCase": slim_tc,
@@ -225,10 +241,36 @@ class MotionMixin:
             m["executions"] = executions
             m["persistedExecutions"] = persisted
             cases = registry.get("cases") or []
-            if not m.get("selectedCaseId") or not any(c.get("testId") == m.get("selectedCaseId") for c in cases):
-                m["selectedCaseId"] = cases[0]["testId"] if cases else None
+            cur_id = m.get("selectedCaseId")
+            plan = m.get("plan") if isinstance(m.get("plan"), dict) else {}
+            plan_ids = {
+                s.get("testId")
+                for s in ((plan.get("steps") or []) + (plan.get("suspendedUpgradeSteps") or []))
+                if isinstance(s, dict) and s.get("testId")
+            }
+            prep = m.get("prepared") if isinstance(m.get("prepared"), dict) else {}
+            prep_tc = prep.get("testCase") if isinstance(prep.get("testCase"), dict) else {}
+            prev_tc = (m.get("casePreview") or {}).get("testCase") if isinstance(m.get("casePreview"), dict) else {}
+            in_public = bool(cur_id and any(c.get("testId") == cur_id for c in cases))
+            in_active_flow = bool(cur_id and (
+                cur_id in plan_ids
+                or prep_tc.get("testId") == cur_id
+                or (isinstance(prev_tc, dict) and prev_tc.get("testId") == cur_id)
+            ))
+            selection_changed = False
+            if not cur_id or (not in_public and not in_active_flow):
+                new_id = cases[0]["testId"] if cases else None
+                selection_changed = new_id != cur_id
+                m["selectedCaseId"] = new_id
+                if selection_changed:
+                    m["prepared"] = None
+                    m["preparing"] = False
+                    m["prepareError"] = None
+                    m["casePreview"] = None
+                    m["preview"] = None
+                    m["approval"] = self._empty_motion()["approval"]
             self.notify()
-            if m.get("selectedCaseId"):
+            if m.get("selectedCaseId") and (selection_changed or m.get("casePreview") is None):
                 test_id = m["selectedCaseId"]
                 self.bg(lambda tid=test_id: self._load_motion_case_sync(tid))
 
@@ -1326,6 +1368,9 @@ class MotionMixin:
         exec_gen = self._motion_exec_gen
         exec_plan_id = prepared.get("motionPlanId")
         exec_test_id = tc.get("testId") or m.get("selectedCaseId") or ""
+        if m.get("selectedCaseId") and tc.get("testId") and tc.get("testId") != m.get("selectedCaseId"):
+            self.toast("当前选中用例与待执行计划不一致", "请重新生成当前用例的预演计划后再执行。", "warn")
+            return
         m["executing"] = True
         m["canceling"] = False
         m["cancelState"] = None

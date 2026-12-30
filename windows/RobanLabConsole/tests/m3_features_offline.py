@@ -234,21 +234,25 @@ def _load_real_motion_previews(st):
         "SJ-22",
         "CP-HEAD-SWEEP",
         "CP-ARMS-FULL",
+        "CP-LEGS-STAND-FULL",
         "CP-GRIPPERS-SYNC",
         "CP-LEGS-SQUAT-STAND",
         "CP-LEGS-SWAY-STAND",
         "CP-LEGS-SUSPENDED-FULL",
         "CP-ARM-RIGHT-NO-ABD",
     ]
+    fixtures_path = Path(__file__).resolve().parent / "legacy_motion_fixtures.json"
     node_code = (
+        "const fs = require('node:fs');"
         "const r = require('./skills/motion-registry');"
         "const ids = JSON.parse(process.argv[1]);"
+        "const fixtures = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));"
         "const out = { joints: r.list().joints, cases: {} };"
-        "for (const id of ids) out.cases[id] = r.prepare(id);"
+        "for (const id of ids) out.cases[id] = r.getCase(id) ? r.prepare(id) : r.prepareCase(fixtures[id]);"
         "process.stdout.write(JSON.stringify(out));"
     )
     proc = subprocess.run(
-        ["node", "-e", node_code, json.dumps(case_ids)],
+        ["node", "-e", node_code, json.dumps(case_ids), str(fixtures_path)],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -1107,6 +1111,28 @@ QtObject {
             errs.push("CP-LEGS-SWAY-STAND should show single pelvis root trail, got " + JSON.stringify(swTrails.map(function (t) { return t.id; })));
         }
         if (swArcs.length !== 0) errs.push("CP-LEGS-SWAY-STAND should suppress leg arcs, got " + swArcs.length);
+        // 新版合并站立用例 CP-LEGS-STAND-FULL：深蹲+侧摆全程落地锚定，骨盆同时呈现垂直下蹲与左右横移
+        var stSc = P3D.buildScene(previewsMap["CP-LEGS-STAND-FULL"]);
+        if (!stSc.groundAnchored || !stSc.groundBodyMotion) errs.push("CP-LEGS-STAND-FULL must enable groundAnchored & groundBodyMotion");
+        var stFr0 = stSc.frames[0];
+        var stMinY0 = Math.min(stFr0.e["6"][1], stFr0.e["12"][1]);
+        var stMinPelvisY = 1e9, stMaxPelvisX = -1e9, stMinPelvisX = 1e9;
+        for (var sti = 0; sti < stSc.frames.length; sti++) {
+            var stf = stSc.frames[sti];
+            if (P3D.vDist(stFr0.e["6"], stf.e["6"]) > 0.004 || P3D.vDist(stFr0.e["12"], stf.e["12"]) > 0.004) {
+                errs.push("CP-LEGS-STAND-FULL foot drifted >4mm at frame " + sti);
+                break;
+            }
+            if (Math.abs(stMinY0 - Math.min(stf.e["6"][1], stf.e["12"][1])) > 0.0005) {
+                errs.push("CP-LEGS-STAND-FULL planted foot Y drifted at frame " + sti);
+                break;
+            }
+            if (stf.root[1] < stMinPelvisY) stMinPelvisY = stf.root[1];
+            if (stf.root[0] > stMaxPelvisX) stMaxPelvisX = stf.root[0];
+            if (stf.root[0] < stMinPelvisX) stMinPelvisX = stf.root[0];
+        }
+        if (!(stFr0.root[1] - stMinPelvisY >= 0.05)) errs.push("CP-LEGS-STAND-FULL pelvis squat drop <5cm: " + (stFr0.root[1] - stMinPelvisY));
+        if (!(stMaxPelvisX - stMinPelvisX >= 0.095)) errs.push("CP-LEGS-STAND-FULL pelvis sway span <9.5cm: " + (stMaxPelvisX - stMinPelvisX));
         // 对照：悬空腿用例不启用平地落地锚定，骨盆固定在 [0,0,0]
         if (suspSc.groundAnchored !== false || suspSc.groundBodyMotion !== false) errs.push("CP-LEGS-SUSPENDED-FULL must not be groundAnchored");
         if (P3D.vLen(suspFrHip.root) > 1e-8) errs.push("CP-LEGS-SUSPENDED-FULL pelvis root must remain [0,0,0]");
@@ -1755,7 +1781,7 @@ Item {
         QTest.qWait(40)
         phase_nav_flick = _find_visual(popup_content, "motionModalPhaseNav")
         assert phase_nav_flick is not None
-        mmp.setProperty("simTime", 2.2)  # CP-ARMS-FULL 第 2 阶段 (2.1..7.6s)
+        mmp.setProperty("simTime", 3.0)  # CP-ARMS-FULL 第 2 阶段（肩前摆）内
         mmp.setProperty("playing", True)
         QTest.qWait(35)
         max_nav_x = max(0.0, float(phase_nav_flick.property("contentWidth")) - float(phase_nav_flick.width()))

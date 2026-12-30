@@ -200,23 +200,46 @@ Item {
         }
         return out;
     }
+    function caseById(testId) {
+        for (var i = 0; i < root.cases.length; i++) {
+            if (root.cases[i].testId === testId) return root.cases[i];
+        }
+        return null;
+    }
     function metaFor(testId) {
-        return OverviewData.caseMeta(testId) || ({});
+        var c = caseById(testId);
+        if (c) return c;
+        return ({});
+    }
+    function catalogGroups() {
+        if (root.reg && root.reg.catalogGroups && root.reg.catalogGroups.length) return root.reg.catalogGroups;
+        return OverviewData.DEFAULT_CATEGORIES;
     }
     function categoryOf(c) {
-        var meta = metaFor(c ? c.testId : "");
-        return meta.category || "legacy_ext";
+        if (c && c.catalogGroup) return c.catalogGroup;
+        return "primary";
     }
     function filteredCases() {
-        if (root.caseCategory === "all") return root.cases;
         return root.cases.filter(function(c) { return root.categoryOf(c) === root.caseCategory; });
+    }
+    function selectCase(testId) {
+        if (!testId) return;
+        var c = caseById(testId);
+        if (c && c.catalogGroup && c.catalogGroup !== "planner_only") {
+            root.caseCategory = c.catalogGroup;
+        }
+        app.motion_select_case(testId);
     }
     function planTotalSec() {
         var steps = (root.plan && root.plan.steps) || [];
         var total = 0;
         for (var i = 0; i < steps.length; i++) {
-            var meta = metaFor(steps[i].testId);
-            total += Number(meta.durationSec || 0);
+            var dur = steps[i].durationSec;
+            if (dur === undefined || dur === null) {
+                var meta = metaFor(steps[i].testId);
+                dur = meta.durationSec;
+            }
+            total += Number(dur || 0);
         }
         return total;
     }
@@ -264,6 +287,8 @@ Item {
         return (r && r.alias) ? r.alias : ("robot-" + (idx + 1));
     }
     function selectedTitle() {
+        var c = caseById(root.m.selectedCaseId || "");
+        if (c && c.title) return c.title;
         return OverviewData.caseShortTitle(root.m.selectedCaseId || "");
     }
     function caseSpec() {
@@ -335,25 +360,6 @@ Item {
         if (c.indexOf("LIMIT_EXCEEDED") === 0) return "超出限位或速度限制";
         if (c.indexOf("REMOTE_RESULT_UNKNOWN") === 0) return "远端结果未知，请现场核对停止状态";
         return c;
-    }
-    function quickOptions() {
-        var out = [];
-        var cur = root.m.selectedCaseId || "";
-        if (cur && OverviewData.QUICK_IDS.indexOf(cur) < 0) {
-            out.push({ key: cur, label: OverviewData.caseShortTitle(cur) + "（当前）" });
-        }
-        for (var i = 0; i < OverviewData.QUICK_IDS.length; i++) {
-            var id = OverviewData.QUICK_IDS[i];
-            var meta = root.metaFor(id);
-            out.push({
-                key: id,
-                label: OverviewData.caseShortTitle(id) + (OverviewData.hwShort(meta.hwStatus) === "实测✓" ? " ✓" : "")
-            });
-        }
-        return out;
-    }
-    function quickSelectedKey() {
-        return root.m.selectedCaseId || "";
     }
     function chooseMode(key) {
         app.set_motion_ui("mode", key);
@@ -672,31 +678,13 @@ Item {
                         title: "① 选择用例"
                         symbol: "list.bullet"
                         expanded: true
-                        badge: root.caseCategory === "all" ? "全 " + root.cases.length + " 项" : "筛选 " + root.filteredCases().length + " 项"
+                        badge: root.filteredCases().length + " 项"
                         badgeTone: "muted"
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Text {
-                                text: "代表性用例"
-                                color: pal.muted
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            SelectField {
-                                Layout.preferredWidth: 300
-                                width: 300
-                                options: root.quickOptions()
-                                currentKey: root.quickSelectedKey()
-                                onPicked: function(key) { if (key) app.motion_select_case(key); }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
                         Flow {
                             Layout.fillWidth: true
                             spacing: 5
                             Repeater {
-                                model: OverviewData.CATEGORIES
+                                model: root.catalogGroups()
                                 delegate: Btn {
                                     required property var modelData
                                     small: true
@@ -705,6 +693,14 @@ Item {
                                     onClicked: root.caseCategory = modelData.key
                                 }
                             }
+                        }
+                        Text {
+                            visible: root.caseCategory === "primary"
+                            Layout.fillWidth: true
+                            text: "日常全检仅需前 4 项（约 115 s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。"
+                            color: pal.muted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
                         }
                         ScrollView {
                             Layout.fillWidth: true
@@ -720,7 +716,6 @@ Item {
                                     delegate: Rectangle {
                                         id: caseCompactRow
                                         required property var modelData
-                                        readonly property var meta: root.metaFor(modelData.testId)
                                         readonly property bool active: root.m.selectedCaseId === modelData.testId
                                         width: parent.width
                                         implicitHeight: compactRow.implicitHeight + 12
@@ -736,7 +731,7 @@ Item {
                                             anchors.margins: 6
                                             spacing: 8
                                             ColumnLayout {
-                                                Layout.preferredWidth: 148
+                                                Layout.preferredWidth: 158
                                                 spacing: 3
                                                 Text {
                                                     Layout.fillWidth: true
@@ -754,8 +749,13 @@ Item {
                                                         tone: modelData.requiresSuspension === true ? "warn" : "ok"
                                                     }
                                                     Pill {
-                                                        text: OverviewData.hwLabel(caseCompactRow.meta.hwStatus)
-                                                        tone: OverviewData.hwTone(caseCompactRow.meta.hwStatus)
+                                                        visible: modelData.isSuspendedSpecial === true
+                                                        text: "悬空专项"
+                                                        tone: "muted"
+                                                    }
+                                                    Pill {
+                                                        text: OverviewData.hwLabel(modelData.hwStatus)
+                                                        tone: OverviewData.hwTone(modelData.hwStatus)
                                                     }
                                                 }
                                             }
@@ -764,17 +764,25 @@ Item {
                                                 spacing: 2
                                                 Text {
                                                     Layout.fillWidth: true
-                                                    text: caseCompactRow.meta.note || ""
+                                                    text: modelData.note || modelData.title || ""
                                                     color: pal.text
                                                     font.pixelSize: 12
+                                                    wrapMode: Text.Wrap
+                                                }
+                                                Text {
+                                                    visible: !!(modelData.usageHint && String(modelData.usageHint).length > 0)
+                                                    Layout.fillWidth: true
+                                                    text: modelData.usageHint || ""
+                                                    color: pal.warn
+                                                    font.pixelSize: 11
                                                     wrapMode: Text.Wrap
                                                 }
                                                 Text {
                                                     Layout.fillWidth: true
                                                     text: "检测轴 " + (modelData.testedJointIds || modelData.jointIds || []).map(function(j) { return "J" + j; }).join(",")
                                                         + (((modelData.clearanceJointIds || []).length) ? " · 辅助轴 " + modelData.clearanceJointIds.map(function(j) { return "J" + j; }).join(",") : "")
-                                                        + " · " + (caseCompactRow.meta.speed !== undefined ? caseCompactRow.meta.speed + "°/s" : "—°/s")
-                                                        + " · " + (caseCompactRow.meta.durationSec !== undefined ? caseCompactRow.meta.durationSec + "s" : "—s")
+                                                        + " · " + (modelData.speedSummary || "—°/s")
+                                                        + " · " + (modelData.durationSec !== undefined && modelData.durationSec !== null ? modelData.durationSec + "s" : "—s")
                                                     color: pal.faint
                                                     font.pixelSize: 11
                                                     font.family: "Consolas"
@@ -785,7 +793,7 @@ Item {
                                                 text: caseCompactRow.active ? "已选" : "选择"
                                                 kind: caseCompactRow.active ? "primary" : "secondary"
                                                 small: true
-                                                onClicked: app.motion_select_case(modelData.testId)
+                                                onClicked: root.selectCase(modelData.testId)
                                             }
                                         }
                                         MouseArea {
@@ -794,7 +802,7 @@ Item {
                                             hoverEnabled: true
                                             acceptedButtons: Qt.LeftButton
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: app.motion_select_case(modelData.testId)
+                                            onClicked: root.selectCase(modelData.testId)
                                         }
                                     }
                                 }
@@ -1433,7 +1441,7 @@ Item {
                                         text: modelData.label
                                         onClicked: {
                                             app.motion_apply_preset(modelData.csv || "");
-                                            if (modelData.caseId) app.motion_select_case(modelData.caseId);
+                                            if (modelData.caseId) root.selectCase(modelData.caseId);
                                         }
                                     }
                                 }
@@ -1569,16 +1577,17 @@ Item {
                                                 text: "预演"
                                                 kind: "secondary"
                                                 small: true
-                                                onClicked: app.motion_select_case(modelData.testId)
+                                                onClicked: root.selectCase(modelData.testId)
                                             }
                                         }
                                         Text {
                                             Layout.fillWidth: true
                                             text: {
                                                 var meta = root.metaFor(modelData.testId);
+                                                var dur = (modelData.durationSec !== undefined && modelData.durationSec !== null) ? modelData.durationSec : meta.durationSec;
                                                 var tested = modelData.testedJointIds || modelData.jointIds || [];
                                                 return "检测轴 " + root.jointList(tested)
-                                                    + (meta.durationSec ? " · 约 " + meta.durationSec + "s" : "")
+                                                    + (dur ? " · 约 " + dur + "s" : "")
                                                     + (modelData.decisionReason || modelData.reason ? " · " + (modelData.decisionReason || modelData.reason) : "")
                                                     + (modelData.clearanceNotice ? " · " + modelData.clearanceNotice : "");
                                             }
@@ -1848,22 +1857,14 @@ Item {
                                 sub: "验机队列按工况自动降级"
                             }
                             StatTile {
-                                label: "已载入用例"
+                                label: "公开目录用例"
                                 value: String(root.cases.length)
-                                sub: {
-                                    var run = 0, draft = 0;
-                                    for (var i = 0; i < root.cases.length; i++) {
-                                        var meta = root.metaFor(root.cases[i].testId);
-                                        if (meta.hwStatus === "draft" || (!meta.hwStatus && root.cases[i].lifecycle === "draft")) draft++;
-                                        else run++;
-                                    }
-                                    return run + " 项可实机试运行 · " + draft + " 项仿真草案";
-                                }
+                                sub: "5 项标准验机 · 其余按故障降级自动调用"
                             }
                             StatTile {
-                                label: "全健康悬空时长"
-                                value: "35.6 s"
-                                sub: "2 组覆盖 12 腿轴 · 单侧让路 19.8 s"
+                                label: "全健康默认验机"
+                                value: "4 步 · 115 s"
+                                sub: "平地 3 步 + 悬空 1 步（20.7 s）覆盖 22/22 轴"
                             }
                         }
                         Text {
@@ -1948,7 +1949,7 @@ Item {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: app.motion_select_case(modelData)
+                                        onClicked: root.selectCase(modelData)
                                     }
                                 }
                             }

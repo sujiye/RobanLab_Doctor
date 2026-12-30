@@ -5,6 +5,9 @@ import { toast } from './overlays.js';
 import { ensureServerSession } from './connection.js';
 
 const MOTION_APPROVAL_KEYS = ['confirm', 'motionApproved', 'previewConfirmed', 'operatorPresent', 'workspaceClear', 'supportConfirmed'];
+let motionCaseGeneration = 0;
+let motionPrepareGeneration = 0;
+let motionExecuteGeneration = 0;
 
 function slimJoint(j) {
   if (!j || typeof j !== 'object') return {};
@@ -88,11 +91,33 @@ async function ensureMotion(force = false) {
   try {
     const registry = await api.motionRegistry();
     m.registry = registry;
-    if (!m.selectedCaseId || !(registry.cases || []).some((item) => item.testId === m.selectedCaseId)) {
-      m.selectedCaseId = (registry.cases && registry.cases[0] && registry.cases[0].testId) || null;
+    const cases = registry.cases || [];
+    const planSteps = [
+      ...((m.plan && m.plan.steps) || []),
+      ...((m.plan && m.plan.suspendedUpgradeSteps) || [])
+    ];
+    const inPublic = Boolean(m.selectedCaseId && cases.some((item) => item.testId === m.selectedCaseId));
+    const inActiveFlow = Boolean(m.selectedCaseId && (
+      planSteps.some((s) => s && s.testId === m.selectedCaseId)
+      || (m.prepared && m.prepared.testCase && m.prepared.testCase.testId === m.selectedCaseId)
+      || (m.casePreview && m.casePreview.testCase && m.casePreview.testCase.testId === m.selectedCaseId)
+    ));
+    let selectionChanged = false;
+    if (!m.selectedCaseId || (!inPublic && !inActiveFlow)) {
+      const nextId = (cases[0] && cases[0].testId) || null;
+      selectionChanged = nextId !== m.selectedCaseId;
+      m.selectedCaseId = nextId;
+      if (selectionChanged) {
+        motionCaseGeneration += 1;
+        motionPrepareGeneration += 1;
+        m.prepared = null;
+        m.preparing = false;
+        m.casePreview = null;
+        m.prepareError = null;
+      }
     }
     await loadMotionExecutions({ silent: true });
-    if (m.selectedCaseId) await selectMotionCase(m.selectedCaseId, { silent: true });
+    if (m.selectedCaseId && (selectionChanged || !m.casePreview)) await selectMotionCase(m.selectedCaseId, { silent: true });
   } catch (error) {
     m.error = error.message || '运动测试目录加载失败';
     toast(m.error, { type: 'error', title: '运动测试加载失败' });
@@ -106,23 +131,35 @@ async function ensureMotion(force = false) {
 async function selectMotionCase(testId, { silent = false } = {}) {
   if (!testId) return;
   const m = state.motion;
+  const reqCaseGen = ++motionCaseGeneration;
+  motionPrepareGeneration += 1;
+  const matched = (m.registry && Array.isArray(m.registry.cases))
+    ? m.registry.cases.find((item) => item.testId === testId)
+    : null;
+  if (matched && matched.catalogGroup && matched.catalogGroup !== 'planner_only') {
+    m.catalogGroup = matched.catalogGroup;
+  }
   m.selectedCaseId = testId;
   m.caseLoading = true;
   m.prepared = null;
+  m.preparing = false;
   m.prepareError = null;
   m.executeError = null;
   m.record = null;
   if (!silent) renderMotion();
   try {
     const preview = await api.motionCase(testId);
-    if (m.selectedCaseId !== testId) return;
+    if (reqCaseGen !== motionCaseGeneration || m.selectedCaseId !== testId) return;
     m.casePreview = preview;
   } catch (error) {
+    if (reqCaseGen !== motionCaseGeneration || m.selectedCaseId !== testId) return;
     m.casePreview = null;
     m.prepareError = error.message || '用例预演加载失败';
   } finally {
-    m.caseLoading = false;
-    renderMotion();
+    if (reqCaseGen === motionCaseGeneration && m.selectedCaseId === testId) {
+      m.caseLoading = false;
+      renderMotion();
+    }
   }
 }
 
@@ -284,6 +321,8 @@ async function prepareMotion() {
     toast('请先选择要预演的用例', { type: 'warn' });
     return;
   }
+  const reqGen = ++motionPrepareGeneration;
+  const reqTestId = m.selectedCaseId;
   m.preparing = true;
   m.prepareError = null;
   m.executeError = null;
@@ -291,18 +330,20 @@ async function prepareMotion() {
   renderMotion();
   try {
     const sid = await motionSessionId();
+    if (reqGen !== motionPrepareGeneration || m.selectedCaseId !== reqTestId) return;
     const params = {};
     if (m.params && String(m.params.amplitudeDeg || '').trim() !== '') params.amplitudeDeg = Number(m.params.amplitudeDeg);
     if (m.params && String(m.params.speedDegPerSec || '').trim() !== '') params.speedDegPerSec = Number(m.params.speedDegPerSec);
     if (m.params && String(m.params.scale || '').trim() !== '') params.scale = Number(m.params.scale);
     const payload = {
       sessionId: sid,
-      testId: m.selectedCaseId,
+      testId: reqTestId,
       mode: m.mode === 'remote' ? 'remote' : 'simulate',
       disabledJointIds: uniqueJoints(m.selectedJoints)
     };
     if (Object.keys(params).length) payload.params = params;
     const result = await api.motionPrepare(payload);
+    if (reqGen !== motionPrepareGeneration || m.selectedCaseId !== reqTestId) return;
     m.prepared = result;
     m.approval = {
       confirm: false, motionApproved: false, previewConfirmed: false,
@@ -311,6 +352,7 @@ async function prepareMotion() {
     };
     toast(`预演计划已生成：${result.testCase.testId}（${result.mode}）`, { type: 'ok', title: '预演准备完成' });
   } catch (error) {
+    if (reqGen !== motionPrepareGeneration || m.selectedCaseId !== reqTestId) return;
     m.prepareError = error.message || '预演失败';
     const alts = error.data && error.data.recommendedAlternatives;
     if (alts && alts.length) {
@@ -318,8 +360,10 @@ async function prepareMotion() {
     }
     toast(m.prepareError, { type: 'error', title: '预演失败' });
   } finally {
-    m.preparing = false;
-    renderMotion();
+    if (reqGen === motionPrepareGeneration && m.selectedCaseId === reqTestId) {
+      m.preparing = false;
+      renderMotion();
+    }
   }
 }
 
@@ -328,6 +372,13 @@ async function executeMotion() {
   const prepared = m.prepared;
   if (!prepared) {
     toast('请先生成预演计划', { type: 'warn' });
+    return;
+  }
+  const preparedTestId = prepared.testCase && prepared.testCase.testId;
+  if (m.selectedCaseId && preparedTestId && preparedTestId !== m.selectedCaseId) {
+    m.executeError = '当前选中用例与待执行计划不一致，请重新生成预演计划后再执行。';
+    toast(m.executeError, { type: 'warn', title: '计划已失效' });
+    renderMotion();
     return;
   }
   const a = m.approval;
@@ -346,20 +397,33 @@ async function executeMotion() {
     toast('请填写立即停止方式', { type: 'warn' });
     return;
   }
+  const execCaseGen = motionCaseGeneration;
+  const execPrepareGen = motionPrepareGeneration;
+  const execRunGen = ++motionExecuteGeneration;
+  const execPlanId = prepared.motionPlanId;
+  const execTestId = preparedTestId || m.selectedCaseId;
+  const isCurrentPlanContext = () => (
+    execCaseGen === motionCaseGeneration
+    && execPrepareGen === motionPrepareGeneration
+    && m.selectedCaseId === execTestId
+  );
   m.executing = true;
   m.executeError = null;
   renderMotion();
   try {
     const sid = await motionSessionId();
+    if (!isCurrentPlanContext() || m.prepared !== prepared) {
+      return;
+    }
     const suspensionChecklist = {};
     for (const key of prepared.suspensionKeys || (m.registry && m.registry.suspensionKeys) || []) {
       if (m.approval.suspension && m.approval.suspension[key]) suspensionChecklist[key] = true;
     }
     const payload = {
       sessionId: sid,
-      motionPlanId: prepared.motionPlanId,
+      motionPlanId: execPlanId,
       mode: prepared.mode,
-      testId: prepared.testCase.testId,
+      testId: execTestId,
       trajectoryHash: prepared.trajectoryHash,
       confirm: m.approval.confirm === true,
       motionApproved: m.approval.motionApproved === true,
@@ -374,24 +438,32 @@ async function executeMotion() {
       disabledJointIds: uniqueJoints(m.selectedJoints)
     };
     const record = slimMotionRecord(await api.motionExecute(payload));
-    m.record = record;
-    m.prepared = null;
+    if (m.prepared && m.prepared.motionPlanId === execPlanId) {
+      m.prepared = null;
+    }
+    if (isCurrentPlanContext()) {
+      m.record = record;
+      m.observation = {
+        physicalMotionMatchesPreview: null, directionCorrect: null, visiblePoseOffset: null,
+        unusualNoiseOrSlip: null, inabilityToHold: null, notes: ''
+      };
+    }
     const ev = record.evaluation || {};
     toast(`执行完成：${ev.verdict || 'unknown'} / ${ev.triage || 'unknown'}`, {
       type: ev.verdict === 'pass' ? 'ok' : 'warn',
       title: '运动测试结果',
       timeout: 7000
     });
-    m.observation = {
-      physicalMotionMatchesPreview: null, directionCorrect: null, visiblePoseOffset: null,
-      unusualNoiseOrSlip: null, inabilityToHold: null, notes: ''
-    };
     await loadMotionExecutions({ silent: true });
   } catch (error) {
-    m.executeError = error.message || '运动执行失败';
-    toast(m.executeError, { type: 'error', title: '运动执行失败', timeout: 7000 });
+    if (isCurrentPlanContext()) {
+      m.executeError = error.message || '运动执行失败';
+    }
+    toast(error.message || '运动执行失败', { type: 'error', title: '运动执行失败', timeout: 7000 });
   } finally {
-    m.executing = false;
+    if (execRunGen === motionExecuteGeneration) {
+      m.executing = false;
+    }
     renderMotion();
   }
 }

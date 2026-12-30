@@ -51,6 +51,10 @@ function mirrorPose(pose) {
       out.label = String(v).replace(/右/g, '§L§').replace(/左/g, '右').replace(/§L§/g, '左');
       continue;
     }
+    if (k === 'speedDegPerSec' || k === 'holdMs') {
+      out[k] = v;
+      continue;
+    }
     const id = Number(k);
     const m = MIRROR_MAP.get(id);
     if (!m) fail('MIRROR_UNSUPPORTED', 500);
@@ -71,6 +75,7 @@ function mirrorCase(src, testId, extra = {}) {
     testedJointIds: mapIds(src.testedJointIds || src.jointIds),
     clearanceJointIds: mapIds(src.clearanceJointIds || []),
     supportJointIds: src.supportJointIds ? [...src.supportJointIds] : [],
+    ...(src.avoidsJointIds ? { avoidsJointIds: mapIds(src.avoidsJointIds) } : {}),
     trajectorySpec: spec,
     ...extra
   };
@@ -83,6 +88,7 @@ function makeCase({
   testedJointIds = null,
   clearanceJointIds = [],
   supportJointIds = [],
+  avoidsJointIds = null,
   mode = 'coupled',
   lifecycle = 'simulation_checked',
   requiresSuspension = false,
@@ -98,6 +104,7 @@ function makeCase({
     testedJointIds: (testedJointIds ? [...testedJointIds] : [...jointIds]).sort((a, b) => a - b),
     clearanceJointIds: [...clearanceJointIds].sort((a, b) => a - b),
     supportJointIds: [...supportJointIds].sort((a, b) => a - b),
+    ...(avoidsJointIds ? { avoidsJointIds: [...avoidsJointIds].sort((a, b) => a - b) } : {}),
     mode,
     lifecycle,
     requiresSuspension,
@@ -117,6 +124,7 @@ function buildDegradedCases() {
   const rightNoAbd = makeCase({
     testId: 'CP-ARM-RIGHT-NO-ABD',
     jointIds: [13, 15, 19],
+    avoidsJointIds: [14],
     trajectorySpec: {
       maxSpeedDegPerSec: 10,
       holdMs: 400,
@@ -137,6 +145,7 @@ function buildDegradedCases() {
   const rightNoFlex = makeCase({
     testId: 'CP-ARM-RIGHT-NO-FLEX',
     jointIds: [14, 15, 19],
+    avoidsJointIds: [13],
     trajectorySpec: {
       maxSpeedDegPerSec: 10,
       holdMs: 400,
@@ -156,6 +165,7 @@ function buildDegradedCases() {
   const rightNoElbow = makeCase({
     testId: 'CP-ARM-RIGHT-NO-ELBOW',
     jointIds: [13, 14, 19],
+    avoidsJointIds: [15],
     trajectorySpec: {
       maxSpeedDegPerSec: 10,
       holdMs: 400,
@@ -381,7 +391,45 @@ function buildDegradedCases() {
   });
   const rollYawLeftClearance = mirrorCase(rollYawRightClearance, 'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE');
 
-  // 兼容保留原有单项滚转/偏航降级用例（供多轴故障分支与旧客户端调用）
+  const bothLegsRollSpread = makeCase({
+    testId: 'CP-LEGS-ROLL-SPREAD',
+    version: 2,
+    jointIds: [2, 6, 8, 12],
+    testedJointIds: [2, 6, 8, 12],
+    clearanceJointIds: [],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 16,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 2: -20, 6: L6, 8: 20, 12: R12 },
+      targetWaypoints: [
+        { 2: -20, 6: 16, 8: 20, 12: -16, label: '踝侧摆第一侧' },
+        { 2: -20, 6: -16, 8: 20, 12: 16, label: '踝侧摆另一侧' }
+      ]
+    }
+  });
+
+  const bothLegsYawStaged = makeCase({
+    testId: 'CP-LEGS-YAW-STAGED',
+    version: 2,
+    jointIds: [1, 2, 7, 8],
+    testedJointIds: [1, 7],
+    clearanceJointIds: [2, 8],
+    requiresSuspension: true,
+    trajectorySpec: {
+      maxSpeedDegPerSec: 16,
+      holdMs: 320,
+      returnToStart: true,
+      stagingPoseDeg: { 1: 0, 2: -16, 7: 0, 8: 16 },
+      targetWaypoints: [
+        { 1: 26, 2: -16, 7: -26, 8: 16, label: '双髋正向旋转' },
+        { 1: -26, 2: -16, 7: 26, 8: 16, label: '双髋反向旋转' }
+      ]
+    }
+  });
+
+  // 多故障自动排程专用拆分子路线（仅在滚转/偏航同组坏损 >=2 轴时由决策树按需调用，不进入公开目录）
   const leftYawStaged = makeCase({
     testId: 'CP-LEG-LEFT-YAW-STAGED',
     version: 2,
@@ -476,6 +524,7 @@ function buildDegradedCases() {
     rollYawNoLeftYaw, rollYawNoRightYaw,
     rollYawNoLeftAnkleRoll, rollYawNoRightAnkleRoll,
     rollYawRightClearance, rollYawLeftClearance,
+    bothLegsRollSpread, bothLegsYawStaged,
     leftYawStaged, rightYawStaged,
     leftRollSpread, rightRollSpread,
     yawRightClearance, yawLeftClearance,
@@ -483,36 +532,316 @@ function buildDegradedCases() {
   ];
 }
 
-function enrichCase(c) {
+const CASE_TITLES = {
+  'SJ-13': '右肩前举单轴', 'SJ-14': '右肩外展单轴', 'SJ-15': '右肘单轴',
+  'SJ-16': '左肩前举单轴', 'SJ-17': '左肩外展单轴', 'SJ-18': '左肘单轴',
+  'SJ-19': '右手爪单轴', 'SJ-20': '左手爪单轴',
+  'SJ-21': '头部水平单轴', 'SJ-22': '头部俯仰单轴',
+  'CP-HEAD-SWEEP': '头部左右+俯仰联动',
+  'CP-ARMS-FULL': '双臂与双爪全幅联动',
+  'CP-LEGS-STAND-FULL': '平地闭链深蹲+侧摆联动',
+  'CP-ARM-LEFT-FULL': '左臂联动（16/17/18）', 'CP-ARM-RIGHT-FULL': '右臂联动（13/14/15）',
+  'CP-ARM-RIGHT-NO-ABD': '右臂无外展降级（13/15/19）', 'CP-ARM-LEFT-NO-ABD': '左臂无外展降级（16/18/20）',
+  'CP-ARM-RIGHT-NO-FLEX': '右臂无前举降级（14/15/19）', 'CP-ARM-LEFT-NO-FLEX': '左臂无前举降级（17/18/20）',
+  'CP-ARM-RIGHT-NO-ELBOW': '右臂无肘降级（13/14/19）', 'CP-ARM-LEFT-NO-ELBOW': '左臂无肘降级（16/17/20）',
+  'CP-GRIPPER-RIGHT-ONLY': '右手爪单侧前抬开合', 'CP-GRIPPER-LEFT-ONLY': '左手爪单侧前抬开合',
+  'CP-LEGS-ROLL-YAW-SUSPENDED': '悬空分腿+偏航与踝滚转合并（1/2/6/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': '悬空无左髋偏航合并（2/6/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': '悬空无右髋偏航合并（1/2/6/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': '悬空无左踝滚转合并（1/2/7/8/12）',
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': '悬空无右踝滚转合并（1/2/6/7/8）',
+  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': '悬空右腿让路偏航与踝滚转合并（J2 隔离）',
+  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': '悬空左腿让路偏航与踝滚转合并（J8 隔离）',
+  'CP-LEGS-ROLL-SPREAD': '悬空分腿+双踝滚转', 'CP-LEGS-YAW-STAGED': '悬空分腿+双髋偏航',
+  'CP-LEGS-PITCH-SUSPENDED': '悬空双腿大行程矢状面（3/4/5/9/10/11）',
+  'CP-LEG-LEFT-PITCH-SUSPENDED': '悬空左腿大行程矢状面（3/4/5）',
+  'CP-LEG-RIGHT-PITCH-SUSPENDED': '悬空右腿大行程矢状面（9/10/11）',
+  'CP-LEG-LEFT-NO-HIP-PITCH': '悬空左腿无髋俯仰降级（4/5）',
+  'CP-LEG-RIGHT-NO-HIP-PITCH': '悬空右腿无髋俯仰降级（10/11）',
+  'CP-LEG-LEFT-NO-KNEE': '悬空左腿无膝降级（3/5）',
+  'CP-LEG-RIGHT-NO-KNEE': '悬空右腿无膝降级（9/11）',
+  'CP-LEG-LEFT-NO-ANKLE-PITCH': '悬空左腿无踝俯仰降级（3/4）',
+  'CP-LEG-RIGHT-NO-ANKLE-PITCH': '悬空右腿无踝俯仰降级（9/10）',
+  'CP-LEG-LEFT-YAW-STAGED': '悬空分腿单测左髋偏航（J1）',
+  'CP-LEG-RIGHT-YAW-STAGED': '悬空分腿单测右髋偏航（J7）',
+  'CP-LEG-LEFT-ROLL-SPREAD': '悬空分腿左腿滚转（2/6）',
+  'CP-LEG-RIGHT-ROLL-SPREAD': '悬空分腿右腿滚转（8/12）',
+  'CP-LEGS-YAW-RIGHT-CLEARANCE': '悬空右腿让路双髋偏航（J2 隔离）',
+  'CP-LEGS-YAW-LEFT-CLEARANCE': '悬空左腿让路双髋偏航（J8 隔离）',
+  'CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE': '悬空右腿让路双踝滚转（J2 隔离）',
+  'CP-LEGS-ANKLE-ROLL-LEFT-CLEARANCE': '悬空左腿让路双踝滚转（J8 隔离）'
+};
+
+const PLANNER_ONLY_IDS = new Set([
+  'CP-GRIPPER-RIGHT-ONLY',
+  'CP-GRIPPER-LEFT-ONLY',
+  'CP-LEGS-ROLL-SPREAD',
+  'CP-LEGS-YAW-STAGED',
+  'CP-LEG-LEFT-YAW-STAGED',
+  'CP-LEG-RIGHT-YAW-STAGED',
+  'CP-LEG-LEFT-ROLL-SPREAD',
+  'CP-LEG-RIGHT-ROLL-SPREAD',
+  'CP-LEGS-YAW-RIGHT-CLEARANCE',
+  'CP-LEGS-YAW-LEFT-CLEARANCE',
+  'CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE',
+  'CP-LEGS-ANKLE-ROLL-LEFT-CLEARANCE'
+]);
+
+const PRIMARY_ORDER = new Map([
+  ['CP-HEAD-SWEEP', 10],
+  ['CP-ARMS-FULL', 20],
+  ['CP-LEGS-STAND-FULL', 30],
+  ['CP-LEGS-ROLL-YAW-SUSPENDED', 40],
+  ['CP-LEGS-PITCH-SUSPENDED', 50]
+]);
+
+const CASE_CATALOG_META = {
+  'CP-HEAD-SWEEP': {
+    hwStatus: 'dual_hw',
+    note: '左右转头 ±45° 与上下俯仰，平地直接检测头部双轴',
+    speedSummary: '20°/s'
+  },
+  'CP-ARMS-FULL': {
+    hwStatus: 'sim',
+    note: '肩前后摆、屈伸肘、双爪张合与侧展一次测完双臂与双爪 8 轴',
+    speedSummary: '臂 20°/s · 爪 18°/s'
+  },
+  'CP-LEGS-STAND-FULL': {
+    hwStatus: 'sim',
+    note: '平地双脚贴地：伸膝起身、下蹲、回正停稳后低速左右侧摆，覆盖平地 10 轴',
+    speedSummary: '深蹲 18°/s · 侧摆 6°/s'
+  },
+  'CP-LEGS-ROLL-YAW-SUSPENDED': {
+    hwStatus: 'gen2_hw',
+    note: '悬空一次分腿 ±20° 连测双髋偏航 ±26° 与双踝滚转 ±16°（默认平地后只需跑此项即凑齐 22/22 轴）',
+    speedSummary: '17°/s'
+  },
+  'CP-LEGS-PITCH-SUSPENDED': {
+    hwStatus: 'gen2_hw',
+    isSuspendedSpecial: true,
+    note: '悬空双腿大行程矢状面（伸直→深屈曲→屈曲位踝反转）',
+    usageHint: '悬空专项（日常一般不用跑）：仅在机器人无法平地站立，或需要测平地蹲不到的伸直/大屈膝行程时运行。',
+    speedSummary: '22°/s'
+  },
+  'CP-ARM-RIGHT-FULL': { hwStatus: 'sim', note: '单侧右臂肩肘完整联动（13/14/15）', speedSummary: '22°/s' },
+  'CP-ARM-LEFT-FULL': { hwStatus: 'sim', note: '单侧左臂肩肘完整联动（16/17/18）', speedSummary: '22°/s' },
+  'CP-ARM-RIGHT-NO-ABD': { hwStatus: 'gen2_hw', note: '右肩外展 J14 隔离时，前举避躯干测右肩前举、右肘与右爪', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-ABD': { hwStatus: 'sim', note: '左肩外展 J17 隔离时，前举避躯干测左肩前举、左肘与左爪', speedSummary: '10°/s' },
+  'CP-ARM-RIGHT-NO-FLEX': { hwStatus: 'gen2_hw', note: '右肩前举 J13 隔离时，侧展避大腿测右肩外展、右肘与右爪', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-FLEX': { hwStatus: 'sim', note: '左肩前举 J16 隔离时，侧展避大腿测左肩外展、左肘与左爪', speedSummary: '10°/s' },
+  'CP-ARM-RIGHT-NO-ELBOW': { hwStatus: 'gen2_hw', note: '右肘 J15 隔离时，保持侧展测右肩摆动、外展与右爪', speedSummary: '10°/s' },
+  'CP-ARM-LEFT-NO-ELBOW': { hwStatus: 'sim', note: '左肘 J18 隔离时，保持侧展测左肩摆动、外展与左爪', speedSummary: '10°/s' },
+  'CP-GRIPPER-RIGHT-ONLY': { hwStatus: 'gen2_hw', note: '右臂前抬 25° 避腿后单测右手爪开合', speedSummary: '15°/s' },
+  'CP-GRIPPER-LEFT-ONLY': { hwStatus: 'sim', note: '左臂前抬 25° 避腿后单测左手爪开合', speedSummary: '15°/s' },
+  'CP-LEG-LEFT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '悬空单测左腿大行程矢状面（3/4/5）', speedSummary: '22°/s' },
+  'CP-LEG-RIGHT-PITCH-SUSPENDED': { hwStatus: 'sim', note: '悬空单测右腿大行程矢状面（9/10/11）', speedSummary: '22°/s' },
+  'CP-LEG-LEFT-NO-HIP-PITCH': { hwStatus: 'sim', note: '左髋俯仰 J3 隔离时，悬空测左膝与左踝俯仰', speedSummary: '22°/s' },
+  'CP-LEG-RIGHT-NO-HIP-PITCH': { hwStatus: 'sim', note: '右髋俯仰 J9 隔离时，悬空测右膝与右踝俯仰', speedSummary: '22°/s' },
+  'CP-LEG-LEFT-NO-KNEE': { hwStatus: 'sim', note: '左膝 J4 隔离时，悬空定膝限幅测左髋与左踝俯仰', speedSummary: '20°/s' },
+  'CP-LEG-RIGHT-NO-KNEE': { hwStatus: 'sim', note: '右膝 J10 隔离时，悬空定膝限幅测右髋与右踝俯仰', speedSummary: '20°/s' },
+  'CP-LEG-LEFT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '左踝俯仰 J5 隔离时，悬空测左髋与左膝屈伸', speedSummary: '20°/s' },
+  'CP-LEG-RIGHT-NO-ANKLE-PITCH': { hwStatus: 'sim', note: '右踝俯仰 J11 隔离时，悬空测右髋与右膝屈伸', speedSummary: '20°/s' },
+  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': { hwStatus: 'sim', note: 'J1 隔离时，一次分腿合并测右髋偏航与双踝滚转', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': { hwStatus: 'sim', note: 'J7 隔离时，一次分腿合并测左髋偏航与双踝滚转', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': { hwStatus: 'sim', note: 'J6 隔离时，一次分腿合并测双髋偏航与右踝滚转', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': { hwStatus: 'sim', note: 'J12 隔离时，一次分腿合并测双髋偏航与左踝滚转', speedSummary: '17°/s' },
+  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': { hwStatus: 'gen2_hw', note: 'J2 隔离时，右腿外展让路 22° 连测双髋偏航与双踝滚转', speedSummary: '14°/s' },
+  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': { hwStatus: 'sim', note: 'J8 隔离时，左腿外展让路 22° 连测双髋偏航与双踝滚转', speedSummary: '14°/s' }
+};
+
+function resolveCatalogGroup(c) {
+  if (PRIMARY_ORDER.has(c.testId)) return 'primary';
+  if (PLANNER_ONLY_IDS.has(c.testId)) return 'planner_only';
+  if (c.mode === 'single_axis') return 'single_upper';
+  const region = caseRegion(c);
+  if (region === 'arms') return 'degraded_arm';
+  if (region === 'legs') return 'degraded_leg';
+  return 'planner_only';
+}
+
+function buildSegments(c, { amplitudeDeg, speedDegPerSec, scale }) {
+  const spec = c.trajectorySpec;
+  const { targetWaypoints, stagingPoseDeg = null } = spec;
+  const axes = c.jointIds.map(id => joints[id - 1]);
+  const map = fn => Object.fromEntries(axes.map((j, i) => [j.id, fn(j, i)]));
+  const init = map(j => j.initPoseDeg);
+  const base = stagingPoseDeg ? map(({ id }) => stagingPoseDeg[id]) : init;
+
+  const validateSegSpeed = raw => {
+    if (raw === undefined || raw === null) return speedDegPerSec;
+    if (!Number.isFinite(raw) || raw < 2 || raw > spec.maxSpeedDegPerSec) fail('LIMIT_EXCEEDED', 400);
+    const eff = Math.min(speedDegPerSec, raw);
+    if (axes.some(j => eff > j.maxSpeedDegPerSec)) fail('LIMIT_EXCEEDED', 400);
+    return eff;
+  };
+  const validateSegHold = raw => {
+    const val = raw === undefined || raw === null ? spec.holdMs : raw;
+    if (!Number.isInteger(val) || val < 0 || val % 20 !== 0) fail('INVALID_PARAMS', 400);
+    return val;
+  };
+
+  const segments = [];
+  if (targetWaypoints) {
+    if (stagingPoseDeg) {
+      segments.push({
+        targets: base,
+        phase: 'staging',
+        label: '进入准备姿态',
+        speedDegPerSec: validateSegSpeed(spec.stagingSpeedDegPerSec),
+        holdMs: validateSegHold(spec.stagingHoldMs)
+      });
+    }
+    let lastSegSpeed = speedDegPerSec;
+    let lastSegHoldMs = validateSegHold(spec.holdMs);
+    for (let i = 0; i < targetWaypoints.length; i++) {
+      const wp = targetWaypoints[i];
+      for (const { id } of axes) {
+        if (!Number.isFinite(wp[id])) fail('INVALID_PARAMS', 400);
+      }
+      const segSpeed = validateSegSpeed(wp.speedDegPerSec);
+      const segHoldMs = validateSegHold(wp.holdMs);
+      segments.push({
+        targets: map(({ id }) => base[id] + scale * (wp[id] - base[id])),
+        phase: 'sweep',
+        label: wp.label || `动作 ${i + 1}`,
+        speedDegPerSec: segSpeed,
+        holdMs: segHoldMs
+      });
+      lastSegSpeed = segSpeed;
+      lastSegHoldMs = segHoldMs;
+    }
+    if (stagingPoseDeg) {
+      segments.push({
+        targets: base,
+        phase: 'return-to-staging',
+        label: '回到准备姿态',
+        speedDegPerSec: validateSegSpeed(spec.returnSpeedDegPerSec),
+        holdMs: validateSegHold(spec.returnHoldMs)
+      });
+      segments.push({
+        targets: init,
+        phase: 'return-to-init',
+        label: '回到初始姿态',
+        speedDegPerSec: validateSegSpeed(spec.returnSpeedDegPerSec),
+        holdMs: validateSegHold(spec.returnHoldMs)
+      });
+    } else {
+      // 无独立准备姿态时，自动回位段继承末尾段速与保持时间（如平地侧摆回正保持 6°/s、600ms）
+      segments.push({
+        targets: init,
+        phase: 'return-to-init',
+        label: '回到初始姿态',
+        speedDegPerSec: spec.returnSpeedDegPerSec !== undefined ? validateSegSpeed(spec.returnSpeedDegPerSec) : lastSegSpeed,
+        holdMs: spec.returnHoldMs !== undefined ? validateSegHold(spec.returnHoldMs) : lastSegHoldMs
+      });
+    }
+  } else {
+    const defaultHold = validateSegHold(spec.holdMs);
+    for (let i = 0; i < spec.waypoints.length; i++) {
+      const factors = spec.waypoints[i];
+      const isLast = i === spec.waypoints.length - 1;
+      segments.push({
+        targets: map((j, idx) => j.initPoseDeg + amplitudeDeg * factors[idx]),
+        phase: isLast ? 'return-to-init' : 'sweep',
+        label: isLast ? '回到初始姿态' : `动作 ${i + 1}`,
+        speedDegPerSec,
+        holdMs: defaultHold
+      });
+    }
+  }
+  return { axes, init, base, segments };
+}
+
+function computeDefaultDurationSec(c) {
+  const spec = c.trajectorySpec;
+  const { axes, init, segments } = buildSegments(c, {
+    amplitudeDeg: spec.amplitudeDeg,
+    speedDegPerSec: spec.maxSpeedDegPerSec,
+    scale: 1
+  });
+  let from = init;
+  let totalSteps = 0;
+  for (const seg of segments) {
+    const distance = Math.max(...axes.map(({ id }) => Math.abs(seg.targets[id] - from[id])));
+    const steps = Math.ceil(75 * distance / seg.speedDegPerSec);
+    totalSteps += steps + seg.holdMs / 20;
+    from = seg.targets;
+  }
+  return Number((totalSteps / 50).toFixed(2));
+}
+
+function enrichCase(c, idx) {
   let testedJointIds = Array.isArray(c.testedJointIds) ? [...c.testedJointIds] : [...c.jointIds];
   let clearanceJointIds = Array.isArray(c.clearanceJointIds) ? [...c.clearanceJointIds] : [];
   let supportJointIds = Array.isArray(c.supportJointIds) ? [...c.supportJointIds] : [];
-  if (c.testId === 'CP-GRIPPERS-SYNC') {
-    testedJointIds = [19, 20];
-    clearanceJointIds = [13, 16];
-  } else if (c.testId === 'CP-LEGS-YAW-STAGED') {
-    testedJointIds = [1, 7];
-    clearanceJointIds = [2, 8];
-  } else if (c.supportProfile === 'flat_ground_standing_guarded' && supportJointIds.length === 0) {
+  if (c.supportProfile === 'flat_ground_standing_guarded' && supportJointIds.length === 0) {
     supportJointIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   }
-  return { ...c, testedJointIds, clearanceJointIds, supportJointIds };
+  const catalogGroup = resolveCatalogGroup(c);
+  const groupBaseOrder = { primary: 0, degraded_arm: 100, degraded_leg: 200, single_upper: 300, planner_only: 900 }[catalogGroup] ?? 900;
+  const catalogOrder = PRIMARY_ORDER.has(c.testId)
+    ? PRIMARY_ORDER.get(c.testId)
+    : groupBaseOrder + (c.mode === 'single_axis' ? c.jointIds[0] : idx + 1);
+  const meta = CASE_CATALOG_META[c.testId] || {};
+  const durationSec = computeDefaultDurationSec(c);
+  const defaultSpeed = c.trajectorySpec.maxSpeedDegPerSec;
+  const note = meta.note || (c.mode === 'single_axis'
+    ? `${joints[c.jointIds[0] - 1].name}单轴点测（±${c.trajectorySpec.amplitudeDeg}°）`
+    : (CASE_TITLES[c.testId] || c.testId));
+  return {
+    ...c,
+    title: c.title || CASE_TITLES[c.testId] || c.testId,
+    testedJointIds,
+    clearanceJointIds,
+    supportJointIds,
+    catalogGroup,
+    catalogOrder,
+    durationSec,
+    hwStatus: meta.hwStatus || 'sim',
+    note,
+    speedSummary: meta.speedSummary || `${defaultSpeed}°/s`,
+    ...(meta.isSuspendedSpecial ? { isSuspendedSpecial: true } : {}),
+    ...(meta.usageHint ? { usageHint: meta.usageHint } : {})
+  };
 }
 
-const cases = [...baseCases, ...buildDegradedCases()].map(enrichCase);
+const allCases = [...baseCases, ...buildDegradedCases()]
+  .map((c, idx) => enrichCase(c, idx))
+  .sort((a, b) => a.catalogOrder - b.catalogOrder || a.testId.localeCompare(b.testId));
+
+const catalogCases = allCases.filter(c => c.catalogGroup !== 'planner_only');
+const plannerCases = allCases.filter(c => c.catalogGroup === 'planner_only');
+const executableCaseMap = new Map(allCases.map(c => [c.testId, c]));
+
+const CATALOG_GROUPS = [
+  { key: 'primary', label: '标准验机', count: catalogCases.filter(c => c.catalogGroup === 'primary').length },
+  { key: 'degraded_arm', label: '手臂降级', count: catalogCases.filter(c => c.catalogGroup === 'degraded_arm').length },
+  { key: 'degraded_leg', label: '腿部降级', count: catalogCases.filter(c => c.catalogGroup === 'degraded_leg').length },
+  { key: 'single_upper', label: '上肢单轴', count: catalogCases.filter(c => c.catalogGroup === 'single_upper').length }
+];
+
+function getCase(testId) {
+  return executableCaseMap.get(testId) || null;
+}
+
+function allExecutableCases() {
+  return allCases;
+}
 
 function list() {
   const count = items => new Set(items.flatMap(c => c.testedJointIds || c.jointIds)).size;
-  const accepted = cases.filter(approved);
-  const commissionable = cases.filter(c => approved(c) || (c.lifecycle === 'simulation_checked' && c.allowCommissioning));
+  const accepted = allCases.filter(approved);
+  const commissionable = allCases.filter(c => approved(c) || (c.lifecycle === 'simulation_checked' && c.allowCommissioning));
   return {
     joints,
-    cases,
+    cases: catalogCases,
+    catalogGroups: CATALOG_GROUPS,
+    plannerOnlyCount: plannerCases.length,
     mirrorPairs,
     mappingVersion: version,
     coverage: {
       structureCoverage: new Set(joints.map(j => j.id)).size / 22,
-      definitionCoverage: count(cases) / 22,
+      definitionCoverage: count(allCases) / 22,
       commissioningCoverage: count(commissionable) / 22,
       hardwareApprovedCoverage: count(accepted) / 22,
       modeCoverage: new Set(accepted.flatMap(c => [c.mode, 'hold', 'return'])).size
@@ -582,9 +911,9 @@ function checkEnvelopeClearance(plan, poseOverrides = {}) {
   };
 }
 
-function prepare(testId, params = {}) {
-  const c = cases.find(item => item.testId === testId);
+function prepareCase(c, params = {}) {
   if (!c) fail('UNKNOWN_TEST', 404);
+  const testId = c.testId;
   const spec = c.trajectorySpec;
   const { targetWaypoints, stagingPoseDeg = null } = spec;
   const allowed = ['speedDegPerSec', targetWaypoints ? 'scale' : 'amplitudeDeg'];
@@ -599,56 +928,49 @@ function prepare(testId, params = {}) {
     fail('LIMIT_EXCEEDED', 400);
   const map = fn => Object.fromEntries(axes.map((j, i) => [j.id, fn(j, i)]));
   const softLimits = map(j => j.provisionalSoftLimitsDeg);
-  const init = map(j => j.initPoseDeg);
-  const base = stagingPoseDeg ?? init;
-  const path = targetWaypoints
-    ? targetWaypoints.map(target => map(({ id }) => base[id] + scale * (target[id] - base[id])))
-    : spec.waypoints.map(factors => map((j, i) => j.initPoseDeg + amplitudeDeg * factors[i]));
-  const phases = path.map((_, i) => !targetWaypoints && i === path.length - 1
-    ? ['return-to-init', '回到初始姿态']
-    : ['sweep', targetWaypoints?.[i].label || '动作 ' + (i + 1)]);
-  if (stagingPoseDeg) {
-    phases.unshift(['staging', '进入准备姿态']);
-    phases.push(['return-to-staging', '回到准备姿态']);
-    path.unshift(base);
-    path.push(base);
-  }
-  if (targetWaypoints) {
-    path.push(init);
-    phases.push(['return-to-init', '回到初始姿态']);
-  }
+  const { init, segments } = buildSegments(c, { amplitudeDeg, speedDegPerSec, scale });
   const phaseTimeline = [];
   let from = init;
   const timeoutMarginSec = 12;
   const maxSteps = (120 - timeoutMarginSec) * 50;
   const samples = [];
   const holds = [];
-  function push(targets) {
+  function push(targets, stepSpeedLimit) {
     const prev = samples.at(-1);
     for (const { id } of axes) {
       const [lo, hi] = softLimits[id];
       if (!(lo < targets[id] && targets[id] < hi)) fail('LIMIT_EXCEEDED', 400);
-      if (prev && Math.abs(targets[id] - prev.targets[id]) * 50 > speedDegPerSec + 1e-7)
+      if (prev && Math.abs(targets[id] - prev.targets[id]) * 50 > stepSpeedLimit + 1e-7)
         fail('SPEED_EXCEEDED', 400);
     }
     samples.push({ t: samples.length / 50, targets });
   }
-  push(init);
-  for (const [index, to] of path.entries()) {
-    const [phase, label] = phases[index];
+  push(init, speedDegPerSec);
+  for (const [index, seg] of segments.entries()) {
+    const { targets: to, phase, label, speedDegPerSec: segSpeed, holdMs: segHoldMs } = seg;
     const startSec = samples.at(-1).t;
     const distance = Math.max(...axes.map(({ id }) => Math.abs(to[id] - from[id])));
-    const steps = Math.ceil(75 * distance / speedDegPerSec);
-    if (!Number.isFinite(steps) || samples.length - 1 + steps + spec.holdMs / 20 > maxSteps)
+    const steps = Math.ceil(75 * distance / segSpeed);
+    if (!Number.isFinite(steps) || samples.length - 1 + steps + segHoldMs / 20 > maxSteps)
       fail('LIMIT_EXCEEDED', 400);
     for (let k = 1; k <= steps; k++) {
       const u = k / steps;
-      push(map(({ id }) => from[id] + (to[id] - from[id]) * u * u * (3 - 2 * u)));
+      push(map(({ id }) => from[id] + (to[id] - from[id]) * u * u * (3 - 2 * u)), segSpeed);
     }
     const start = samples.at(-1).t;
-    for (let k = 0; k < spec.holdMs / 20; k++) push(to);
+    for (let k = 0; k < segHoldMs / 20; k++) push(to, segSpeed);
     holds.push({ start, end: samples.at(-1).t, targets: to });
-    phaseTimeline.push({ index, phase, label, startSec, reachSec: start, holdEndSec: samples.at(-1).t, targets: to });
+    phaseTimeline.push({
+      index,
+      phase,
+      label,
+      startSec,
+      reachSec: start,
+      holdEndSec: samples.at(-1).t,
+      speedDegPerSec: segSpeed,
+      holdMs: segHoldMs,
+      targets: to
+    });
     from = to;
   }
   const metadata = {
@@ -656,9 +978,9 @@ function prepare(testId, params = {}) {
     kinematicConstraint: c.kinematicConstraint ?? null,
     stagingPoseDeg,
     scale,
-    testedJointIds: c.testedJointIds,
-    clearanceJointIds: c.clearanceJointIds,
-    supportJointIds: c.supportJointIds,
+    testedJointIds: c.testedJointIds || c.jointIds,
+    clearanceJointIds: c.clearanceJointIds || [],
+    supportJointIds: c.supportJointIds || [],
     mirrorPairs: mirrorPairs.filter(([a, b]) => c.jointIds.includes(a) && c.jointIds.includes(b))
   };
   const plan = {
@@ -695,55 +1017,11 @@ function prepare(testId, params = {}) {
     stopInstructions: safety.stopInstructions()
   };
 }
-/* --------------------------- 备用用例推荐（避开坏损关节） --------------------------- */
 
-const CASE_TITLES = {
-  'SJ-01': '1 号关节单轴', 'SJ-02': '2 号关节单轴', 'SJ-03': '3 号关节单轴', 'SJ-04': '4 号关节单轴',
-  'SJ-05': '5 号关节单轴', 'SJ-06': '6 号关节单轴', 'SJ-07': '7 号关节单轴', 'SJ-08': '8 号关节单轴',
-  'SJ-09': '9 号关节单轴', 'SJ-10': '10 号关节单轴', 'SJ-11': '11 号关节单轴', 'SJ-12': '12 号关节单轴',
-  'SJ-13': '13 号关节单轴', 'SJ-14': '14 号关节单轴', 'SJ-15': '15 号关节单轴', 'SJ-16': '16 号关节单轴',
-  'SJ-17': '17 号关节单轴', 'SJ-18': '18 号关节单轴', 'SJ-19': '19 号关节单轴', 'SJ-20': '20 号关节单轴',
-  'SJ-21': '21 号关节单轴', 'SJ-22': '22 号关节单轴',
-  'AX-HEAD-PAN': '头部水平单轴', 'AX-HEAD-TILT': '头部俯仰单轴',
-  'AX-R-SHOULDER-FLEX': '右肩前举单轴', 'AX-R-SHOULDER-ABD': '右肩外展单轴', 'AX-R-ELBOW': '右肘单轴',
-  'AX-L-SHOULDER-FLEX': '左肩前举单轴', 'AX-L-SHOULDER-ABD': '左肩外展单轴', 'AX-L-ELBOW': '左肘单轴',
-  'CP-HEAD-SWEEP': '头部左右+俯仰联动', 'CP-ARMS-FULL': '双臂全幅联动',
-  'CP-ARM-LEFT-FULL': '左臂联动（16/17/18）', 'CP-ARM-RIGHT-FULL': '右臂联动（13/14/15）',
-  'CP-ARM-RIGHT-NO-ABD': '右臂无外展降级（13/15/19）', 'CP-ARM-LEFT-NO-ABD': '左臂无外展降级（16/18/20）',
-  'CP-ARM-RIGHT-NO-FLEX': '右臂无前举降级（14/15/19）', 'CP-ARM-LEFT-NO-FLEX': '左臂无前举降级（17/18/20）',
-  'CP-ARM-RIGHT-NO-ELBOW': '右臂无肘降级（13/14/19）', 'CP-ARM-LEFT-NO-ELBOW': '左臂无肘降级（16/17/20）',
-  'CP-GRIPPER-RIGHT-ONLY': '右手爪单侧前抬开合', 'CP-GRIPPER-LEFT-ONLY': '左手爪单侧前抬开合',
-  'CP-ARM-RIGHT-ALT': '右臂备用路线（13/15/19）', 'CP-GRIPPERS-SYNC': '双爪同步开合',
-  'CP-LEGS-SQUAT-STAND': '平地闭链深蹲起立', 'CP-LEGS-SWAY-STAND': '平地闭链侧摆',
-  'CP-LEGS-ROLL-YAW-SUSPENDED': '悬空分腿+偏航与踝滚转合并（1/2/6/7/8/12）',
-  'CP-LEGS-ROLL-YAW-NO-LEFT-YAW': '悬空无左髋偏航合并（2/6/7/8/12）',
-  'CP-LEGS-ROLL-YAW-NO-RIGHT-YAW': '悬空无右髋偏航合并（1/2/6/8/12）',
-  'CP-LEGS-ROLL-YAW-NO-LEFT-ANKLE-ROLL': '悬空无左踝滚转合并（1/2/7/8/12）',
-  'CP-LEGS-ROLL-YAW-NO-RIGHT-ANKLE-ROLL': '悬空无右踝滚转合并（1/2/6/7/8）',
-  'CP-LEGS-ROLL-YAW-RIGHT-CLEARANCE': '悬空右腿让路偏航与踝滚转合并（J2 隔离）',
-  'CP-LEGS-ROLL-YAW-LEFT-CLEARANCE': '悬空左腿让路偏航与踝滚转合并（J8 隔离）',
-  'CP-LEGS-ROLL-SPREAD': '悬空分腿+双踝滚转', 'CP-LEGS-YAW-STAGED': '悬空分腿+双髋偏航',
-  'CP-LEGS-PITCH-SUSPENDED': '悬空双腿大行程矢状面（3/4/5/9/10/11）',
-  'CP-LEG-LEFT-PITCH-SUSPENDED': '悬空左腿大行程矢状面（3/4/5）',
-  'CP-LEG-RIGHT-PITCH-SUSPENDED': '悬空右腿大行程矢状面（9/10/11）',
-  'CP-LEG-LEFT-NO-HIP-PITCH': '悬空左腿无髋俯仰降级（4/5）',
-  'CP-LEG-RIGHT-NO-HIP-PITCH': '悬空右腿无髋俯仰降级（10/11）',
-  'CP-LEG-LEFT-NO-KNEE': '悬空左腿无膝降级（3/5）',
-  'CP-LEG-RIGHT-NO-KNEE': '悬空右腿无膝降级（9/11）',
-  'CP-LEG-LEFT-NO-ANKLE-PITCH': '悬空左腿无踝俯仰降级（3/4）',
-  'CP-LEG-RIGHT-NO-ANKLE-PITCH': '悬空右腿无踝俯仰降级（9/10）',
-  'CP-LEG-LEFT-YAW-STAGED': '悬空分腿单测左髋偏航（J1）',
-  'CP-LEG-RIGHT-YAW-STAGED': '悬空分腿单测右髋偏航（J7）',
-  'CP-LEG-LEFT-ROLL-SPREAD': '悬空分腿左腿滚转（2/6）',
-  'CP-LEG-RIGHT-ROLL-SPREAD': '悬空分腿右腿滚转（8/12）',
-  'CP-LEGS-YAW-RIGHT-CLEARANCE': '悬空右腿让路双髋偏航（J2 隔离）',
-  'CP-LEGS-YAW-LEFT-CLEARANCE': '悬空左腿让路双髋偏航（J8 隔离）',
-  'CP-LEGS-ANKLE-ROLL-RIGHT-CLEARANCE': '悬空右腿让路双踝滚转（J2 隔离）',
-  'CP-LEGS-ANKLE-ROLL-LEFT-CLEARANCE': '悬空左腿让路双踝滚转（J8 隔离）',
-  'CP-LEGS-SUSPENDED-FULL': '悬空双腿大幅度联动（草案）',
-  'RP-ARMS-REFERENCE': '双臂参考姿态', 'CP-LR-SYMMETRY': '左右对称联动',
-  'LG-HIP-SUSPENDED': '悬空髋关节', 'LG-KNEE-SUSPENDED': '悬空膝关节', 'LG-ANKLE-SUSPENDED': '悬空踝关节'
-};
+function prepare(testId, params = {}) {
+  return prepareCase(getCase(testId), params);
+}
+/* --------------------------- 备用用例推荐（避开坏损关节） --------------------------- */
 
 /** 按关节编号划分部位：head / arms / legs / other。 */
 function caseRegion(c) {
@@ -767,15 +1045,19 @@ function recommendAlternatives(testCase, disabledIds = [], { limit = 4 } = {}) {
   const originalIds = new Set(original.jointIds || []);
   const region = caseRegion(original);
   const candidates = [];
-  for (const c of cases) {
+  for (const c of allCases) {
     if (c.testId === original.testId) continue;
     if (!approved(c) && c.lifecycle !== 'simulation_checked') continue;
+    if (region !== 'other' && caseRegion(c) !== region) continue;
     const ids = c.jointIds || [];
     const sup = c.supportJointIds || [];
     if (!ids.length || ids.some((id) => disabled.has(id)) || sup.some((id) => disabled.has(id))) continue;
     let score = 0;
     const reasons = [];
-    if (Array.isArray(c.alternativeFor) && c.alternativeFor.includes(original.testId)) {
+    if (Array.isArray(c.avoidsJointIds) && c.avoidsJointIds.some((id) => disabled.has(id))) {
+      score += 80;
+      reasons.push('专用降级路线');
+    } else if (Array.isArray(c.alternativeFor) && c.alternativeFor.includes(original.testId)) {
       score += 80;
       reasons.push('专用备用路线');
     }
@@ -785,6 +1067,7 @@ function recommendAlternatives(testCase, disabledIds = [], { limit = 4 } = {}) {
       score += 25;
       reasons.push('同部位');
     }
+    if (c.catalogGroup !== 'planner_only') score += 8;
     const overlap = ids.filter((id) => originalIds.has(id) && !disabled.has(id)).length;
     if (overlap) {
       score += 12 * overlap;
@@ -823,7 +1106,10 @@ module.exports = {
   level: 'L0',
   run,
   list,
+  getCase,
+  allExecutableCases,
   prepare,
+  prepareCase,
   approved,
   fail,
   hash,
@@ -832,5 +1118,6 @@ module.exports = {
   caseRegion,
   caseTitle,
   CASE_TITLES,
+  CATALOG_GROUPS,
   recommendAlternatives
 };

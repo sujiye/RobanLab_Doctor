@@ -636,7 +636,9 @@ test('标准运动 HTTP 预演、一次性审批、观察与机器人切换', as
   const attempt = {...approved,motionPlanId:half.motionPlanId};
   assert.equal((await post('execute',{...attempt,disabledJointIds:[14]})).status,409);
   assert.equal((await post('execute',{...attempt,params:{scale:1}})).status,409);
-  const leg = (await post('prepare',{testId:'SJ-01'})).data;
+  const legRes = await post('prepare',{testId:'CP-LEGS-ROLL-YAW-SUSPENDED'});
+  assert.equal(legRes.status,200);
+  const leg = legRes.data;
   assert.equal((await post('execute',{...approved,motionPlanId:leg.motionPlanId})).status,428);
   const {motionPlanId} = (await post('prepare',{testId:'SJ-21'})).data;
   const input = {...approved,motionPlanId};

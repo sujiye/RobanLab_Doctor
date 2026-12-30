@@ -109,14 +109,14 @@ test('motion_panel 窗口：使用注入的 planMotionSuite 并保留会话与�
         supportMode: args.supportMode,
         steps: [{
           stepNo: 1,
-          testId: 'SJ-01',
-          title: '单关节小幅摆动',
-          group: 'single_axis',
-          jointIds: [1],
-          testedJointIds: [1],
+          testId: 'CP-HEAD-SWEEP',
+          title: '头部左右+俯仰联动',
+          group: 'head',
+          jointIds: [21, 22],
+          testedJointIds: [21, 22],
           requiresSuspension: false,
           degraded: false,
-          decisionReason: '先做最保守的单轴确认。'
+          decisionReason: '先做头部联动确认。'
         }],
         manualOrRepair: [{ jointId: 3, reason: '需现场检查' }],
         needsSuspension: false
@@ -127,10 +127,10 @@ test('motion_panel 窗口：使用注入的 planMotionSuite 并保留会话与�
   assert.deepEqual(seen, { args: { disabledJointIds: [3], supportMode: 'standing' }, sessionId: 'sess-1' });
   assert.deepEqual(out.widget.disabledJointIds, [3, 4]);
   assert.equal(out.widget.supportMode, 'standing');
-  assert.equal(out.widget.testId, 'SJ-01');
+  assert.equal(out.widget.testId, 'CP-HEAD-SWEEP');
   assert.equal(out.result.robotId, 'RB-01');
   assert.equal(out.result.steps.length, 1);
-  assert.equal(out.result.steps[0].decisionReason, '先做最保守的单轴确认。');
+  assert.equal(out.result.steps[0].decisionReason, '先做头部联动确认。');
   assert.deepEqual(out.result.manualOrRepair, [{ jointId: 3, title: '', reason: '需现场检查' }]);
 });
 

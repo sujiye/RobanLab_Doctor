@@ -13,9 +13,16 @@ const suspensionChecklist = Object.fromEntries(gate.suspensionKeys.map(k => [k,t
 const prepare = (testId = 'SJ-21',params) => flow.prepare({},{testId,params});
 
 test('22 joint identities, coverage and all trajectories through standalone Python',async () => {
-  const { joints,cases,coverage } = flow.list({});
-  assert.ok(cases.length >= 69);
+  const { joints,cases,catalogGroups,plannerOnlyCount,coverage } = flow.list({});
+  assert.equal(cases.length,37);
+  assert.equal(plannerOnlyCount,12);
+  assert.deepEqual(catalogGroups.map(g => [g.key,g.count]),[
+    ['primary',5],['degraded_arm',8],['degraded_leg',14],['single_upper',10]
+  ]);
+  assert.equal(cases[0].testId,'CP-HEAD-SWEEP');
   assert.equal(new Set(cases.map(c => c.testId)).size,cases.length);
+  const allExec = registry.allExecutableCases();
+  assert.equal(allExec.length,49);
   assert.deepEqual(coverage,{
     structureCoverage:1,
     definitionCoverage:1,
@@ -25,14 +32,14 @@ test('22 joint identities, coverage and all trajectories through standalone Pyth
   });
   assert.deepEqual(joints.map(j => j.id),Array.from({length:22},(_,i) => i+1));
   for (const j of joints) {
-    assert.deepEqual(prepare('SJ-'+String(j.id).padStart(2,'0')).plan.jointIds,[j.id]);
+    if (j.id >= 13) assert.deepEqual(prepare('SJ-'+String(j.id).padStart(2,'0')).plan.jointIds,[j.id]);
     assert.equal(j.requiresSuspension,j.id <= 12);
     assert.equal(j.mappingStatus,'pending_hardware_check');
     assert.ok(j.skeleton.parent < j.id);
   }
-  for (const c of cases) {
+  for (const c of allExec) {
     const p = prepare(c.testId), { samples, maxSpeedDegPerSec:speed } = p.plan;
-    assert.equal(c.lifecycle, c.requiresSuspension && !c.allowCommissioning ? 'draft' : 'simulation_checked');
+    assert.equal(c.lifecycle,'simulation_checked');
     assert.deepEqual(samples[0].targets,samples.at(-1).targets);
     assert.equal(p.previewFrames[0].anglesDeg.length,22);
     assert.equal(p.schematicFrames.length,p.previewFrames.length);
@@ -67,9 +74,10 @@ test('safety classification, binding, approval, lifecycle and all seven suspensi
   for (const key of Object.keys(approval).slice(1))
     assert.throws(() => gate.run({},{prepared:prepare(),approval:{...approval,[key]:undefined}}),/APPROVAL/);
   const ctx = {remote:{host:'example.invalid'}};
-  const prepared = flow.prepare(ctx,{testId:'SJ-04',mode:'remote'});
+  const prepared = flow.prepare(ctx,{testId:'CP-LEGS-PITCH-SUSPENDED',mode:'remote'});
   const a = {...approval,mode:'remote',trajectoryHash:prepared.trajectoryHash,commissioningApproved:true,suspensionChecklist};
-  assert.throws(() => gate.run(ctx,{prepared,approval:a}),/NOT_APPROVED/);
+  const draftCase = {...prepared.testCase,lifecycle:'draft',allowCommissioning:false};
+  assert.throws(() => gate.checkLifecycle(draftCase,prepared.params,a),/NOT_APPROVED/);
   assert.throws(() => gate.run({},{prepared,approval:a}),/ROBOT_CHANGED/);
   const approved = {...prepared.testCase,lifecycle:'hardware_approved'};
   assert.equal(gate.suspensionKeys.length,7);
@@ -84,7 +92,7 @@ test('SSH only after commissioning, LF source, payload and release contract',asy
     request = r;
     return {code:0,stdout:JSON.stringify({errors:['BUSY'],feedbackSeries:[],targetSeries:[],stoppedSafely:false})};
   }}};
-  const p = flow.prepare(ctx,{testId:'AX-HEAD-TILT',mode:'remote'});
+  const p = flow.prepare(ctx,{testId:'SJ-22',mode:'remote'});
   const a = {...approval,mode:'remote',trajectoryHash:p.trajectoryHash};
   await assert.rejects(flow.execute(ctx,p,a),/NOT_APPROVED/);
   assert.equal(request,undefined);
@@ -221,7 +229,7 @@ exec(compile(sys.stdin.read(), 'motion_executor.py', 'exec'))
   }
 });
 
-test('arm pitch and flexion keep clearance before the separate lateral spread',() => {
+test('arm pitch and flexion keep clearance before the separate lateral spread and merged grippers',() => {
   for (const scale of [.25,.5,1]) for (const id of ['CP-ARM-LEFT-FULL','CP-ARMS-FULL']) {
     const p = prepare(id,{scale});
     const q = p.plan.holds.map(h => h.targets);
@@ -233,18 +241,35 @@ test('arm pitch and flexion keep clearance before the separate lateral spread',(
     for (const {targets:t} of p.plan.samples) {
       if (t[16] || t[18] !== 15) assert.equal(t[17],45);
       assert.ok(t[17] >= 10);
-      if (id === 'CP-ARMS-FULL') for (const j of [13,14,15]) assert.equal(t[j]+t[j+3],0);
+      if (id === 'CP-ARMS-FULL') {
+        for (const j of [13,14,15]) assert.equal(t[j]+t[j+3],0);
+        assert.equal(t[19]+t[20],0);
+      }
     }
     assert.deepEqual(q.at(-2),p.stagingPoseDeg);
     assert.deepEqual(q.at(-1),p.plan.samples[0].targets);
   }
-  const g = prepare('CP-GRIPPERS-SYNC').plan;
-  assert.equal(g.maxSpeedDegPerSec,18);
-  assert.deepEqual(g.holds.map(h => h.targets[13]),[-25,-25,-25,-25,-25,0]);
-  assert.deepEqual(g.holds.map(h => h.targets[16]),[25,25,25,25,25,0]);
-  assert.deepEqual(g.holds.map(h => h.targets[19]),[0,-30,0,-30,0,0]);
-  assert.deepEqual(g.holds.map(h => h.targets[20]),[0,30,0,30,0,0]);
-  assert.ok(g.holds.every(h => Math.abs(h.end-h.start-.5)<1e-9));
+  const arms = prepare('CP-ARMS-FULL');
+  assert.equal(arms.plan.maxSpeedDegPerSec,20);
+  assert.equal(arms.phaseTimeline.length,13);
+  assert.equal(arms.plan.samples.at(-1).t,48.74);
+  const openPhase = arms.phaseTimeline.find(p => p.label === '双爪张开');
+  const closePhase = arms.phaseTimeline.find(p => p.label === '双爪闭合');
+  assert.equal(openPhase.speedDegPerSec,18);
+  assert.equal(openPhase.holdMs,500);
+  assert.equal(closePhase.speedDegPerSec,18);
+  assert.equal(closePhase.holdMs,500);
+  // 双爪开合阶段仅 J19、J20 发生角度变化，其余 6 轴静止
+  for (const s of arms.plan.samples) {
+    if (s.t > openPhase.startSec && s.t <= closePhase.holdEndSec) {
+      assert.equal(s.targets[13],-30);
+      assert.equal(s.targets[14],-45);
+      assert.equal(s.targets[15],-15);
+      assert.equal(s.targets[16],30);
+      assert.equal(s.targets[17],45);
+      assert.equal(s.targets[18],15);
+    }
+  }
   for (const params of [{scale:0},{scale:1.1},{scale:'1'},{amplitudeDeg:2},{other:0}])
     assert.throws(() => prepare('CP-ARMS-FULL',params),/LIMIT|INVALID/);
   assert.throws(() => prepare('SJ-14',{scale:.5}),/INVALID_PARAMS/);
@@ -253,37 +278,89 @@ test('arm pitch and flexion keep clearance before the separate lateral spread',(
     assert.deepEqual(prepare('SJ-'+id).plan.holds.map(h => h.targets[id]),expected);
 });
 
-test('standing constraints hold throughout interpolation and holds',() => {
+test('standing combined constraints hold throughout interpolation, segmented speeds and holds',async () => {
   for (const scale of [.25,.5,1]) {
-    const squat = prepare('CP-LEGS-SQUAT-STAND',{scale}).plan;
-    for (const {targets:q} of squat.samples) {
-      assert.ok(Math.abs(q[3]+q[4]-q[5]) < 1e-10);
-      for (const i of [3,4,5]) assert.equal(q[i+6],-q[i]);
+    const prep = prepare('CP-LEGS-STAND-FULL',{scale});
+    const stand = prep.plan;
+    assert.equal(stand.maxSpeedDegPerSec,18);
+    assert.equal(prep.phaseTimeline.length,6);
+    assert.deepEqual(prep.phaseTimeline.map(p => p.speedDegPerSec),[18,18,18,6,6,6]);
+    assert.deepEqual(prep.phaseTimeline.map(p => p.holdMs),[400,400,600,600,600,600]);
+    if (scale === 1) {
+      assert.equal(stand.samples.length,1130);
+      assert.equal(stand.samples.at(-1).t,22.58);
     }
-    const sway = prepare('CP-LEGS-SWAY-STAND',{scale}).plan;
-    assert.equal(sway.maxSpeedDegPerSec,6);
-    assert.ok(sway.holds.every(h => Math.abs(h.end-h.start-.6)<1e-9));
-    for (const [i,d] of [9,-9,0].entries())
-      assert.ok(Math.abs(sway.holds[i].targets[2]+1.81067-d*scale)<1e-9);
-    for (const {targets:q} of sway.samples) {
-      const deltas = sway.jointIds.map(i => q[i]-sway.samples[0].targets[i]);
+    const init = stand.samples[0].targets;
+    for (let idx = 0; idx < stand.samples.length; idx++) {
+      const { t, targets: q } = stand.samples[idx];
+      assert.ok(Math.abs(q[3]+q[4]-q[5]) < 1e-10);
+      assert.ok(Math.abs(q[9]+q[10]-q[11]) < 1e-10);
+      for (const i of [3,4,5]) assert.ok(Math.abs(q[i+6]+q[i]) < 1e-10);
+      const deltas = [2,6,8,12].map(i => q[i]-init[i]);
       assert.ok(Math.max(...deltas)-Math.min(...deltas) < 1e-10);
+      const pitchActive = [3,4,5,9,10,11].some(i => Math.abs(q[i]-init[i]) > 1e-9);
+      const rollActive = [2,6,8,12].some(i => Math.abs(q[i]-init[i]) > 1e-9);
+      assert.ok(!(pitchActive && rollActive),'俯仰与侧摆动作必须严格互斥');
+      if (idx > 0) {
+        const seg = prep.phaseTimeline.find(p => p.startSec < t && t <= p.holdEndSec + 1e-9);
+        for (const id of stand.jointIds) {
+          assert.ok(Math.abs(q[id]-stand.samples[idx-1].targets[id])*50 <= seg.speedDegPerSec + 1e-6);
+        }
+      }
     }
   }
+  // 用户降速覆盖不得放大低速侧摆段
+  const slowed = prepare('CP-LEGS-STAND-FULL',{scale:1,speedDegPerSec:10});
+  assert.deepEqual(slowed.phaseTimeline.map(p => p.speedDegPerSec),[10,10,10,6,6,6]);
+  const verySlow = prepare('CP-LEGS-STAND-FULL',{scale:1,speedDegPerSec:4});
+  assert.deepEqual(verySlow.phaseTimeline.map(p => p.speedDegPerSec),[4,4,4,4,4,4]);
+  // Python 侧摆段超速应被逐段限速拦截，且删除/伪造 phaseTimeline 也无法绕过独立滚转 6°/s 限速与时间轴完整性检查
+  const makeOverspeedSwayPlan = () => {
+    const tampered = prepare('CP-LEGS-STAND-FULL');
+    const swaySeg = tampered.phaseTimeline[3];
+    const swayIdx = tampered.plan.samples.findIndex(s => s.t > swaySeg.startSec && s.t < swaySeg.reachSec);
+    tampered.plan.samples[swayIdx].targets[2] += 0.25; // 12.5°/s > 6°/s 段速（虽 < 18°/s 顶层速）
+    tampered.plan.samples[swayIdx].targets[6] += 0.25;
+    tampered.plan.samples[swayIdx].targets[8] += 0.25;
+    tampered.plan.samples[swayIdx].targets[12] += 0.25;
+    return tampered.plan;
+  };
+  const out = JSON.parse((await runner.simulate({...makeOverspeedSwayPlan(),executionId:'seg-speed-check'})).stdout);
+  assert.deepEqual(out.errors,['SPEED_EXCEEDED']);
+  // 空时间轴被 TIMING 拦截
+  const emptyTl = makeOverspeedSwayPlan();
+  emptyTl.phaseTimeline = [];
+  const outEmpty = JSON.parse((await runner.simulate({...emptyTl,executionId:'seg-empty-tl'})).stdout);
+  assert.deepEqual(outEmpty.errors,['TIMING']);
+  // 伪造单段 18°/s 时间轴被 TIMING / 独立滚转限速拦截
+  const fakeSingle = makeOverspeedSwayPlan();
+  fakeSingle.phaseTimeline = [{ index:0, phase:'sweep', label:'fake', startSec:0, reachSec:22.58, holdEndSec:22.58, speedDegPerSec:18 }];
+  const outFake = JSON.parse((await runner.simulate({...fakeSingle,executionId:'seg-fake-18'})).stdout);
+  assert.deepEqual(outFake.errors,['TIMING']);
+  // 伪造 6 段全 18°/s 时间轴仍被独立滚转 6°/s 限速拦截
+  const fakeAll18 = makeOverspeedSwayPlan();
+  fakeAll18.phaseTimeline = fakeAll18.phaseTimeline.map(seg => ({ ...seg, speedDegPerSec: 18 }));
+  const outFakeAll18 = JSON.parse((await runner.simulate({...fakeAll18,executionId:'seg-fake-all18'})).stdout);
+  assert.deepEqual(outFakeAll18.errors,['SPEED_EXCEEDED']);
+  // 时间轴缺段/重叠被 TIMING 拦截
+  const overlapTl = prepare('CP-LEGS-STAND-FULL').plan;
+  overlapTl.phaseTimeline[2].startSec -= 0.5;
+  const outOverlap = JSON.parse((await runner.simulate({...overlapTl,executionId:'seg-overlap'})).stdout);
+  assert.deepEqual(outOverlap.errors,['TIMING']);
 });
 
 test('isolation applies at preview and execute, standing approval never exempts suspended cases',async () => {
   const ctx = {remote:{host:'example.invalid'},disabledJointIds:[14]};
   assert.throws(() => flow.prepare(ctx,{testId:'CP-ARMS-FULL',disabledJointIds:[]}),{code:'JOINT_DISABLED',statusCode:409});
   await assert.rejects(flow.execute({},prepare('CP-ARMS-FULL'),{...approval,disabledJointIds:[14]}),/JOINT_DISABLED/);
-  for (const testId of ['CP-ARM-LEFT-FULL','CP-HEAD-SWEEP','CP-LEGS-SQUAT-STAND','CP-LEGS-SWAY-STAND']) {
+  for (const testId of ['CP-ARM-LEFT-FULL','CP-HEAD-SWEEP','CP-LEGS-STAND-FULL']) {
     const prepared = flow.prepare(ctx,{testId,mode:'remote',params:{scale:.5}});
     const a = {...approval,mode:'remote',commissioningApproved:true,trajectoryHash:prepared.trajectoryHash};
     gate.run(ctx,{prepared,approval:a});
     for (const key of ['commissioningApproved','trajectoryHash','supportConfirmed'])
       assert.throws(() => gate.run(ctx,{prepared,approval:{...a,[key]:undefined}}));
   }
-  for (const id of ['SJ-04','CP-LEGS-ROLL-SPREAD','CP-LEGS-YAW-STAGED']) {
+  for (const id of ['CP-LEGS-PITCH-SUSPENDED','CP-LEGS-ROLL-YAW-SUSPENDED','CP-LEGS-YAW-STAGED']) {
     const prepared = prepare(id);
     for (const k of gate.suspensionKeys)
       assert.throws(() => gate.run({},{prepared,approval:{...approval,suspensionChecklist:{...suspensionChecklist,[k]:false}}}),/SUSPENSION/);
@@ -291,9 +368,9 @@ test('isolation applies at preview and execute, standing approval never exempts 
 });
 
 test('symmetry accounts for commanded sway and optional IMU flags standing drift',async () => {
-  const r = await flow.execute({},prepare('CP-LEGS-SWAY-STAND'),{...approval,fault:'torso_tilt'});
+  const r = await flow.execute({},prepare('CP-LEGS-STAND-FULL'),{...approval,fault:'torso_tilt'});
   assert.equal(r.verdict,'abnormal');
-  assert.equal(r.result.startSymmetry.length,2);
+  assert.equal(r.result.startSymmetry.length,5);
   assert.ok(r.evaluation.symmetry.every(pair => pair.startAsymmetryDeg === 0 && pair.maxTrackingResidualDeg < .5));
   Object.assign(r.result.imuSummary,{maxRollDriftDeg:6,maxPitchDriftDeg:8});
   assert.equal(flow.observe({},r,good).verdict,'pass');

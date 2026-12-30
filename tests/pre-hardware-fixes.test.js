@@ -630,8 +630,8 @@ function runMockedRosExecutor(plan, stubCode) {
   }
 }
 
-test('motion_executor.py：站立深蹲 J1 承重轴偏转 29° 被 SUPPORT_POSE 拦截，不申请控制权', () => {
-  const prep = motionRegistry.prepare('CP-LEGS-SQUAT-STAND', { scale: 0.5, speedDegPerSec: 12 });
+test('motion_executor.py：站立合并闭链 J1 承重轴偏转 29° 被 SUPPORT_POSE 拦截，不申请控制权', () => {
+  const prep = motionRegistry.prepare('CP-LEGS-STAND-FULL', { scale: 0.5, speedDegPerSec: 12 });
   const plan = { ...prep.plan, executionId: 'test-support-pose' };
   const stub = `
 import json, os

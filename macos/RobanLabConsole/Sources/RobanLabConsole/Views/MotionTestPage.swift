@@ -762,23 +762,28 @@ struct MotionPageContent: View {
 
     private func filteredCases(_ registry: MotionRegistry) -> [MotionCase] {
         let query = m.caseFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return registry.allCases }
-        return registry.allCases.filter { item in
-            var haystack = [item.testId, item.title, item.name, item.mode, item.lifecycle, item.supportProfile, item.kinematicConstraint]
-                .compactMap { $0 }
-                .joined(separator: " ")
-            haystack += " " + item.effectiveJointIds.map { "J\($0)" }.joined(separator: " ")
-            haystack += " " + (item.testedJointIds ?? []).map { "J\($0)" }.joined(separator: " ")
-            if haystack.lowercased().contains(query) { return true }
-            if query.hasPrefix("j"), let id = Int(query.dropFirst()) {
-                return item.effectiveJointIds.contains(id)
+        if !query.isEmpty {
+            return registry.allCases.filter { item in
+                var haystack = [item.testId, item.title, item.name, item.note, item.usageHint, item.mode, item.lifecycle, item.supportProfile, item.kinematicConstraint]
+                    .compactMap { $0 }
+                    .joined(separator: " ")
+                haystack += " " + item.effectiveJointIds.map { "J\($0)" }.joined(separator: " ")
+                haystack += " " + (item.testedJointIds ?? []).map { "J\($0)" }.joined(separator: " ")
+                if haystack.lowercased().contains(query) { return true }
+                if query.hasPrefix("j"), let id = Int(query.dropFirst()) {
+                    return item.effectiveJointIds.contains(id)
+                }
+                return false
             }
-            return false
         }
+        let activeGroup = m.catalogGroup
+        let grouped = registry.allCases.filter { ($0.catalogGroup ?? "primary") == activeGroup }
+        return grouped.isEmpty ? registry.allCases : grouped
     }
 
     private func casePanel(_ registry: MotionRegistry) -> some View {
         let cases = filteredCases(registry)
+        let groups = registry.allCatalogGroups
         return PanelBox {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(
@@ -786,6 +791,32 @@ struct MotionPageContent: View {
                     "2 · 标准用例目录与预演",
                     trailing: AnyView(Pill(text: "\(cases.count)/\(registry.allCases.count) 个用例", tone: "muted"))
                 )
+                if !groups.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(groups) { g in
+                            let active = m.catalogGroup == g.key && m.caseFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            Button {
+                                app.motion.catalogGroup = g.key
+                                app.motion.caseFilter = ""
+                            } label: {
+                                Text("\(g.label) (\(g.count))")
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .foregroundStyle(active ? palette.accentInk : palette.text)
+                                    .background(active ? palette.accent : palette.panelAlt, in: Radii.shape(Radii.small))
+                                    .overlay(Radii.shape(Radii.small).stroke(active ? palette.accent : palette.line, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                    if m.catalogGroup == "primary" && m.caseFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("日常全检仅需前 4 项（约 115 s，覆盖 22/22 轴）；第 5 项悬空大行程屈伸为专项用例，平时一般不用跑。")
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.muted)
+                    }
+                }
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         SearchBox(placeholder: "搜索用例编号、标题、关节 J13…", text: $app.motion.caseFilter)
@@ -825,6 +856,9 @@ struct MotionPageContent: View {
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     Spacer()
                     Pill(text: MotionTestOptions.lifecycleLabel(item.lifecycle), tone: MotionTestOptions.lifecycleTone(item.lifecycle))
+                    if item.isSuspendedSpecial == true {
+                        Pill(text: "悬空专项", tone: "muted")
+                    }
                     if item.requiresSuspension == true {
                         Pill(text: "悬吊", tone: "warn")
                     }
@@ -834,12 +868,21 @@ struct MotionPageContent: View {
                     .foregroundStyle(palette.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                if let hint = item.usageHint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.orange)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
                 HStack(spacing: 4) {
                     Text(MotionTestOptions.jointList(item.effectiveJointIds))
-                    if let mode = item.mode, !mode.isEmpty {
-                        Text("· \(mode)")
+                    if let spd = item.speedSummary, !spd.isEmpty {
+                        Text("· \(spd)")
                     }
-                    Text("· v\(item.version ?? 1)")
+                    if let dur = item.durationSec {
+                        Text(String(format: "· %.1fs", dur))
+                    }
                 }
                 .font(.system(size: 8.5))
                 .foregroundStyle(palette.faint)

@@ -514,15 +514,15 @@ final class APIClientTests: XCTestCase {
         let api = makeAPI()
         let registry: MotionRegistry = try await api.get("/api/motion/registry")
         XCTAssertEqual(registry.allJoints.count, 22)
-        XCTAssertGreaterThanOrEqual(registry.allCases.count, 70)
+        XCTAssertEqual(registry.allCases.count, 37)
         XCTAssertEqual(registry.allSuspensionKeys.count, 7)
         XCTAssertFalse((registry.symptomCatalog ?? []).isEmpty)
 
         let casePreview: MotionPrepared = try await api.get(
             "/api/motion/case",
-            query: [URLQueryItem(name: "id", value: "SJ-01")]
+            query: [URLQueryItem(name: "id", value: "CP-LEGS-ROLL-YAW-SUSPENDED")]
         )
-        XCTAssertEqual(casePreview.testCase?.testId, "SJ-01")
+        XCTAssertEqual(casePreview.testCase?.testId, "CP-LEGS-ROLL-YAW-SUSPENDED")
         XCTAssertEqual(casePreview.requiredApprovals?.suspensionRequired, true)
         XCTAssertFalse(casePreview.stopText.isEmpty)
         XCTAssertFalse((casePreview.schematicFrames ?? []).isEmpty)
@@ -592,7 +592,7 @@ final class APIClientTests: XCTestCase {
             "/api/motion/prepare",
             body: MotionPrepareBody(
                 sessionId: sessionId,
-                testId: "SJ-01",
+                testId: "CP-LEGS-ROLL-YAW-SUSPENDED",
                 mode: "simulate",
                 disabledJointIds: [4, 14],
                 params: nil
@@ -610,7 +610,7 @@ final class APIClientTests: XCTestCase {
                 sessionId: sessionId,
                 motionPlanId: planId,
                 mode: "simulate",
-                testId: "SJ-01",
+                testId: "CP-LEGS-ROLL-YAW-SUSPENDED",
                 trajectoryHash: trajectoryHash,
                 confirm: true,
                 motionApproved: true,
@@ -626,7 +626,7 @@ final class APIClientTests: XCTestCase {
             )
         }
 
-        // SJ-01 需要悬吊：缺少安全检查清单时服务端必须拒绝，且不消耗计划。
+        // CP-LEGS-ROLL-YAW-SUSPENDED 需要悬吊：缺少安全检查清单时服务端必须拒绝，且不消耗计划。
         do {
             _ = try await api.postMotion("/api/motion/execute", body: executeBody(checklist: [:])) as MotionExecutionRecord
             XCTFail("缺少悬吊安全检查清单时应被拒绝")
@@ -642,13 +642,13 @@ final class APIClientTests: XCTestCase {
         )
         XCTAssertEqual(record.ok, true)
         let executionId = try XCTUnwrap(record.executionId)
-        XCTAssertEqual(record.testId, "SJ-01")
+        XCTAssertEqual(record.testId, "CP-LEGS-ROLL-YAW-SUSPENDED")
         XCTAssertEqual(record.mode, "simulate")
         XCTAssertEqual(record.effectiveVerdict, "inconclusive")
         XCTAssertEqual(record.effectiveTriage, "insufficient_evidence")
         XCTAssertEqual(record.result?.stoppedSafely, true)
         XCTAssertEqual(record.effectiveSoftwareStatus, "ok")
-        XCTAssertEqual(record.effectiveJoints.count, 1)
+        XCTAssertEqual(record.effectiveJoints.count, 6)
         XCTAssertEqual(record.effectiveJoints.first?.withinThresholds, true)
 
         // 人工观察补录：全部确认一致后结论转为通过（学生软件层面）。
@@ -885,7 +885,7 @@ final class APIClientTests: XCTestCase {
         await app.loadMotion(force: true)
         XCTAssertNotNil(app.motion.registry)
         XCTAssertNil(app.motion.error)
-        XCTAssertEqual(app.motion.selectedCaseId, "SJ-01")
+        XCTAssertEqual(app.motion.selectedCaseId, "CP-HEAD-SWEEP")
         XCTAssertNotNil(app.motion.casePreview)
         XCTAssertFalse(app.motion.caseLoading)
         XCTAssertNil(app.motion.caseError)

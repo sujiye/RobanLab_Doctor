@@ -1,0 +1,100 @@
+{
+  "CP-GRIPPERS-SYNC": {
+    "testId": "CP-GRIPPERS-SYNC",
+    "version": 2,
+    "jointIds": [13, 16, 19, 20],
+    "testedJointIds": [19, 20],
+    "clearanceJointIds": [13, 16],
+    "mode": "coupled",
+    "lifecycle": "simulation_checked",
+    "requiresSuspension": false,
+    "supportProfile": "stable_supported_body",
+    "allowCommissioning": true,
+    "trajectorySpec": {
+      "maxSpeedDegPerSec": 18,
+      "holdMs": 500,
+      "returnToStart": true,
+      "stagingPoseDeg": { "13": -25, "16": 25, "19": 0, "20": 0 },
+      "targetWaypoints": [
+        { "13": -25, "16": 25, "19": -30, "20": 30, "label": "第一次双爪张开" },
+        { "13": -25, "16": 25, "19": 0, "20": 0, "label": "第一次双爪闭合" },
+        { "13": -25, "16": 25, "19": -30, "20": 30, "label": "第二次双爪张开" }
+      ]
+    }
+  },
+  "CP-LEGS-SQUAT-STAND": {
+    "testId": "CP-LEGS-SQUAT-STAND",
+    "version": 1,
+    "jointIds": [3, 4, 5, 9, 10, 11],
+    "testedJointIds": [3, 4, 5, 9, 10, 11],
+    "clearanceJointIds": [],
+    "supportJointIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "mode": "coupled",
+    "lifecycle": "simulation_checked",
+    "requiresSuspension": false,
+    "supportProfile": "flat_ground_standing_guarded",
+    "kinematicConstraint": "closed_chain_squat",
+    "allowCommissioning": true,
+    "trajectorySpec": {
+      "maxSpeedDegPerSec": 18,
+      "holdMs": 400,
+      "returnToStart": true,
+      "targetWaypoints": [
+        { "3": 10, "4": -20, "5": -10, "9": -10, "10": 20, "11": 10, "label": "伸膝起身" },
+        { "3": 48, "4": -82, "5": -34, "9": -48, "10": 82, "11": 34, "label": "屈膝下蹲" }
+      ]
+    }
+  },
+  "CP-LEGS-SWAY-STAND": {
+    "testId": "CP-LEGS-SWAY-STAND",
+    "version": 1,
+    "jointIds": [2, 6, 8, 12],
+    "testedJointIds": [2, 6, 8, 12],
+    "clearanceJointIds": [],
+    "supportJointIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "mode": "coupled",
+    "lifecycle": "simulation_checked",
+    "requiresSuspension": false,
+    "supportProfile": "flat_ground_standing_guarded",
+    "kinematicConstraint": "parallelogram_lateral_sway",
+    "allowCommissioning": true,
+    "trajectorySpec": {
+      "maxSpeedDegPerSec": 6,
+      "holdMs": 600,
+      "returnToStart": true,
+      "targetWaypoints": [
+        { "2": 7.18933, "6": 7.18933, "8": 10.81067, "12": 10.81067, "label": "正向侧摆" },
+        { "2": -10.81067, "6": -10.81067, "8": -7.18933, "12": -7.18933, "label": "反向侧摆" }
+      ]
+    }
+  },
+  "CP-LEGS-SUSPENDED-FULL": {
+    "testId": "CP-LEGS-SUSPENDED-FULL",
+    "version": 1,
+    "jointIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "testedJointIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "clearanceJointIds": [],
+    "mode": "coupled",
+    "lifecycle": "draft",
+    "requiresSuspension": true,
+    "supportProfile": "approved_dynamic_suspension",
+    "kinematicConstraint": "suspended_open_chain",
+    "allowCommissioning": false,
+    "trajectorySpec": {
+      "maxSpeedDegPerSec": 12,
+      "holdMs": 500,
+      "returnToStart": true,
+      "stagingPoseDeg": {
+        "1": 0, "2": -20, "3": 40, "4": -70, "5": -25, "6": -10,
+        "7": 0, "8": 20, "9": -40, "10": 70, "11": 25, "12": 10
+      },
+      "targetWaypoints": [
+        { "1": 30, "2": -20, "3": 40, "4": -70, "5": -25, "6": -10, "7": -30, "8": 20, "9": -40, "10": 70, "11": 25, "12": 10, "label": "双髋偏航 ±30°（左前右后）" },
+        { "1": -30, "2": -20, "3": 40, "4": -70, "5": -25, "6": -10, "7": 30, "8": 20, "9": -40, "10": 70, "11": 25, "12": 10, "label": "双髋偏航 ±30°（左后右前）" },
+        { "1": 0, "2": -10, "3": 60, "4": -10, "5": -10, "6": -5, "7": 0, "8": 10, "9": -60, "10": 10, "11": 10, "12": 5, "label": "伸膝前踢与踝背屈" },
+        { "1": 0, "2": -10, "3": 10, "4": -95, "5": -30, "6": -5, "7": 0, "8": 10, "9": -10, "10": 95, "11": 30, "12": 5, "label": "大行程屈膝勾腿 85°" },
+        { "1": 0, "2": -28, "3": 10, "4": -45, "5": -15, "6": 20, "7": 0, "8": 28, "9": -10, "10": 45, "11": 15, "12": -20, "label": "大幅分腿与外展" }
+      ]
+    }
+  }
+}

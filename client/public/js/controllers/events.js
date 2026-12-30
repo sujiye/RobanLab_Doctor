@@ -400,6 +400,11 @@ async function onDocumentClick(event) {
       case 'motion-plan':
         await planMotionSuite();
         break;
+      case 'motion-filter-group': {
+        state.motion.catalogGroup = el.dataset.group || 'primary';
+        renderPageOnly();
+        break;
+      }
       case 'motion-select-case':
         await selectMotionCase(el.dataset.case);
         break;

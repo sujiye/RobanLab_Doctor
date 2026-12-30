@@ -81,6 +81,14 @@ struct MotionThresholds: Decodable, Equatable {
     var baselineStatus: String?
 }
 
+struct MotionCatalogGroup: Decodable, Equatable, Identifiable {
+    var key: String
+    var label: String
+    var count: Int
+
+    var id: String { key }
+}
+
 struct MotionCase: Decodable, Equatable, Identifiable {
     var testId: String
     var version: Int?
@@ -99,6 +107,14 @@ struct MotionCase: Decodable, Equatable, Identifiable {
     var supportJointIds: [Int]? = nil
     var title: String? = nil
     var name: String? = nil
+    var catalogGroup: String? = nil
+    var catalogOrder: Int? = nil
+    var durationSec: Double? = nil
+    var hwStatus: String? = nil
+    var note: String? = nil
+    var speedSummary: String? = nil
+    var isSuspendedSpecial: Bool? = nil
+    var usageHint: String? = nil
 
     var id: String { testId }
     var effectiveJointIds: [Int] { jointIds ?? testedJointIds ?? [] }
@@ -109,6 +125,8 @@ struct MotionRegistry: Decodable, Equatable {
     var ok: Bool? = nil
     var joints: [MotionJointInfo]? = nil
     var cases: [MotionCase]? = nil
+    var catalogGroups: [MotionCatalogGroup]? = nil
+    var plannerOnlyCount: Int? = nil
     var mirrorPairs: [[Int]]? = nil
     var mappingVersion: Int? = nil
     var coverage: JSONValue? = nil
@@ -116,6 +134,7 @@ struct MotionRegistry: Decodable, Equatable {
     var symptomCatalog: [MotionSymptom]? = nil
 
     var allCases: [MotionCase] { cases ?? [] }
+    var allCatalogGroups: [MotionCatalogGroup] { catalogGroups ?? [] }
     var allJoints: [MotionJointInfo] { joints ?? [] }
     var allSuspensionKeys: [String] { suspensionKeys ?? MotionTestOptions.suspensionKeys }
 }
@@ -828,7 +847,7 @@ enum MotionTestOptions {
         let standing = testCase.requiresSuspension == false
             && testCase.supportProfile == "flat_ground_standing_guarded"
             && testCase.mode == "coupled"
-            && ["closed_chain_squat", "parallelogram_lateral_sway"].contains(testCase.kinematicConstraint ?? "")
+            && ["closed_chain_squat", "parallelogram_lateral_sway", "closed_chain_stand_combined"].contains(testCase.kinematicConstraint ?? "")
         if testCase.requiresSuspension == true { return true }
         if !standing && testCase.effectiveJointIds.contains(where: { $0 <= 12 }) { return true }
         return false
@@ -1129,7 +1148,8 @@ struct MotionState {
     var registry: MotionRegistry?
     var loading = false
     var error: String?
-    var selectedCaseId = "SJ-01"
+    var selectedCaseId = "CP-HEAD-SWEEP"
+    var catalogGroup = "primary"
     var casePreview: MotionPrepared?
     var caseLoading = false
     var caseError: String?
