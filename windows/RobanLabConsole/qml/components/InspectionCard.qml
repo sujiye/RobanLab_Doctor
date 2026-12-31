@@ -558,7 +558,13 @@ PanelBox {
                 spacing: 8
                 Pill {
                     text: "综合结论 · " + String((root.reportData && root.reportData.overallStatus) || "已生成")
-                    tone: "ok"
+                    tone: {
+                        var s = String((root.reportData && root.reportData.overallStatus) || "");
+                        if (s.indexOf("通过") >= 0 || s.indexOf("正常") >= 0 || s === "ok" || s === "healthy") return "ok";
+                        if (s.indexOf("注意") >= 0 || s.indexOf("进行中") >= 0 || s.indexOf("待") >= 0 || s === "warn") return "warn";
+                        if (s.indexOf("异常") >= 0 || s.indexOf("失败") >= 0 || s.indexOf("不可达") >= 0 || s.indexOf("报修") >= 0 || s === "fail") return "fail";
+                        return "blue";
+                    }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -573,7 +579,10 @@ PanelBox {
                     text: "打开全文"
                     kind: "secondary"
                     small: true
-                    onClicked: app.open_artifact(String(root.reportData.reportPath))
+                    onClicked: app.open_report(
+                        String(root.reportData.reportPath || ""),
+                        String(root.reportData.markdown || "")
+                    )
                 }
             }
             Text {

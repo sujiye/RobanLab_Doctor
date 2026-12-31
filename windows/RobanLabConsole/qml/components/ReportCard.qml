@@ -52,7 +52,7 @@ ResultCard {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: app.open_artifact(root.path)
+            onClicked: app.open_report(root.path, "")
         }
     }
 
@@ -63,11 +63,7 @@ ResultCard {
             text: "查看完整报告"
             iconName: "doc.text"
             kind: "primary"
-            onClicked: {
-                app.navigate("reports");
-                app.load_reports();
-                app.load_report(root.path);
-            }
+            onClicked: app.open_report(root.path, "")
         }
         Btn {
             text: "复制路径"

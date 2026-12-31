@@ -1,5 +1,6 @@
 import os
 import subprocess
+import time
 from pathlib import Path
 from PySide6.QtCore import Slot, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -545,6 +546,52 @@ class PagesMixin:
     @Slot(str)
     def load_report(self, rid):
         self.bg(lambda r=rid: self._load_report_sync(r))
+
+    @Slot(str)
+    @Slot(str, str)
+    def open_report(self, path, markdown=""):
+        rid = str(path or "").strip().replace("\\", "/")
+        if not rid:
+            return
+        if self.s.get("route") == "motion" and hasattr(self, "_snapshot_motion_fleet_joints"):
+            self._snapshot_motion_fleet_joints()
+        self.s["reportQuery"] = ""
+        self.s["reportFilter"] = "all"
+        self.s["reportID"] = rid
+        self.s["reportError"] = ""
+        md_text = str(markdown or "")
+        if md_text:
+            self.s["reportContent"] = {
+                "id": rid,
+                "markdown": md_text,
+                "mtime": int(time.time() * 1000),
+                "size": len(md_text.encode("utf-8")),
+            }
+        else:
+            self.s["reportContent"] = None
+        self.s["sheet"] = None
+        self.s["route"] = "reports"
+        self.notify()
+
+        def work():
+            self._load_reports_sync()
+            if not md_text:
+                self._load_report_sync(rid)
+            else:
+                try:
+                    payload = self.api.get("/api/report", {"id": rid})
+
+                    def apply(p=payload):
+                        if self.s.get("reportID") == rid and isinstance(p, dict) and p.get("markdown") is not None:
+                            self.s["reportContent"] = p
+                            self.s["reportError"] = ""
+                            self.notify()
+
+                    self.ui(apply)
+                except Exception:
+                    pass
+
+        self.bg(work)
 
     def _load_calibration_sync(self, force=False):
         if self.s.get("calibrationData") is not None and not force:

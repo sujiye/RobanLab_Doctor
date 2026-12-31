@@ -355,6 +355,16 @@ def main():
     st.inspection_generate_report(real_sid)
     assert insp["report"] and insp["report"]["reportPath"] == "reports/fleet/acceptance-R01.md"
 
+    # 验证点击「打开全文」可正确跳转到报告页面并选中对应报告
+    st.s["reportFilter"] = "diagnosis"
+    st.s["reportQuery"] = "旧筛选词"
+    st.open_report(insp["report"]["reportPath"], "# R01 验收报告")
+    assert st.s["route"] == "reports" and st.s["sheet"] is None
+    assert st.s["reportID"] == "reports/fleet/acceptance-R01.md"
+    assert st.s["reportFilter"] == "all" and st.s["reportQuery"] == ""
+    assert st.s["reportContent"] and "R01" in st.s["reportContent"]["markdown"]
+    st.navigate("chat")
+
     # 切换仿真模式：清空旧报告、使用 readOnly=True 不创建台账批次、支持整套仿真自动演练
     st.api.calls.clear()
     st.inspection_set_mode(real_sid, "simulate")
