@@ -111,7 +111,12 @@ function evaluate(probe) {
     add(checks, 'ros_master', 'fail', 'ROS Master 不可访问');
   }
 
-  const missingNodes = EXPECTED_NODES.filter((n) => !nodes.includes(n));
+  const hasBodyhubNode = nodes.some((n) => /^\/BodyHubNode(?:New)?$/i.test(n)) ||
+    Boolean(probe.bodyhubState && probe.bodyhubState !== 'UNKNOWN' && (probe.bodyhubServices || 0) > 0);
+  const missingNodes = EXPECTED_NODES.filter((n) => {
+    if (n === '/BodyHubNodeNew') return !hasBodyhubNode;
+    return !nodes.includes(n);
+  });
   const justBooted =
     probe.uptimeSeconds !== null && probe.uptimeSeconds !== undefined && probe.uptimeSeconds < BOOT_GRACE_SECONDS;
   if (!probe.sshOk || probe.rosMaster !== 'OK') {

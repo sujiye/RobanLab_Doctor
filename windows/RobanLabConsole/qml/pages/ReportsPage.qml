@@ -2,12 +2,13 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import "../components"
+import "../labels.js" as L
 
 Item {
     id: root
     readonly property var st: app.stateStore.data
     FleetCompare { id: fleet }
-    readonly property var reports: st.reports || []
+    readonly property var reports: L.list(st.reports)
     readonly property var active: {
         var rid = st.reportID;
         for (var i = 0; i < reports.length; i++) if (reports[i].id === rid) return reports[i];
@@ -60,33 +61,33 @@ Item {
             Layout.fillWidth: true
             kicker: "REPORTS"
             title: "报告"
-            desc: "查看、检索与导出单机体检、多机对比、视觉诊断与零位标定报告。"
+            desc: "查看、检索与导出实验室台账综合验收、单机体检、多机对比、视觉诊断与零位标定报告。"
             Row {
-                spacing: 6
-                Btn { text: "实验室台账"; small: true; onClicked: app.navigate("fleet") }
-                Btn { text: "刷新"; kind: "secondary"; small: true; onClicked: app.load_reports(true) }
+                spacing: 8
+                Btn { text: "实验室台账"; kind: "secondary"; onClicked: app.navigate("fleet") }
+                Btn { text: "刷新"; kind: "ghost"; onClicked: app.load_reports(true) }
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 12
+            spacing: 14
 
             // list panel
             PanelBox {
-                Layout.preferredWidth: 320
+                Layout.preferredWidth: 340
                 Layout.fillHeight: true
-                padding: 10
-                spacing: 8
+                padding: 12
+                spacing: 10
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
-                    Icon { name: "doc.text"; color: pal.muted; size: 12 }
+                    spacing: 8
+                    Icon { name: "doc.text"; color: pal.muted; size: 14 }
                     ColumnLayout {
-                        spacing: 1
-                        Text { text: "全部报告"; color: pal.text; font.pixelSize: 14; font.weight: Font.Bold }
-                        Text { text: root.reports.length + " 个文件"; color: pal.faint; font.pixelSize: 12 }
+                        spacing: 2
+                        Text { text: "全部报告"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Text { text: root.reports.length + " 个文件"; color: pal.muted; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -97,7 +98,7 @@ Item {
                     onEdited: function(t) { app.set_ui("reportQuery", t); }
                 }
                 SegmentChips {
-                    options: [["all", "全部"], ["selfcheck", "自检"], ["diagnosis", "诊断"], ["calibration", "标定"]]
+                    options: [["all", "全部"], ["fleet", "台账"], ["selfcheck", "自检"], ["diagnosis", "诊断"], ["calibration", "标定"]]
                     selection: root.st.reportFilter || "all"
                     onSelected: function(key) { app.set_ui("reportFilter", key); }
                 }
@@ -146,7 +147,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: modelData.title || modelData.name || ""
                                         color: pal.text
-                                        font.pixelSize: 13
+                                        font.pixelSize: 14
                                         font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
                                         wrapMode: Text.Wrap
                                         maximumLineCount: 2
@@ -154,10 +155,10 @@ Item {
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 5
-                                        Pill { text: modelData.kindLabel || "报告"; tone: "muted" }
-                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.faint; font.pixelSize: 11 }
-                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.faint; font.pixelSize: 11 }
+                                        spacing: 6
+                                        Pill { text: modelData.kindLabel || "报告"; tone: modelData.kind === "fleet" ? "blue" : "muted"; uppercase: false }
+                                        Text { text: fmt.relative(modelData.mtime || 0); color: pal.muted; font.pixelSize: 12 }
+                                        Text { text: fmt.bytes(modelData.size || 0); color: pal.muted; font.pixelSize: 12 }
                                         Item { Layout.fillWidth: true }
                                     }
                                 }
@@ -190,29 +191,29 @@ Item {
                 Item {
                     visible: root.active !== null
                     Layout.fillWidth: true
-                    implicitHeight: 44
+                    implicitHeight: 50
                     RowLayout {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 8
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 10
                         Text {
                             Layout.fillWidth: true
                             text: root.active ? (root.active.title || root.active.name || "") : ""
                             color: pal.text
-                            font.pixelSize: 14
+                            font.pixelSize: 16
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
                         Text {
                             text: root.active ? (fmt.dateTime(root.active.mtime || 0) + " · " + fmt.bytes(root.active.size || 0)) : ""
-                            color: pal.faint
+                            color: pal.muted
                             font.pixelSize: 12
                         }
                         Btn { iconName: "doc.on.doc"; kind: "ghost"; small: true; onClicked: if (root.active) app.copy_to_pasteboard(root.active.id) }
-                        Btn { text: "打开文件"; kind: "ghost"; small: true; onClicked: if (root.active) app.open_artifact(root.active.id) }
+                        Btn { text: "复制全文"; kind: "ghost"; small: true; onClicked: if (root.st.reportContent && root.st.reportContent.markdown) app.copy_to_pasteboard(root.st.reportContent.markdown) }
                     }
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line; visible: root.active !== null }
@@ -222,14 +223,14 @@ Item {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: width
-                    contentHeight: contentCol.implicitHeight + 28
+                    contentHeight: contentCol.implicitHeight + 36
                     boundsBehavior: Flickable.StopAtBounds
                     boundsMovement: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     ColumnLayout {
                             id: contentCol
-                            x: 14; y: 14
-                            width: readerFlick.width - 28
+                            x: 20; y: 18
+                            width: readerFlick.width - 40
                             spacing: 0
                             MarkdownView {
                                 visible: root.st.reportContent !== null && root.st.reportContent !== undefined

@@ -66,6 +66,10 @@ class StubAPI:
                 "navigation": {"page": int(q.get("page") or 1), "pageCount": 43, "hasPages": True, "needsLook": False, "missingFigures": 0, "sections": []},
                 "sources": [{"kind": "markdown", "root": "knowledge", "relativePath": "manuals/text/ROBAN机器人使用入门.md", "available": True}],
             }
+        if path == "/api/reports":
+            return {"ok": True, "reports": [
+                {"id": "reports/fleet/acceptance-R09.md", "name": "acceptance-R09.md", "title": "Roban 单机综合验收报告 · R09", "kind": "fleet", "kindLabel": "实验室验机与对比", "mtime": 1700000000000, "size": 512}
+            ]}
         if path == "/api/status":
             return {"ok": True, "counts": {"kbCases": 9, "reports": 0}}
         if path.startswith("/api/sessions/"):
@@ -125,6 +129,16 @@ class StubAPI:
                 "robot": target,
                 "passedJointIds": pass_ids,
                 "revokedJointIds": revoke_ids,
+                "fleet": {"robots": [dict(r) for r in self.robots], "summary": {"total": len(self.robots)}},
+            }
+        if path == "/api/fleet/report":
+            rid = body.get("robotId") or body.get("id") or "R09"
+            return {
+                "ok": True,
+                "robotId": rid,
+                "reportPath": f"reports/fleet/acceptance-{rid}.md",
+                "recommendation": "测试结论",
+                "markdown": f"# Roban 单机综合验收报告 · {rid}\n\n| 检查项 | 状态 | 详情 |\n|---|---|---|\n| servo_temperature | OK | 正常 |\n",
                 "fleet": {"robots": [dict(r) for r in self.robots], "summary": {"total": len(self.robots)}},
             }
         if path == "/api/connect":
@@ -327,9 +341,34 @@ def main():
     QTest.qWait(40)
     mp_calls2 = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/fleet/robot/manual-pass"]
     assert len(mp_calls2) == 2 and mp_calls2[1][2]["revokeJointIds"] == [16], mp_calls2
-    fleet_root.cancelEdit()
+
+    # Verify UNKNOWN model cleans to "" in edit dropdown & goTestJoints navigates to motion
+    r09["model"] = "UNKNOWN"
+    fleet_root.startEdit(r09)
+    assert fleet_root.property("editModel") == "", "UNKNOWN model should clear for dropdown"
+    fleet_root.goTestJoints()
+    QTest.qWait(30)
+    assert st.s["route"] == "motion", f"goTestJoints should navigate to motion, got {st.s['route']}"
+
+    # Verify fleet_report jumps straight to ReportsPage with report selected (not modal sheet)
+    fleet_root.reportRobot("R09")
+    QTest.qWait(40)
+    assert st.s["route"] == "reports" and st.s["sheet"] is None
+    assert st.s["reportID"] == "reports/fleet/acceptance-R09.md"
+    assert "Roban 单机综合验收报告 · R09" in (st.s["reportContent"] or {}).get("markdown", "")
+
+    # Verify upgraded ReportsPage + RichText MarkdownView loads cleanly in light & dark
+    for theme_name in ("light", "dark"):
+        pal.set_theme(theme_name)
+        st.notify()
+        rep_w = load_qml("qml/pages/ReportsPage.qml", st, pal, fmt, width=1280, height=760)
+        rep_w.close()
+    pal.set_theme("light")
+    st.disconnect_robot()
+    QTest.qWait(30)
+
     fleet_w.close()
-    print("PASS: FleetPage register, edit, manual fault note, per-joint manual pass/revoke, and batch password width")
+    print("PASS: FleetPage register, edit, model dropdown, manual fault note, per-joint manual pass/revoke, goTestJoints, report jump, and RichText ReportsPage")
 
     # 3) Minimal Connect Sheet: no ack checkbox, auto-remember new IP, switch vs append, auth failure expands password, new session inherits device, startup auto-reconnect
     st.open_connect()

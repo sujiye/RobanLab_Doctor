@@ -175,6 +175,8 @@ BACKEND_WATCH_FILES = (
     ("client", "model", "widgets.js"),
     ("client", "model", "tools.js"),
     ("skills", "fleet-registry.js"),
+    ("skills", "selfcheck.js"),
+    ("skills", "fault-units.js"),
     ("skills", "acceptance-report.js"),
     ("skills", "inspection", "history.js"),
     ("skills", "inspection", "coverage.js"),

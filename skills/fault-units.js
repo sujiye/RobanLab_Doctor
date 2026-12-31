@@ -239,7 +239,7 @@ function routeComponent(finding, probe) {
     // 相机优先逻辑保持不变
     if (missing.includes('/chin_camera')) return 'camera.chin';
     if (missing.some((node) => /realsense/i.test(node))) return 'camera.realsense';
-    if (missing.includes('/BodyHubNodeNew')) return 'control.bodyhub';
+    if (missing.some((node) => /bodyhub/i.test(node))) return 'control.bodyhub';
     // 麦克风阵列节点缺失 → 音频链路（《所有节点 topic 和 service 整理》p.2：/micarrays/wakeup）
     if (missing.some((node) => /mic_array|micarrays/i.test(node))) return 'audio.mic';
     // 节点整体缺失且证据指向开机自启脚本（《教员手册》p.59：开机默认调用 scripts/start.sh）

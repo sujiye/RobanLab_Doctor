@@ -118,7 +118,10 @@ else
   echo "ROS_MASTER=FAIL"
 fi
 
-if timeout 5 rosnode ping -c 1 /BodyHubNodeNew 2>&1 | grep -q 'xmlrpc reply'; then
+BODYHUB_NODE_NAME="$(printf '%s\n' "$NODES" | grep -iE '^/BodyHubNode(New)?$' | head -1)"
+[ -n "$BODYHUB_NODE_NAME" ] || BODYHUB_NODE_NAME="$(printf '%s\n' "$NODES" | grep -iE '^/.*bodyhub' | head -1)"
+BODYHUB_NODE_NAME="${BODYHUB_NODE_NAME:-/BodyHubNodeNew}"
+if timeout 5 rosnode ping -c 1 "$BODYHUB_NODE_NAME" 2>&1 | grep -q 'xmlrpc reply'; then
   echo "BODYHUB_NODE=OK"
 else
   echo "BODYHUB_NODE=UNREACHABLE"

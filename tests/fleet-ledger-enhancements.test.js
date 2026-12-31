@@ -11,6 +11,7 @@ const { spawn } = require('node:child_process');
 const REPO = path.resolve(__dirname, '..');
 const fleetRegistry = require('../skills/fleet-registry');
 const acceptanceReport = require('../skills/acceptance-report');
+const selfcheck = require('../skills/selfcheck');
 
 function makeRemoteRecord(executionId, testedJointIds, {
   verdict = 'pass',
@@ -375,5 +376,125 @@ test('HTTP API：/api/fleet/robot/manual-pass、编辑自动重算 lastMotion �
   } finally {
     child.kill('SIGTERM');
     fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});
+
+test('机型 UNKNOWN 自动清理覆写、Roban 2.0 BodyHub 节点兼容与综合报告表格格式化', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-model-sc-'));
+  try {
+    // 1) UNKNOWN 不写入 model，已有旧 UNKNOWN 在识别到 Roban 1.0 时自动覆盖
+    fleetRegistry.upsert(tmp, { id: 'R1', name: '一号机', host: '192.0.2.1', model: 'UNKNOWN' });
+    assert.equal(fleetRegistry.get(tmp, 'R1').model, '');
+    // 模拟历史磁盘残留 "UNKNOWN"
+    const rawFile = path.join(tmp, 'fleet', 'robots.json');
+    const rawJson = JSON.parse(fs.readFileSync(rawFile, 'utf8'));
+    rawJson.robots[0].model = 'UNKNOWN';
+    fs.writeFileSync(rawFile, JSON.stringify(rawJson, null, 2), 'utf8');
+
+    fleetRegistry.updateSelfcheck(tmp, 'R1', {
+      status: 'fail',
+      hostname: 'lemon-NUC8i3BEH',
+      robotModel: 'Roban 1.0',
+      summary: { ok: 30, warn: 1, fail: 1, unknown: 3 },
+      reportPath: 'reports/fleet/selfcheck/R1.md'
+    });
+    assert.equal(fleetRegistry.get(tmp, 'R1').model, 'Roban 1.0');
+
+    // 离线 UNKNOWN 绝不覆盖已有有效机型
+    fleetRegistry.updateSelfcheck(tmp, 'R1', {
+      status: 'unreachable',
+      robotModel: 'UNKNOWN',
+      summary: { ok: 0, warn: 0, fail: 1, unknown: 1 },
+      reportPath: 'reports/fleet/selfcheck/R1.md'
+    });
+    assert.equal(fleetRegistry.get(tmp, 'R1').model, 'Roban 1.0');
+
+    // 2) 自检高亮提取必须读 3 列真实检查表（如 81°C），跳过 4 列官方建议表，且清理旧顶层自检但保留 R1-A
+    const scDir = path.join(tmp, 'reports', 'fleet', 'selfcheck');
+    fs.mkdirSync(scDir, { recursive: true });
+    fs.writeFileSync(path.join(scDir, 'R1.md'), [
+      '# Roban 自检报告',
+      '',
+      '- 机器人编号：R1',
+      '',
+      '## 检查项',
+      '',
+      '| 状态 | 检查 | 说明 |',
+      '|---|---|---|',
+      '| OK | ssh | SSH 连接正常 |',
+      '| FAIL | servo_temperature | 舵机最高温度 81°C \\| 超过 70°C |',
+      '| WARN | servo_bus_errors | rosout 中 dxlBulkRead 错误 43 次 |',
+      '',
+      '## 官方对照',
+      '',
+      '| 检查项 | 状态 | 官方出处 | 官方建议（人工） |',
+      '|---|---|---|---|',
+      '| servo_temperature | FAIL | 《使用入门》 p.7 | 温度 0 是无读数不是 0°C |',
+      ''
+    ].join('\n'), 'utf8');
+    const fleetDir = path.join(tmp, 'reports', 'fleet');
+    const legacyScR1 = path.join(fleetDir, 'roban-selfcheck-R1-2026-12-31T01-00-00-abc123.md');
+    const legacyScR1A = path.join(fleetDir, 'roban-selfcheck-R1-A-2026-12-31T01-00-00-def456.md');
+    fs.writeFileSync(legacyScR1, '# Roban 自检报告\n\n- 机器人编号：R1\n', 'utf8');
+    fs.writeFileSync(legacyScR1A, '# Roban 自检报告\n\n- 机器人编号：R1-A\n', 'utf8');
+
+    // 补一条 21 轴人工确认与一条无 postState 字段的中止记录，检查格式无 undefined 与长轴串压缩
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R1',
+      host: '192.0.2.1',
+      inspectionId: 'insp-fmt',
+      record: {
+        ...makeRemoteRecord('exec-empty-post', [21, 22], { verdict: 'aborted', softwareStatus: 'aborted', stoppedSafely: false, controlReleased: false, errors: ['TIMEOUT'], observation: {} }),
+        result: { stoppedSafely: false, errors: ['TIMEOUT'], postState: {} }
+      }
+    });
+    acceptanceReport.recordManualJointPass(tmp, {
+      robotId: 'R1',
+      passJointIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22]
+    });
+
+    const rep = acceptanceReport.generateAcceptanceReport(tmp, { robotId: 'R1', inspectionId: 'insp-fmt' });
+    assert.ok(rep.markdown.includes('舵机最高温度 81°C \\| 超过 70°C'), '静态告警应展示含转义竖线的真实测量值');
+    assert.ok(!rep.markdown.includes('《使用入门》'), '不应把 4 列官方建议表错列塞入静态告警表');
+    assert.ok(!rep.markdown.includes('undefined'), '报告不得出现 undefined');
+    assert.ok(rep.markdown.includes('- **机型**：Roban 1.0'), '报告应显示正确机型 Roban 1.0');
+    assert.ok(!rep.markdown.includes('**机型**：UNKNOWN'), '报告机型不得为 UNKNOWN');
+    assert.ok(rep.markdown.includes('J1–J13、J15–J22（共 21 轴）'), '多轴应紧凑区间展示');
+    assert.equal(fs.existsSync(legacyScR1), false, '同机旧顶层自检报告应被清理');
+    assert.equal(fs.existsSync(legacyScR1A), true, '不同编号 R1-A 旧自检绝不可误删');
+
+    // 3) Roban 2.0 BodyHub 节点兼容：/BodyHubNode 或 bodyhubState=preReady + services>0 不误报，真正缺失仍报 FAIL
+    const nodesNoNew = selfcheck.EXPECTED_NODES.filter((n) => n !== '/BodyHubNodeNew');
+    const baseProbe = {
+      sshOk: true, rosMaster: 'OK', uptimeSeconds: 3600,
+      jointCount: 22, servoScanRaw: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22]',
+      servoScanIds: Array.from({ length: 22 }, (_, i) => i + 1),
+      temperatures: Array(22).fill(45), realsenseNode: 'OK', chinCameraNode: 'OK', usbCam: 'OK', usbServo: 'OK',
+      rates: { cameraColor: 30, chinCamera: 15, battery: 20 },
+      battery: { voltage: 12.1 },
+      logs: { dxlBulkReadErrors: 0, deadProcesses: [] }
+    };
+    const r2OkByName = selfcheck.evaluate({
+      ...baseProbe,
+      nodes: [...nodesNoNew, '/BodyHubNode'],
+      bodyhubState: 'preReady', bodyhubServices: 12
+    }).checks.find((c) => c.id === 'expected_nodes');
+    assert.equal(r2OkByName.status, 'ok');
+
+    const r2OkByService = selfcheck.evaluate({
+      ...baseProbe,
+      nodes: nodesNoNew,
+      bodyhubState: 'preReady', bodyhubServices: 12
+    }).checks.find((c) => c.id === 'expected_nodes');
+    assert.equal(r2OkByService.status, 'ok');
+
+    const bodyhubDead = selfcheck.evaluate({
+      ...baseProbe,
+      nodes: [...nodesNoNew, '/bodyhub_client'],
+      bodyhubState: 'UNKNOWN', bodyhubServices: 0, jointCount: 0
+    }).checks.find((c) => c.id === 'expected_nodes');
+    assert.equal(bodyhubDead.status, 'fail', '仅有辅助节点 /bodyhub_client 且服务不可用时仍应判 FAIL');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

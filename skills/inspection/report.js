@@ -9,29 +9,98 @@ const crypto = require('node:crypto');
 const { readHistory, safeId, writeHistory, isPureManualCancel } = require('./history.js');
 const { summarizeRobotMotion } = require('./coverage.js');
 
+function splitMdRow(line) {
+  let t = String(line || '').trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+  const out = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i += 1) {
+    if (t[i] === '\\' && i + 1 < t.length && t[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+    } else if (t[i] === '|') {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += t[i];
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 function readSelfcheckHighlights(dataRoot, reportPath) {
   if (!reportPath) return [];
   const abs = path.resolve(dataRoot, String(reportPath).replace(/\//g, path.sep));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return [];
   const text = fs.readFileSync(abs, 'utf8');
   const lines = text.split(/\r?\n/);
-  const highlights = [];
-  for (const line of lines) {
-    if (/^\|\s*[^|]+\|\s*(FAIL|WARN)\s*\|/i.test(line)) {
-      highlights.push(line.trim());
+  const primary = [];
+  const fallback = [];
+  let inChecksSection = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (/^##\s+检查项(?:\s|$)/.test(line)) {
+      inChecksSection = true;
+      continue;
+    }
+    if (inChecksSection && /^##\s+/.test(line)) {
+      inChecksSection = false;
+    }
+    if (!line.startsWith('|')) continue;
+    const cells = splitMdRow(line);
+    if (cells.length !== 3) continue;
+    const [c0, c1, c2] = cells;
+    if (inChecksSection && /^(FAIL|WARN)$/i.test(c0) && c1) {
+      primary.push(`| ${escMd(c1)} | ${c0.toUpperCase()} | ${escMd(c2)} |`);
+    } else if (/^(FAIL|WARN)$/i.test(c1) && c0) {
+      fallback.push(`| ${escMd(c0)} | ${c1.toUpperCase()} | ${escMd(c2)} |`);
     }
   }
-  return highlights.slice(0, 12);
+  const picked = primary.length > 0 ? primary : fallback;
+  return picked.slice(0, 12);
 }
 
 function escMd(v) {
   return String(v == null ? '' : v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
+function formatLocalTime(value) {
+  if (!value) return '—';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatJointRange(ids) {
+  const sorted = [...new Set((ids || []).map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 22))].sort((a, b) => a - b);
+  if (!sorted.length) return '—';
+  if (sorted.length <= 6) return sorted.map(j => `J${j}`).join('、');
+  const ranges = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(start === prev ? `J${start}` : `J${start}–J${prev}`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(start === prev ? `J${start}` : `J${start}–J${prev}`);
+  return `${ranges.join('、')}（共 ${sorted.length} 轴）`;
+}
+
 function cleanupLegacyRobotReports(outDir, robotId, keepName) {
   const sid = safeId(robotId);
-  const prefix = `acceptance-${sid}-`;
-  const expectedHeading = `# Roban 单机综合验收报告 · ${robotId}`;
+  const accPrefix = `acceptance-${sid}-`;
+  const scIdPart = `${String(robotId).replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}-`;
+  const scPrefix = `roban-selfcheck-${scIdPart}`;
+  const expectedAccHeading = `# Roban 单机综合验收报告 · ${robotId}`;
+  const expectedScMarker = `- 机器人编号：${robotId}`;
   let names = [];
   try {
     names = fs.readdirSync(outDir);
@@ -39,20 +108,25 @@ function cleanupLegacyRobotReports(outDir, robotId, keepName) {
     return;
   }
   for (const name of names) {
-    if (name === keepName || !name.endsWith('.md') || !name.startsWith(prefix)) continue;
+    if (name === keepName || !name.endsWith('.md')) continue;
+    const isLegacyAcc = name.startsWith(accPrefix);
+    const isLegacySc = name.startsWith(scPrefix);
+    if (!isLegacyAcc && !isLegacySc) continue;
     const full = path.join(outDir, name);
     try {
       const fd = fs.openSync(full, 'r');
       let head = '';
       try {
-        const buf = Buffer.alloc(256);
+        const buf = Buffer.alloc(384);
         const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
         head = buf.slice(0, bytes).toString('utf8');
       } finally {
         fs.closeSync(fd);
       }
-      const firstLine = (head.split(/\r?\n/, 1)[0] || '').trim();
-      if (firstLine === expectedHeading) {
+      const headLines = head.split(/\r?\n/).map(l => l.trim());
+      if (isLegacyAcc && headLines[0] === expectedAccHeading) {
+        fs.unlinkSync(full);
+      } else if (isLegacySc && headLines.includes(expectedScMarker)) {
         fs.unlinkSync(full);
       }
     } catch (_) { /* ignore cleanup race */ }
@@ -139,6 +213,10 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     recommendation = '该机器人静态体检（ok）与全部 22 个关节运动检测均已通过，可直接用于课程实验。';
   }
 
+  const resolvedModel = (typeof fleetRegistry.normalizeModel === 'function'
+    ? (fleetRegistry.normalizeModel(robot.model) || fleetRegistry.normalizeModel(sc && sc.robotModel))
+    : (robot.model || (sc && sc.robotModel))) || '—';
+
   const lines = [
     `# Roban 单机综合验收报告 · ${robot.id}`,
     '',
@@ -147,9 +225,9 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     `- **机器人编号**：${robot.id}（${robot.name || robot.id}）`,
     `- **实验室固定 IP**：${robot.host}`,
     `- **主机名**：${(sc && sc.hostname) || '—'}`,
-    `- **机型**：${robot.model || (sc && sc.robotModel) || '—'}`,
+    `- **机型**：${resolvedModel}`,
     `- **验机批次**：${motionSum.inspectionId || '默认批次'}`,
-    `- **报告生成时间**：${now.toISOString()}`,
+    `- **报告生成时间**：${formatLocalTime(now)}`,
     `- **综合验收结论**：**${overallStatus}**`,
     `- **整机故障说明（原话）**：${manualFaultNote || '无'}`,
     ''
@@ -163,7 +241,7 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     lines.push('- 尚未执行静态自检，建议先通过单机自检或批量体检补齐静态基线。');
   } else {
     const s = sc.summary || {};
-    lines.push(`- **静态自检状态**：${sc.status}（检于 ${sc.at || '—'}）`);
+    lines.push(`- **静态自检状态**：${sc.status}（检于 ${formatLocalTime(sc.at)}）`);
     lines.push(`- **检查项汇总**：OK ${s.ok ?? 0} / WARN ${s.warn ?? 0} / FAIL ${s.fail ?? 0} / UNKNOWN ${s.unknown ?? 0}`);
     if (sc.reportPath) lines.push(`- **静态自检原报告**：\`${sc.reportPath}\``);
     if (sc.error) lines.push(`- **连接/执行说明**：${sc.error}`);
@@ -210,11 +288,16 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
       '|---|---|---|---|---|---|---|'
     );
     for (const ex of motionSum.executions) {
-      const postStr = ex.postState ? `${ex.postState.status} / masterID=${ex.postState.masterId}` : '—';
+      const hasStatus = ex.postState && ex.postState.status !== undefined && ex.postState.status !== null && ex.postState.status !== '';
+      const hasMaster = ex.postState && ex.postState.masterId !== undefined && ex.postState.masterId !== null;
+      const postStr = (hasStatus || hasMaster)
+        ? `${hasStatus ? ex.postState.status : '—'} / masterID=${hasMaster ? ex.postState.masterId : '—'}`
+        : '—';
       const durStr = ex.durationMs != null ? (ex.durationMs / 1000).toFixed(1) : '—';
       const caseLabel = ex.kind === 'manual_pass' ? '人工确认' : ex.testId;
+      const axisText = formatJointRange(ex.testedJointIds || ex.jointIds || []);
       lines.push(
-        `| ${escMd(ex.startedAt)} | ${escMd(caseLabel)} | ${(ex.testedJointIds || ex.jointIds || []).map(j => `J${j}`).join(',')} | ` +
+        `| ${escMd(formatLocalTime(ex.startedAt))} | ${escMd(caseLabel)} | ${escMd(axisText)} | ` +
         `${durStr} | ${ex.maxTemperature ?? '—'} | ${escMd(postStr)} | ${escMd(formatExecutionVerdict(ex))} |`
       );
     }

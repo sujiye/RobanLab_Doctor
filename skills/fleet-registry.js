@@ -67,6 +67,12 @@ function normalizeDisabledJoints(list) {
   return [...set].sort((a, b) => a - b);
 }
 
+function normalizeModel(value) {
+  const s = String(value || '').trim().slice(0, 40);
+  if (!s || /^(unknown|none|null|n\/a|-|—)$/i.test(s)) return '';
+  return s;
+}
+
 function validateRobotEntry(input = {}, { existing = null } = {}) {
   const id = String(input.id || '').trim();
   if (!id || id.length > 40 || !/^[A-Za-z0-9._\u4e00-\u9fa5-]+$/.test(id)) {
@@ -97,7 +103,7 @@ function validateRobotEntry(input = {}, { existing = null } = {}) {
     ? (existing && Array.isArray(existing.disabledJointIds) ? normalizeDisabledJoints(existing.disabledJointIds) : [])
     : normalizeDisabledJoints(input.disabledJointIds);
   const name = input.name !== undefined ? String(input.name || id).trim().slice(0, 80) : (existing?.name || id);
-  const model = input.model !== undefined ? String(input.model || '').trim().slice(0, 40) : (existing?.model || '');
+  const model = input.model !== undefined ? normalizeModel(input.model) : normalizeModel(existing?.model);
   const notes = input.notes !== undefined ? String(input.notes || '').trim().slice(0, 500) : (existing?.notes || '');
   const manualFaultNote = input.manualFaultNote !== undefined
     ? String(input.manualFaultNote || '').trim().slice(0, 500)
@@ -252,6 +258,7 @@ function list(dataRoot) {
     .sort((a, b) => String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true }))
     .map((r) => ({
       ...r,
+      model: normalizeModel(r.model) || normalizeModel(r.lastSelfcheck && r.lastSelfcheck.robotModel),
       manualFaultNote: typeof r.manualFaultNote === 'string' ? r.manualFaultNote : '',
       effectiveStatus: computeRobotStatus(r)
     }));
@@ -464,7 +471,12 @@ function updateSelfcheck(dataRoot, id, result) {
     reportPath: result.reportPath || null,
     error: result.error || null
   };
-  if (result.robotModel && !robot.model) robot.model = result.robotModel;
+  const detectedModel = normalizeModel(result.robotModel);
+  if (detectedModel && !normalizeModel(robot.model)) {
+    robot.model = detectedModel;
+  } else if (robot.model && !normalizeModel(robot.model)) {
+    robot.model = '';
+  }
   robot.updatedAt = new Date().toISOString();
   writeRaw(dataRoot, data);
   return robot;
@@ -525,7 +537,7 @@ function exportLedgerMarkdown(dataRoot) {
         : sc.status);
     lines.push(
       `| ${escMd(r.id)} | ${escMd(r.name)} | ${escMd(r.host)} | ${escMd(sc && sc.hostname || '—')} | ` +
-      `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(st.label)} | ${escMd(scStatusLabel)} | ${sumStr} | ` +
+      `${escMd(normalizeModel(r.model) || normalizeModel(sc && sc.robotModel) || '—')} | ${escMd(st.label)} | ${escMd(scStatusLabel)} | ${sumStr} | ` +
       `${escMd(disabledStr)} | ${escMd(coverageStr)} | ${escMd(motionStr)} | ${escMd(r.manualFaultNote || '无')} | ${escMd(reportRef)} | ${escMd(r.notes || '')} |`
     );
   }
@@ -552,7 +564,7 @@ function exportLedgerCsv(dataRoot) {
       r.name,
       r.host,
       sc.hostname || '',
-      r.model || sc.robotModel || '',
+      normalizeModel(r.model) || normalizeModel(sc.robotModel) || '',
       st.code,
       sc.staleForCurrentHost === true ? 'stale_recheck_required' : (sc.status || 'unchecked'),
       s.ok ?? '',
@@ -585,6 +597,7 @@ module.exports = {
   remove,
   updateSelfcheck,
   updateMotion,
+  normalizeModel,
   computeRobotStatus,
   validateRobotEntry,
   exportLedgerMarkdown,

@@ -287,12 +287,23 @@ class FleetMixin:
                 def apply():
                     self.s["fleetBusy"] = False
                     self.s["fleetMessage"] = "已更新并打开报告：" + path
-                    self.s["artifactPath"] = path
-                    self.s["artifactText"] = markdown
-                    self.s["artifactError"] = None
-                    self.s["sheet"] = "artifact"
                     self._apply_fleet_payload(fleet)
+                    self.s["reportQuery"] = ""
+                    if self.s.get("reportFilter") not in ("all", "fleet"):
+                        self.s["reportFilter"] = "all"
+                    self.s["reportID"] = path
+                    self.s["reportContent"] = {
+                        "id": path,
+                        "markdown": markdown,
+                        "mtime": int(time.time() * 1000),
+                        "size": len(str(markdown).encode("utf-8")),
+                    }
+                    self.s["reportError"] = ""
+                    self.s["sheet"] = None
+                    self.s["route"] = "reports"
                     self.notify()
+                    if hasattr(self, "load_reports"):
+                        self.load_reports(True)
                     self.toast("单机综合报告已打开", str(data.get("recommendation") or path)[:200], "ok")
 
                 self.ui(apply)
@@ -563,11 +574,22 @@ class FleetMixin:
 
                 def apply():
                     self.s["fleetMessage"] = "已读取最近验收报告：" + path
-                    self.s["artifactPath"] = path
-                    self.s["artifactText"] = md
-                    self.s["artifactError"] = None
-                    self.s["sheet"] = "artifact"
+                    self.s["reportQuery"] = ""
+                    if self.s.get("reportFilter") not in ("all", "fleet"):
+                        self.s["reportFilter"] = "all"
+                    self.s["reportID"] = path
+                    self.s["reportContent"] = {
+                        "id": path,
+                        "markdown": md,
+                        "mtime": int(time.time() * 1000),
+                        "size": len(str(md).encode("utf-8")),
+                    }
+                    self.s["reportError"] = ""
+                    self.s["sheet"] = None
+                    self.s["route"] = "reports"
                     self.notify()
+                    if hasattr(self, "load_reports"):
+                        self.load_reports(True)
                     self.toast("已读取最近验收报告", path, "ok")
 
                 self.ui(apply)

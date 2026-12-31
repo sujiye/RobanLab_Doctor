@@ -3,21 +3,22 @@ import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../components"
+import "../labels.js" as L
 
 Popup {
     id: box
     objectName: "fleetCompare"
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(980, parent.width - 32)
-    height: Math.min(710, parent.height - 32)
+    width: Math.min(1380, parent.width - 32)
+    height: Math.min(760, parent.height - 32)
     padding: 20
     modal: true
     focus: true
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
     readonly property var st: app.stateStore.data
     readonly property bool busy: !!st.fleetBusy
-    readonly property var devices: st.fleetRobots || []
+    readonly property var devices: L.list(st.fleetRobots)
     readonly property var result: st.fleetResult || ({})
     readonly property var proposal: result.candidate || null
     property var selected: []
@@ -133,29 +134,29 @@ Popup {
         Text {
             Layout.fillWidth: true
             text: "选择 2–20 台同型号设备。先并行只读检测，只有单台异常且其余设备正常时才考虑相机修复。"
-            color: pal.muted; wrapMode: Text.Wrap
+            color: pal.muted; font.pixelSize: 13; wrapMode: Text.Wrap
         }
         // 第一行：登记新设备 + 临时 SSH 密码
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: 10
             enabled: !box.busy
             InputField {
-                Layout.preferredWidth: 120
+                Layout.preferredWidth: 130
                 text: box.newIdText
                 placeholder: "新编号"
                 mono: true
                 onEdited: function (t) { box.newIdText = t }
             }
             InputField {
-                Layout.preferredWidth: 168
+                Layout.preferredWidth: 180
                 text: box.newHostText
                 placeholder: "机器人 IPv4 地址"
                 mono: true
                 onEdited: function (t) { box.newHostText = t }
             }
             Btn {
-                text: "登记设备"; small: true; kind: "secondary"
+                text: "登记设备"; kind: "secondary"
                 enabled: !!box.newIdText.trim() && !!box.newHostText.trim()
                 onClicked: {
                     box.selected = []
@@ -164,7 +165,7 @@ Popup {
             }
             Item { Layout.fillWidth: true }
             InputField {
-                Layout.preferredWidth: 210
+                Layout.preferredWidth: 220
                 text: box.secretText
                 placeholder: "临时 SSH 密码"
                 password: true
@@ -175,13 +176,12 @@ Popup {
         // 第二行：所选设备批量操作
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: 10
             enabled: !box.busy
             Btn {
                 objectName: "preview"
                 text: "只读对比 (" + box.selected.length + ")"
                 kind: "primary"
-                small: true
                 enabled: box.selected.length >= 2 && box.selected.length <= 20
                 onClicked: {
                     box.changed = false
@@ -193,7 +193,6 @@ Popup {
             }
             Btn {
                 text: "批量体检 (" + box.selected.length + ")"
-                small: true
                 kind: "secondary"
                 enabled: !box.busy && box.selected.length >= 1
                 onClicked: {
@@ -203,7 +202,6 @@ Popup {
             }
             Btn {
                 text: "安装公钥 (" + box.selected.length + ")"
-                small: true
                 kind: "secondary"
                 enabled: !box.busy && box.selected.length >= 1
                 onClicked: {
@@ -302,13 +300,13 @@ Popup {
                             var sub = String(modelData.host || "");
                             var tags = [];
                             if (staleHost) tags.push("已换址·待复检");
-                            var dis = modelData.disabledJointIds || [];
+                            var dis = L.list(modelData.disabledJointIds);
                             if (dis.length > 0) tags.push("隔离" + dis.length + "轴");
                             if (tags.length > 0) sub += " · " + tags.join(" / ");
                             return parent.text + ((modelData.name && modelData.name !== modelData.id) ? " · " + modelData.name : "") + "\n" + sub;
                         }
                         color: staleHost ? pal.amber : pal.text
-                        elide: Text.ElideRight; font.pixelSize: 12
+                        elide: Text.ElideRight; font.pixelSize: 13
                     }
                     onToggled: {
                         const id = modelData.id
@@ -324,37 +322,37 @@ Popup {
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 12
                     Text {
-                        Layout.fillWidth: true; color: pal.text; font.bold: true; wrapMode: Text.Wrap
+                        Layout.fillWidth: true; color: pal.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap
                         text: box.busy ? (box.repairing ? "正在重新核对、修复及复检…" : "正在读取，请稍候…")
                             : box.changed ? "选择已更改，请重新对比"
-                            : box.result.robots ? box.result.robots.length + " 台设备 · " + box.result.matrix.length + " 项检查 · 只列异常和未知项"
+                            : box.result.robots ? L.list(box.result.robots).length + " 台设备 · " + L.list(box.result.matrix).length + " 项检查 · 只列异常和未知项"
                             : "对比结果"
                     }
                     Text {
-                        Layout.fillWidth: true; wrapMode: Text.Wrap; color: pal.red
+                        Layout.fillWidth: true; wrapMode: Text.Wrap; color: pal.red; font.pixelSize: 13
                         visible: !!text
-                        text: box.changed || !box.result.robots ? "" : box.result.robots.filter(r => !r.online)
+                        text: box.changed || !box.result.robots ? "" : L.list(box.result.robots).filter(r => !r.online)
                               .map(r => r.id + " 离线或检测失败").join("  ")
                     }
                     ListView {
                         Layout.fillWidth: true; Layout.fillHeight: true
-                        clip: true; spacing: 6
+                        clip: true; spacing: 8
                         boundsBehavior: Flickable.StopAtBounds
                         boundsMovement: Flickable.StopAtBounds
-                        model: box.changed ? [] : (box.result.matrix || []).filter(r => r.verdict !== "ok")
+                        model: box.changed ? [] : L.list(box.result.matrix).filter(r => r.verdict !== "ok")
                         ScrollBar.vertical: Basic.ScrollBar {}
                         delegate: Column {
                             required property var modelData
-                            width: ListView.view.width - 14; spacing: 2
+                            width: ListView.view.width - 14; spacing: 3
                             Text {
                                 width: parent.width; wrapMode: Text.Wrap; color: pal.text
-                                font.bold: true
+                                font.pixelSize: 14; font.bold: true
                                 text: ({isolated:"单机异常",common:"多机异常",unknown:"证据不足"})[modelData.verdict]
                                       + "  ·  " + (box.labels[modelData.id] || modelData.id)
                             }
                             Text {
-                                width: parent.width; wrapMode: Text.Wrap; color: pal.muted
-                                text: modelData.values.map((v,i) => box.result.robots[i].id + " " +
+                                width: parent.width; wrapMode: Text.Wrap; color: pal.muted; font.pixelSize: 13
+                                text: L.list(modelData.values).map((v,i) => L.list(box.result.robots)[i].id + " " +
                                       ({ok:"正常",warn:"警告",fail:"失败",unknown:"未知",missing:"缺失"})[v]).join("   ")
                             }
                         }
@@ -362,7 +360,7 @@ Popup {
                     Rectangle {
                         Layout.fillWidth: true
                         visible: box.batch !== null
-                        implicitHeight: batchCol.implicitHeight + 12
+                        implicitHeight: batchCol.implicitHeight + 16
                         radius: 6
                         color: pal.panel
                         border.width: 1
@@ -370,14 +368,14 @@ Popup {
                         ColumnLayout {
                             id: batchCol
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                            anchors.margins: 6
-                            spacing: 2
+                            anchors.margins: 10
+                            spacing: 4
                             RowLayout {
                                 Layout.fillWidth: true
                                 Text {
                                     Layout.fillWidth: true
                                     text: box.batch ? ("批量体检 · " + box.batchStatusLabel(box.batch.status) + " · " + (box.batch.completed || 0) + "/" + (box.batch.total || 0)) : ""
-                                    color: pal.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                                    color: pal.text; font.pixelSize: 14; font.weight: Font.DemiBold
                                 }
                                 Btn {
                                     visible: box.failedBatchIds.length > 0 && !box.busy
@@ -391,13 +389,13 @@ Popup {
                                 }
                             }
                             Repeater {
-                                model: box.batch ? (box.batch.items || []) : []
+                                model: box.batch ? L.list(box.batch.items) : []
                                 delegate: Text {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     text: (modelData.id || "") + " · " + box.itemStatusLabel(modelData.status) + (modelData.error ? " · " + modelData.error : "")
                                     color: modelData.status === "ok" ? pal.ok : (modelData.status === "warn" ? pal.amber : (modelData.status === "fail" || modelData.status === "error" || modelData.status === "unreachable" ? pal.red : pal.muted))
-                                    font.pixelSize: 11
+                                    font.pixelSize: 13
                                     wrapMode: Text.Wrap
                                 }
                             }
@@ -405,7 +403,7 @@ Popup {
                     }
                     Text {
                         Layout.fillWidth: true; visible: !!text
-                        color: pal.text; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        color: pal.text; font.pixelSize: 13; wrapMode: Text.Wrap; textFormat: Text.PlainText
                         text: box.st.fleetMessage || ""
                     }
                 }

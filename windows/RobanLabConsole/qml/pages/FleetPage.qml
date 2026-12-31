@@ -77,6 +77,26 @@ Item {
     property string newModelText: ""
     property var newJoints: []
 
+    readonly property var baseModelOptions: [
+        { key: "", label: "未指定（自动识别）" },
+        { key: "Roban 1.0", label: "Roban 1.0（一代机）" },
+        { key: "Roban 2.0", label: "Roban 2.0（二代机）" }
+    ]
+    readonly property var editModelOptions: {
+        var cur = root.cleanModel(root.editModel);
+        var opts = root.baseModelOptions.slice();
+        if (cur.length > 0 && cur !== "Roban 1.0" && cur !== "Roban 2.0") {
+            opts.push({ key: cur, label: cur });
+        }
+        return opts;
+    }
+
+    function cleanModel(raw) {
+        var s = String(raw || "").trim();
+        if (!s || /^(unknown|none|null|n\/a|-|—)$/i.test(s)) return "";
+        return s;
+    }
+
     property string editingId: ""
     property string editHost: ""
     property string editName: ""
@@ -228,7 +248,7 @@ Item {
         root.editingId = String(robot.id || "");
         root.editHost = String(robot.host || "");
         root.editName = String(robot.name || "");
-        root.editModel = String(robot.model || "");
+        root.editModel = root.cleanModel(robot.model || (robot.lastSelfcheck && robot.lastSelfcheck.robotModel));
         root.editUser = String(robot.user || "lemon");
         root.editPort = String(robot.port || 22);
         root.editProxy = String(robot.proxy || "");
@@ -297,6 +317,18 @@ Item {
     function reportRobot(rid) {
         root.cancelEdit();
         app.fleet_report(rid);
+    }
+    function goTestJoints() {
+        var rid = String(root.editingId || "").trim();
+        var host = String(root.editHost || "").trim();
+        if (rid && !root.isPrimaryConnected(rid, host)) {
+            if (root.isAlreadyConnected(rid, host)) {
+                app.set_primary_robot(host || rid);
+            } else if (!root.st.connectBusy && !root.st.hasRunningRun && root.connectedRobots.length < 8) {
+                app.connect_saved_robot_mode(rid, "append_primary");
+            }
+        }
+        app.navigate("motion");
     }
     function startCompare() {
         root.changed = false;
@@ -413,38 +445,37 @@ Item {
             id: contentCol
             x: Math.max(18, (root.width - width) / 2)
             y: 18
-            width: Math.min(1180, root.width - 36)
-            spacing: 12
+            width: Math.min(1380, root.width - 36)
+            spacing: 14
 
             PageHeader {
                 Layout.fillWidth: true
                 kicker: "LAB FLEET"
                 title: "实验室台账"
                 Row {
-                    spacing: 6
+                    spacing: 8
                     Btn {
                         text: root.busy ? "刷新中…" : "刷新台账"
                         kind: "secondary"
-                        small: true
                         enabled: !root.busy
                         onClicked: app.fleet_load_list()
                     }
-                    Btn { text: "导出 Markdown"; small: true; enabled: !root.busy; onClicked: app.fleet_export("md") }
-                    Btn { text: "导出 CSV"; small: true; enabled: !root.busy; onClicked: app.fleet_export("csv") }
+                    Btn { text: "导出 Markdown"; kind: "ghost"; enabled: !root.busy; onClicked: app.fleet_export("md") }
+                    Btn { text: "导出 CSV"; kind: "ghost"; enabled: !root.busy; onClicked: app.fleet_export("csv") }
                 }
             }
 
             Flow {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 8
                 visible: root.summaryChips.length > 0
                 Repeater {
                     model: root.summaryChips
                     delegate: Rectangle {
                         required property var modelData
-                        height: 24
-                        width: sumLabel.implicitWidth + 16
-                        radius: 12
+                        height: 28
+                        width: sumLabel.implicitWidth + 18
+                        radius: 14
                         color: pal.panelAlt
                         border.width: 0.8
                         border.color: pal.line
@@ -452,8 +483,8 @@ Item {
                             id: sumLabel
                             anchors.centerIn: parent
                             text: String(modelData.label || "") + " " + String(modelData.value || "")
-                            color: pal.muted
-                            font.pixelSize: 12
+                            color: pal.text
+                            font.pixelSize: 13
                             font.family: "Consolas"
                         }
                     }
@@ -463,18 +494,23 @@ Item {
             // ---------------- 登记设备 ----------------
             PanelBox {
                 Layout.fillWidth: true
-                padding: 14
-                spacing: 10
-                SectionTitle { symbol: "plus"; text: "登记设备" }
-                Flow {
+                padding: 16
+                spacing: 12
+                RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
+                    Icon { name: "plus"; color: pal.muted; size: 14 }
+                    Text { text: "登记设备"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 10
                     ColumnLayout {
-                        spacing: 3
-                        Text { text: "编号 *"; color: pal.muted; font.pixelSize: 12 }
+                        spacing: 4
+                        Text { text: "编号 *"; color: pal.muted; font.pixelSize: 14 }
                         InputField {
-                            Layout.preferredWidth: 130
-                            Layout.minimumWidth: 130
+                            Layout.preferredWidth: 136
+                            Layout.minimumWidth: 136
                             text: root.newIdText
                             placeholder: "例如 R03"
                             mono: true
@@ -482,11 +518,11 @@ Item {
                         }
                     }
                     ColumnLayout {
-                        spacing: 3
-                        Text { text: "地址（主机名 / IPv4）*"; color: pal.muted; font.pixelSize: 12 }
+                        spacing: 4
+                        Text { text: "地址（主机名 / IPv4）*"; color: pal.muted; font.pixelSize: 14 }
                         InputField {
-                            Layout.preferredWidth: 190
-                            Layout.minimumWidth: 190
+                            Layout.preferredWidth: 200
+                            Layout.minimumWidth: 200
                             text: root.newHostText
                             placeholder: "例如 192.0.2.13"
                             mono: true
@@ -494,34 +530,33 @@ Item {
                         }
                     }
                     ColumnLayout {
-                        spacing: 3
-                        Text { text: "名称（可选）"; color: pal.muted; font.pixelSize: 12 }
+                        spacing: 4
+                        Text { text: "名称（可选）"; color: pal.muted; font.pixelSize: 14 }
                         InputField {
-                            Layout.preferredWidth: 150
-                            Layout.minimumWidth: 150
+                            Layout.preferredWidth: 160
+                            Layout.minimumWidth: 160
                             text: root.newNameText
                             placeholder: "例如 三号机"
                             onEdited: function(t) { root.newNameText = t; }
                         }
                     }
                     ColumnLayout {
-                        spacing: 3
-                        Text { text: "机型（可选）"; color: pal.muted; font.pixelSize: 12 }
-                        InputField {
-                            Layout.preferredWidth: 130
-                            Layout.minimumWidth: 130
-                            text: root.newModelText
-                            placeholder: "例如 Roban 2.0"
-                            onEdited: function(t) { root.newModelText = t; }
+                        spacing: 4
+                        Text { text: "机型（可选）"; color: pal.muted; font.pixelSize: 14 }
+                        SelectField {
+                            Layout.preferredWidth: 190
+                            Layout.minimumWidth: 190
+                            options: root.baseModelOptions
+                            currentKey: root.cleanModel(root.newModelText)
+                            onPicked: function(k) { root.newModelText = k; }
                         }
                     }
                     ColumnLayout {
-                        spacing: 3
-                        Text { text: " "; color: "transparent"; font.pixelSize: 12 }
+                        spacing: 4
+                        Text { text: " "; color: "transparent"; font.pixelSize: 14 }
                         Btn {
                             text: root.busy ? "登记中…" : "登记设备"
                             kind: "primary"
-                            small: true
                             enabled: !root.busy && String(root.newIdText || "").trim().length > 0 && String(root.newHostText || "").trim().length > 0
                             onClicked: root.submitRegister()
                         }
@@ -529,13 +564,13 @@ Item {
                 }
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: 5
                     Text {
                         text: "预设隔离关节"
                         color: pal.muted
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         font.weight: Font.DemiBold
-                        height: 24
+                        height: 26
                         verticalAlignment: Text.AlignVCenter
                     }
                     Repeater {
@@ -545,8 +580,8 @@ Item {
                             required property int index
                             readonly property int jid: index + 1
                             readonly property bool on: root.hasJoint(root.newJoints, regChip.jid)
-                            width: 36
-                            height: 24
+                            width: 38
+                            height: 26
                             radius: 5
                             color: regChip.on ? Qt.rgba(pal.orange.r, pal.orange.g, pal.orange.b, 0.14) : pal.panelAlt
                             border.width: regChip.on ? 1.2 : 0.8
@@ -555,7 +590,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: "J" + regChip.jid
                                 color: regChip.on ? pal.orange : pal.muted
-                                font.pixelSize: 10
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                                 font.weight: Font.DemiBold
                             }
@@ -567,11 +602,11 @@ Item {
                         }
                     }
                     Text {
-                        height: 24
+                        height: 26
                         verticalAlignment: Text.AlignVCenter
-                        text: (root.newJoints || []).length > 0 ? ("已选：" + root.jointText(root.newJoints)) : "未预设隔离"
-                        color: (root.newJoints || []).length > 0 ? pal.orange : pal.faint
-                        font.pixelSize: 12
+                        text: L.list(root.newJoints).length > 0 ? ("已选：" + root.jointText(root.newJoints)) : "未预设隔离"
+                        color: L.list(root.newJoints).length > 0 ? pal.orange : pal.muted
+                        font.pixelSize: 13
                     }
                 }
             }
@@ -579,30 +614,32 @@ Item {
             // ---------------- 设备台账 ----------------
             PanelBox {
                 Layout.fillWidth: true
-                padding: 14
-                spacing: 10
+                padding: 16
+                spacing: 12
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
-                    SectionTitle { symbol: "line.3.horizontal"; text: "设备台账" }
+                    spacing: 10
+                    Icon { name: "line.3.horizontal"; color: pal.muted; size: 14 }
+                    Text { text: "设备台账"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Text {
-                        text: root.selected.length > 0 ? ("已选 " + root.selected.length + " 台") : ("共 " + root.devices.length + " 台")
-                        color: pal.faint
-                        font.pixelSize: 12
+                        text: root.selected.length > 0 ? ("已选 " + root.selected.length + " 台") : ("共 " + L.list(root.devices).length + " 台")
+                        color: pal.muted
+                        font.pixelSize: 13
                     }
                     Item { Layout.fillWidth: true }
                     Btn {
                         text: root.allSelected() ? "清空选择" : "全选"
+                        kind: "ghost"
                         small: true
-                        enabled: !root.busy && root.devices.length > 0
+                        enabled: !root.busy && L.list(root.devices).length > 0
                         onClicked: root.toggleAll()
                     }
                 }
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 10
                     InputField {
-                        width: 210
+                        width: 230
                         text: root.secretText
                         placeholder: "临时 SSH 密码（对比/体检用）"
                         password: true
@@ -613,21 +650,18 @@ Item {
                         objectName: "fleetPageCompare"
                         text: "多机只读对比 (" + root.selected.length + ")"
                         kind: "secondary"
-                        small: true
                         enabled: !root.busy && root.selected.length >= 2 && root.selected.length <= 20
                         onClicked: root.startCompare()
                     }
                     Btn {
                         text: root.selected.length > 0 ? ("批量体检所选 (" + root.selected.length + ")") : "批量体检全部"
-                        kind: "secondary"
-                        small: true
+                        kind: "primary"
                         enabled: !root.busy
                         onClicked: root.startBatch(root.selected.length > 0 ? root.selectedJson() : "")
                     }
                     Btn {
                         text: "安装公钥 (" + root.selected.length + ")"
                         kind: "secondary"
-                        small: true
                         enabled: !root.busy && root.selected.length > 0
                         onClicked: {
                             var pwd = root.secretText;
@@ -637,11 +671,11 @@ Item {
                     }
                 }
                 Text {
-                    visible: root.devices.length === 0
+                    visible: L.list(root.devices).length === 0
                     Layout.fillWidth: true
                     text: "暂无设备，请先在上方登记。"
-                    color: pal.faint
-                    font.pixelSize: 13
+                    color: pal.muted
+                    font.pixelSize: 14
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -690,15 +724,15 @@ Item {
                                     }
                                 }
                                 ColumnLayout {
-                                    Layout.preferredWidth: 150
-                                    spacing: 1
+                                    Layout.preferredWidth: 168
+                                    spacing: 2
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 4
+                                        spacing: 6
                                         Text {
                                             text: deviceRow.rid
                                             color: pal.text
-                                            font.pixelSize: 13
+                                            font.pixelSize: 15
                                             font.family: "Consolas"
                                             font.weight: Font.DemiBold
                                             elide: Text.ElideRight
@@ -714,18 +748,18 @@ Item {
                                         Layout.fillWidth: true
                                         text: (deviceRow.modelData.name && deviceRow.modelData.name !== deviceRow.rid) ? String(deviceRow.modelData.name) : "—"
                                         color: pal.muted
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
                                 }
                                 ColumnLayout {
-                                    Layout.preferredWidth: 180
-                                    spacing: 1
+                                    Layout.preferredWidth: 196
+                                    spacing: 2
                                     Text {
                                         Layout.fillWidth: true
                                         text: String(deviceRow.modelData.host || "—")
                                         color: pal.text
-                                        font.pixelSize: 12
+                                        font.pixelSize: 14
                                         font.family: "Consolas"
                                         elide: Text.ElideRight
                                     }
@@ -733,37 +767,40 @@ Item {
                                         Layout.fillWidth: true
                                         text: String(deviceRow.modelData.user || "lemon") + " · 端口 " + String(deviceRow.modelData.port || 22)
                                               + (String(deviceRow.modelData.proxy || "").length > 0 ? (" · 代理 " + deviceRow.modelData.proxy) : "")
-                                        color: pal.faint
-                                        font.pixelSize: 11
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                                ColumnLayout {
-                                    Layout.preferredWidth: 96
-                                    spacing: 1
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: String(deviceRow.modelData.model || "—")
                                         color: pal.muted
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
+                                }
+                                ColumnLayout {
+                                    Layout.preferredWidth: 112
+                                    spacing: 2
                                     Text {
                                         Layout.fillWidth: true
-                                        text: (deviceRow.modelData.disabledJointIds || []).length > 0 ? root.jointText(deviceRow.modelData.disabledJointIds) : "无隔离"
-                                        color: (deviceRow.modelData.disabledJointIds || []).length > 0 ? pal.orange : pal.faint
-                                        font.pixelSize: 11
+                                        text: {
+                                            var m = root.cleanModel(deviceRow.modelData.model || (deviceRow.modelData.lastSelfcheck && deviceRow.modelData.lastSelfcheck.robotModel));
+                                            return m.length > 0 ? m : "—";
+                                        }
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: L.list(deviceRow.modelData.disabledJointIds).length > 0 ? root.jointText(deviceRow.modelData.disabledJointIds) : "无隔离"
+                                        color: L.list(deviceRow.modelData.disabledJointIds).length > 0 ? pal.orange : pal.muted
+                                        font.pixelSize: 12
                                         font.family: "Consolas"
                                         elide: Text.ElideRight
                                     }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Layout.minimumWidth: 100
-                                    spacing: 2
+                                    Layout.minimumWidth: 120
+                                    spacing: 3
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 5
+                                        spacing: 6
                                         Pill {
                                             text: root.overallLabel(deviceRow.modelData)
                                             tone: root.overallTone(deviceRow.modelData)
@@ -773,7 +810,7 @@ Item {
                                             Layout.fillWidth: true
                                             text: root.rowDetailText(deviceRow.modelData)
                                             color: deviceRow.staleHost ? pal.amber : pal.muted
-                                            font.pixelSize: 12
+                                            font.pixelSize: 13
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -782,14 +819,14 @@ Item {
                                         visible: String(deviceRow.modelData.manualFaultNote || "").trim().length > 0
                                         text: "故障说明：" + String(deviceRow.modelData.manualFaultNote || "").trim()
                                         color: pal.red
-                                        font.pixelSize: 12
+                                        font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         visible: String(deviceRow.modelData.notes || "").length > 0
                                         text: String(deviceRow.modelData.notes || "")
-                                        color: pal.faint
+                                        color: pal.muted
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
@@ -868,7 +905,7 @@ Item {
             Rectangle {
                 visible: root.editingId.length > 0
                 Layout.fillWidth: true
-                implicitHeight: editCol.implicitHeight + 24
+                implicitHeight: editCol.implicitHeight + 32
                 radius: 10
                 color: pal.panelAlt
                 border.width: 1
@@ -878,60 +915,68 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 8
+                    anchors.margins: 16
+                    spacing: 12
                     RowLayout {
                         Layout.fillWidth: true
-                        SectionTitle { symbol: "slider.horizontal.3"; text: "编辑设备 " + root.editingId }
+                        spacing: 8
+                        Icon { name: "slider.horizontal.3"; color: pal.muted; size: 14 }
+                        Text { text: "编辑设备 " + root.editingId; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Item { Layout.fillWidth: true }
                         Btn { text: "关闭"; kind: "ghost"; small: true; onClicked: root.cancelEdit() }
                     }
                     Flow {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 10
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "地址 *"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 180; Layout.minimumWidth: 180; text: root.editHost; mono: true; onEdited: function(t) { root.editHost = t; } }
+                            spacing: 4
+                            Text { text: "地址 *"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 190; Layout.minimumWidth: 190; text: root.editHost; mono: true; onEdited: function(t) { root.editHost = t; } }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "名称"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 140; Layout.minimumWidth: 140; text: root.editName; onEdited: function(t) { root.editName = t; } }
+                            spacing: 4
+                            Text { text: "名称"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 160; Layout.minimumWidth: 160; text: root.editName; onEdited: function(t) { root.editName = t; } }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "机型"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 130; Layout.minimumWidth: 130; text: root.editModel; onEdited: function(t) { root.editModel = t; } }
+                            spacing: 4
+                            Text { text: "机型"; color: pal.muted; font.pixelSize: 14 }
+                            SelectField {
+                                Layout.preferredWidth: 190
+                                Layout.minimumWidth: 190
+                                options: root.editModelOptions
+                                currentKey: root.cleanModel(root.editModel)
+                                onPicked: function(k) { root.editModel = k; }
+                            }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "SSH 用户"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 100; Layout.minimumWidth: 100; text: root.editUser; mono: true; onEdited: function(t) { root.editUser = t; } }
+                            spacing: 4
+                            Text { text: "SSH 用户"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 110; Layout.minimumWidth: 110; text: root.editUser; mono: true; onEdited: function(t) { root.editUser = t; } }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "端口"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 80; Layout.minimumWidth: 80; text: root.editPort; mono: true; onEdited: function(t) { root.editPort = t; } }
+                            spacing: 4
+                            Text { text: "端口"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 84; Layout.minimumWidth: 84; text: root.editPort; mono: true; onEdited: function(t) { root.editPort = t; } }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "代理（可留空）"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 150; Layout.minimumWidth: 150; text: root.editProxy; mono: true; onEdited: function(t) { root.editProxy = t; } }
+                            spacing: 4
+                            Text { text: "代理（可留空）"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 160; Layout.minimumWidth: 160; text: root.editProxy; mono: true; onEdited: function(t) { root.editProxy = t; } }
                         }
                         ColumnLayout {
-                            spacing: 3
-                            Text { text: "备注"; color: pal.muted; font.pixelSize: 12 }
-                            InputField { Layout.preferredWidth: 220; Layout.minimumWidth: 220; text: root.editNotes; onEdited: function(t) { root.editNotes = t; } }
+                            spacing: 4
+                            Text { text: "备注"; color: pal.muted; font.pixelSize: 14 }
+                            InputField { Layout.preferredWidth: 230; Layout.minimumWidth: 230; text: root.editNotes; onEdited: function(t) { root.editNotes = t; } }
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 10
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 3
-                            Text { text: "整机故障说明（原话保留，非空即在总表标异常）"; color: pal.muted; font.pixelSize: 12 }
+                            spacing: 4
+                            Text { text: "整机故障说明（原话保留，非空即在总表标异常）"; color: pal.muted; font.pixelSize: 14 }
                             InputField {
                                 Layout.fillWidth: true
                                 text: root.editManualFaultNote
@@ -944,7 +989,6 @@ Item {
                             visible: String(root.editManualFaultNote || "").trim().length > 0
                             text: "已修复"
                             kind: "secondary"
-                            small: true
                             enabled: !root.busy && String(root.editHost || "").trim().length > 0
                             onClicked: {
                                 root.editManualFaultNote = "";
@@ -954,13 +998,13 @@ Item {
                     }
                     Flow {
                         Layout.fillWidth: true
-                        spacing: 4
+                        spacing: 5
                         Text {
                             text: "隔离关节（保存时整体替换）"
                             color: pal.muted
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             font.weight: Font.DemiBold
-                            height: 24
+                            height: 26
                             verticalAlignment: Text.AlignVCenter
                         }
                         Repeater {
@@ -995,13 +1039,13 @@ Item {
                             height: 26
                             verticalAlignment: Text.AlignVCenter
                             text: L.list(root.editJoints).length > 0 ? root.jointText(root.editJoints) : "未隔离任何关节"
-                            color: L.list(root.editJoints).length > 0 ? pal.orange : pal.faint
-                            font.pixelSize: 12
+                            color: L.list(root.editJoints).length > 0 ? pal.orange : pal.muted
+                            font.pixelSize: 13
                         }
                     }
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: manualPassCol.implicitHeight + 16
+                        implicitHeight: manualPassCol.implicitHeight + 24
                         radius: 8
                         color: pal.panel
                         border.width: 0.8
@@ -1011,34 +1055,57 @@ Item {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.margins: 8
-                            spacing: 6
+                            anchors.margins: 12
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 3
+                                    Text {
+                                        text: "关节实测与人工确认正常"
+                                        color: pal.text
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "建议优先前往运动测试页做实机关节检测，测完自动回写台账；若现场已人工确认正常，也可在下方点选具体关节直接标记。"
+                                        color: pal.muted
+                                        font.pixelSize: 13
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                                Btn {
+                                    objectName: "fleetEditGoMotion"
+                                    text: "去实测关节 →"
+                                    kind: "primary"
+                                    enabled: !root.busy && !root.st.connectBusy
+                                    onClicked: root.goTestJoints()
+                                }
+                            }
                             Flow {
                                 Layout.fillWidth: true
-                                spacing: 8
-                                Text {
-                                    text: "按关节人工确认正常（点选关节后立即生效）"
-                                    color: pal.text
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
+                                spacing: 10
+                                visible: L.list(root.editAbnormalJoints).length > 0 || L.list(root.editRecheckJoints).length > 0 || L.list(root.editManualPassedJoints).length > 0
                                 Text {
                                     visible: L.list(root.editAbnormalJoints).length > 0
                                     text: "异常：" + root.jointText(root.editAbnormalJoints)
                                     color: pal.red
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                 }
                                 Text {
                                     visible: L.list(root.editRecheckJoints).length > 0
                                     text: "需复检：" + root.jointText(root.editRecheckJoints)
                                     color: pal.amber
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                 }
                                 Text {
                                     visible: L.list(root.editManualPassedJoints).length > 0
                                     text: "已人工确认：" + root.jointText(root.editManualPassedJoints)
                                     color: pal.ok
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                 }
                             }
                             Flow {
@@ -1116,15 +1183,14 @@ Item {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 10
                         Btn {
                             text: root.busy ? "保存中…" : "保存修改"
                             kind: "primary"
-                            small: true
                             enabled: !root.busy && root.editHost.length > 0
                             onClicked: root.submitEdit()
                         }
-                        Btn { text: "取消"; kind: "ghost"; small: true; onClicked: root.cancelEdit() }
+                        Btn { text: "取消"; kind: "ghost"; onClicked: root.cancelEdit() }
                         Item { Layout.fillWidth: true }
                     }
                 }
@@ -1134,7 +1200,7 @@ Item {
             Rectangle {
                 visible: root.batch !== null
                 Layout.fillWidth: true
-                implicitHeight: batchCol.implicitHeight + 24
+                implicitHeight: batchCol.implicitHeight + 32
                 radius: 10
                 color: pal.panel
                 border.width: 1
@@ -1144,16 +1210,17 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 4
+                    anchors.margins: 16
+                    spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        SectionTitle { symbol: "checkmark.circle"; text: "批量只读体检" }
+                        spacing: 8
+                        Icon { name: "checkmark.circle"; color: pal.muted; size: 14 }
+                        Text { text: "批量只读体检"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Item { Layout.fillWidth: true }
                         Btn {
                             visible: root.failedBatchIds.length > 0 && !root.busy
                             text: "重试失败项 (" + root.failedBatchIds.length + ")"
-                            small: true
                             kind: "secondary"
                             onClicked: root.startBatch(JSON.stringify(root.failedBatchIds))
                         }
@@ -1162,18 +1229,18 @@ Item {
                         Layout.fillWidth: true
                         text: root.batch ? ("批量体检 · " + root.batchStatusLabel(root.batch.status) + " · " + (root.batch.completed || 0) + "/" + (root.batch.total || 0)) : ""
                         color: pal.text
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
                     Repeater {
-                        model: root.batch ? (root.batch.items || []) : []
+                        model: root.batch ? L.list(root.batch.items) : []
                         delegate: Text {
                             required property var modelData
                             Layout.fillWidth: true
                             text: (modelData.id || "") + " · " + root.itemStatusLabel(modelData.status)
                                   + (modelData.error ? (" · " + modelData.error) : "")
                             color: modelData.status === "ok" ? pal.ok : (modelData.status === "warn" ? pal.amber : (modelData.status === "fail" || modelData.status === "error" || modelData.status === "unreachable" ? pal.red : pal.muted))
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             wrapMode: Text.Wrap
                         }
                     }
@@ -1184,7 +1251,7 @@ Item {
             Rectangle {
                 visible: root.changed || !!root.result.robots || root.repairing
                 Layout.fillWidth: true
-                implicitHeight: compareCol.implicitHeight + 24
+                implicitHeight: compareCol.implicitHeight + 32
                 radius: 10
                 color: pal.panel
                 border.width: 1
@@ -1194,41 +1261,43 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 12
-                    spacing: 6
+                    anchors.margins: 16
+                    spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        SectionTitle { symbol: "network"; text: "多机只读对比结果" }
+                        spacing: 8
+                        Icon { name: "network"; color: pal.muted; size: 14 }
+                        Text { text: "多机只读对比结果"; color: pal.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Item { Layout.fillWidth: true }
                     }
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: pal.text
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                         text: root.changed ? "选择已更改，请重新对比"
-                            : (root.result.robots ? (root.result.robots.length + " 台设备 · " + (root.result.matrix || []).length + " 项检查") : "对比结果")
+                            : (root.result.robots ? (L.list(root.result.robots).length + " 台设备 · " + L.list(root.result.matrix).length + " 项检查") : "对比结果")
                     }
                     Text {
                         Layout.fillWidth: true
                         visible: !root.changed && !!root.result.robots && String(root.result.reason || root.result.reportWarning || "").length > 0
                         text: String(root.result.reason || root.result.reportWarning || "")
                         color: pal.warn
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 4
+                        spacing: 6
                         visible: !root.changed && !!root.result.robots
                         Repeater {
-                            model: !root.changed && root.result.robots ? (root.result.matrix || []).filter(function(r) { return r.verdict !== "ok"; }) : []
+                            model: !root.changed && root.result.robots ? L.list(root.result.matrix).filter(function(r) { return r.verdict !== "ok"; }) : []
                             delegate: Rectangle {
                                 id: matrixRow
                                 required property var modelData
                                 Layout.fillWidth: true
-                                implicitHeight: matrixCol.implicitHeight + 10
+                                implicitHeight: matrixCol.implicitHeight + 14
                                 radius: 6
                                 color: pal.panelAlt
                                 ColumnLayout {
@@ -1236,14 +1305,14 @@ Item {
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
-                                    anchors.margins: 5
-                                    spacing: 2
+                                    anchors.margins: 8
+                                    spacing: 3
                                     Text {
                                         Layout.fillWidth: true
                                         text: ({ isolated: "单机异常", common: "多机异常", unknown: "证据不足" }[matrixRow.modelData.verdict] || "差异")
                                               + " · " + (root.compareLabels[matrixRow.modelData.id] || matrixRow.modelData.id)
                                         color: pal.text
-                                        font.pixelSize: 12
+                                        font.pixelSize: 14
                                         font.weight: Font.DemiBold
                                         wrapMode: Text.Wrap
                                     }
@@ -1251,8 +1320,8 @@ Item {
                                         Layout.fillWidth: true
                                         text: {
                                             var rm = matrixRow.modelData;
-                                            var robots = root.result.robots || [];
-                                            var vals = rm.values || [];
+                                            var robots = L.list(root.result.robots);
+                                            var vals = L.list(rm.values);
                                             var parts = [];
                                             for (var i = 0; i < vals.length && i < robots.length; i++) {
                                                 var stVal = ({ ok: "正常", warn: "警告", fail: "失败", unknown: "未知", missing: "缺失" })[vals[i]] || String(vals[i]);
@@ -1261,7 +1330,7 @@ Item {
                                             return parts.join("   ");
                                         }
                                         color: pal.muted
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         wrapMode: Text.Wrap
                                     }
                                 }
@@ -1271,7 +1340,7 @@ Item {
                     Rectangle {
                         visible: !!root.proposal && !root.changed && !root.busy
                         Layout.fillWidth: true
-                        implicitHeight: propCol.implicitHeight + 16
+                        implicitHeight: propCol.implicitHeight + 20
                         radius: 6
                         color: Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.08)
                         border.width: 1
@@ -1281,13 +1350,13 @@ Item {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.margins: 8
-                            spacing: 6
+                            anchors.margins: 10
+                            spacing: 8
                             Text {
                                 Layout.fillWidth: true
                                 text: root.proposal ? ("受控修复候选：" + String(root.proposal.robotId || "") + " · " + String(root.proposal.action || "")) : ""
                                 color: pal.text
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                             }
@@ -1317,7 +1386,7 @@ Item {
                                     leftPadding: parent.indicator.width + 8
                                     wrapMode: Text.Wrap
                                     color: pal.text
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     text: approvalCheck.text
                                 }
                             }
@@ -1327,7 +1396,6 @@ Item {
                                 Btn {
                                     text: root.repairing ? "受控修复与复检中…" : "确认并复检"
                                     kind: "amber"
-                                    small: true
                                     enabled: root.approvalChecked && !!root.proposal && !root.changed && !root.busy
                                     onClicked: root.startRepair()
                                 }
@@ -1343,7 +1411,7 @@ Item {
                 visible: String(root.st.fleetMessage || "").length > 0
                 text: String(root.st.fleetMessage || "")
                 color: pal.muted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
