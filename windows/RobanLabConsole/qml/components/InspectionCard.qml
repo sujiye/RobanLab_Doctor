@@ -508,14 +508,18 @@ PanelBox {
         text: root.insp ? String(root.insp.error || "") : ""
     }
 
-    // 6. 底部汇总与正式验收报告操作区
+    // 6. 底部汇总与分阶段正式验收报告操作区
     RowLayout {
-        visible: root.completedCount > 0 || (root.insp && root.insp.halted === true)
+        id: reportActionRow
+        readonly property bool hasMotionBatch: String((root.insp && root.insp.inspectionId) || "").length > 0
+        visible: root.completedCount > 0 || (root.insp && root.insp.halted === true) || (root.mode === "remote" && root.fleetRobot !== null)
         Layout.fillWidth: true
         spacing: 10
         Text {
             Layout.fillWidth: true
-            text: "运动进度：通过 " + root.passedCount + " 项 · 异常 " + root.abnormalCount + " 项 · 共 " + root.steps.length + " 项"
+            text: root.steps.length > 0
+                ? ("运动进度：通过 " + root.passedCount + " 项 · 异常 " + root.abnormalCount + " 项 · 共 " + root.steps.length + " 项")
+                : "软件静态自检已完成"
             color: pal.text
             font.pixelSize: 14
             font.weight: Font.Medium
@@ -528,10 +532,14 @@ PanelBox {
             onClicked: app.inspection_next_step(root.sid)
         }
         Btn {
-            visible: root.mode === "remote" && root.fleetRobot !== null && String((root.insp && root.insp.inspectionId) || "").length > 0
-            text: root.insp && root.insp.reportLoading ? "正在生成报告…" : "生成本次验收报告"
+            visible: root.mode === "remote" && root.fleetRobot !== null
+            text: root.insp && root.insp.reportLoading
+                ? "正在保存报告…"
+                : (reportActionRow.hasMotionBatch
+                    ? "更新综合验收报告"
+                    : (root.reportData !== null ? "刷新软件阶段报告" : "保存软件自检报告"))
             iconName: "doc.text"
-            kind: root.allStepsDone ? "primary" : "secondary"
+            kind: (reportActionRow.hasMotionBatch && root.allStepsDone) ? "primary" : "secondary"
             enabled: !(root.insp && root.insp.reportLoading)
             onClicked: app.inspection_generate_report(root.sid)
         }
@@ -556,6 +564,10 @@ PanelBox {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
+                Pill {
+                    text: (root.insp && root.insp.reportStage === "motion") ? "阶段二 · 含运动验收" : "阶段一 · 软件自检已落盘"
+                    tone: (root.insp && root.insp.reportStage === "motion") ? "accent" : "blue"
+                }
                 Pill {
                     text: "综合结论 · " + String((root.reportData && root.reportData.overallStatus) || "已生成")
                     tone: {

@@ -513,3 +513,111 @@ test('机型 UNKNOWN 自动清理覆写、Roban 2.0 BodyHub 节点兼容与综�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同模板综合验收报告，并保留历史运动汇总与脱敏口径', () => {
+  const repoRoot = path.resolve(__dirname, '..');
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-lifecycle-sc-'));
+  const script = `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { handleAdapterEvent } = require(${JSON.stringify(path.join(repoRoot, 'client', 'server', 'runs', 'lifecycle.js'))});
+    const fleetRegistry = require(${JSON.stringify(path.join(repoRoot, 'skills', 'fleet-registry.js'))});
+    const acceptanceReport = require(${JSON.stringify(path.join(repoRoot, 'skills', 'acceptance-report.js'))});
+    const { listReports } = require(${JSON.stringify(path.join(repoRoot, 'client', 'server', 'artifacts.js'))});
+    const dataRoot = process.env.ROBAN_DATA_DIR;
+
+    // 1) 未登记直连机器跑对话 selfcheck -> 自动登记台账 + 写 reports/fleet/selfcheck/<id>.md + 写 reports/fleet/acceptance-<id>.md
+    const run1 = {
+      id: 'run-sc-auto-1',
+      demo: false,
+      robot: { host: '192.0.2.77', user: 'lemon', port: 22 },
+      settings: {},
+      events: [],
+      clients: new Set(),
+      result: null
+    };
+    const ev1 = {
+      type: 'result',
+      data: {
+        probe: { sshOk: true, host: 'roban-77', ip: '192.0.2.77', robotModel: 'Roban 2.0' },
+        checks: [
+          { id: 'ssh', status: 'ok', detail: 'SSH 连接正常' },
+          { id: 'servo_temperature', status: 'warn', detail: '最高温度 62°C' }
+        ],
+        summary: { ok: 1, warn: 1, fail: 0, unknown: 0 },
+        reportPath: null
+      }
+    };
+    handleAdapterEvent(run1, ev1);
+
+    const bot = fleetRegistry.findByHost(dataRoot, '192.0.2.77');
+    assert.ok(bot && bot.id, '未登记机器应自动登记进台账');
+    assert.equal(bot.model, 'Roban 2.0');
+    assert.equal(bot.lastSelfcheck.reportPath, 'reports/fleet/selfcheck/' + bot.id + '.md');
+    assert.ok(fs.existsSync(path.join(dataRoot, bot.lastSelfcheck.reportPath)), '应落盘静态明细文件');
+    assert.ok(run1.result.acceptanceReport && run1.result.acceptanceReport.reportPath === 'reports/fleet/acceptance-' + bot.id + '.md');
+    assert.equal(run1.result.fleetRobotId, bot.id);
+    const accMd1 = fs.readFileSync(path.join(dataRoot, run1.result.acceptanceReport.reportPath), 'utf8');
+    assert.ok(accMd1.includes('### 静态自检告警与异常项'));
+    assert.ok(accMd1.includes('### 静态自检完整检查项（共 2 项）'));
+    assert.ok(accMd1.includes('| ssh | OK | SSH 连接正常 |'));
+    assert.ok(listReports().some((r) => r.id === 'reports/fleet/acceptance-' + bot.id + '.md'), '报告页列表应立即可见该综合验收报告');
+
+    // 2) 写入一条运动执行记录后，再次跑对话 selfcheck -> 保留已有运动汇总且不冲掉 reportPath，并校验 preserveRobotIdentity=false 脱敏
+    acceptanceReport.recordExecution(dataRoot, {
+      robotId: bot.id,
+      host: '192.0.2.77',
+      inspectionId: 'insp-keep-motion',
+      record: {
+        executionId: 'exec-keep-1',
+        testId: 'CP-HEAD-SWEEP',
+        mode: 'remote',
+        startedAt: '2026-12-31T01:00:00.000Z',
+        finishedAt: '2026-12-31T01:00:04.000Z',
+        durationMs: 4000,
+        testCase: { testId: 'CP-HEAD-SWEEP', jointIds: [21, 22] },
+        result: { stoppedSafely: true, controlReleased: true, errors: [], postState: { status: 'preReady', masterId: 0 }, maxTemperature: 44 },
+        evaluation: { verdict: 'pass', softwareStatus: 'pass', jointMetrics: [{ id: 21, maxAbsErrorDeg: 0.2, returnErrorDeg: 0.1 }, { id: 22, maxAbsErrorDeg: 0.2, returnErrorDeg: 0.1 }] },
+        observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+      }
+    });
+    const run2 = {
+      id: 'run-sc-auto-2',
+      demo: false,
+      robot: { host: '192.0.2.77', user: 'lemon', port: 22 },
+      settings: { preserveRobotIdentity: false },
+      events: [],
+      clients: new Set(),
+      result: null
+    };
+    const ev2 = {
+      type: 'result',
+      data: {
+        probe: { sshOk: true, host: 'roban-77', ip: '192.0.2.77', robotModel: 'UNKNOWN' },
+        checks: [{ id: 'ssh', status: 'ok', detail: 'SSH 连接正常' }],
+        summary: { ok: 1, warn: 0, fail: 0, unknown: 0 },
+        reportPath: null
+      }
+    };
+    handleAdapterEvent(run2, ev2);
+    const botAfter = fleetRegistry.findByHost(dataRoot, '192.0.2.77');
+    assert.equal(botAfter.model, 'Roban 2.0', 'UNKNOWN 不得覆盖已有有效机型');
+    assert.equal(botAfter.lastSelfcheck.reportPath, 'reports/fleet/selfcheck/' + bot.id + '.md');
+    const accMd2 = fs.readFileSync(path.join(dataRoot, run2.result.acceptanceReport.reportPath), 'utf8');
+    assert.ok(accMd2.includes('CP-HEAD-SWEEP'), '阶段一落盘应顺带保留台账已有最新运动记录');
+    assert.ok(!accMd2.includes('192.0.2.77'), 'preserveRobotIdentity=false 时综合报告必须脱敏 IP');
+    const scMd2 = fs.readFileSync(path.join(dataRoot, botAfter.lastSelfcheck.reportPath), 'utf8');
+    assert.ok(!scMd2.includes('192.0.2.77'), 'preserveRobotIdentity=false 时静态明细也必须脱敏 IP');
+  `;
+  const { execFileSync } = require('node:child_process');
+  try {
+    execFileSync(process.execPath, ['-e', script], {
+      cwd: repoRoot,
+      env: { ...process.env, ROBAN_DATA_DIR: tmpData },
+      stdio: 'pipe'
+    });
+  } finally {
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});

@@ -227,6 +227,8 @@ class InspectionMixin:
         summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
         probe = result.get("probe") if isinstance(result.get("probe"), dict) else {}
         ssh_ok = probe.get("sshOk") is not False
+        acc_report = result.get("acceptanceReport") if isinstance(result.get("acceptanceReport"), dict) else None
+        fleet_robot_id = str(result.get("fleetRobotId") or robot.get("id") or robot.get("robotId") or "")
 
         insp_local_id = new_id("insp")
         insp = {
@@ -236,7 +238,7 @@ class InspectionMixin:
             "staticSummary": dict(summary),
             "staticSshOk": ssh_ok,
             "robotHost": host,
-            "robotId": str(robot.get("id") or robot.get("robotId") or ""),
+            "robotId": fleet_robot_id,
             "mode": "remote",
             "supportMode": "standing",
             "fleetSyncState": "checking",
@@ -261,7 +263,8 @@ class InspectionMixin:
             "halted": False,
             "haltReason": "",
             "pendingObserveStep": None,
-            "report": None,
+            "report": dict(acc_report) if acc_report else None,
+            "reportStage": "static" if acc_report else "",
             "reportLoading": False,
             "reportError": "",
             "error": "",
@@ -283,16 +286,19 @@ class InspectionMixin:
             })
         self.notify()
 
+        if acc_report and hasattr(self, "load_reports"):
+            self.load_reports(True)
+
         if not ssh_ok:
             insp["planning"] = False
-            insp["fleetSyncState"] = "unreachable"
+            insp["fleetSyncState"] = "synced" if acc_report else "unreachable"
             insp["error"] = "静态自检未能通过 SSH 连通机器人，暂不规划标准运动检测。"
             self.notify()
             return
 
-        self._inspection_bootstrap_async(session_id, insp_local_id)
+        self._inspection_bootstrap_async(session_id, insp_local_id, preserve_report=True)
 
-    def _inspection_bootstrap_async(self, session_id, insp_local_id):
+    def _inspection_bootstrap_async(self, session_id, insp_local_id, preserve_report=False):
         gens = self._insp_gens()
         gen = int(gens.get("boot:" + session_id, 0)) + 1
         gens["boot:" + session_id] = gen
@@ -303,6 +309,7 @@ class InspectionMixin:
             registry = getattr(self, "_inspection_registry", None)
             err = ""
             plan_data = None
+            loaded_stage1_report = None
             try:
                 insp = self._get_inspection(session_id)
                 if not insp or insp.get("id") != insp_local_id:
@@ -331,6 +338,14 @@ class InspectionMixin:
                         fleet_state = "unregistered"
                 except Exception:
                     fleet_state = "error"
+
+                if preserve_report and mode == "remote" and fleet_robot and fleet_robot.get("id") and not insp.get("report"):
+                    try:
+                        latest = self.api.get("/api/fleet/report", {"robotId": str(fleet_robot["id"])}, timeout=15)
+                        if isinstance(latest, dict) and latest.get("reportPath"):
+                            loaded_stage1_report = latest
+                    except Exception:
+                        loaded_stage1_report = None
 
                 # 2. 获取运动目录（仅用于 3D 预演关节骨架，不触碰 self.s["motion"]）
                 if registry is None:
@@ -392,7 +407,13 @@ class InspectionMixin:
                     cur["retesting"] = False
                     cur["halted"] = False
                     cur["haltReason"] = ""
-                    cur["report"] = None
+                    if preserve_report and cur.get("mode") == "remote":
+                        if not cur.get("report") and loaded_stage1_report:
+                            cur["report"] = loaded_stage1_report
+                            cur["reportStage"] = "static"
+                    else:
+                        cur["report"] = None
+                        cur["reportStage"] = ""
                     cur["reportLoading"] = False
                     cur["reportError"] = ""
                     cur["error"] = ""
@@ -430,6 +451,7 @@ class InspectionMixin:
         cur["haltReason"] = ""
         cur["inspectionId"] = None
         cur["report"] = None
+        cur["reportStage"] = ""
         cur["reportLoading"] = False
         cur["reportError"] = ""
         cur["error"] = ""
@@ -918,6 +940,12 @@ class InspectionMixin:
                     self._inspection_prepare_step_async(session_id, insp_local_id, next_idx)
                 else:
                     self.notify()
+                    if (kind == "normal" and next_idx >= len(st.get("steps") or [])
+                            and st.get("mode") == "remote"
+                            and isinstance(st.get("fleetRobot"), dict)
+                            and st["fleetRobot"].get("id")
+                            and st.get("inspectionId")):
+                        self.inspection_generate_report(session_id)
 
             self.ui(apply)
 
@@ -1000,7 +1028,7 @@ class InspectionMixin:
 
     @Slot(str)
     def inspection_generate_report(self, session_id):
-        """仅针对已登记实机生成本次批次验收报告，严格校验版本与批次归属。"""
+        """分阶段生成或更新单机综合验收报告（阶段一软件自检落盘 / 阶段二含运动验收覆盖更新同一份报告）。"""
         cur = self._get_inspection(session_id)
         if not cur or cur.get("reportLoading"):
             return
@@ -1009,10 +1037,8 @@ class InspectionMixin:
             self.toast("无法生成正式验收报告", "正式验收报告仅针对已登记台账的实机体检生成", "warn")
             return
         robot_id = str(fleet_robot["id"])
-        inspection_id = str(cur.get("inspectionId") or "").strip()
-        if not inspection_id:
-            self.toast("暂无可生成报告的实机验机批次", "请先完成至少一项实机标准运动后再生成本次验收报告", "warn")
-            return
+        inspection_id = str(cur.get("inspectionId") or "").strip() or None
+        stage = "motion" if inspection_id else "static"
         support_mode = str(cur.get("supportMode") or "standing")
         insp_local_id = cur["id"]
         plan_ver = int(cur.get("planVersion") or 0)
@@ -1027,11 +1053,13 @@ class InspectionMixin:
             rep = None
             err = ""
             try:
-                rep = self.api.post("/api/fleet/report", {
+                body = {
                     "robotId": robot_id,
-                    "inspectionId": inspection_id,
                     "supportMode": support_mode,
-                }, timeout=60)
+                }
+                if inspection_id:
+                    body["inspectionId"] = inspection_id
+                rep = self.api.post("/api/fleet/report", body, timeout=60)
             except Exception as exc:
                 err = exc.message if isinstance(exc, APIError) else str(exc)
 
@@ -1039,9 +1067,10 @@ class InspectionMixin:
                 if int(gens.get("report:" + session_id, 0)) != gen:
                     return
                 st = self._get_inspection(session_id)
+                cur_insp_id = str(st.get("inspectionId") or "").strip() or None if st else None
                 if (not st or st.get("id") != insp_local_id or st.get("mode") != "remote"
                         or int(st.get("planVersion") or 0) != plan_ver
-                        or st.get("inspectionId") != inspection_id):
+                        or cur_insp_id != inspection_id):
                     return
                 st["reportLoading"] = False
                 if err:
@@ -1050,8 +1079,21 @@ class InspectionMixin:
                     self.toast("验收报告生成失败", err, "fail")
                     return
                 st["report"] = rep if isinstance(rep, dict) else None
+                st["reportStage"] = stage if isinstance(rep, dict) else ""
+                if isinstance(rep, dict) and isinstance(rep.get("fleet"), dict):
+                    fl = rep["fleet"]
+                    if isinstance(fl.get("robots"), list):
+                        self.s["fleetRobots"] = [r for r in fl["robots"] if isinstance(r, dict)]
+                    if isinstance(fl.get("summary"), dict):
+                        self.s["fleetSummary"] = fl["summary"]
                 self.notify()
-                self.toast("本次验收报告已生成", str((rep or {}).get("overallStatus") or ""), "ok")
+                if hasattr(self, "load_reports"):
+                    self.load_reports(True)
+                self.toast(
+                    "综合验收报告已更新" if stage == "motion" else "软件阶段报告已保存",
+                    str((rep or {}).get("overallStatus") or ""),
+                    "ok",
+                )
 
             self.ui(apply)
 

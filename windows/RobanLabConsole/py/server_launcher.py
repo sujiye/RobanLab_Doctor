@@ -167,6 +167,7 @@ BACKEND_WATCH_FILES = (
     ("client", "server", "routes", "motion.js"),
     ("client", "server", "routes", "status.js"),
     ("client", "server", "routes", "knowledge.js"),
+    ("client", "server", "runs", "lifecycle.js"),
     ("client", "server", "runtime.js"),
     ("client", "model", "chat.js"),
     ("client", "model", "prompt.js"),

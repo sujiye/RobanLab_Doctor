@@ -236,23 +236,42 @@ def main():
     model_msgs = [m["message"] for m in real_sess["messages"] if m.get("type") == "model"]
     assert model_msgs and model_msgs[-1]["widgets"][0]["kind"] == "visual_evidence"
 
-    # 4. 会话内综合体检：静态自检完成 -> 回读台账确认 synced -> 只读规划与预演（不提前写批次）-> 首次实机执行时才分配正式 inspectionId -> 快速观察自动推进 -> 生成验收报告
+    # 4. 会话内综合体检：阶段一静态自检自动落盘 -> 回读台账确认 synced -> 只读规划与预演（不提前写批次）-> 阶段一可手动刷新 -> 阶段二执行运动并自动/手动覆盖更新同一份验收报告
     st.api.calls.clear()
+    stage1_acc = {
+        "robotId": "R01", "host": "192.0.2.10", "overallStatus": "验机进行中",
+        "recommendation": "软件静态自检已完成，待补齐运动检测。",
+        "reportPath": "reports/fleet/acceptance-R01.md",
+        "markdown": "# Roban 单机综合验收报告 · R01\n\n## 二、静态自检摘要\n",
+    }
     fake_selfcheck_run = {
         "id": "run-sc-1", "sessionLocalID": real_sid, "action": "workflow", "mode": "selfcheck",
         "demo": False, "status": "completed",
-        "result": {"summary": {"ok": 20, "warn": 0, "fail": 0, "unknown": 0}, "probe": {"sshOk": True}},
+        "result": {
+            "summary": {"ok": 20, "warn": 0, "fail": 0, "unknown": 0},
+            "probe": {"sshOk": True},
+            "fleetRobotId": "R01",
+            "acceptanceReport": stage1_acc,
+        },
     }
     st.s["runs"]["run-sc-1"] = fake_selfcheck_run
     st._on_selfcheck_finished_for_inspection(real_sid, fake_selfcheck_run)
     insp = st.s["inspections"].get(real_sid)
     assert insp is not None and insp["fleetSyncState"] == "synced"
+    assert insp["report"] and insp["report"]["reportPath"] == "reports/fleet/acceptance-R01.md"
+    assert insp["reportStage"] == "static", "静态自检完成后应立即保留阶段一自动落盘报告"
     # P1 #5: 仅只读规划，不得提前创建正式台账批次
     boot_plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
     assert boot_plan_calls and boot_plan_calls[-1][2].get("readOnly") is True and not boot_plan_calls[-1][2].get("newInspection")
     assert insp["inspectionId"] is None
     assert len(insp["steps"]) == 2 and insp["prepared"]["testCase"]["testId"] == "CP-HEAD-SWEEP"
     assert st.s["motion"]["prepared"] is None, "会话综合体检不得污染 MotionPage 的全局 state.motion"
+
+    # 阶段一手动刷新软件阶段报告（不传 inspectionId）
+    st.api.calls.clear()
+    st.inspection_generate_report(real_sid)
+    s1_rep_calls = [c for c in st.api.calls if c[1] == "/api/fleet/report"]
+    assert s1_rep_calls and "inspectionId" not in s1_rep_calls[-1][2] and insp["reportStage"] == "static"
 
     # 执行第 1 步（此时才创建正式 inspectionId）并提交正常观察 -> 自动准备第 2 步
     st.inspection_execute_current(real_sid)
@@ -350,10 +369,14 @@ def main():
     assert connected_sess["id"] != demo_sess["id"] and connected_sess.get("isDemo") is False
     assert demo_sess.get("robot") is None and demo_sess.get("isDemo") is True
 
-    # P1 #7: 正式验收报告仅对已登记实机生成，切换模式立即清空旧报告
+    # P1 #7: 阶段二更新正式验收报告（携带本次 inspectionId），切换模式立即清空旧报告
     st.select_session(real_sid)
+    st.api.calls.clear()
     st.inspection_generate_report(real_sid)
+    s2_rep_calls = [c for c in st.api.calls if c[1] == "/api/fleet/report"]
+    assert s2_rep_calls and s2_rep_calls[-1][2].get("inspectionId") == "insp-real-001"
     assert insp["report"] and insp["report"]["reportPath"] == "reports/fleet/acceptance-R01.md"
+    assert insp["reportStage"] == "motion"
 
     # 验证点击「打开全文」可正确跳转到报告页面并选中对应报告
     st.s["reportFilter"] = "diagnosis"
@@ -404,7 +427,7 @@ def main():
     st.inspection_set_support_mode(real_sid, "suspended")
     assert len(insp["steps"]) == 2 and insp["prepared"] is not None
 
-    # 收口回归 B (P1): 首次执行启动前即取消 -> 中止下发且 inspectionId 保持空 -> 禁止拉取空批次验收报告
+    # 收口回归 B: 首次执行启动前即取消 -> 中止下发且 inspectionId 保持空 -> 刷新报告只按阶段一（不传 inspectionId）
     st.api.calls.clear()
     orig_bg_cancel = st.bg
     pending_exec_jobs = []
@@ -419,10 +442,22 @@ def main():
     assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), "启动前取消不得向服务端下发执行"
     st.api.calls.clear()
     st.inspection_generate_report(real_sid)
-    assert not any(c[1] == "/api/fleet/report" for c in st.api.calls), "无有效本次 inspectionId 时严禁调用验收报告接口"
+    pre_cancel_rep_calls = [c for c in st.api.calls if c[1] == "/api/fleet/report"]
+    assert pre_cancel_rep_calls and "inspectionId" not in pre_cancel_rep_calls[-1][2] and insp["reportStage"] == "static"
+
+    # 收口回归 B2: 实机完成最后一步观察 -> 自动触发阶段二验收报告覆盖更新
+    st.inspection_set_support_mode(real_sid, "standing")
+    st.api.next_execute_result = None
+    st.inspection_execute_current(real_sid)
+    st.inspection_submit_observation(real_sid, "normal", {})
+    st.inspection_execute_current(real_sid)
+    st.api.calls.clear()
+    st.inspection_submit_observation(real_sid, "normal", {})
+    auto_rep_calls = [c for c in st.api.calls if c[1] == "/api/fleet/report"]
+    assert auto_rep_calls and auto_rep_calls[-1][2].get("inspectionId") == "insp-real-001" and insp["reportStage"] == "motion"
 
     # 收口回归 C (P1): 实机提交观察期间切换模式 -> 过期观察回调不得写入新仿真规划的 stepResults
-    st.inspection_set_support_mode(real_sid, "standing")
+    st.inspection_select_step(real_sid, 0)
     st.api.next_execute_result = None
     st.inspection_execute_current(real_sid)
     assert insp["pendingObserveStep"] and insp["pendingObserveStep"]["testId"] == "CP-HEAD-SWEEP"

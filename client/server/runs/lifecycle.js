@@ -1,11 +1,16 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const fleetRegistry = require('../../../skills/fleet-registry.js');
+const reportSkill = require('../../../skills/report.js');
+const acceptanceReport = require('../../../skills/acceptance-report.js');
+const { safeId } = require('../../../skills/inspection/history.js');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const crypto = require('crypto');
 const { DATA_ROOT, KB_ROOT, ADAPTER, REPO, RUN_TIMEOUT_MS, MAX_CONCURRENT_RUNS } = require('../config.js');
-const { dataPath, nowIso } = require('../paths.js');
+const { dataPath, dataRel, nowIso } = require('../paths.js');
 const {
   activeRunsByKey, notifyRunSlot, sessions, runLockKey, activity, runs, anyActiveRun,
   publicRobotRef
@@ -134,17 +139,69 @@ function rememberPlan(run, event) {
   }
 }
 
+function writeSelfcheckLedgerReport(robotId, eventData, preserveRobotIdentity) {
+  if (!eventData || !eventData.probe || !Array.isArray(eventData.checks) || !eventData.summary) {
+    return null;
+  }
+  const markdown = reportSkill.buildMarkdown({
+    probe: eventData.probe,
+    checks: eventData.checks,
+    summary: eventData.summary,
+    diagnosis: eventData.diagnosis || null,
+    repair: eventData.repair || null,
+    verify: eventData.verify || null,
+    safety: eventData.safety || null,
+    auto: eventData.auto || null,
+    robotId,
+    preserveRobotIdentity
+  });
+  const selfcheckDir = dataPath('reports', 'fleet', 'selfcheck');
+  fs.mkdirSync(selfcheckDir, { recursive: true });
+  const target = path.join(selfcheckDir, `${safeId(robotId)}.md`);
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  fs.writeFileSync(tmp, markdown, 'utf8');
+  fs.renameSync(tmp, target);
+  return dataRel(target);
+}
+
 function handleAdapterEvent(run, event) {
   if (!event || typeof event !== 'object' || !event.type) return;
   if (event.type === 'result') {
     run.result = event.data || null;
     if (!run.demo && run.robot && run.robot.host && event.data && event.data.summary) {
       try {
-        const matched = fleetRegistry.findByHost(DATA_ROOT, run.robot.host);
+        let matched = fleetRegistry.findByHost(DATA_ROOT, run.robot.host);
+        if (!matched) {
+          const requestedId = (run.robot.id && !fleetRegistry.get(DATA_ROOT, run.robot.id))
+            ? run.robot.id
+            : undefined;
+          const reg = fleetRegistry.rememberConnected(DATA_ROOT, {
+            id: requestedId,
+            host: run.robot.host,
+            user: run.robot.user || 'lemon',
+            port: run.robot.port || 22,
+            proxy: run.robot.proxy || null,
+            hostname: (event.data.probe && event.data.probe.host) || null
+          });
+          matched = (reg && reg.robot) || fleetRegistry.findByHost(DATA_ROOT, run.robot.host);
+        }
         if (matched) {
+          if (!run.robot.id) run.robot.id = matched.id;
           const sum = event.data.summary;
           const sshOk = event.data.probe ? event.data.probe.sshOk !== false : true;
           const cls = classifySelfcheckStatus(sshOk, sum, event.data.checks || []);
+          const preserveRobotIdentity = (run.settings && run.settings.preserveRobotIdentity !== undefined)
+            ? run.settings.preserveRobotIdentity !== false
+            : true;
+          let selfcheckReportPath = null;
+          try {
+            selfcheckReportPath = writeSelfcheckLedgerReport(matched.id, event.data, preserveRobotIdentity);
+          } catch (_) { /* keep fallback below */ }
+          if (!selfcheckReportPath) {
+            selfcheckReportPath = event.data.reportPath
+              || (matched.lastSelfcheck && matched.lastSelfcheck.reportPath)
+              || null;
+          }
           fleetRegistry.updateSelfcheck(DATA_ROOT, matched.id, {
             status: cls.status,
             criticalUnknown: cls.criticalUnknown,
@@ -152,9 +209,32 @@ function handleAdapterEvent(run, event) {
             hostname: (event.data.probe && event.data.probe.host) || null,
             robotModel: (event.data.probe && event.data.probe.robotModel) || null,
             summary: sum,
-            reportPath: event.data.reportPath || null,
+            reportPath: selfcheckReportPath,
             error: sshOk ? null : 'SSH 不可达'
           });
+          let generated = null;
+          try {
+            generated = acceptanceReport.generateAcceptanceReport(DATA_ROOT, {
+              robotId: matched.id,
+              preserveRobotIdentity
+            });
+          } catch (_) { /* keep run flow intact */ }
+          if (generated && generated.reportPath) {
+            event.data = {
+              ...event.data,
+              fleetRobotId: matched.id,
+              acceptanceReport: {
+                robotId: generated.robotId,
+                host: generated.host,
+                overallStatus: generated.overallStatus,
+                recommendation: generated.recommendation,
+                reportPath: generated.reportPath,
+                motionSummary: generated.motionSummary,
+                markdown: generated.markdown
+              }
+            };
+            run.result = event.data;
+          }
         }
       } catch (_) { /* keep run flow intact */ }
     }
@@ -295,4 +375,4 @@ function startRun(session, config, robot) {
   return run;
 }
 
-module.exports = { finishRun, startRun, pushEvent };
+module.exports = { finishRun, startRun, pushEvent, handleAdapterEvent };
