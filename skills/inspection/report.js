@@ -30,36 +30,69 @@ function splitMdRow(line) {
   return out;
 }
 
-function readSelfcheckHighlights(dataRoot, reportPath) {
-  if (!reportPath) return [];
-  const abs = path.resolve(dataRoot, String(reportPath).replace(/\//g, path.sep));
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return [];
-  const text = fs.readFileSync(abs, 'utf8');
-  const lines = text.split(/\r?\n/);
-  const primary = [];
-  const fallback = [];
-  let inChecksSection = false;
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (/^##\s+检查项(?:\s|$)/.test(line)) {
-      inChecksSection = true;
-      continue;
-    }
-    if (inChecksSection && /^##\s+/.test(line)) {
-      inChecksSection = false;
-    }
-    if (!line.startsWith('|')) continue;
-    const cells = splitMdRow(line);
-    if (cells.length !== 3) continue;
-    const [c0, c1, c2] = cells;
-    if (inChecksSection && /^(FAIL|WARN)$/i.test(c0) && c1) {
-      primary.push(`| ${escMd(c1)} | ${c0.toUpperCase()} | ${escMd(c2)} |`);
-    } else if (/^(FAIL|WARN)$/i.test(c1) && c0) {
-      fallback.push(`| ${escMd(c0)} | ${c1.toUpperCase()} | ${escMd(c2)} |`);
+const SELFCHECK_STATUS_RANK = { FAIL: 0, WARN: 1, UNKNOWN: 2, OK: 3 };
+
+function formatSelfcheckRow(item) {
+  return `| ${escMd(item.id)} | ${item.status} | ${escMd(item.detail)} |`;
+}
+
+function readSelfcheckChecks(dataRoot, reportPath, inlineChecks) {
+  const primaryAll = [];
+  const fallbackAll = [];
+
+  if (reportPath) {
+    const abs = path.resolve(dataRoot, String(reportPath).replace(/\//g, path.sep));
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const text = fs.readFileSync(abs, 'utf8');
+      const lines = text.split(/\r?\n/);
+      let inChecksSection = false;
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (/^##\s+检查项(?:\s|$)/.test(line)) {
+          inChecksSection = true;
+          continue;
+        }
+        if (inChecksSection && /^##\s+/.test(line)) {
+          inChecksSection = false;
+        }
+        if (!line.startsWith('|')) continue;
+        const cells = splitMdRow(line);
+        if (cells.length !== 3) continue;
+        const [c0, c1, c2] = cells;
+        if (inChecksSection && /^(OK|WARN|FAIL|UNKNOWN)$/i.test(c0) && c1) {
+          primaryAll.push({ id: c1, status: c0.toUpperCase(), detail: c2 });
+        } else if (/^(OK|WARN|FAIL|UNKNOWN)$/i.test(c1) && c0) {
+          fallbackAll.push({ id: c0, status: c1.toUpperCase(), detail: c2 });
+        }
+      }
     }
   }
-  const picked = primary.length > 0 ? primary : fallback;
-  return picked.slice(0, 12);
+
+  let items = primaryAll.length > 0 ? primaryAll : fallbackAll;
+  if (items.length === 0 && Array.isArray(inlineChecks) && inlineChecks.length > 0) {
+    items = inlineChecks
+      .filter(c => c && c.id && /^(OK|WARN|FAIL|UNKNOWN)$/i.test(String(c.status || '')))
+      .map(c => ({
+        id: String(c.id),
+        status: String(c.status).toUpperCase(),
+        detail: c.detail != null ? String(c.detail) : ''
+      }));
+  }
+
+  const ordered = items
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const ra = SELFCHECK_STATUS_RANK[a.item.status] ?? 9;
+      const rb = SELFCHECK_STATUS_RANK[b.item.status] ?? 9;
+      return ra !== rb ? ra - rb : a.idx - b.idx;
+    })
+    .map(entry => entry.item);
+
+  const highlights = ordered
+    .filter(item => item.status === 'FAIL' || item.status === 'WARN')
+    .map(formatSelfcheckRow);
+  const allChecks = ordered.map(formatSelfcheckRow);
+  return { highlights, allChecks };
 }
 
 function escMd(v) {
@@ -156,7 +189,11 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     supportMode
   });
   const sc = robot.lastSelfcheck;
-  const scHighlights = readSelfcheckHighlights(dataRoot, sc && sc.reportPath);
+  const { highlights: scHighlights, allChecks: scAllChecks } = readSelfcheckChecks(
+    dataRoot,
+    sc && sc.reportPath,
+    sc && sc.checks
+  );
   const now = new Date();
   const outDir = path.join(path.resolve(dataRoot), 'reports', 'fleet');
   fs.mkdirSync(outDir, { recursive: true });
@@ -248,6 +285,15 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     if (scHighlights.length > 0) {
       lines.push('', '### 静态自检告警与异常项', '', '| 检查项 | 状态 | 详情 |', '|---|---|---|');
       for (const row of scHighlights) lines.push(row);
+    }
+    if (scAllChecks.length > 0) {
+      lines.push('', `### 静态自检完整检查项（共 ${scAllChecks.length} 项）`, '', '| 检查项 | 状态 | 详情 |', '|---|---|---|');
+      for (const row of scAllChecks) lines.push(row);
+    } else if (sc.status !== 'unreachable') {
+      const missingMsg = sc.reportPath
+        ? '关联的静态自检明细文件暂不可读或无有效检查项，可在台账执行「批量体检」重新生成。'
+        : '当前静态自检记录未附带明细文件，可在台账执行「批量体检」同步完整检查项。';
+      lines.push(`- **检查项明细**：${missingMsg}`);
     }
   }
 

@@ -422,8 +422,9 @@ test('机型 UNKNOWN 自动清理覆写、Roban 2.0 BodyHub 节点兼容与综�
       '| 状态 | 检查 | 说明 |',
       '|---|---|---|',
       '| OK | ssh | SSH 连接正常 |',
-      '| FAIL | servo_temperature | 舵机最高温度 81°C \\| 超过 70°C |',
+      '| UNKNOWN | battery_voltage | 电池话题未收到数据 |',
       '| WARN | servo_bus_errors | rosout 中 dxlBulkRead 错误 43 次 |',
+      '| FAIL | servo_temperature | 舵机最高温度 81°C \\| 超过 70°C |',
       '',
       '## 官方对照',
       '',
@@ -455,7 +456,21 @@ test('机型 UNKNOWN 自动清理覆写、Roban 2.0 BodyHub 节点兼容与综�
 
     const rep = acceptanceReport.generateAcceptanceReport(tmp, { robotId: 'R1', inspectionId: 'insp-fmt' });
     assert.ok(rep.markdown.includes('舵机最高温度 81°C \\| 超过 70°C'), '静态告警应展示含转义竖线的真实测量值');
-    assert.ok(!rep.markdown.includes('《使用入门》'), '不应把 4 列官方建议表错列塞入静态告警表');
+    assert.ok(rep.markdown.includes('### 静态自检告警与异常项'), '应保留告警与异常项突出表格');
+    assert.ok(rep.markdown.includes('### 静态自检完整检查项（共 4 项）'), '应嵌入静态自检完整检查项汇总表');
+    assert.ok(rep.markdown.includes('| ssh | OK | SSH 连接正常 |'), '完整检查项表应包含 OK 项');
+    assert.ok(rep.markdown.includes('| battery_voltage | UNKNOWN | 电池话题未收到数据 |'), '完整检查项表应包含 UNKNOWN 项');
+    const fullTableIdx = rep.markdown.indexOf('### 静态自检完整检查项（共 4 项）');
+    const fullTableSlice = rep.markdown.slice(fullTableIdx);
+    const idxFail = fullTableSlice.indexOf('| servo_temperature | FAIL |');
+    const idxWarn = fullTableSlice.indexOf('| servo_bus_errors | WARN |');
+    const idxUnknown = fullTableSlice.indexOf('| battery_voltage | UNKNOWN |');
+    const idxOk = fullTableSlice.indexOf('| ssh | OK |');
+    assert.ok(
+      idxFail >= 0 && idxFail < idxWarn && idxWarn < idxUnknown && idxUnknown < idxOk,
+      '完整检查项表应按 FAIL -> WARN -> UNKNOWN -> OK 排序'
+    );
+    assert.ok(!rep.markdown.includes('《使用入门》'), '不应把 4 列官方建议表错列塞入静态告警或完整检查表');
     assert.ok(!rep.markdown.includes('undefined'), '报告不得出现 undefined');
     assert.ok(rep.markdown.includes('- **机型**：Roban 1.0'), '报告应显示正确机型 Roban 1.0');
     assert.ok(!rep.markdown.includes('**机型**：UNKNOWN'), '报告机型不得为 UNKNOWN');
