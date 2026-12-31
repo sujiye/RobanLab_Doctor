@@ -139,12 +139,18 @@ function rememberPlan(run, event) {
   }
 }
 
-function writeSelfcheckLedgerReport(robotId, eventData, preserveRobotIdentity) {
+function writeSelfcheckLedgerReport(robotId, eventData, robotHost, preserveRobotIdentity) {
   if (!eventData || !eventData.probe || !Array.isArray(eventData.checks) || !eventData.summary) {
     return null;
   }
+  const rawProbe = eventData.probe;
+  const normalizedProbe = {
+    ...rawProbe,
+    host: rawProbe.host || rawProbe.hostname || 'unknown',
+    ip: rawProbe.ip || robotHost || ''
+  };
   const markdown = reportSkill.buildMarkdown({
-    probe: eventData.probe,
+    probe: normalizedProbe,
     checks: eventData.checks,
     summary: eventData.summary,
     diagnosis: eventData.diagnosis || null,
@@ -159,8 +165,13 @@ function writeSelfcheckLedgerReport(robotId, eventData, preserveRobotIdentity) {
   fs.mkdirSync(selfcheckDir, { recursive: true });
   const target = path.join(selfcheckDir, `${safeId(robotId)}.md`);
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(tmp, markdown, 'utf8');
-  fs.renameSync(tmp, target);
+  try {
+    fs.writeFileSync(tmp, markdown, 'utf8');
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
+    throw err;
+  }
   return dataRel(target);
 }
 
@@ -170,6 +181,7 @@ function handleAdapterEvent(run, event) {
     run.result = event.data || null;
     if (!run.demo && run.robot && run.robot.host && event.data && event.data.summary) {
       try {
+        const probeHostname = (event.data.probe && (event.data.probe.hostname || event.data.probe.host)) || null;
         let matched = fleetRegistry.findByHost(DATA_ROOT, run.robot.host);
         if (!matched) {
           const requestedId = (run.robot.id && !fleetRegistry.get(DATA_ROOT, run.robot.id))
@@ -181,7 +193,7 @@ function handleAdapterEvent(run, event) {
             user: run.robot.user || 'lemon',
             port: run.robot.port || 22,
             proxy: run.robot.proxy || null,
-            hostname: (event.data.probe && event.data.probe.host) || null
+            hostname: probeHostname
           });
           matched = (reg && reg.robot) || fleetRegistry.findByHost(DATA_ROOT, run.robot.host);
         }
@@ -195,7 +207,7 @@ function handleAdapterEvent(run, event) {
             : true;
           let selfcheckReportPath = null;
           try {
-            selfcheckReportPath = writeSelfcheckLedgerReport(matched.id, event.data, preserveRobotIdentity);
+            selfcheckReportPath = writeSelfcheckLedgerReport(matched.id, event.data, run.robot.host, preserveRobotIdentity);
           } catch (_) { /* keep fallback below */ }
           if (!selfcheckReportPath) {
             selfcheckReportPath = event.data.reportPath
@@ -206,7 +218,7 @@ function handleAdapterEvent(run, event) {
             status: cls.status,
             criticalUnknown: cls.criticalUnknown,
             criticalUnknownIds: cls.criticalUnknownIds,
-            hostname: (event.data.probe && event.data.probe.host) || null,
+            hostname: probeHostname,
             robotModel: (event.data.probe && event.data.probe.robotModel) || null,
             summary: sum,
             reportPath: selfcheckReportPath,
@@ -220,17 +232,19 @@ function handleAdapterEvent(run, event) {
             });
           } catch (_) { /* keep run flow intact */ }
           if (generated && generated.reportPath) {
+            const rawMd = typeof generated.markdown === 'string' ? generated.markdown : '';
+            const safeMd = rawMd.length > 200 * 1024 ? `${rawMd.slice(0, 200 * 1024)}\n\n…（内容过长，请打开完整报告文件查看）` : rawMd;
             event.data = {
               ...event.data,
               fleetRobotId: matched.id,
               acceptanceReport: {
                 robotId: generated.robotId,
-                host: generated.host,
+                host: preserveRobotIdentity ? generated.host : null,
                 overallStatus: generated.overallStatus,
                 recommendation: generated.recommendation,
                 reportPath: generated.reportPath,
                 motionSummary: generated.motionSummary,
-                markdown: generated.markdown
+                markdown: safeMd
               }
             };
             run.result = event.data;

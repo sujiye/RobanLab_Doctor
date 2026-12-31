@@ -445,10 +445,22 @@ def main():
     pre_cancel_rep_calls = [c for c in st.api.calls if c[1] == "/api/fleet/report"]
     assert pre_cancel_rep_calls and "inspectionId" not in pre_cancel_rep_calls[-1][2] and insp["reportStage"] == "static"
 
-    # 收口回归 B2: 实机完成最后一步观察 -> 自动触发阶段二验收报告覆盖更新
+    # 收口回归 B2: 阶段一刷新报告在途时启动阶段二运动 -> reportLoading 必须复位且终态自动更新不丢失
     st.inspection_set_support_mode(real_sid, "standing")
     st.api.next_execute_result = None
+    orig_bg_race = st.bg
+    stage1_rep_jobs = []
+    st.bg = lambda fn: stage1_rep_jobs.append(fn)
+    st.inspection_generate_report(real_sid)
+    assert insp["reportLoading"] is True
+    st.bg = orig_bg_race
+    # 阶段一报告请求未返回前启动第 1 步运动（分配新 inspectionId）
     st.inspection_execute_current(real_sid)
+    assert insp["inspectionId"] == "insp-real-001" and insp["reportLoading"] is False, "分配新批次时必须复位旧阶段一 reportLoading"
+    # 过期阶段一回调稍后到达 -> 必须被丢弃且不得卡死 reportLoading
+    while stage1_rep_jobs:
+        stage1_rep_jobs.pop(0)()
+    assert insp["reportLoading"] is False
     st.inspection_submit_observation(real_sid, "normal", {})
     st.inspection_execute_current(real_sid)
     st.api.calls.clear()

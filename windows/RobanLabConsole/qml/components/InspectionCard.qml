@@ -519,7 +519,11 @@ PanelBox {
             Layout.fillWidth: true
             text: root.steps.length > 0
                 ? ("运动进度：通过 " + root.passedCount + " 项 · 异常 " + root.abnormalCount + " 项 · 共 " + root.steps.length + " 项")
-                : "软件静态自检已完成"
+                : (root.insp && root.insp.planning
+                    ? "正在规划标准运动队列…"
+                    : (root.insp && root.insp.staticSshOk === false
+                        ? "静态自检未连通，未规划运动"
+                        : "软件静态自检已完成"))
             color: pal.text
             font.pixelSize: 14
             font.weight: Font.Medium

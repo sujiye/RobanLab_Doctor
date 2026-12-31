@@ -266,6 +266,7 @@ class InspectionMixin:
             "report": dict(acc_report) if acc_report else None,
             "reportStage": "static" if acc_report else "",
             "reportLoading": False,
+            "reportPendingRefresh": False,
             "reportError": "",
             "error": "",
             "createdAt": now_ms(),
@@ -291,7 +292,11 @@ class InspectionMixin:
 
         if not ssh_ok:
             insp["planning"] = False
-            insp["fleetSyncState"] = "synced" if acc_report else "unreachable"
+            if acc_report and fleet_robot_id:
+                insp["fleetRobot"] = {"id": fleet_robot_id, "host": host}
+                insp["fleetSyncState"] = "synced"
+            else:
+                insp["fleetSyncState"] = "unreachable"
             insp["error"] = "静态自检未能通过 SSH 连通机器人，暂不规划标准运动检测。"
             self.notify()
             return
@@ -302,6 +307,8 @@ class InspectionMixin:
         gens = self._insp_gens()
         gen = int(gens.get("boot:" + session_id, 0)) + 1
         gens["boot:" + session_id] = gen
+        snap_insp = self._get_inspection(session_id) or {}
+        has_existing_report = bool(snap_insp.get("report"))
 
         def work():
             fleet_robot = None
@@ -339,7 +346,7 @@ class InspectionMixin:
                 except Exception:
                     fleet_state = "error"
 
-                if preserve_report and mode == "remote" and fleet_robot and fleet_robot.get("id") and not insp.get("report"):
+                if preserve_report and mode == "remote" and fleet_robot and fleet_robot.get("id") and not has_existing_report:
                     try:
                         latest = self.api.get("/api/fleet/report", {"robotId": str(fleet_robot["id"])}, timeout=15)
                         if isinstance(latest, dict) and latest.get("reportPath"):
@@ -453,6 +460,7 @@ class InspectionMixin:
         cur["report"] = None
         cur["reportStage"] = ""
         cur["reportLoading"] = False
+        cur["reportPendingRefresh"] = False
         cur["reportError"] = ""
         cur["error"] = ""
 
@@ -762,6 +770,11 @@ class InspectionMixin:
                     self.toast("已取消运动", "未向机器人下发动作指令", "warn")
                     return
                 if allocated_inspection_id and st.get("mode") == "remote":
+                    if st.get("inspectionId") != allocated_inspection_id:
+                        gens = self._insp_gens()
+                        gens["report:" + session_id] = int(gens.get("report:" + session_id, 0)) + 1
+                        st["reportLoading"] = False
+                        st["reportPendingRefresh"] = False
                     st["inspectionId"] = allocated_inspection_id
                 st["prepared"] = None
                 if err:
@@ -945,7 +958,11 @@ class InspectionMixin:
                             and isinstance(st.get("fleetRobot"), dict)
                             and st["fleetRobot"].get("id")
                             and st.get("inspectionId")):
-                        self.inspection_generate_report(session_id)
+                        if st.get("reportLoading"):
+                            st["reportPendingRefresh"] = True
+                            self.notify()
+                        else:
+                            self.inspection_generate_report(session_id)
 
             self.ui(apply)
 
@@ -1073,10 +1090,14 @@ class InspectionMixin:
                         or cur_insp_id != inspection_id):
                     return
                 st["reportLoading"] = False
+                should_followup = bool(st.get("reportPendingRefresh"))
+                st["reportPendingRefresh"] = False
                 if err:
                     st["reportError"] = err
                     self.notify()
                     self.toast("验收报告生成失败", err, "fail")
+                    if should_followup:
+                        self.inspection_generate_report(session_id)
                     return
                 st["report"] = rep if isinstance(rep, dict) else None
                 st["reportStage"] = stage if isinstance(rep, dict) else ""
@@ -1094,6 +1115,8 @@ class InspectionMixin:
                     str((rep or {}).get("overallStatus") or ""),
                     "ok",
                 )
+                if should_followup:
+                    self.inspection_generate_report(session_id)
 
             self.ui(apply)
 

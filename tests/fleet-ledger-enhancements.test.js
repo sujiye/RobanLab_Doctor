@@ -527,7 +527,7 @@ test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同
     const { listReports } = require(${JSON.stringify(path.join(repoRoot, 'client', 'server', 'artifacts.js'))});
     const dataRoot = process.env.ROBAN_DATA_DIR;
 
-    // 1) 未登记直连机器跑对话 selfcheck -> 自动登记台账 + 写 reports/fleet/selfcheck/<id>.md + 写 reports/fleet/acceptance-<id>.md
+    // 1) 未登记直连机器跑对话 selfcheck（按 summarizeProbe 真实契约仅含 hostname，不含 probe.host/ip）
     const run1 = {
       id: 'run-sc-auto-1',
       demo: false,
@@ -540,7 +540,7 @@ test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同
     const ev1 = {
       type: 'result',
       data: {
-        probe: { sshOk: true, host: 'roban-77', ip: '192.0.2.77', robotModel: 'Roban 2.0' },
+        probe: { sshOk: true, hostname: 'roban-77', robotModel: 'Roban 2.0' },
         checks: [
           { id: 'ssh', status: 'ok', detail: 'SSH 连接正常' },
           { id: 'servo_temperature', status: 'warn', detail: '最高温度 62°C' }
@@ -554,17 +554,20 @@ test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同
     const bot = fleetRegistry.findByHost(dataRoot, '192.0.2.77');
     assert.ok(bot && bot.id, '未登记机器应自动登记进台账');
     assert.equal(bot.model, 'Roban 2.0');
+    assert.equal(bot.lastSelfcheck.hostname, 'roban-77', '必须兼容 summarizeProbe() 的 hostname 字段');
     assert.equal(bot.lastSelfcheck.reportPath, 'reports/fleet/selfcheck/' + bot.id + '.md');
-    assert.ok(fs.existsSync(path.join(dataRoot, bot.lastSelfcheck.reportPath)), '应落盘静态明细文件');
+    const scMd1 = fs.readFileSync(path.join(dataRoot, bot.lastSelfcheck.reportPath), 'utf8');
+    assert.ok(scMd1.includes('roban-77') && scMd1.includes('192.0.2.77'), '静态明细头部应保留主机名与 IP，不得退化为 unknown');
     assert.ok(run1.result.acceptanceReport && run1.result.acceptanceReport.reportPath === 'reports/fleet/acceptance-' + bot.id + '.md');
     assert.equal(run1.result.fleetRobotId, bot.id);
     const accMd1 = fs.readFileSync(path.join(dataRoot, run1.result.acceptanceReport.reportPath), 'utf8');
+    assert.ok(accMd1.includes('- **主机名**：roban-77'));
     assert.ok(accMd1.includes('### 静态自检告警与异常项'));
     assert.ok(accMd1.includes('### 静态自检完整检查项（共 2 项）'));
     assert.ok(accMd1.includes('| ssh | OK | SSH 连接正常 |'));
     assert.ok(listReports().some((r) => r.id === 'reports/fleet/acceptance-' + bot.id + '.md'), '报告页列表应立即可见该综合验收报告');
 
-    // 2) 写入一条运动执行记录后，再次跑对话 selfcheck -> 保留已有运动汇总且不冲掉 reportPath，并校验 preserveRobotIdentity=false 脱敏
+    // 2) 写入一条运动执行记录后，再次跑对话 selfcheck -> 保留已有运动汇总且不冲掉 reportPath，并校验 preserveRobotIdentity=false 全量脱敏
     acceptanceReport.recordExecution(dataRoot, {
       robotId: bot.id,
       host: '192.0.2.77',
@@ -594,7 +597,7 @@ test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同
     const ev2 = {
       type: 'result',
       data: {
-        probe: { sshOk: true, host: 'roban-77', ip: '192.0.2.77', robotModel: 'UNKNOWN' },
+        probe: { sshOk: true, hostname: 'roban-77', robotModel: 'UNKNOWN' },
         checks: [{ id: 'ssh', status: 'ok', detail: 'SSH 连接正常' }],
         summary: { ok: 1, warn: 0, fail: 0, unknown: 0 },
         reportPath: null
@@ -603,7 +606,9 @@ test('对话一键自检 lifecycle 自动登记台账、落盘静态明细与同
     handleAdapterEvent(run2, ev2);
     const botAfter = fleetRegistry.findByHost(dataRoot, '192.0.2.77');
     assert.equal(botAfter.model, 'Roban 2.0', 'UNKNOWN 不得覆盖已有有效机型');
+    assert.equal(botAfter.lastSelfcheck.hostname, 'roban-77');
     assert.equal(botAfter.lastSelfcheck.reportPath, 'reports/fleet/selfcheck/' + bot.id + '.md');
+    assert.equal(run2.result.acceptanceReport.host, null, 'preserveRobotIdentity=false 时 acceptanceReport.host 必须脱敏');
     const accMd2 = fs.readFileSync(path.join(dataRoot, run2.result.acceptanceReport.reportPath), 'utf8');
     assert.ok(accMd2.includes('CP-HEAD-SWEEP'), '阶段一落盘应顺带保留台账已有最新运动记录');
     assert.ok(!accMd2.includes('192.0.2.77'), 'preserveRobotIdentity=false 时综合报告必须脱敏 IP');
