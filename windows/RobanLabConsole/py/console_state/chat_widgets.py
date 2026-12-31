@@ -298,8 +298,6 @@ class ChatWidgetsMixin:
         if self.s.get("hasRunningRun"):
             self.toast("已有任务在运行", "请等待当前任务结束", "warn")
             return
-        if m.get("mode") == "debug_remote":
-            self.set_motion_ui("mode", "simulate")
         mode = rt.get("supportMode") if rt.get("supportMode") in SUPPORT_MODES else "ground_then_suspended"
         m["supportMode"] = mode
         fault_text = str(rt.get("faultText") or "").strip()
@@ -330,8 +328,6 @@ class ChatWidgetsMixin:
             self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
             self.notify()
             return
-        if m.get("mode") == "debug_remote":
-            self.set_motion_ui("mode", "simulate")
         test_id = str((rt or {}).get("testId") or "").strip()
         if test_id:
             self.motion_select_case(test_id)
@@ -570,8 +566,6 @@ class ChatWidgetsMixin:
             self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
             self.notify()
             return
-        if m.get("mode") == "debug_remote":
-            self.set_motion_ui("mode", "simulate")
         tid = str(test_id or "").strip()
         if tid:
             self.motion_select_case(tid)

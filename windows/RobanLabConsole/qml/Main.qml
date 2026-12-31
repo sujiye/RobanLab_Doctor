@@ -15,12 +15,11 @@ Rectangle {
     readonly property bool showInspector: root.st.route === "chat" && root.st.inspectorVisible === true
     readonly property bool inspectorOverlay: root.showInspector && (root.width - root.sidebarWidth) < 1220
     readonly property bool motionExecuting: !!(root.st.motion && root.st.motion.executing === true)
-    readonly property bool motionIsDebugRun: !!(root.st.motion && root.st.motion.executionKind === "debug_remote")
     readonly property var activeInspectionMotion: (root.st.activeInspectionMotion && typeof root.st.activeInspectionMotion === "object") ? root.st.activeInspectionMotion : null
     readonly property bool inspectionMotionExecuting: !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true)
     readonly property bool inspectionIsReal: root.inspectionMotionExecuting && (root.activeInspectionMotion && root.activeInspectionMotion.mode === "remote")
-    readonly property bool motionIsReal: root.motionExecuting && !root.motionIsDebugRun
-    // 若存在实机综合体检，全局紧急取消条始终优先绑定实机任务，绝不被本地 Debug 模拟抢占
+    readonly property bool motionIsReal: root.motionExecuting && !!(root.st.motion && root.st.motion.executionKind === "remote")
+    // 若存在实机综合体检，全局紧急取消条始终优先绑定实机任务
     readonly property bool bannerShowsInspection: root.inspectionMotionExecuting && (!root.motionExecuting || (root.inspectionIsReal && !root.motionIsReal))
     readonly property bool anyMotionExecuting: root.motionExecuting || root.inspectionMotionExecuting
     readonly property real motionBannerHeight: root.anyMotionExecuting ? Math.max(48, globalMotionRow.implicitHeight + 16) : 0
@@ -44,15 +43,13 @@ Rectangle {
         padding: 0
         z: 9999
         background: Rectangle {
-            color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun)
-                ? (pal.mode === "dark" ? "#261E38" : "#EFEAF8")
-                : (pal.mode === "dark" ? "#3A1816" : "#FCEAE8")
+            color: pal.mode === "dark" ? "#3A1816" : "#FCEAE8"
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red
+                color: pal.red
             }
         }
         contentItem: Item {
@@ -65,7 +62,7 @@ Rectangle {
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
                 spacing: 10
-                Spinner { size: 13; color: (!root.bannerShowsInspection && root.motionExecuting && root.motionIsDebugRun) ? pal.violet : pal.red }
+                Spinner { size: 13; color: pal.red }
                 Text {
                     Layout.fillWidth: true
                     text: {
@@ -78,9 +75,8 @@ Rectangle {
                                 : (am.cancelState === "cancel_failed" ? " · 取消未确认，请再次点击重试" : "");
                             return prefix + label + cancelTail;
                         }
-                        return (root.motionIsDebugRun ? "【Debug 模拟实机】" : "运动测试运行中：")
+                        return "运动测试运行中："
                               + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前动作")
-                              + (root.motionIsDebugRun && root.st.motion.debugPhaseLabel ? (" · " + root.st.motion.debugPhaseLabel) : "")
                               + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在取消，等待停止…" : "");
                     }
                     color: pal.text

@@ -2052,59 +2052,10 @@ def main():
     st.active_session()["robot"] = None
     st.active_session()["serverConnectKey"] = None
 
-    # Debug 实机预览模式全生命周期：快照正式故障 -> 未勾拦截 -> 模拟运行与阶段推进 -> 取消与观察评估 -> 零正式写接口 -> 退出恢复正式态
+    # 确认非法模式（如已移除的 debug_remote）会被忽略
     st.set_motion_ui("mode", "simulate")
-    st.s["motion"]["selectedJoints"] = [14]
-    st.s["motion"]["executions"] = [{"executionId": "formal-1", "testId": "CP-HEAD-SWEEP", "mode": "simulate", "evaluation": {"verdict": "pass"}}]
-    st._debug_duration_scale = 0.05
     st.set_motion_ui("mode", "debug_remote")
-    st.api.calls.clear()
-    st.motion_select_case("CP-HEAD-SWEEP")
-    st.motion_toggle_joint(4)  # 在 Debug 中临时标记 J4，不应污染退出后的正式态
-    st.motion_confirm_faults()
-    assert not any(c[1] == "/api/motion/confirm-faults" for c in st.api.calls), "Debug 模式严禁调用 /api/motion/confirm-faults"
-    plan_calls = [c for c in st.api.calls if c[1] == "/api/motion/plan-suite"]
-    assert plan_calls and "sessionId" not in plan_calls[-1][2] and "robotId" not in plan_calls[-1][2], "Debug 规划不得携带 sessionId/robotId"
-    st.motion_clear_confirmation()
-    assert st.s["motion"]["selectedJoints"] == []
-    st.api.calls.clear()
-    # 未勾选确认拦截
-    st.motion_run()
-    assert st.s["motion"]["executing"] is False
-    # 勾选确认 -> 本地模拟运行 -> 中途取消 -> 零后端调用
-    st.set_motion_ui("runConfirmed", True)
-    st.motion_run()
-    assert st.s["motion"]["executing"] is True and st.s["motion"]["executionKind"] == "debug_remote"
-    assert st.s["hasRunningRun"] is True
-    st.motion_cancel()
-    QTest.qWait(80)
-    assert st.s["motion"]["executing"] is False and st.s["motion"]["debugRecord"] is not None
-    assert st.s["motion"]["debugRecord"]["result"]["cancelled"] is True
-    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute", "/api/motion/cancel", "/api/motion/observe", "/api/motion/confirm-faults") for c in st.api.calls), f"Debug 取消流程不得调正式接口：{st.api.calls}"
-    # 再次运行并自然完成 -> 提交本地观察评估 -> 零后端调用且不写入正式 executions
-    st.set_motion_ui("runConfirmed", True)
-    st.motion_run()
-    QTest.qWait(450)
-    if st.s["motion"]["executing"]:
-        st._debug_finish()
-    assert st.s["motion"]["executing"] is False and st.s["motion"]["debugRecord"] is not None
-    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "inconclusive"
-    st.set_motion_ui("obs.physicalMotionMatchesPreview", "true")
-    st.set_motion_ui("obs.directionCorrect", "true")
-    st.motion_submit_observation()
-    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "pass"
-    st.set_motion_ui("obs.unusualNoiseOrSlip", "true")
-    st.motion_submit_observation()
-    assert st.s["motion"]["debugRecord"]["evaluation"]["verdict"] == "abnormal"
-    assert st.s["motion"]["debugRecord"]["evaluation"]["triage"] == "suspected_device"
-    assert len(st.s["motion"]["executions"]) == 1 and st.s["motion"]["executions"][0]["executionId"] == "formal-1", "Debug 记录不得混入正式 executions"
-    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute", "/api/motion/cancel", "/api/motion/observe", "/api/motion/confirm-faults") for c in st.api.calls), f"Debug 完整流程不得调正式接口：{st.api.calls}"
-    # 切出 Debug 模式：清空 debugRecord，恢复进入前的正式 selectedJoints=[14]
-    st.set_motion_ui("mode", "remote")
-    assert st.s["motion"]["debugRecord"] is None
-    assert st.s["motion"]["selectedJoints"] == [14], f"退出 Debug 后必须恢复正式隔离关节 [14]，实际为 {st.s['motion']['selectedJoints']}"
-    st.s["motion"]["selectedJoints"] = []
-    st._debug_duration_scale = 1.0
+    assert st.s["motion"]["mode"] == "simulate", "已移除的 debug_remote 不应生效"
 
     # 复核回归 1 (P0)：prepare 完成后、UI 线程进入执行前若插入隔离变更递增 prep_gen，严禁派发 /api/motion/execute
     st.set_motion_ui("mode", "simulate")
@@ -2141,31 +2092,12 @@ def main():
     stale_param_cb()
     assert st.s["motion"]["preview"]["durationSec"] == 20.0 and st.s["motion"]["paramsLoading"] is False, "清空参数后迟到预演不得覆盖默认轨迹"
 
-    # 复核回归 3 & 4 (P1/P2)：Debug 运行中拦截聊天提案、旧 Slot(prepare/execute) 拒绝 Debug、Debug 切用例清空 debugRecord、聊天提案退出 Debug 恢复正式隔离
-    st.s["motion"]["selectedJoints"] = [14]
-    st._debug_duration_scale = 0.05
-    st.set_motion_ui("mode", "debug_remote")
-    st.motion_select_case("CP-HEAD-SWEEP")
-    st.motion_toggle_joint(4)
-    st.api.calls.clear()
-    st.motion_prepare()
-    st.motion_execute()
-    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute") for c in st.api.calls), "Debug 模式下旧 prepare/execute 入口严禁调用正式接口"
-    st.motion_clear_confirmation()
-    st.set_motion_ui("runConfirmed", True)
-    st.motion_run()
-    assert st.s["motion"]["executing"] is True and st.s["motion"]["mode"] == "debug_remote"
-    st.run_proposal({"action": "motion_test", "testId": "CP-ARMS-FULL", "mode": "simulate"})
-    assert st.s["motion"]["mode"] == "debug_remote" and st.s["motion"]["executing"] is True, "Debug 运行中聊天提案不得切走模式"
-    st._debug_finish()
-    assert st.s["motion"]["debugRecord"] is not None
-    st.motion_select_case("CP-ARMS-FULL")
-    assert st.s["motion"]["debugRecord"] is None, "Debug 模式下切换用例必须清空旧模拟结果"
-    st.motion_toggle_joint(4)
-    st.run_proposal({"action": "motion_test", "testId": "CP-HEAD-SWEEP", "mode": "simulate"})
-    assert st.s["motion"]["mode"] == "simulate" and st.s["motion"]["selectedJoints"] == [14], f"聊天提案退出 Debug 必须恢复正式隔离 [14]，实际 {st.s['motion']['selectedJoints']}"
-    st.s["motion"]["selectedJoints"] = []
-    st._debug_duration_scale = 1.0
+    # 复核回归 3 (P1)：运行中拦截聊天提案
+    st.set_motion_ui("mode", "simulate")
+    st.s["motion"]["executing"] = True
+    st.run_proposal({"action": "motion_test", "testId": "CP-ARMS-FULL", "mode": "remote"})
+    assert st.s["motion"]["mode"] == "simulate" and st.s["motion"]["executing"] is True, "运行中聊天提案不得切走模式"
+    st.s["motion"]["executing"] = False
 
     # 复核回归 5 (二轮 P0)：motion_run 准备期间切换会话/机器人，严禁向新机器人派发 /execute
     orig_sessions_r2 = list(st.s["sessions"])
@@ -2217,21 +2149,16 @@ def main():
     assert st.s["motion"]["paramsLoading"] is True, "自定义参数下作废旧预演必须锁定运行并重新刷新参数预演"
     st.motion_clear_params()
 
-    # 复核回归 7 (二轮 P1)：chat_widget_apply_motion 与 chat_widget_open_motion 互斥 preparing 且安全退出 Debug
+    # 复核回归 7 (二轮 P1)：chat_widget_apply_motion 与 chat_widget_open_motion 互斥 preparing
     st.s["chatWidgetStates"]["cw-m1"] = {"kind": "motion_panel", "testId": "CP-ARMS-FULL", "joints": [14], "supportMode": "standing"}
-    st.s["motion"]["selectedJoints"] = [14]
-    st.set_motion_ui("mode", "debug_remote")
-    st.motion_toggle_joint(4)
+    st.set_motion_ui("mode", "remote")
+    st.motion_select_case("CP-HEAD-SWEEP")
     st.s["motion"]["preparing"] = True
     st.chat_widget_open_motion("cw-m1")
-    assert st.s["motion"]["mode"] == "debug_remote", "preparing 期间 chat_widget_open_motion 不得切出模式"
+    assert st.s["motion"]["selectedCaseId"] == "CP-HEAD-SWEEP", "preparing 期间 chat_widget_open_motion 不得切换用例"
     st.chat_widget_apply_motion("cw-m1")
-    assert st.s["motion"]["mode"] == "debug_remote", "preparing 期间 chat_widget_apply_motion 不得切出模式"
+    assert st.s["motion"]["selectedCaseId"] == "CP-HEAD-SWEEP", "preparing 期间 chat_widget_apply_motion 不得切换用例"
     st.s["motion"]["preparing"] = False
-    st.chat_widget_open_motion("cw-m1")
-    assert st.s["motion"]["mode"] == "simulate" and st.s["motion"]["selectedJoints"] == [14], "chat_widget_open_motion 必须安全退出 Debug 并恢复正式隔离"
-    st.s["motion"]["selectedJoints"] = []
-    st.set_motion_ui("mode", "remote")
     st.motion_select_case("CP-ARM-RIGHT-NO-ABD")
 
     # P0-2 回归：cancelled=False 且 cancelState=stop_unconfirmed_check_on_site 不得误提示“运动测试已完成”
@@ -2914,11 +2841,12 @@ QtObject {
     assert "previewDisabledJoints()" in motion_qml
     assert "OverviewData.hwLabel(" not in motion_qml
     assert '"检测轴 "' not in motion_qml
-    # 运动测试页交互重构防回归：已移除快捷预设、参考决策树、多勾与手输停机框、保存调试轨迹产物，具备 Debug 模式与 ≥12px 字号
+    # 运动测试页交互重构防回归：已移除快捷预设、参考决策树、多勾与手输停机框、保存调试轨迹产物与 Debug 栏，保留单勾确认与 ≥12px 字号
     assert "快捷预设" not in motion_qml and "MotionDecisionTree" not in motion_qml and "降级决策树" not in motion_qml
     assert "保存调试轨迹产物" not in motion_qml and "立即停止方式（必填）" not in motion_qml
     assert "生成仿真预演计划" not in motion_qml and "生成实机预演计划" not in motion_qml
-    assert "motionModeDebug" in motion_qml and "motionRunConfirmCheck" in motion_qml and "motionRunBtn" in motion_qml
+    assert "motionModeDebug" not in motion_qml and "debug_remote" not in motion_qml and "实机预览" not in motion_qml
+    assert "motionRunConfirmCheck" in motion_qml and "motionRunBtn" in motion_qml
     import re
     tiny_fonts = [int(x) for x in re.findall(r"font\.pixelSize:\s*(\d+)", motion_qml) if int(x) < 12]
     assert not tiny_fonts, f"MotionPage.qml 不得存在小于 12px 的字号：{tiny_fonts}"

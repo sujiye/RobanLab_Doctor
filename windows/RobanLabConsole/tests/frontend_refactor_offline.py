@@ -277,10 +277,48 @@ def main():
         "motionPlanId": "mplan-CP-ARMS-FULL", "testId": "CP-ARMS-FULL", "stepTitle": "双臂联动", "mode": "remote",
     }
     st.s["motion"]["selectedCaseId"] = "CP-HEAD-SWEEP"
-    st.s["motion"]["mode"] = "debug_remote"
-    st.s["motion"]["runConfirmed"] = True
+    st.s["motion"]["mode"] = "simulate"
     st.motion_run()
-    assert st.s["motion"]["executing"] is False, "体检实机运动中必须阻止 MotionPage Debug 启动"
+    assert st.s["motion"]["executing"] is False and st.s["motion"]["preparing"] is False, "体检实机运动中必须阻止 MotionPage 启动"
+
+    # 反向并发回归：MotionPage 处于 preparing 时 hasRunningRun=True 阻止体检执行，且 on_prepared 前若体检已运行严禁派发 /execute
+    st.s["activeInspectionMotion"] = None
+    insp["halted"] = False
+    insp["prepared"] = {
+        "motionPlanId": "mplan-CP-ARMS-FULL", "mode": "remote", "trajectoryHash": "hash-arms",
+        "testCase": {"testId": "CP-ARMS-FULL", "requiresSuspension": False},
+        "requiredApprovals": {"suspensionRequired": False, "commissioningRequired": False, "suspensionKeys": []},
+        "disabledJointIds": [],
+    }
+    st.s["motion"]["selectedCaseId"] = "CP-HEAD-SWEEP"
+    st.s["motion"]["mode"] = "simulate"
+    st.api.calls.clear()
+    orig_bg = st.bg
+    queued_motion = []
+    st.bg = lambda fn: queued_motion.append(fn)
+    st.motion_run()
+    st.bg = orig_bg
+    assert st.s["motion"]["preparing"] is True and st.s["hasRunningRun"] is True, "MotionPage preparing 必须纳入 hasRunningRun 互斥"
+    st.inspection_execute_current(real_sid)
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), "MotionPage preparing 期间严禁启动体检执行"
+    insp["halted"] = True
+    insp["prepared"] = None
+    # 模拟在 on_prepared 回调前 activeInspectionMotion 已进入执行态，on_prepared 必须二次核验并中止派发 /execute
+    orig_ui = st.ui
+    deferred_ui = []
+    st.ui = lambda fn: deferred_ui.append(fn)
+    for fn in queued_motion:
+        fn()
+    st.ui = orig_ui
+    st.s["activeInspectionMotion"] = {
+        "executing": True, "canceling": False, "cancelRequested": False, "cancelState": None,
+        "localSessionId": real_sid, "serverSessionId": "srv-insp-1",
+        "motionPlanId": "mplan-CP-ARMS-FULL", "testId": "CP-ARMS-FULL", "stepTitle": "双臂联动", "mode": "remote",
+    }
+    for fn in deferred_ui:
+        fn()
+    assert not any(c[1] == "/api/motion/execute" for c in st.api.calls), f"体检执行中 on_prepared 严禁派发 /execute：{st.api.calls}"
+    assert st.s["motion"]["executing"] is False and st.s["motion"]["preparing"] is False
 
     st.select_session(demo_sess["id"])
     st.inspection_cancel_active()

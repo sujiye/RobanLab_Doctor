@@ -20,12 +20,11 @@ Item {
     readonly property var prepareAlternatives: m.prepareAlternatives || []
 
     readonly property string modeKey: m.mode || "simulate"
-    readonly property bool isDebugMode: modeKey === "debug_remote"
     readonly property bool isRemoteMode: modeKey === "remote"
     readonly property bool isSimMode: modeKey === "simulate"
     readonly property bool isBusy: m.executing === true || m.preparing === true
-    readonly property var displayRecord: isDebugMode ? (m.debugRecord || null) : (m.record || null)
-    readonly property var displayObs: isDebugMode ? (m.debugObservation || ({})) : (m.observation || ({}))
+    readonly property var displayRecord: m.record || null
+    readonly property var displayObs: m.observation || ({})
 
     property bool showAdvancedParams: false
     property bool showHistory: false
@@ -63,7 +62,7 @@ Item {
     }
     readonly property var primaryRobot: root.sessionRobots.length ? root.sessionRobots[0] : null
     readonly property bool robotConnected: root.sessionRobots.length > 0
-    readonly property int historyTotal: root.isDebugMode ? 0 : ((root.m.executions || []).length + ((root.m.persistedExecutions || []).length))
+    readonly property int historyTotal: ((root.m.executions || []).length + ((root.m.persistedExecutions || []).length))
 
     function jointList(ids, limit) {
         var list = (ids || []).slice(0, limit || 22);
@@ -272,7 +271,7 @@ Item {
         var p = root.casePreview;
         var tc = (p && p.testCase) ? p.testCase : ({});
         var lc = tc.lifecycle || "";
-        return (root.isRemoteMode || root.isDebugMode) && lc !== "approved" && lc !== "hardware_approved"
+        return root.isRemoteMode && lc !== "approved" && lc !== "hardware_approved"
             && lc !== "enabled" && tc.allowCommissioning === true;
     }
     function paramSummaryText() {
@@ -326,21 +325,17 @@ Item {
         if (!root.m.selectedCaseId) return false;
         if (root.isSimMode) return true;
         if (root.isRemoteMode) return root.robotConnected && root.m.runConfirmed === true;
-        if (root.isDebugMode) return root.m.runConfirmed === true;
         return false;
     }
     function runButtonText() {
         if (root.m.preparing === true) return "正在准备轨迹…";
-        if (root.m.executing === true) return root.isDebugMode ? "模拟运行中…" : "运行中…";
+        if (root.m.executing === true) return "运行中…";
         if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新预演…";
         if (root.isSimMode) return "运行仿真";
-        if (root.isDebugMode) return root.currentNeedsSuspension() ? "开始模拟悬空运行" : "开始模拟实机运行";
         return root.currentNeedsSuspension() ? "运行悬空测试" : "运行实机测试";
     }
     function runButtonKind() {
-        if (root.isSimMode) return "blue";
-        if (root.isDebugMode) return "violet";
-        return "amber";
+        return root.isSimMode ? "blue" : "amber";
     }
     function previewStageHeight() {
         return Math.max(200, Math.min(400, root.height - 460));
@@ -353,12 +348,10 @@ Item {
         return "22 个关节 · 当前无已标记故障（如有损坏或异常关节，可展开标记）";
     }
     function modeBadgeText() {
-        if (root.isDebugMode) return "实机预览 · Debug";
         if (root.isRemoteMode) return root.robotConnected ? "实机运行 · 已连接" : "实机运行 · 未连接";
         return "仿真演练";
     }
     function modeBadgeTone() {
-        if (root.isDebugMode) return "violet";
         if (root.isRemoteMode) return root.robotConnected ? "ok" : "amber";
         return "blue";
     }
@@ -491,8 +484,7 @@ Item {
                         radius: 10
                         color: pal.panel
                         border.width: 1
-                        border.color: root.isDebugMode ? pal.violet
-                            : (root.isRemoteMode ? (root.robotConnected ? pal.ok : pal.amber) : pal.line)
+                        border.color: root.isRemoteMode ? (root.robotConnected ? pal.ok : pal.amber) : pal.line
 
                         ColumnLayout {
                             id: modeCol
@@ -519,7 +511,7 @@ Item {
                                 }
                             }
 
-                            // 三段模式切换
+                            // 两段模式切换
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -536,13 +528,6 @@ Item {
                                     kind: root.isRemoteMode ? "amber" : "secondary"
                                     enabled: !root.isBusy
                                     onClicked: app.set_motion_ui("mode", "remote")
-                                }
-                                Btn {
-                                    objectName: "motionModeDebug"
-                                    text: "实机预览（Debug）"
-                                    kind: root.isDebugMode ? "violet" : "secondary"
-                                    enabled: !root.isBusy
-                                    onClicked: app.set_motion_ui("mode", "debug_remote")
                                 }
                             }
 
@@ -587,7 +572,7 @@ Item {
                                         Text {
                                             visible: !root.robotConnected
                                             Layout.fillWidth: true
-                                            text: "连接机器人后可下发实机测试；现在仍可浏览动作与 3D 预演，或切换到「实机预览（Debug）」体验完整流程。"
+                                            text: "连接机器人后可下发实机测试；现在仍可浏览动作与 3D 预演。"
                                             color: pal.muted
                                             font.pixelSize: 13
                                             wrapMode: Text.Wrap
@@ -603,45 +588,15 @@ Item {
                                 }
                             }
 
-                            // Debug 模式常驻醒目标识
-                            Rectangle {
-                                visible: root.isDebugMode
-                                Layout.fillWidth: true
-                                implicitHeight: dbgInfoRow.implicitHeight + 18
-                                radius: 8
-                                color: Qt.rgba(pal.violet.r, pal.violet.g, pal.violet.b, 0.12)
-                                border.width: 1
-                                border.color: Qt.rgba(pal.violet.r, pal.violet.g, pal.violet.b, 0.50)
-                                RowLayout {
-                                    id: dbgInfoRow
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.margins: 9
-                                    spacing: 10
-                                    Pill { text: "DEBUG"; tone: "violet" }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "实机流程预览 · 本地模拟运行，不连接机器人，不写入台账或正式报告。"
-                                        color: pal.text
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                            }
-
                             // 执行中常驻进度与取消条（任何时候都可见）
                             Rectangle {
                                 visible: root.m.executing === true
                                 Layout.fillWidth: true
                                 implicitHeight: execBannerCol.implicitHeight + 20
                                 radius: 8
-                                color: root.m.executionKind === "debug_remote"
-                                    ? Qt.rgba(pal.violet.r, pal.violet.g, pal.violet.b, 0.12)
-                                    : Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.10)
+                                color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.10)
                                 border.width: 1
-                                border.color: root.m.executionKind === "debug_remote" ? pal.violet : pal.red
+                                border.color: pal.red
                                 ColumnLayout {
                                     id: execBannerCol
                                     anchors.left: parent.left
@@ -652,12 +607,11 @@ Item {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 10
-                                        Spinner { size: 13; color: root.m.executionKind === "debug_remote" ? pal.violet : pal.red }
+                                        Spinner { size: 13; color: pal.red }
                                         Text {
                                             Layout.fillWidth: true
-                                            text: (root.m.executionKind === "debug_remote" ? "【Debug 模拟实机】" : "正在执行：")
+                                            text: "正在执行："
                                                 + (root.m.executingTestId ? OverviewData.caseShortTitle(root.m.executingTestId) + "（" + root.m.executingTestId + "）" : "当前动作")
-                                                + (root.m.executionKind === "debug_remote" && root.m.debugPhaseLabel ? (" · " + root.m.debugPhaseLabel) : "")
                                                 + (root.m.cancelState === "cancel_requested" ? " · 正在取消，等待停止…" : "")
                                             color: pal.text
                                             font.pixelSize: 14
@@ -671,31 +625,6 @@ Item {
                                             iconName: "xmark.circle"
                                             enabled: root.m.executing === true && root.m.canceling !== true
                                             onClicked: app.motion_cancel()
-                                        }
-                                    }
-                                    // Debug 模拟执行进度条
-                                    RowLayout {
-                                        visible: root.m.executionKind === "debug_remote"
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Rectangle {
-                                            Layout.fillWidth: true
-                                            height: 8
-                                            radius: 4
-                                            color: pal.line
-                                            Rectangle {
-                                                width: parent.width * Math.max(0.02, Math.min(1.0, Number(root.m.debugProgress || 0)))
-                                                height: parent.height
-                                                radius: 4
-                                                color: pal.violet
-                                            }
-                                        }
-                                        Text {
-                                            text: Math.round(Number(root.m.debugProgress || 0) * 100) + "%"
-                                            color: pal.muted
-                                            font.pixelSize: 13
-                                            font.family: "Consolas"
-                                            font.weight: Font.DemiBold
                                         }
                                     }
                                 }
@@ -966,7 +895,7 @@ Item {
                                 onToggled: function(v) { app.set_motion_ui("includeLegs", v); }
                             }
                             CheckLine {
-                                visible: root.robotConnected && !root.isDebugMode
+                                visible: root.robotConnected
                                 Layout.preferredWidth: 185
                                 width: 185
                                 enabled: !root.isBusy
@@ -1292,8 +1221,7 @@ Item {
                         radius: 10
                         color: pal.panel
                         border.width: 1
-                        border.color: root.isDebugMode ? pal.violet
-                            : (root.isRemoteMode ? pal.lineStrong : pal.line)
+                        border.color: root.isRemoteMode ? pal.lineStrong : pal.line
 
                         ColumnLayout {
                             id: runCol
@@ -1552,19 +1480,15 @@ Item {
                                 }
                             }
 
-                            // 实机 & Debug 实机预览：仅 1 处清晰勾选确认，无手输停机框
+                            // 实机确认：仅 1 处清晰勾选确认，无手输停机框
                             Rectangle {
-                                visible: root.isRemoteMode || root.isDebugMode
+                                visible: root.isRemoteMode
                                 Layout.fillWidth: true
                                 implicitHeight: confirmCol.implicitHeight + 22
                                 radius: 8
-                                color: root.isDebugMode
-                                    ? Qt.rgba(pal.violet.r, pal.violet.g, pal.violet.b, 0.08)
-                                    : Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.08)
+                                color: Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.08)
                                 border.width: 1
-                                border.color: root.isDebugMode
-                                    ? Qt.rgba(pal.violet.r, pal.violet.g, pal.violet.b, 0.40)
-                                    : Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.45)
+                                border.color: Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.45)
                                 ColumnLayout {
                                     id: confirmCol
                                     anchors.left: parent.left
@@ -1629,7 +1553,7 @@ Item {
                                         if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新左侧 3D 预演，请稍候…";
                                         if (root.m.previewStale === true) return "参数有误或预演更新失败，请修正或恢复默认参数";
                                         if (root.isRemoteMode && !root.robotConnected) return "请先连接机器人后再运行实机测试";
-                                        if ((root.isRemoteMode || root.isDebugMode) && root.m.runConfirmed !== true) return "请先勾选上方安全确认";
+                                        if (root.isRemoteMode && root.m.runConfirmed !== true) return "请先勾选上方安全确认";
                                         return "";
                                     }
                                     color: pal.muted
@@ -1644,26 +1568,18 @@ Item {
                     // ---------- ④ 测试结果与现场观察 ----------
                     MotionSection {
                         visible: root.displayRecord !== null || root.historyTotal > 0
-                        title: root.isDebugMode ? "④ 测试结果（Debug 模拟）" : "④ 测试结果"
+                        title: "④ 测试结果"
                         symbol: "eye"
                         expanded: root.displayRecord !== null
                         badge: root.displayRecord !== null
-                            ? (root.isDebugMode ? ("Debug · " + root.verdictLabel(root.displayRecord.evaluation && root.displayRecord.evaluation.verdict))
-                                                : root.verdictLabel(root.displayRecord.evaluation && root.displayRecord.evaluation.verdict))
+                            ? root.verdictLabel(root.displayRecord.evaluation && root.displayRecord.evaluation.verdict)
                             : (root.historyTotal + " 条历史")
-                        badgeTone: root.isDebugMode ? "violet" : "blue"
+                        badgeTone: "blue"
 
                         ColumnLayout {
                             visible: root.displayRecord !== null
                             Layout.fillWidth: true
                             spacing: 10
-
-                            Callout {
-                                visible: root.isDebugMode && root.displayRecord !== null
-                                Layout.fillWidth: true
-                                tone: "info"
-                                text: "这是 Debug 模拟实机结果，仅供预览完整交互体验，不会写入设备台账、正式验收报告或知识库。"
-                            }
 
                             Callout {
                                 visible: root.displayRecord !== null && root.displayRecord.result && (root.displayRecord.result.errors || []).length > 0
@@ -1691,7 +1607,7 @@ Item {
                                     var r = root.displayRecord;
                                     if (!r) return "";
                                     var ev = r.evaluation || ({});
-                                    var modeLabel = r.mode === "debug_remote" ? "Debug 模拟实机" : (r.mode === "remote" ? "实机运行" : "仿真演练");
+                                    var modeLabel = r.mode === "remote" ? "实机运行" : "仿真演练";
                                     var parts = [OverviewData.caseShortTitle(r.testId || "") + "（" + (r.testId || "") + "） · " + modeLabel];
                                     parts.push("判定：" + root.verdictLabel(ev.verdict || r.verdict) + " · 归因：" + root.triageLabel(ev.triage || r.triage));
                                     if ((ev.reasons || []).length) parts.push(ev.reasons.join("；"));
@@ -1788,8 +1704,8 @@ Item {
                                 spacing: 10
                                 Btn {
                                     objectName: "motionSubmitObsBtn"
-                                    text: root.m.observing === true ? "提交中…" : (root.isDebugMode ? "更新 Debug 模拟评估" : "提交观察并更新评估")
-                                    kind: root.isDebugMode ? "violet" : "primary"
+                                    text: root.m.observing === true ? "提交中…" : "提交观察并更新评估"
+                                    kind: "primary"
                                     enabled: root.m.observing !== true
                                     onClicked: app.motion_submit_observation()
                                 }
@@ -1804,7 +1720,7 @@ Item {
                             }
                         }
 
-                        // 正式会话历史记录（默认折叠，Debug 模式不展示）
+                        // 正式会话历史记录（默认折叠）
                         Rectangle {
                             visible: root.displayRecord !== null && root.historyTotal > 0
                             Layout.fillWidth: true

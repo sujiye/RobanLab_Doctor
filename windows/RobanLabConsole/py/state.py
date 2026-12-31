@@ -100,10 +100,6 @@ class AppState(
         self._motion_exec_gen = 0
         self._motion_case_gen = 0
         self._motion_prep_gen = 0
-        self._motion_debug_gen = 0
-        self._motion_debug_timer = None
-        self._motion_debug_cancel_timer = None
-        self._motion_debug_formal_snapshot = None
         self._motion_param_timer = None
 
         now = now_ms()
@@ -269,7 +265,7 @@ class AppState(
             "selectedJoints": [], "confirming": False, "confirmation": None,
             "plan": None, "planning": False, "planError": None,
             "prepared": None, "preparing": False, "prepareError": None, "prepareAlternatives": [],
-            "mode": "simulate", "debug": False, "params": {},
+            "mode": "simulate", "params": {},
             "paramsLoading": False, "paramAutoClamped": False, "previewStale": False,
             "runConfirmed": False,
             "approval": {
@@ -284,13 +280,6 @@ class AppState(
             "executions": [], "persistedExecutions": [],
             "observing": False, "observeError": None,
             "observation": {
-                "physicalMotionMatchesPreview": None, "directionCorrect": None,
-                "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
-                "inabilityToHold": None, "notes": "",
-            },
-            "debugProgress": 0.0, "debugPhaseLabel": "",
-            "debugRecord": None,
-            "debugObservation": {
                 "physicalMotionMatchesPreview": None, "directionCorrect": None,
                 "visiblePoseOffset": None, "unusualNoiseOrSlip": None,
                 "inabilityToHold": None, "notes": "",
@@ -405,10 +394,11 @@ class AppState(
         active = self.active_session()
         runs = s.get("runs", {})
         running = next((r for r in runs.values() if r.get("status") == "running"), None)
-        motion_exec = bool((s.get("motion") or {}).get("executing"))
+        motion_st = s.get("motion") or {}
+        motion_busy = bool(motion_st.get("executing") or motion_st.get("preparing"))
         insp_exec = bool((s.get("activeInspectionMotion") or {}).get("executing"))
         s["activeSession"] = active
-        s["hasRunningRun"] = (running is not None) or motion_exec or insp_exec
+        s["hasRunningRun"] = (running is not None) or motion_busy or insp_exec
         s["runningRun"] = running
         s["currentRun"] = runs.get(s.get("currentRunID"))
         s["approvalPlan"] = active.get("lastPlan") if active else None
