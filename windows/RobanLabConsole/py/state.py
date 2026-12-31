@@ -244,10 +244,11 @@ class AppState(
 
     def _empty_code_repair(self):
         return {
-            "targetPath": "", "resolvedMode": "", "requestedMode": "auto", "robot": None,
+            "targetPath": "", "targets": [], "resolvedMode": "", "requestedMode": "auto", "robot": None,
             "taskMode": "repair", "instruction": "", "edits": [], "reason": "",
             "planId": None, "preview": None, "apply": None, "rollback": None,
-            "inspectResult": None, "actionAnalysis": None,
+            "inspectResult": None, "actionAnalysis": None, "inspectBatch": [],
+            "batchPreviews": [], "batchApplies": [],
             "backups": [], "pendingRollback": None, "busy": False, "generating": False, "error": None,
         }
 

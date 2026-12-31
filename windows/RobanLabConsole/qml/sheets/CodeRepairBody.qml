@@ -1,12 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Dialogs
 import "../components"
 import "../labels.js" as L
 import "../pages/motionOverviewData.js" as OverviewData
 
 ScrollView {
     id: scroll
+    objectName: "codeRepairScroll"
     property var host: null
     readonly property var st: app.stateStore.data
     readonly property var cr: st.codeRepair || ({})
@@ -16,6 +18,26 @@ ScrollView {
     readonly property var pending: (cr && cr.pendingRollback) ? cr.pendingRollback : null
     readonly property var backups: L.list(cr ? cr.backups : null)
     readonly property var edits: L.list(cr ? cr.edits : null)
+    readonly property var targets: L.list(cr ? cr.targets : null)
+    readonly property var inspectBatch: L.list(cr ? cr.inspectBatch : null)
+    readonly property var batchPreviews: L.list(cr ? cr.batchPreviews : null)
+    readonly property var batchApplies: L.list(cr ? cr.batchApplies : null)
+    readonly property bool generating: cr ? cr.generating === true : false
+    property string manualPaths: ""
+    readonly property bool robotConnected: {
+        var a = st.activeSession;
+        if (!a) return false;
+        var list = (a.robots && a.robots.length) ? a.robots : [];
+        if (!list.length && a.robot) list = [a.robot];
+        return list.length > 0;
+    }
+    readonly property bool localPathWarning: {
+        var tp = scroll.targetPath;
+        var looksLocal = /^[A-Za-z]:[\\/]/.test(tp) || tp.indexOf("\\\\") === 0;
+        if (!looksLocal) return false;
+        if (scroll.requestedMode === "remote") return true;
+        return scroll.requestedMode === "auto" && scroll.robotConnected;
+    }
     readonly property bool hasPreview: preview !== null
     readonly property bool hasApply: applyData !== null
     readonly property bool hasRollback: rollback !== null
@@ -175,6 +197,143 @@ ScrollView {
         if (!delta) return [];
         return L.list(delta[key]);
     }
+    // ---------------------------------------------- 多文件检查/补丁展示辅助
+    function inspectStatusLabel(it) {
+        if (!it) return "";
+        if (it.state === "pending") return "检查中…";
+        if (it.state === "error") return "检查失败";
+        if (it.status === "PASS") return "通过";
+        if (it.status === "WARN") return "需关注";
+        if (it.status === "FAIL") return "未通过";
+        return String(it.status || "已完成");
+    }
+    function inspectStatusTone(it) {
+        if (!it) return "muted";
+        if (it.state === "pending") return "muted";
+        if (it.state === "error") return "fail";
+        if (it.status === "PASS") return "ok";
+        if (it.status === "WARN") return "warn";
+        if (it.status === "FAIL") return "fail";
+        return "muted";
+    }
+    function inspectItemActive(it) {
+        if (!it) return false;
+        var tp = scroll.targetPath;
+        return it.requestedPath === tp || it.targetPath === tp;
+    }
+    function inspectDoneCount() {
+        var n = 0;
+        for (var i = 0; i < scroll.inspectBatch.length; i++) {
+            if (scroll.inspectBatch[i] && scroll.inspectBatch[i].state !== "pending") n += 1;
+        }
+        return n;
+    }
+    function inspectTally() {
+        var pass = 0, warn = 0, fail = 0, err = 0;
+        for (var i = 0; i < scroll.inspectBatch.length; i++) {
+            var it = scroll.inspectBatch[i];
+            if (!it || it.state === "pending") continue;
+            if (it.state === "error") err += 1;
+            else if (it.status === "FAIL") fail += 1;
+            else if (it.status === "WARN") warn += 1;
+            else if (it.status === "PASS") pass += 1;
+        }
+        return "通过 " + pass + " · 需关注 " + warn + " · 未通过 " + fail + (err > 0 ? (" · 失败 " + err) : "");
+    }
+    function inspectModeLabel(m) {
+        if (m === "remote") return "远端";
+        if (m === "local") return "本地";
+        return "";
+    }
+    function batchItemDiffLines(it) {
+        var p = it && it.preview ? it.preview : null;
+        if (!p || !p.diff || typeof p.diff !== "object" || !p.diff.unified) return [];
+        return String(p.diff.unified).split("\n");
+    }
+    function batchItemWarnings(it) {
+        var p = it && it.preview ? it.preview : null;
+        if (!p) return [];
+        return L.list(p.warnings);
+    }
+    function batchItemStatusLabel(it) {
+        if (!it) return "";
+        if (it.state === "pending") return "生成中…";
+        if (it.state === "error") return "生成失败";
+        if (it.preview) return scroll.previewStatusLabel(it.preview.status);
+        return "已生成";
+    }
+    function batchItemStatusTone(it) {
+        if (!it) return "muted";
+        if (it.state === "pending") return "muted";
+        if (it.state === "error") return "fail";
+        if (it.preview) return scroll.previewStatusTone(it.preview.status);
+        return "muted";
+    }
+    function batchGeneratedCount() {
+        var n = 0;
+        for (var i = 0; i < scroll.batchPreviews.length; i++) {
+            var it = scroll.batchPreviews[i];
+            if (it && it.state !== "pending") n += 1;
+        }
+        return n;
+    }
+    function batchApplicableCount() {
+        var n = 0;
+        for (var i = 0; i < scroll.batchPreviews.length; i++) {
+            var it = scroll.batchPreviews[i];
+            if (it && it.state === "done" && it.planId && it.preview && it.preview.canApply === true) n += 1;
+        }
+        return n;
+    }
+    function batchTotals() {
+        var ready = 0, blocked = 0, failed = 0, pending = 0;
+        for (var i = 0; i < scroll.batchPreviews.length; i++) {
+            var it = scroll.batchPreviews[i];
+            if (!it) continue;
+            if (it.state === "pending") pending += 1;
+            else if (it.state === "error") failed += 1;
+            else if (it.preview && it.preview.canApply === true && it.planId) ready += 1;
+            else blocked += 1;
+        }
+        var parts = [];
+        if (pending > 0) parts.push("生成中 " + pending);
+        if (ready > 0) parts.push("可写入 " + ready);
+        if (blocked > 0) parts.push("未通过预检 " + blocked);
+        if (failed > 0) parts.push("失败 " + failed);
+        return parts.join(" · ");
+    }
+    function batchApplyLabel() {
+        if (scroll.busy && scroll.generating) return "正在逐文件生成补丁（" + scroll.batchGeneratedCount() + "/" + scroll.batchPreviews.length + "）…";
+        if (scroll.busy && scroll.batchPreviews.length > 0) return "正在写入…";
+        return "确认写入全部并静态复测（" + scroll.batchApplicableCount() + " 个）";
+    }
+    function applyStateLabel(a) {
+        if (!a) return "";
+        if (a.state === "pending") return "写入中…";
+        if (a.state === "skipped") return "已跳过";
+        if (a.state === "error") return "写入失败";
+        if (a.apply) return scroll.verificationLabel(a.apply.verificationStatus);
+        return "已写入";
+    }
+    function applyStateTone(a) {
+        if (!a) return "muted";
+        if (a.state === "pending" || a.state === "skipped") return "muted";
+        if (a.state === "error") return "fail";
+        if (a.apply) return scroll.verificationTone(a.apply.verificationStatus);
+        return "ok";
+    }
+    function applyTally() {
+        var ok = 0, err = 0, skip = 0, running = 0;
+        for (var i = 0; i < scroll.batchApplies.length; i++) {
+            var it = scroll.batchApplies[i];
+            if (!it) continue;
+            if (it.state === "done") ok += 1;
+            else if (it.state === "error") err += 1;
+            else if (it.state === "skipped") skip += 1;
+            else running += 1;
+        }
+        return "成功 " + ok + " · 失败 " + err + " · 跳过 " + skip + (running > 0 ? (" · 写入中 " + running) : "");
+    }
 
     ColumnLayout {
         x: 16
@@ -204,10 +363,11 @@ ScrollView {
                     Text {
                         Layout.fillWidth: true
                         text: scroll.targetRobotDisplay.length > 0
-                              ? ("目标设备：" + scroll.targetRobotDisplay + (scroll.robotAlias.length > 0 ? "（仅本次代码检查）" : ""))
-                              : "支持本地脚本与已连接机器人远端脚本"
+                              ? ("目标设备：" + scroll.targetRobotDisplay + (scroll.robotAlias.length > 0 ? "（仅本次代码检查）" : "") + " · 本机脚本可浏览/拖入")
+                              : "支持多文件：浏览选择、拖入文件或文件夹，也可手动输入/粘贴多行路径（远端脚本请输入机器人上的路径）"
                         color: pal.faint
                         font.pixelSize: 12
+                        wrapMode: Text.Wrap
                     }
                 }
                 Pill {
@@ -218,20 +378,164 @@ ScrollView {
                 }
                 Pill {
                     Layout.alignment: Qt.AlignTop
-                    visible: scroll.edits.length > 0
+                    visible: scroll.edits.length > 0 && scroll.batchPreviews.length === 0
                     text: "替换 " + scroll.edits.length + " 处"
                     tone: "violet"
                 }
             }
+
+            // 目标脚本列表：支持拖入文件/文件夹、多文件、切换当前脚本
+            Rectangle {
+                id: targetZone
+                objectName: "codeRepairTargetZone"
+                Layout.fillWidth: true
+                implicitHeight: targetZoneCol.implicitHeight + 20
+                radius: 8
+                color: targetDrop.containsDrag ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.10) : pal.panelAlt
+                border.width: targetDrop.containsDrag ? 2 : 1
+                border.color: targetDrop.containsDrag ? pal.accent : pal.line
+
+                DropArea {
+                    id: targetDrop
+                    objectName: "codeRepairDropArea"
+                    anchors.fill: parent
+                    onEntered: function(drag) {
+                        if (drag.hasUrls && !scroll.busy) drag.accept(Qt.CopyAction);
+                        else drag.accepted = false;
+                    }
+                    onDropped: function(drop) {
+                        if (!drop.hasUrls) return;
+                        var urls = [];
+                        for (var i = 0; i < drop.urls.length; i++) urls.push(String(drop.urls[i]));
+                        app.add_code_repair_targets(urls);
+                    }
+                }
+
+                ColumnLayout {
+                    id: targetZoneCol
+                    x: 10
+                    y: 10
+                    width: parent.width - 20
+                    spacing: 6
+
+                    Text {
+                        visible: scroll.targets.length === 0
+                        Layout.fillWidth: true
+                        text: scroll.busy
+                            ? "当前有代码任务进行中…"
+                            : "尚未添加脚本：点击下方「浏览文件…」可一次多选，或把脚本文件 / 文件夹直接拖到这里。"
+                        color: pal.muted
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+                    Repeater {
+                        model: scroll.targets
+                        delegate: Rectangle {
+                            id: targetRow
+                            required property var modelData
+                            required property int index
+                            readonly property bool active: String(modelData) === scroll.targetPath
+                            Layout.fillWidth: true
+                            implicitHeight: targetRowCol.implicitHeight + 12
+                            radius: 7
+                            color: targetRow.active ? pal.panel : "transparent"
+                            border.width: 1
+                            border.color: targetRow.active ? pal.accent : pal.line
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !scroll.busy && !targetRow.active
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: app.select_code_repair_target(targetRow.modelData)
+                            }
+                            ColumnLayout {
+                                id: targetRowCol
+                                x: 8
+                                y: 6
+                                width: parent.width - 16
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Icon {
+                                        name: "doc.text"
+                                        color: targetRow.active ? pal.accentFg : pal.muted
+                                        size: 12
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: scroll.baseName(targetRow.modelData) || String(targetRow.modelData)
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        font.weight: targetRow.active ? Font.DemiBold : Font.Normal
+                                        elide: Text.ElideRight
+                                    }
+                                    Pill { visible: targetRow.active; text: "当前"; tone: "accent" }
+                                    Btn {
+                                        visible: !targetRow.active
+                                        text: "设为当前"
+                                        kind: "ghost"
+                                        small: true
+                                        enabled: !scroll.busy
+                                        onClicked: app.select_code_repair_target(targetRow.modelData)
+                                    }
+                                    Btn {
+                                        objectName: "codeRepairTargetRemove_" + targetRow.index
+                                        text: "移除"
+                                        kind: "ghost"
+                                        small: true
+                                        enabled: !scroll.busy
+                                        onClicked: app.remove_code_repair_target(targetRow.modelData)
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(targetRow.modelData)
+                                    color: pal.faint
+                                    font.pixelSize: 11
+                                    font.family: "Consolas"
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                InputField {
-                    Layout.fillWidth: true
-                    text: scroll.targetPath
-                    placeholder: "输入 Python 脚本路径（如 /home/lemon/.../head.py 或本地路径）"
-                    mono: true
-                    onEdited: function (t) { app.set_code_repair_field("targetPath", t) }
+                Btn {
+                    objectName: "codeRepairBrowseBtn"
+                    text: "浏览文件…"
+                    iconName: "doc.on.doc"
+                    kind: "secondary"
+                    small: true
+                    enabled: !scroll.busy
+                    onClicked: codeFileDialog.open()
+                }
+                Btn {
+                    objectName: "codeRepairBrowseDirBtn"
+                    text: "浏览文件夹…"
+                    kind: "secondary"
+                    small: true
+                    enabled: !scroll.busy
+                    onClicked: codeFolderDialog.open()
+                }
+                Btn {
+                    visible: scroll.targets.length > 0
+                    text: "清空"
+                    kind: "ghost"
+                    small: true
+                    enabled: !scroll.busy
+                    onClicked: app.clear_code_repair_targets()
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    visible: scroll.targets.length > 0
+                    text: "已选 " + scroll.targets.length + " 个文件"
+                    color: pal.faint
+                    font.pixelSize: 12
                 }
                 SegmentChips {
                     options: [["auto", "自动"], ["local", "本地"], ["remote", "远端"]]
@@ -239,6 +543,45 @@ ScrollView {
                     onSelected: function (key) { app.set_code_repair_field("requestedMode", key) }
                 }
             }
+
+            // 手动输入/粘贴多行路径
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextAreaField {
+                    id: manualPathField
+                    objectName: "codeRepairManualPaths"
+                    Layout.fillWidth: true
+                    minHeight: 48
+                    fontSize: 13
+                    mono: true
+                    enabled: !scroll.busy
+                    text: scroll.manualPaths
+                    placeholder: "手动输入或粘贴脚本路径（每行一个，可一次粘贴多个，也可用分号分隔），再点击「添加路径」"
+                    onEdited: function (t) { scroll.manualPaths = t }
+                }
+                Btn {
+                    objectName: "codeRepairAddPathsBtn"
+                    text: "添加路径"
+                    kind: "secondary"
+                    small: true
+                    enabled: !scroll.busy && scroll.manualPaths.trim().length > 0
+                    onClicked: {
+                        var text = scroll.manualPaths;
+                        scroll.manualPaths = "";
+                        app.add_code_repair_paths_text(text);
+                    }
+                }
+            }
+
+            Callout {
+                visible: scroll.localPathWarning
+                Layout.fillWidth: true
+                tone: "warn"
+                symbol: "exclamationmark.triangle"
+                text: "当前模式会把目标当作机器人上的远端路径；检测到本机路径（盘符/网络共享），请把模式切换为「本地」后再检查或生成补丁。"
+            }
+
             RowLayout {
                 visible: scroll.showTargetRobotPicker
                 objectName: "codeRepairRobotPickerRow"
@@ -278,17 +621,25 @@ ScrollView {
                 }
                 Item { Layout.fillWidth: true }
                 Btn {
-                    text: "只读检查"
+                    objectName: "codeRepairInspectBtn"
+                    text: (scroll.busy && !scroll.generating && scroll.inspectBatch.length > 1 && scroll.inspectDoneCount() < scroll.inspectBatch.length)
+                          ? "正在检查…"
+                          : (scroll.targets.length > 1 ? ("只读检查（" + scroll.targets.length + " 个文件）") : "只读检查")
                     kind: "secondary"
                     small: true
-                    enabled: !scroll.busy && scroll.targetPath.trim().length > 0
+                    enabled: !scroll.busy && scroll.targets.length > 0
                     onClicked: app.inspect_code_target()
                 }
                 Btn {
-                    text: (scroll.cr && scroll.cr.generating === true) ? "生成中…" : (scroll.taskMode === "modify" ? "AI 按需求生成补丁" : "AI 生成修复补丁")
+                    objectName: "codeRepairGenerateBtn"
+                    text: scroll.generating === true
+                          ? (scroll.targets.length > 1 ? ("逐文件生成中（" + scroll.batchGeneratedCount() + "/" + scroll.batchPreviews.length + "）…") : "生成中…")
+                          : (scroll.targets.length > 1
+                             ? (scroll.taskMode === "modify" ? ("AI 按需求生成补丁（" + scroll.targets.length + " 个文件）") : ("AI 生成修复补丁（" + scroll.targets.length + " 个文件）"))
+                             : (scroll.taskMode === "modify" ? "AI 按需求生成补丁" : "AI 生成修复补丁"))
                     kind: "primary"
                     small: true
-                    enabled: !scroll.busy && scroll.targetPath.trim().length > 0
+                    enabled: !scroll.busy && scroll.targets.length > 0
                     onClicked: app.generate_code_fix()
                 }
             }
@@ -313,7 +664,7 @@ ScrollView {
                 Layout.fillWidth: true
                 spacing: 8
                 Btn {
-                    visible: !scroll.hasApply && scroll.edits.length > 0
+                    visible: !scroll.hasApply && scroll.edits.length > 0 && scroll.batchPreviews.length === 0
                     text: "重新预览"
                     kind: "secondary"
                     small: true
@@ -329,6 +680,146 @@ ScrollView {
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                 }
+            }
+        }
+
+        // ---------------------------------------------- 多文件只读检查结果
+        PanelBox {
+            visible: scroll.inspectBatch.length > 0
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                SectionTitle { symbol: "magnifyingglass"; text: "只读检查结果" }
+                Item { Layout.fillWidth: true }
+                Pill {
+                    visible: scroll.inspectDoneCount() > 0
+                    text: scroll.inspectTally()
+                    tone: "muted"
+                }
+                Pill {
+                    visible: scroll.inspectBatch.length > 1
+                    text: "共 " + scroll.inspectBatch.length + " 个文件"
+                    tone: "muted"
+                }
+            }
+            Repeater {
+                model: scroll.inspectBatch
+                delegate: Rectangle {
+                    id: inspectRow
+                    required property var modelData
+                    required property int index
+                    readonly property bool pending: modelData.state === "pending"
+                    readonly property bool failed: modelData.state === "error"
+                    readonly property bool active: scroll.inspectItemActive(modelData)
+                    Layout.fillWidth: true
+                    implicitHeight: inspectRowCol.implicitHeight + 14
+                    radius: 7
+                    color: inspectRow.active ? pal.panelAlt : "transparent"
+                    border.width: 1
+                    border.color: inspectRow.active ? pal.accent : pal.line
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !scroll.busy && !inspectRow.active
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: app.select_code_repair_target(inspectRow.modelData.requestedPath || inspectRow.modelData.targetPath)
+                    }
+                    ColumnLayout {
+                        id: inspectRowCol
+                        x: 8
+                        y: 7
+                        width: parent.width - 16
+                        spacing: 2
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Spinner { visible: inspectRow.pending; size: 10; color: pal.accent }
+                            Icon {
+                                visible: !inspectRow.pending
+                                name: inspectRow.failed ? "xmark.circle" : (inspectRow.modelData.status === "PASS" ? "checkmark.circle" : "exclamationmark.triangle")
+                                color: inspectRow.failed ? pal.red : (inspectRow.modelData.status === "PASS" ? pal.ok : (inspectRow.modelData.status === "WARN" ? pal.warn : pal.red))
+                                size: 11
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: scroll.baseName(inspectRow.modelData.targetPath || inspectRow.modelData.requestedPath) || String(inspectRow.modelData.requestedPath || "")
+                                color: pal.text
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Pill {
+                                visible: !inspectRow.pending && String(inspectRow.modelData.mode || "").length > 0
+                                text: scroll.inspectModeLabel(inspectRow.modelData.mode)
+                                tone: inspectRow.modelData.mode === "remote" ? "blue" : "muted"
+                            }
+                            Pill {
+                                text: scroll.inspectStatusLabel(inspectRow.modelData)
+                                tone: scroll.inspectStatusTone(inspectRow.modelData)
+                            }
+                            Pill {
+                                visible: !inspectRow.pending && !inspectRow.failed && Number(inspectRow.modelData.blockingCount || 0) > 0
+                                text: "阻塞 " + Number(inspectRow.modelData.blockingCount || 0)
+                                tone: "fail"
+                            }
+                            Pill {
+                                visible: !inspectRow.pending && !inspectRow.failed && Number(inspectRow.modelData.warningCount || 0) > 0
+                                text: "提示 " + Number(inspectRow.modelData.warningCount || 0)
+                                tone: "warn"
+                            }
+                            Pill {
+                                visible: !inspectRow.pending && !inspectRow.failed && inspectRow.modelData.involvesMotion === true
+                                text: "含运动调用"
+                                tone: "blue"
+                            }
+                            Pill {
+                                visible: inspectRow.active
+                                text: "当前"
+                                tone: "accent"
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(inspectRow.modelData.targetPath || inspectRow.modelData.requestedPath || "")
+                            color: pal.faint
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            visible: inspectRow.failed
+                            Layout.fillWidth: true
+                            text: inspectRow.failed ? String(inspectRow.modelData.error || "检查失败") : ""
+                            color: pal.red
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            visible: !inspectRow.pending && !inspectRow.failed && !!(inspectRow.modelData.syntax && inspectRow.modelData.syntax.ok === false)
+                            Layout.fillWidth: true
+                            text: {
+                                var syn = inspectRow.modelData.syntax;
+                                if (!syn) return "";
+                                var line = (syn.line !== undefined && syn.line !== null) ? ("第 " + syn.line + " 行：") : "";
+                                return "语法未通过 — " + line + (syn.message || syn.errorType || "");
+                            }
+                            color: pal.red
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: scroll.inspectBatch.length > 1
+                Layout.fillWidth: true
+                text: "点击任一文件行可切换「当前脚本」并查看其动作帧静态安全分析；多文件只读检查不会写入或运行任何脚本。"
+                color: pal.faint
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
             }
         }
 
@@ -396,11 +887,237 @@ ScrollView {
 
         RowLayout {
             visible: scroll.busy && !scroll.hasPreview && !scroll.hasApply
+                     && scroll.batchPreviews.length === 0 && scroll.batchApplies.length === 0
+                     && scroll.inspectBatch.length === 0
             Layout.fillWidth: true
             spacing: 8
             Spinner { size: 11; color: pal.accent }
-            Text { text: "正在只读检查并生成 Diff 预览…"; color: pal.muted; font.pixelSize: 13 }
+            Text {
+                text: scroll.generating ? "正在生成补丁预览…" : "正在只读检查并生成 Diff 预览…"
+                color: pal.muted
+                font.pixelSize: 13
+            }
             Item { Layout.fillWidth: true }
+        }
+
+        // ---------------------------------------------- 多文件补丁预览
+        ColumnLayout {
+            visible: scroll.batchPreviews.length > 0
+            Layout.fillWidth: true
+            spacing: 10
+
+            PanelBox {
+                Layout.fillWidth: true
+                padding: 12
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    SectionTitle { symbol: "sparkles"; text: "多文件补丁预览" }
+                    Item { Layout.fillWidth: true }
+                    Pill {
+                        visible: scroll.batchTotals().length > 0
+                        text: scroll.batchTotals()
+                        tone: scroll.batchApplicableCount() > 0 ? "ok" : "muted"
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "按目标列表顺序逐文件生成补丁；确认写入后将依次处理通过预检的文件，每个文件写入前自动备份并执行静态复测。"
+                    color: pal.faint
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Btn {
+                        objectName: "codeRepairApplyAllBtn"
+                        text: scroll.batchApplyLabel()
+                        iconName: "checkmark.shield"
+                        kind: "amber"
+                        small: true
+                        enabled: !scroll.busy && scroll.batchApplicableCount() > 0
+                        onClicked: app.apply_code_repair()
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        visible: scroll.batchApplicableCount() === 0 && !scroll.busy
+                        text: "没有可写入的补丁：请检查失败原因或重新生成。"
+                        color: pal.faint
+                        font.pixelSize: 11
+                    }
+                }
+            }
+
+            Repeater {
+                model: scroll.batchPreviews
+                delegate: PanelBox {
+                    id: batchCard
+                    required property var modelData
+                    required property int index
+                    readonly property var bp: (batchCard.modelData && batchCard.modelData.preview) ? batchCard.modelData.preview : null
+                    readonly property bool pending: batchCard.modelData && batchCard.modelData.state === "pending"
+                    readonly property bool failed: batchCard.modelData && batchCard.modelData.state === "error"
+                    Layout.fillWidth: true
+                    padding: 12
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Spinner { visible: batchCard.pending; size: 10; color: pal.accent }
+                        Icon {
+                            visible: !batchCard.pending
+                            name: batchCard.failed ? "xmark.circle" : "doc.text"
+                            color: batchCard.failed ? pal.red : pal.muted
+                            size: 11
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: scroll.baseName((batchCard.modelData && (batchCard.modelData.targetPath || batchCard.modelData.requestedPath)) || "") || "脚本"
+                            color: pal.text
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Pill {
+                            visible: !batchCard.pending && batchCard.bp && String(batchCard.bp.mode || "").length > 0
+                            text: scroll.inspectModeLabel(batchCard.bp ? batchCard.bp.mode : "")
+                            tone: batchCard.bp && batchCard.bp.mode === "remote" ? "blue" : "muted"
+                        }
+                        Pill {
+                            text: scroll.batchItemStatusLabel(batchCard.modelData)
+                            tone: scroll.batchItemStatusTone(batchCard.modelData)
+                        }
+                    }
+                    Text {
+                        visible: !batchCard.pending
+                        Layout.fillWidth: true
+                        text: batchCard.pending ? "" : String((batchCard.modelData && (batchCard.modelData.requestedPath || batchCard.modelData.targetPath)) || "")
+                        color: pal.faint
+                        font.pixelSize: 11
+                        font.family: "Consolas"
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        visible: batchCard.pending
+                        Layout.fillWidth: true
+                        text: "等待生成补丁预览…"
+                        color: pal.muted
+                        font.pixelSize: 12
+                    }
+                    Text {
+                        visible: batchCard.failed
+                        Layout.fillWidth: true
+                        text: batchCard.failed ? String(batchCard.modelData.error || "生成失败") : ""
+                        color: pal.red
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        visible: !batchCard.pending && !batchCard.failed && String((batchCard.modelData && batchCard.modelData.reason) || "").length > 0
+                        Layout.fillWidth: true
+                        text: "补丁说明：" + String((batchCard.modelData && batchCard.modelData.reason) || "")
+                        color: pal.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        visible: batchCard.bp !== null
+                        Layout.fillWidth: true
+                        spacing: 14
+                        Text {
+                            text: {
+                                var d = (batchCard.bp && batchCard.bp.diff) ? batchCard.bp.diff : {};
+                                return "改动 +" + Number(d.added || 0) + " / -" + Number(d.removed || 0) + " 行（" + Number(d.hunks || 0) + " 处变更块）";
+                            }
+                            color: pal.muted
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            visible: !!(batchCard.bp && batchCard.bp.preflightSyntax)
+                            Layout.fillWidth: true
+                            text: batchCard.bp ? ("语法预检：" + scroll.syntaxLabel(batchCard.bp.preflightSyntax)) : ""
+                            color: (batchCard.bp && batchCard.bp.preflightSyntax && batchCard.bp.preflightSyntax.ok === false) ? pal.red : pal.muted
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Callout {
+                        visible: batchCard.bp !== null && batchCard.bp.canApply !== true
+                        Layout.fillWidth: true
+                        tone: "fail"
+                        symbol: "xmark.circle"
+                        text: "当前补丁未通过预检，写入时会自动跳过。请让模型修正补丁后重新生成。"
+                    }
+                    Rectangle {
+                        visible: scroll.batchItemDiffLines(batchCard.modelData).length > 0
+                        Layout.fillWidth: true
+                        implicitHeight: 27 + batchDiffFlick.height
+                        radius: 7
+                        color: pal.panelAlt
+                        border.width: 1
+                        border.color: pal.line
+                        clip: true
+                        Rectangle {
+                            x: 10
+                            y: 6
+                            width: parent.width - 20
+                            height: 15
+                            color: "transparent"
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "代码差异预览"
+                                color: pal.muted
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        Rectangle { x: 0; y: 26; width: parent.width; height: 1; color: pal.line }
+                        Flickable {
+                            id: batchDiffFlick
+                            x: 0
+                            y: 27
+                            width: parent.width
+                            height: Math.max(42, Math.min(scroll.batchItemDiffLines(batchCard.modelData).length * 16 + 10, 160))
+                            contentWidth: Math.max(width, batchDiffCol.implicitWidth + 20)
+                            contentHeight: batchDiffCol.implicitHeight + 10
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            boundsMovement: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+                            Column {
+                                id: batchDiffCol
+                                x: 10
+                                y: 5
+                                spacing: 0
+                                Repeater {
+                                    model: scroll.batchItemDiffLines(batchCard.modelData)
+                                    delegate: Text {
+                                        required property var modelData
+                                        text: modelData && String(modelData).length > 0 ? String(modelData) : " "
+                                        color: scroll.diffColor(String(modelData || ""))
+                                        font.pixelSize: 12
+                                        font.family: "Consolas"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: scroll.batchItemWarnings(batchCard.modelData)
+                        delegate: Callout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            tone: "warn"
+                            symbol: "exclamationmark.triangle"
+                            text: String(modelData)
+                        }
+                    }
+                }
+            }
         }
 
         // ---------------------------------------------- 补丁预览
@@ -537,6 +1254,117 @@ ScrollView {
                     onClicked: app.apply_code_repair()
                 }
                 Item { Layout.fillWidth: true }
+            }
+        }
+
+        // ---------------------------------------------- 多文件写入结果
+        PanelBox {
+            visible: scroll.batchApplies.length > 0
+            Layout.fillWidth: true
+            padding: 12
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                SectionTitle { symbol: "checkmark.shield"; text: "多文件写入结果" }
+                Item { Layout.fillWidth: true }
+                Pill {
+                    text: scroll.applyTally()
+                    tone: scroll.batchApplies.length > 0 ? scroll.applyStateTone(scroll.batchApplies[scroll.batchApplies.length - 1]) : "muted"
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "写入后只做静态复测，不会自动运行脚本或让机器人运动；请现场人工验证后再运行。"
+                color: pal.faint
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: scroll.batchApplies
+                delegate: Rectangle {
+                    id: applyRow
+                    required property var modelData
+                    required property int index
+                    readonly property var ad: (applyRow.modelData && applyRow.modelData.apply) ? applyRow.modelData.apply : null
+                    readonly property bool pending: applyRow.modelData && applyRow.modelData.state === "pending"
+                    Layout.fillWidth: true
+                    implicitHeight: applyRowCol.implicitHeight + 14
+                    radius: 7
+                    color: "transparent"
+                    border.width: 1
+                    border.color: pal.line
+
+                    ColumnLayout {
+                        id: applyRowCol
+                        x: 8
+                        y: 7
+                        width: parent.width - 16
+                        spacing: 2
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Spinner { visible: applyRow.pending; size: 10; color: pal.accent }
+                            Icon {
+                                visible: !applyRow.pending
+                                name: ((applyRow.ad && applyRow.ad.autoRolledBack === true) || (applyRow.modelData && applyRow.modelData.state !== "done")) ? "xmark.circle" : "checkmark.circle"
+                                color: (applyRow.modelData && applyRow.modelData.state === "done" && !(applyRow.ad && applyRow.ad.autoRolledBack === true)) ? pal.ok
+                                     : ((applyRow.modelData && applyRow.modelData.state === "skipped") ? pal.muted : pal.red)
+                                size: 11
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: scroll.baseName((applyRow.modelData && (applyRow.modelData.targetPath || applyRow.modelData.requestedPath)) || "") || "脚本"
+                                color: pal.text
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Pill {
+                                visible: applyRow.ad && String(applyRow.ad.mode || "").length > 0
+                                text: scroll.inspectModeLabel(applyRow.ad ? applyRow.ad.mode : "")
+                                tone: applyRow.ad && applyRow.ad.mode === "remote" ? "blue" : "muted"
+                            }
+                            Pill {
+                                text: scroll.applyStateLabel(applyRow.modelData)
+                                tone: scroll.applyStateTone(applyRow.modelData)
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: String((applyRow.modelData && (applyRow.modelData.targetPath || applyRow.modelData.requestedPath)) || "")
+                            color: pal.faint
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            visible: applyRow.ad !== null && applyRow.ad.autoRolledBack === true
+                            Layout.fillWidth: true
+                            text: applyRow.ad && applyRow.ad.autoRolledBack === true ? "静态复测未通过，已自动回滚到备份。" : ""
+                            color: pal.warn
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            visible: applyRow.ad !== null && String(applyRow.ad.backupPath || "").length > 0
+                            Layout.fillWidth: true
+                            text: applyRow.ad ? ("备份：" + String(applyRow.ad.backupPath || "")) : ""
+                            color: pal.faint
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            visible: applyRow.modelData && applyRow.modelData.state !== "done" && applyRow.modelData.state !== "pending" && String(applyRow.modelData.error || "").length > 0
+                            Layout.fillWidth: true
+                            text: applyRow.modelData ? String(applyRow.modelData.error || "") : ""
+                            color: (applyRow.modelData && applyRow.modelData.state === "skipped") ? pal.muted : pal.red
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
             }
         }
 
@@ -803,5 +1631,22 @@ ScrollView {
                 }
             }
         }
+    }
+
+    FileDialog {
+        id: codeFileDialog
+        title: "选择要检查的脚本（可多选）"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["脚本文件 (*.py *.json *.launch *.yaml *.yml *.sh *.txt *.cfg *.ini)", "Python 脚本 (*.py)", "所有文件 (*)"]
+        onAccepted: {
+            var urls = [];
+            for (var i = 0; i < selectedFiles.length; i++) urls.push(String(selectedFiles[i]));
+            app.add_code_repair_targets(urls);
+        }
+    }
+    FolderDialog {
+        id: codeFolderDialog
+        title: "选择脚本文件夹（自动收集其中的脚本文件）"
+        onAccepted: { app.add_code_repair_targets([String(selectedFolder)]); }
     }
 }
