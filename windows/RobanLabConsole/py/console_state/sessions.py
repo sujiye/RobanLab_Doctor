@@ -40,6 +40,15 @@ class SessionsMixin:
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]
+        if hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
+            m = self._motion()
+            self._invalidate_prepared(m)
+            m["needsReset"] = False
+            m["resetPanelOpen"] = False
+            m["resetConfirmed"] = False
+            m["resetError"] = None
+            m["resetResult"] = None
+            m["lastPostOffsetDeg"] = None
         self.s["route"] = "chat"
         self.notify()
         return session
@@ -63,7 +72,15 @@ class SessionsMixin:
             self.stop_model_chat()
         self.s["activeSessionID"] = sid
         if changed and hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
-            self._invalidate_prepared(self._motion())
+            m = self._motion()
+            self._invalidate_prepared(m)
+            # 切换会话后不把原机器人的待复位状态串入新会话（全局停止条仍按 resetting 保留原任务急停能力）
+            m["needsReset"] = False
+            m["resetPanelOpen"] = False
+            m["resetConfirmed"] = False
+            m["resetError"] = None
+            m["resetResult"] = None
+            m["lastPostOffsetDeg"] = None
         idx = self.session_index(sid)
         self.s["sessions"][idx]["updatedAt"] = now_ms()
         self.s["route"] = "chat"

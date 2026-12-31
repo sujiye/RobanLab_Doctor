@@ -851,7 +851,9 @@ test('ssh-run：跨块拆分中文 UTF-8 字符不产生乱码', async () => {
     });
     return child;
   };
-  delete require.cache[require.resolve('../skills/ssh-run.js')];
+  const sshKey = require.resolve('../skills/ssh-run.js');
+  const prevSshMod = require.cache[sshKey];
+  delete require.cache[sshKey];
   const freshSsh = require('../skills/ssh-run.js');
   try {
     const out = await freshSsh.run({ fs, remote: { host: '192.0.2.99' } }, { command: 'echo ok' });
@@ -860,7 +862,8 @@ test('ssh-run：跨块拆分中文 UTF-8 字符不产生乱码', async () => {
     assert.ok(!out.stdout.includes('\uFFFD'));
   } finally {
     cp.spawn = origSpawn;
-    delete require.cache[require.resolve('../skills/ssh-run.js')];
+    if (prevSshMod) require.cache[sshKey] = prevSshMod;
+    else delete require.cache[sshKey];
   }
 });
 
@@ -882,4 +885,530 @@ test('ROS 服务类型与接口小缺口：code-common 与 robot-profiles 一致
   assert.ok(ACTIONS.motion_test && ACTIONS.motion_test.label);
   const listReportsTool = TOOLS.find((t) => t.name === 'list_reports');
   assert.ok(listReportsTool.input_schema.properties.kind.enum.includes('fleet'));
+});
+
+/* ---------------- 7. 远端真实停机（PID 实杀 + StateJump stop/reset）与停后限速安全复位 ---------------- */
+
+test('motion-run：远端取消真实触发 PID 停机脚本与 StateJump stop/reset 且不自动回零', async () => {
+  const motionRun = require('../skills/motion-run.js');
+  const motionWorkflow = require('../workflow/motion-test-workflow.js');
+  const prep = motionWorkflow.prepare({ remote: { host: '192.0.2.88', user: 'lemon' } }, {
+    testId: 'CP-HEAD-SWEEP',
+    mode: 'remote'
+  });
+  const execScript = motionRun.remoteScript({ ...prep.plan, executionId: 'exec-pid-check-1' });
+  assert.match(execScript, /\/tmp\/roban_motion_exec-pid-check-1\.pid/);
+  assert.match(execScript, /<<'ROBAN_EXECUTOR'/);
+
+  const stopScript = motionRun.remoteStopScript('exec-pid-check-1');
+  assert.match(stopScript, /\/tmp\/roban_motion_exec-pid-check-1\.pid/);
+  assert.match(stopScript, /\/tmp\/roban_motion_cancel_exec-pid-check-1/);
+  assert.match(stopScript, /--execution-id/);
+  assert.match(stopScript, /verify_exec_pid/);
+  assert.match(stopScript, /kill -TERM/);
+  assert.match(stopScript, /MASTER_BEFORE_STOP/);
+  assert.match(stopScript, /MASTER_BEFORE_RESET/);
+  assert.match(stopScript, /StateJump 98 stop/);
+  assert.match(stopScript, /StateJump 98 reset/);
+  assert.doesNotMatch(stopScript, /jointControl|HeadPosition|MotoPosition/);
+
+  // P0-1：已中止的 AbortSignal 在启动主 SSH 前直接拦截，不发起任何远端连接
+  const preAborted = new AbortController();
+  preAborted.abort();
+  let preAbortSshCalls = 0;
+  const preAbortedOut = await motionRun.run(
+    {
+      remote: { host: '192.0.2.88', user: 'lemon' },
+      sshRun: { run: async () => { preAbortSshCalls += 1; return { code: 0, stdout: '{}', stderr: '' }; } },
+      signal: preAborted.signal
+    },
+    {
+      prepared: prep,
+      approval: {
+        mode: 'remote',
+        confirm: true,
+        motionApproved: true,
+        previewConfirmed: true,
+        commissioningApproved: true,
+        operatorPresent: true,
+        workspaceClear: true,
+        supportConfirmed: true,
+        stopPlan: '硬件急停或点击停止运动',
+        trajectoryHash: prep.trajectoryHash,
+        testId: prep.testCase.testId
+      },
+      executionId: 'exec-pre-aborted-1'
+    }
+  );
+  assert.equal(preAbortSshCalls, 0, '已中止请求不得启动主 SSH');
+  assert.equal(preAbortedOut.cancelled, true);
+  assert.equal(preAbortedOut.stoppedSafely, true);
+
+  // P1-3：主 SSH 非零退出（137）早于旁路停机完成时，必须等待旁路完成再返回释放运动锁并合并结果
+  const ac137 = new AbortController();
+  let sideDone = false;
+  const raceSsh = {
+    run: (_ctx, opts) => {
+      if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            sideDone = true;
+            resolve({
+              code: 0,
+              stderr: '',
+              stdout: 'ROBAN_STOP_JSON=' + JSON.stringify({
+                pidFound: true, pidSignaled: true, pidExited: true,
+                status: 'preReady', masterId: 0, jointQueueSize: 0, poseQueueSize: 0
+              }) + '\n'
+            });
+          }, 120);
+        });
+      }
+      return new Promise((resolve) => {
+        setTimeout(() => resolve({ code: 137, stdout: '', stderr: '' }), 60);
+      });
+    }
+  };
+  setTimeout(() => ac137.abort(), 20);
+  const out137 = await motionRun.run(
+    { remote: { host: '192.0.2.88', user: 'lemon' }, sshRun: raceSsh, signal: ac137.signal },
+    {
+      prepared: prep,
+      approval: {
+        mode: 'remote',
+        confirm: true,
+        motionApproved: true,
+        previewConfirmed: true,
+        commissioningApproved: true,
+        operatorPresent: true,
+        workspaceClear: true,
+        supportConfirmed: true,
+        stopPlan: '硬件急停或点击停止运动',
+        trajectoryHash: prep.trajectoryHash,
+        testId: prep.testCase.testId
+      },
+      executionId: 'exec-exit-137-1'
+    }
+  );
+  assert.equal(sideDone, true, '主 SSH 提前返回 137 时必须等旁路停机完成后才返回释放锁');
+  assert.equal(out137.cancelled, true);
+  assert.equal(out137.cancelState, 'control_released');
+  assert.equal(out137.controlReleased, true);
+
+  const ac = new AbortController();
+  const sshInputs = [];
+  const fakeSsh = {
+    run: (_ctx, opts) => {
+      sshInputs.push(opts.input || '');
+      if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+        return Promise.resolve({
+          code: 0,
+          stderr: '',
+          stdout: 'ROBAN_STOP_JSON=' + JSON.stringify({
+            pidFound: true,
+            pidSignaled: true,
+            pidExited: true,
+            status: 'preReady',
+            masterId: 0,
+            jointQueueSize: 0,
+            poseQueueSize: 0
+          }) + '\n'
+        });
+      }
+      return new Promise((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('ssh-run 已取消'), { code: 'ABORTED' }));
+        }, { once: true });
+      });
+    }
+  };
+  setTimeout(() => ac.abort(), 50);
+  const out = await motionRun.run(
+    { remote: { host: '192.0.2.88', user: 'lemon' }, sshRun: fakeSsh, remoteStopGraceMs: 20, signal: ac.signal },
+    {
+      prepared: prep,
+      approval: {
+        mode: 'remote',
+        confirm: true,
+        motionApproved: true,
+        previewConfirmed: true,
+        commissioningApproved: true,
+        operatorPresent: true,
+        workspaceClear: true,
+        supportConfirmed: true,
+        stopPlan: '硬件急停或点击停止运动',
+        trajectoryHash: prep.trajectoryHash,
+        testId: prep.testCase.testId
+      },
+      executionId: 'exec-true-stop-1'
+    }
+  );
+  assert.equal(sshInputs.length, 2, '取消远端运动必须发起独立的远端停机 SSH 请求');
+  assert.ok(sshInputs[1].includes('roban_motion_exec-true-stop-1.pid'));
+  assert.equal(out.cancelled, true);
+  assert.equal(out.cancelState, 'control_released');
+  assert.equal(out.controlReleased, true);
+  assert.equal(out.stoppedSafely, true);
+  assert.equal(out.postState.masterId, 0);
+  assert.equal(out.postState.status, 'preReady');
+});
+
+test('motion_executor.py --ros-reset：控制读刷新、限速插值、隔离轴不动、上肢分级避碰、闭链保形与中途 SIGTERM 原地停稳', () => {
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  const runResetStub = (plan, stubCode) => {
+    const dir = makeTmp('roban-reset-stub-');
+    try {
+      fs.mkdirSync(path.join(dir, 'bodyhub'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'sensor_msgs'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'std_msgs'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'bodyhub', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'bodyhub', 'srv.py'), 'class SrvTLSstring: pass\nclass SrvString: pass\nclass SrvServoAllRead: pass\nclass SrvState: pass\nclass SrvPresentTemperature: pass\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'bodyhub', 'msg.py'), 'class ServoPositionAngle: pass\nclass JointControlPoint:\n  def __init__(self, positions=None, mainControlID=98): self.positions=positions\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'sensor_msgs', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'sensor_msgs', 'msg.py'), 'class JointState:\n  def __init__(self, name=None, position=None): self.name=name; self.position=position\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'std_msgs', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'std_msgs', 'msg.py'), 'class Float64MultiArray: pass\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'rospy.py'), stubCode, 'utf8');
+      const res = spawnSync(py, [path.join(REPO_ROOT, 'tools', 'motion_executor.py'), '--ros-reset'], {
+        input: JSON.stringify(plan),
+        encoding: 'utf8',
+        env: { ...process.env, PYTHONPATH: dir },
+        timeout: 20000,
+        windowsHide: true
+      });
+      const logPath = path.join(dir, 'calls.json');
+      const calls = fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : [];
+      const output = res.stdout.trim() ? JSON.parse(res.stdout) : null;
+      return { status: res.status, output, calls, stderr: res.stderr };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // 场景 1：混合偏离（右臂前举+外展+隔离 J15、头部偏转、双腿闭链深蹲）
+  const startAngles = [
+    0, -1.81067, 24.2848, -44.5006, -20.2158, -1.81067,
+    0, 1.81067, -24.2848, 44.5006, 20.2158, 1.81067,
+    -15, -55, -35, 0, 70, 15, 0, 0, 12, 0
+  ];
+  const makeStub = ({ initMaster = 0, cancelAtFrame = -1, angles = startAngles }) => `
+import json, os, signal
+CALLS = []
+ANGLES = ${JSON.stringify(angles)}
+MASTER = [${initMaster}]
+SUB_CB = [None]
+PUB_N = [0]
+def _save():
+  with open(os.path.join(os.path.dirname(__file__), 'calls.json'), 'w') as f: json.dump(CALLS, f)
+def init_node(*a, **k): pass
+def on_shutdown(fn): pass
+def is_shutdown(): return False
+def wait_for_service(*a, **k): pass
+class _R:
+  def __init__(self, **k): self.__dict__.update(k)
+class Publisher:
+  def __init__(self, *a, **k): pass
+  def get_num_connections(self): return 1
+  def publish(self, m):
+    PUB_N[0] += 1
+    names = list(m.name[:-1])
+    pos = list(m.position)
+    CALLS.append(['publish', names, pos])
+    for n_s, v in zip(names, pos):
+      ANGLES[int(n_s) - 1] = float(v)
+    if SUB_CB[0]: SUB_CB[0](_R(angle=list(ANGLES)))
+    _save()
+    if ${cancelAtFrame} > 0 and PUB_N[0] == ${cancelAtFrame}:
+      h = signal.getsignal(signal.SIGTERM)
+      if callable(h): h(signal.SIGTERM, None)
+class Subscriber:
+  def __init__(self, topic, typ, cb, **k):
+    if topic.endswith('ServoPositions'): SUB_CB[0] = cb
+  def get_num_connections(self): return 1
+def ServiceProxy(name, typ):
+  def fn(*a):
+    CALLS.append([name, list(a)])
+    _save()
+    if name.endswith('GetMasterID'): return _R(data=MASTER[0])
+    if name.endswith('GetStatus'): return _R(data='preReady' if MASTER[0] == 0 else 'running', jointQueueSize=0, poseQueueSize=0)
+    if name.endswith('GetHeadQueueSize'): return _R(poseQueueSize=0)
+    if name.endswith('PresentTemperature'): return _R(presentTemperature=[34]*22)
+    if name.endswith('GetJointAngle'): return _R(getData=list(ANGLES))
+    if name.endswith('StateJump') and len(a) >= 2:
+      if a[1] == 'setStatus':
+        MASTER[0] = 98
+        return _R(stateRes=22)
+      if a[1] == 'reset':
+        MASTER[0] = 0
+        return _R(stateRes=21)
+      return _R(stateRes=23)
+    return _R(stateRes=21)
+  return fn
+`;
+
+  const r1 = runResetStub(
+    { executionId: 'rst-mixed', disabledJointIds: [15], maxSpeedDegPerSec: 12, timeoutSec: 40 },
+    makeStub({})
+  );
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.ok(r1.output && r1.output.stoppedSafely === true, JSON.stringify(r1.output));
+  assert.deepEqual(r1.output.errors, []);
+  assert.equal(r1.output.postState.masterId, 0);
+  assert.equal(r1.output.postState.status, 'preReady');
+  assert.ok(!r1.output.movedJointIds.includes(15), '已隔离的 J15 不得被复位指令驱动');
+  assert.equal(r1.output.resetStages.length, 2, '右臂前举且外展时应先回前举再收回外展');
+  const pubs1 = r1.calls.filter((c) => Array.isArray(c) && c[0] === 'publish');
+  assert.ok(pubs1.length > 20);
+  // 验证发布帧：不含 J15、闭链约束 q3+q4-q5==0 且第一阶段 J14 保持 -55°
+  const s1EndIdx = Math.floor(r1.output.resetStages[0].reachSec / 0.02);
+  for (let idx = 0; idx < pubs1.length; idx++) {
+    const [, names, pos] = pubs1[idx];
+    assert.ok(!names.includes('15'));
+    const q = Object.fromEntries(names.map((n, i) => [n, pos[i]]));
+    assert.ok(Math.abs(q['3'] + q['4'] - q['5']) < 1e-4, `帧 ${idx} 违反左腿闭链`);
+    assert.ok(Math.abs(q['3'] + q['9']) < 1e-4, `帧 ${idx} 违反左右镜像`);
+    if (idx <= s1EndIdx) {
+      assert.ok(Math.abs(q['14'] - (-55)) < 1e-4, `第一阶段 J14 应保持外展净空 -55°，实际 ${q['14']}`);
+    }
+    if (idx > 0) {
+      const [, prevNames, prevPos] = pubs1[idx - 1];
+      const pq = Object.fromEntries(prevNames.map((n, i) => [n, prevPos[i]]));
+      for (const n of names) {
+        const jid = Number(n);
+        const stepSpeed = Math.abs(q[n] - pq[n]) / 0.02;
+        const cap = jid <= 12 ? 8.0 : 12.0;
+        assert.ok(stepSpeed <= cap + 0.6, `J${jid} 复位速度 ${stepSpeed.toFixed(2)}°/s 超过限速 ${cap}°/s`);
+      }
+    }
+  }
+  assert.ok(r1.output.postState.maxInitOffsetDeg <= 0.1);
+
+  // 场景 2：已在初姿时不发送任何运动帧
+  const initPose = [
+    0, -1.81067, 19.2848, -34.5006, -15.2158, -1.81067,
+    0, 1.81067, -19.2848, 34.5006, 15.2158, 1.81067,
+    0, -70, -15, 0, 70, 15, 0, 0, 0, 0
+  ];
+  const r2 = runResetStub(
+    { executionId: 'rst-init', disabledJointIds: [], maxSpeedDegPerSec: 10 },
+    makeStub({ angles: initPose })
+  );
+  assert.equal(r2.output.alreadyAtInit, true);
+  assert.equal(r2.output.stoppedSafely, true);
+  assert.equal(r2.calls.filter((c) => c[0] === 'publish').length, 0);
+
+  // 场景 3：其他主控 7 占用时直接拒绝 BUSY
+  const r3 = runResetStub(
+    { executionId: 'rst-busy', disabledJointIds: [], maxSpeedDegPerSec: 10 },
+    makeStub({ initMaster: 7 })
+  );
+  assert.ok(r3.output.errors.includes('BUSY'));
+  assert.equal(r3.calls.filter((c) => Array.isArray(c) && String(c[0]).endsWith('StateJump')).length, 0);
+
+  // 场景 4：复位中途收到 SIGTERM 立即原地停稳，绝不跳回 INIT
+  const r4 = runResetStub(
+    { executionId: 'rst-cancel', disabledJointIds: [15], maxSpeedDegPerSec: 12 },
+    makeStub({ cancelAtFrame: 5 })
+  );
+  assert.ok(r4.output.errors.includes('CANCELLED'));
+  assert.equal(r4.output.stoppedSafely, true);
+  assert.equal(r4.output.postState.masterId, 0);
+  assert.equal(r4.calls.filter((c) => c[0] === 'publish').length, 5, '收到 SIGTERM 后应立即停止发帧');
+  assert.ok(r4.output.postState.maxInitOffsetDeg > 5.0, '急停应原地停稳而非跳回初姿');
+
+  // 场景 5（P0-2）：隔离腿部关节（J4）且腿部偏离初姿时，拒绝分轴自动复位以保护闭链
+  const legDisabledAngles = [
+    0, -1.81067, 29.2848, -54.5006, -25.2158, -1.81067,
+    0, 1.81067, -19.2848, 34.5006, 15.2158, 1.81067,
+    0, -70, -15, 0, 70, 15, 0, 0, 0, 0
+  ];
+  const r5 = runResetStub(
+    { executionId: 'rst-leg-dis', disabledJointIds: [4], maxSpeedDegPerSec: 10 },
+    makeStub({ angles: legDisabledAngles })
+  );
+  assert.ok(r5.output.errors.includes('RESET_LEG_DISABLED_CONFLICT'), `应拦截隔离腿部关节复位，实际 ${r5.output.errors}`);
+  assert.equal(r5.calls.filter((c) => c[0] === 'publish').length, 0);
+
+  // 场景 5b（P0-2 补齐）：仅有被隔离腿轴（J4）自身偏离初姿、其余轴在初姿时也不得误报 alreadyAtInit
+  const onlyDisabledLegOffset = [...initPose];
+  onlyDisabledLegOffset[3] = -50;
+  const r5b = runResetStub(
+    { executionId: 'rst-leg-dis-only', disabledJointIds: [4], maxSpeedDegPerSec: 10 },
+    makeStub({ angles: onlyDisabledLegOffset })
+  );
+  assert.ok(r5b.output.errors.includes('RESET_LEG_DISABLED_CONFLICT'), `仅隔离腿轴偏离时也必须拦截，实际 ${r5b.output.errors}`);
+  assert.equal(r5b.output.alreadyAtInit, false);
+  assert.equal(r5b.calls.filter((c) => c[0] === 'publish').length, 0);
+
+  // 场景 6（P1-6）：起点超出机械限位（J13 = -125° < -120°）禁止下发
+  const oobAngles = [...initPose];
+  oobAngles[12] = -125;
+  const r6 = runResetStub(
+    { executionId: 'rst-oob', disabledJointIds: [], maxSpeedDegPerSec: 10 },
+    makeStub({ angles: oobAngles })
+  );
+  assert.ok(r6.output.errors.includes('RESET_START_OUT_OF_RANGE'), `越界起点应被拦截，实际 ${r6.output.errors}`);
+  assert.equal(r6.calls.filter((c) => c[0] === 'publish').length, 0);
+
+  // 场景 7（P1-7）：舵机卡滞导致最终偏差 >3° 时标记 RESET_INCOMPLETE_OFFSET 而非成功
+  const stuckAngles = [...initPose];
+  stuckAngles[20] = 15;
+  const stuckStub = makeStub({ angles: stuckAngles }).replace(
+    'ANGLES[int(n_s) - 1] = float(v)',
+    'ANGLES[int(n_s) - 1] = float(v) if int(n_s) != 21 else 10.0'
+  );
+  const r7 = runResetStub(
+    { executionId: 'rst-stuck', disabledJointIds: [], maxSpeedDegPerSec: 12 },
+    stuckStub
+  );
+  assert.equal(r7.output.resetReached, false);
+  assert.ok(r7.output.errors.includes('RESET_INCOMPLETE_OFFSET'), `卡滞未到位必须报 RESET_INCOMPLETE_OFFSET，实际 ${r7.output.errors}`);
+
+  // 场景 8（P0-1）：远端取消标记文件已存在时，执行器启动即取消且零 StateJump
+  const cancelDir = makeTmp('roban-cancel-marker-');
+  const cancelMarker = path.join(cancelDir, 'cancel.flag');
+  fs.writeFileSync(cancelMarker, '1', 'utf8');
+  try {
+    const dir = makeTmp('roban-reset-marker-stub-');
+    try {
+      fs.mkdirSync(path.join(dir, 'bodyhub'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'sensor_msgs'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'std_msgs'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'bodyhub', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'bodyhub', 'srv.py'), 'class SrvTLSstring: pass\nclass SrvString: pass\nclass SrvServoAllRead: pass\nclass SrvState: pass\nclass SrvPresentTemperature: pass\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'bodyhub', 'msg.py'), 'class ServoPositionAngle: pass\nclass JointControlPoint:\n  def __init__(self, positions=None, mainControlID=98): self.positions=positions\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'sensor_msgs', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'sensor_msgs', 'msg.py'), 'class JointState:\n  def __init__(self, name=None, position=None): self.name=name; self.position=position\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'std_msgs', '__init__.py'), '', 'utf8');
+      fs.writeFileSync(path.join(dir, 'std_msgs', 'msg.py'), 'class Float64MultiArray: pass\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'rospy.py'), makeStub({}), 'utf8');
+      const resM = spawnSync(py, [path.join(REPO_ROOT, 'tools', 'motion_executor.py'), '--ros-reset', '--execution-id', 'marker-1'], {
+        input: JSON.stringify({ executionId: 'marker-1', disabledJointIds: [], maxSpeedDegPerSec: 10 }),
+        encoding: 'utf8',
+        env: { ...process.env, PYTHONPATH: dir, ROBAN_CANCELFILE: cancelMarker },
+        timeout: 15000,
+        windowsHide: true
+      });
+      const outM = JSON.parse(resM.stdout);
+      assert.ok(outM.errors.includes('CANCELLED'));
+      const callsM = fs.existsSync(path.join(dir, 'calls.json')) ? JSON.parse(fs.readFileSync(path.join(dir, 'calls.json'), 'utf8')) : [];
+      assert.equal(callsM.filter((c) => Array.isArray(c) && String(c[0]).endsWith('StateJump')).length, 0, '取消标记存在时不得申请控制权');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(cancelDir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/motion/reset：单次安全确认门禁、模拟限速复位与远端复位中途 /api/motion/cancel 急停', async () => {
+  const dataRoot = makeTmp('roban-reset-api-');
+  const prevData = process.env.ROBAN_DATA_DIR;
+  const prevCheck = process.env.ROBAN_CONNECT_CHECK;
+  const prevPort = process.env.CLIENT_PORT;
+  process.env.ROBAN_DATA_DIR = dataRoot;
+  process.env.ROBAN_CONNECT_CHECK = '0';
+  process.env.CLIENT_PORT = '0';
+
+  const sshRun = require('../skills/ssh-run.js');
+  const runtime = require('../client/server/runtime.js');
+  runtime.activeRunsByKey.clear();
+  runtime.activity.motionBusy = false;
+  runtime.activity.activeMotion = null;
+  runtime.activity.activeMotionAbort = null;
+  const srvMod = require('../client/server.js');
+  const { port } = await srvMod.startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const sess = await httpJson(baseUrl, 'POST', '/api/sessions', { title: 'reset-api-test' });
+    const sessionId = sess.json.session.id;
+
+    // 1) 未连接时请求实机复位 -> 409 ROBOT_NOT_CONNECTED
+    const noRobot = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId, mode: 'remote', confirm: true, safetyConfirmed: true
+    });
+    assert.equal(noRobot.status, 409);
+    assert.equal(noRobot.json.code, 'ROBOT_NOT_CONNECTED');
+
+    // 2) 未勾选安全确认 -> 428 RESET_CONFIRM_REQUIRED
+    await httpJson(baseUrl, 'POST', '/api/connect', { sessionId, host: '192.0.2.77', user: 'lemon', port: 22 });
+    const unconfirmed = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId, mode: 'remote', confirm: true, safetyConfirmed: false
+    });
+    assert.equal(unconfirmed.status, 428);
+    assert.equal(unconfirmed.json.code, 'RESET_CONFIRM_REQUIRED');
+
+    // 3) 模拟模式限速复位成功
+    const simAngles = [
+      0, -1.81067, 19.2848, -34.5006, -15.2158, -1.81067,
+      0, 1.81067, -19.2848, 34.5006, 15.2158, 1.81067,
+      0, -70, -15, 0, 70, 15, 0, 0, 20, 0
+    ];
+    const simReset = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId, mode: 'simulate', confirm: true, safetyConfirmed: true, maxSpeedDegPerSec: 10, startAngles: simAngles
+    });
+    assert.equal(simReset.status, 200);
+    assert.equal(simReset.json.stoppedSafely, true);
+    assert.deepEqual(simReset.json.movedJointIds, [21]);
+
+    // 4) 远端复位进行中调用 /api/motion/cancel 走真实远端停机脚本并确认释放控制权
+    const origSshRun = sshRun.run;
+    let stopScriptCalled = false;
+    sshRun.run = (_ctx, opts) => {
+      if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+        stopScriptCalled = true;
+        return Promise.resolve({
+          code: 0,
+          stderr: '',
+          stdout: 'ROBAN_STOP_JSON=' + JSON.stringify({
+            pidFound: true, pidSignaled: true, pidExited: true,
+            status: 'preReady', masterId: 0, jointQueueSize: 0, poseQueueSize: 0
+          }) + '\n'
+        });
+      }
+      return new Promise((_resolve, reject) => {
+        if (opts && opts.signal) {
+          opts.signal.addEventListener('abort', () => {
+            reject(Object.assign(new Error('ssh-run 已取消'), { code: 'ABORTED' }));
+          }, { once: true });
+        }
+      });
+    };
+    try {
+      const resetPromise = httpJson(baseUrl, 'POST', '/api/motion/reset', {
+        sessionId,
+        mode: 'remote',
+        confirm: true,
+        safetyConfirmed: true,
+        maxSpeedDegPerSec: 10,
+        motionPlanId: 'reset-live-stop-1'
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(srvMod.runtimeStatus().busy, true);
+      const cancelRes = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {
+        sessionId,
+        motionPlanId: 'reset-live-stop-1'
+      });
+      assert.equal(cancelRes.status, 200);
+      assert.equal(cancelRes.json.cancelled, true);
+
+      const resetDone = await resetPromise;
+      assert.equal(resetDone.status, 200);
+      assert.equal(stopScriptCalled, true);
+      assert.equal(resetDone.json.cancelled, true);
+      assert.equal(resetDone.json.cancelState, 'control_released');
+      assert.equal(resetDone.json.controlReleased, true);
+    } finally {
+      sshRun.run = origSshRun;
+    }
+  } finally {
+    await srvMod.stopServer();
+    if (prevData === undefined) delete process.env.ROBAN_DATA_DIR;
+    else process.env.ROBAN_DATA_DIR = prevData;
+    if (prevCheck === undefined) delete process.env.ROBAN_CONNECT_CHECK;
+    else process.env.ROBAN_CONNECT_CHECK = prevCheck;
+    if (prevPort === undefined) delete process.env.CLIENT_PORT;
+    else process.env.CLIENT_PORT = prevPort;
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
 });

@@ -92,4 +92,28 @@ async function execute(ctx, prepared, input, consume = () => {}) {
   }
   return record;
 }
-module.exports = { list, prepare, execute, observe, report };
+async function reset(ctx, input = {}) {
+  const executionId = input.executionId || randomUUID();
+  const startedAt = new Date().toISOString();
+  const mode = input.mode || 'remote';
+  const result = await runner.runReset(ctx, {
+    ...input,
+    mode,
+    executionId,
+    signal: input.signal || ctx.signal || null
+  });
+  return {
+    executionId,
+    startedAt,
+    mode,
+    testId: 'MOTION-RESET',
+    result,
+    cancelled: result.cancelled === true,
+    cancelState: result.cancelState || null,
+    controlReleased: result.controlReleased !== undefined ? result.controlReleased : null,
+    stoppedSafely: result.stoppedSafely === true,
+    alreadyAtInit: result.alreadyAtInit === true,
+    movedJointIds: Array.isArray(result.movedJointIds) ? result.movedJointIds : []
+  };
+}
+module.exports = { list, prepare, execute, observe, report, reset };

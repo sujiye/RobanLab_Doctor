@@ -109,7 +109,8 @@ class ApprovalMixin:
     @Slot()
     def cancel_active_run(self):
         self.s["sheet"] = None
-        motion_exec = bool((self.s.get("motion") or {}).get("executing"))
+        motion_st = self.s.get("motion") or {}
+        motion_exec = bool(motion_st.get("executing") or motion_st.get("resetting"))
         run = next((r for r in self.s["runs"].values() if r.get("status") == "running"), None)
         if motion_exec:
             self.motion_cancel()

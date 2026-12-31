@@ -221,6 +221,9 @@ function classifyAction(action) {
   if (name === 'motion-execute-standard') {
     return { action: name, motion: true, forbidden: false, allowed: false, requiresApproval: true, level: 'L3', reason: '标准运动逐次审批' };
   }
+  if (name === 'motion-reset-initial') {
+    return { action: name, motion: true, forbidden: false, allowed: false, requiresApproval: true, level: 'L3', reason: '停后安全确认限速复位至初始姿态' };
+  }
   if (SAFE_ACTIONS[name]) {
     return {
       action: name,

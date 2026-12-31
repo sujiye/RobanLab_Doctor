@@ -292,7 +292,7 @@ class ChatWidgetsMixin:
         if rt is None or rt.get("kind") != "motion_panel":
             return
         m = self._motion()
-        if m.get("executing") or m.get("preparing"):
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
             self.toast("当前有运动测试进行中", "请先等待完成或取消后再填入", "warn")
             return
         if self.s.get("hasRunningRun"):
@@ -324,7 +324,7 @@ class ChatWidgetsMixin:
         rt = self._cw_state(widget_id)
         m = self._motion()
         self.navigate("motion")
-        if m.get("executing") or m.get("preparing"):
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
             self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
             self.notify()
             return
@@ -562,7 +562,7 @@ class ChatWidgetsMixin:
     def chat_widget_visual_motion(self, test_id):
         m = self._motion()
         self.navigate("motion")
-        if m.get("executing") or m.get("preparing"):
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
             self.toast("当前有运动测试进行中", "暂不切换动作或模式", "warn")
             self.notify()
             return

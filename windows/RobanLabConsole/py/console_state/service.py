@@ -180,7 +180,8 @@ class ServiceMixin:
     def restart_local_server(self):
         if self.s.get("serverLaunching"):
             return
-        motion_exec = bool((self.s.get("motion") or {}).get("executing"))
+        motion_st = self.s.get("motion") or {}
+        motion_exec = bool(motion_st.get("executing") or motion_st.get("resetting"))
         if self.s.get("hasRunningRun") or self.s.get("fleetBusy") or motion_exec:
             self.toast("当前有任务正在运行", "请先等待任务结束或取消后再重启本地服务", "warn")
             return

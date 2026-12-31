@@ -2293,6 +2293,7 @@ def main():
     assert view.rootObject(), warnings
     # 执行中即使 prepared=None，页内与跨页全局取消按钮均必须可见，全局中止条 z >= 90 高于模态 Sheet，且 hasRunningRun=True
     st.s["motion"]["executing"] = True
+    st.s["motion"]["canceling"] = False
     st.s["motion"]["prepared"] = None
     st.s["motion"]["executingTestId"] = "CP-HEAD-SWEEP"
     st.notify()
@@ -2300,7 +2301,13 @@ def main():
     st.navigate("motion")
     QTest.qWait(180)
     cancel_btn = view.rootObject().findChild(QObject, "motionCancelBtn")
+    run_btn = view.rootObject().findChild(QObject, "motionRunBtn")
+    reset_btn = view.rootObject().findChild(QObject, "motionSafeResetBtn")
     assert cancel_btn is not None and cancel_btn.isVisible(), "执行中即使 prepared 为空，取消按钮也必须可见"
+    assert run_btn is not None and cancel_btn.parent() == run_btn.parent(), "停止按钮必须紧邻运行按钮位于同一操作行"
+    assert reset_btn is not None and reset_btn.parent() == run_btn.parent(), "安全复位按钮必须位于运行/停止按钮同排"
+    assert cancel_btn.property("enabled") is True, "执行中停止按钮必须可点击"
+    assert reset_btn.property("enabled") is False, "运行中安全复位按钮必须禁用，等待停稳后再确认复位"
     # 切换到知识库页面，打开模态 sourceDetailPopup 时跨页全局中止条仍居顶(Overlay.overlay, z=9999)且可真实鼠标点击触发取消
     st.navigate("kb")
     st.s["kbSourceDetail"] = {"layer": "K1", "query": "Roban 1.0", "items": [{"layer": "K1", "title": "Roban 1.0", "snippet": "测试弹窗"}], "relatedItems": [], "error": ""}
@@ -2344,6 +2351,177 @@ def main():
     st.s["motion"]["executingPlanId"] = None
     st.notify()
     assert st.s["hasRunningRun"] is False
+
+    # 停后安全复位回归：实机中止后弹出单次安全确认面板；未勾拦截；复位中允许随时停止；成功后清空待复位状态
+    st.navigate("motion")
+    st.s["motion"]["mode"] = "remote"
+    active_s = st.active_session()
+    prev_robot_ref = active_s.get("robot")
+    prev_robots_ref = list(active_s.get("robots") or [])
+    active_s["robot"] = {"host": "192.0.2.55", "user": "lemon", "port": 22, "alias": "robot-1"}
+    active_s["robots"] = [active_s["robot"]]
+    st._apply_exec_result(st.s["motion"], {
+        "executionId": "exec-stopped-1",
+        "testId": "CP-ARMS-FULL",
+        "mode": "remote",
+        "evaluation": {"verdict": "aborted", "triage": "insufficient_evidence", "reasons": []},
+        "result": {
+            "errors": ["CANCELLED"],
+            "stoppedSafely": True,
+            "cancelled": True,
+            "cancelState": "control_released",
+            "controlReleased": True,
+            "postState": {"status": "preReady", "masterId": 0, "maxInitOffsetDeg": 24.5},
+        },
+    }, [])
+    QTest.qWait(120)
+    assert st.s["motion"]["needsReset"] is True, "实机中止后必须提示待安全复位"
+    assert st.s["motion"]["resetPanelOpen"] is True and st.s["motion"]["resetConfirmed"] is False
+    reset_panel = view.rootObject().findChild(QObject, "motionResetPanel")
+    assert reset_panel is not None and reset_panel.isVisible(), "实机停机后必须展示停后安全复位确认卡片"
+    # 未勾选安全确认直接调 motion_reset 不得发出请求
+    st.api.calls.clear()
+    st.motion_reset()
+    assert not any(c[1] == "/api/motion/reset" for c in st.api.calls), "未勾选安全确认时不得发起 /api/motion/reset"
+    # 勾选安全确认但在综合体检执行中必须被互斥拦截
+    st.set_motion_ui("resetConfirmed", True)
+    st.s["activeInspectionMotion"] = {"executing": True, "mode": "remote", "motionPlanId": "insp-1"}
+    st.motion_reset()
+    assert not any(c[1] == "/api/motion/reset" for c in st.api.calls), "综合体检执行中不得并发发起安全复位"
+    st.s["activeInspectionMotion"] = None
+    # 模拟复位执行中：hasRunningRun=True，支持中途点击停止发送对应 resetPlanId
+    orig_post_r = st.api.post
+    orig_bg_r = st.bg
+    reset_jobs = []
+    def _reset_post(path, body=None, timeout=60):
+        st.api.calls.append(("POST", path, body))
+        if path == "/api/connect":
+            return {"ok": True}
+        if path == "/api/motion/reset":
+            return {
+                "ok": True,
+                "executionId": (body or {}).get("motionPlanId") or "reset-1",
+                "mode": "remote",
+                "stoppedSafely": True,
+                "alreadyAtInit": False,
+                "movedJointIds": [13, 14],
+                "result": {
+                    "errors": [],
+                    "stoppedSafely": True,
+                    "cancelled": False,
+                    "cancelState": None,
+                    "controlReleased": True,
+                    "alreadyAtInit": False,
+                    "movedJointIds": [13, 14],
+                    "postState": {"status": "preReady", "masterId": 0, "maxInitOffsetDeg": 0.2},
+                },
+            }
+        if path == "/api/motion/cancel":
+            return {"ok": True, "cancelled": True, "cancelState": "cancel_requested"}
+        return orig_post_r(path, body, timeout=timeout)
+    st.api.post = _reset_post
+    st.bg = lambda fn: reset_jobs.append(fn)
+    try:
+        st.motion_reset()
+        assert st.s["motion"]["resetting"] is True
+        assert st.s["hasRunningRun"] is True, "安全复位进行中 hasRunningRun 必须为 True"
+        assert st.s["motion"]["resetConfirmed"] is False, "单次安全确认发起后必须立即消费清空"
+        rplan_id = st.s["motion"]["resetPlanId"]
+        assert rplan_id, "安全复位必须分配可取消的 resetPlanId"
+        # 复位中途调用 motion_cancel 必须携带同一个 resetPlanId
+        st.motion_cancel()
+        assert len(reset_jobs) == 2
+        reset_jobs.pop(1)()  # 先跑 cancel 后台任务
+        assert any(c[1] == "/api/motion/cancel" and (c[2] or {}).get("motionPlanId") == rplan_id for c in st.api.calls), \
+            "复位中途点击停止必须向 /api/motion/cancel 发送本次 resetPlanId"
+        # 放行复位完成任务
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["resetting"] is False
+        assert st.s["motion"]["needsReset"] is False
+        assert st.s["motion"]["resetPanelOpen"] is False
+        assert st.s["hasRunningRun"] is False
+
+        # P1-7：残余偏差 >3° 时必须保留 needsReset=True 而不判为成功
+        reset_jobs.clear()
+        def _reset_post_incomplete(path, body=None, timeout=60):
+            if path == "/api/motion/reset":
+                return {
+                    "ok": True,
+                    "executionId": (body or {}).get("motionPlanId") or "reset-inc",
+                    "mode": "remote",
+                    "stoppedSafely": True,
+                    "alreadyAtInit": False,
+                    "movedJointIds": [13],
+                    "result": {
+                        "errors": ["RESET_INCOMPLETE_OFFSET"],
+                        "stoppedSafely": True,
+                        "resetReached": False,
+                        "cancelled": False,
+                        "controlReleased": True,
+                        "movedJointIds": [13],
+                        "postState": {"status": "preReady", "masterId": 0, "maxInitOffsetDeg": 6.5},
+                    },
+                }
+            return _reset_post(path, body, timeout=timeout)
+        st.api.post = _reset_post_incomplete
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["needsReset"] is True, "残余偏差 >3° 时必须保留 needsReset"
+        assert st.s["motion"]["resetPanelOpen"] is True
+
+        # P1-7 补齐：缺失 maxInitOffsetDeg（None）时不得误判复位成功
+        reset_jobs.clear()
+        def _reset_post_missing_off(path, body=None, timeout=60):
+            if path == "/api/motion/reset":
+                return {
+                    "ok": True,
+                    "executionId": (body or {}).get("motionPlanId") or "reset-no-off",
+                    "mode": "remote",
+                    "stoppedSafely": True,
+                    "alreadyAtInit": False,
+                    "movedJointIds": [13],
+                    "result": {
+                        "errors": [],
+                        "stoppedSafely": True,
+                        "cancelled": False,
+                        "controlReleased": True,
+                        "movedJointIds": [13],
+                        "postState": {"status": "preReady", "masterId": 0},
+                    },
+                }
+            return _reset_post(path, body, timeout=timeout)
+        st.api.post = _reset_post_missing_off
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["needsReset"] is True, "缺失实测残余偏差时不得误判复位成功"
+
+        # P2-8：复位进行中切换至另一会话，原复位回调只释放全局锁，不得覆盖新会话的 needsReset / resetResult
+        st.api.post = _reset_post
+        reset_jobs.clear()
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        assert st.s["motion"]["resetting"] is True
+        other_sess = st.create_session("另一台机器人会话", inherit_robot=False)
+        st.select_session(other_sess["id"])
+        assert st.s["motion"]["needsReset"] is False
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["resetting"] is False
+        assert st.s["hasRunningRun"] is False
+        assert st.s["motion"]["resetResult"] is None, "原会话复位结果不得串入切换后的新会话"
+        st.select_session(active_s["id"])
+        st.delete_session(other_sess["id"])
+    finally:
+        st.api.post = orig_post_r
+        st.bg = orig_bg_r
+        active_s["robot"] = prev_robot_ref
+        active_s["robots"] = prev_robots_ref
+        st.s["motion"]["mode"] = "simulate"
+        st.s["motion"]["resetResult"] = None
+        st.s["motion"]["needsReset"] = False
+        st.s["motion"]["resetPanelOpen"] = False
+        st.notify()
 
     # 切换隔离关节及全部 4 条隔离变更路径均必须作废旧 prepared 并复原 preview 为默认 3D 预演
     def _seed_prepared_with_custom_preview():
@@ -2847,6 +3025,11 @@ QtObject {
     assert "生成仿真预演计划" not in motion_qml and "生成实机预演计划" not in motion_qml
     assert "motionModeDebug" not in motion_qml and "debug_remote" not in motion_qml and "实机预览" not in motion_qml
     assert "motionRunConfirmCheck" in motion_qml and "motionRunBtn" in motion_qml
+    assert "motionCancelBtn" in motion_qml and "motionSafeResetBtn" in motion_qml
+    assert "motionResetConfirmCheck" in motion_qml and "motionResetConfirmBtn" in motion_qml
+    from server_launcher import BACKEND_WATCH_FILES
+    assert ("skills", "motion-run.js") in BACKEND_WATCH_FILES
+    assert ("tools", "motion_executor.py") in BACKEND_WATCH_FILES
     import re
     tiny_fonts = [int(x) for x in re.findall(r"font\.pixelSize:\s*(\d+)", motion_qml) if int(x) < 12]
     assert not tiny_fonts, f"MotionPage.qml 不得存在小于 12px 的字号：{tiny_fonts}"

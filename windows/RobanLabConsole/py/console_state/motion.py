@@ -1,6 +1,7 @@
 import math
 from PySide6.QtCore import QCoreApplication, QTimer, Slot
 from api import APIError
+from .shared import new_id
 
 _DEFAULT_STOP_PLAN = "按下硬件急停、断开机器人电源，或点击页面「立即取消运动」"
 
@@ -126,6 +127,26 @@ def motion_error_hint(code):
         return "超出限位或速度限制"
     if c.startswith("CANCELLED"):
         return "已取消"
+    if c.startswith("CONTROL_NOT_RELEASED"):
+        return "执行器已停止，但控制权尚未释放，请现场检查"
+    if c.startswith("RELEASE_FAILED"):
+        return "状态机释放未确认，请现场核对机器人状态"
+    if c.startswith("RESET_START_OUT_OF_RANGE"):
+        return "当前关节偏转超出安全复位机械限位，请现场人工辅助复位"
+    if c.startswith("RESET_LEG_DISABLED_CONFLICT"):
+        return "存在已隔离腿部关节且腿部偏离初始姿态，禁止自动分轴复位，请现场人工支撑后处置"
+    if c.startswith("RESET_LEG_CHAIN_VIOLATION"):
+        return "腿部姿态不符合闭链约束，已拦截自动复位，请现场人工确认后处置"
+    if c.startswith("RESET_INCOMPLETE_OFFSET"):
+        return "复位结束后关节仍偏离初始姿态超过 3°，请检查机械阻滞后重试"
+    if c.startswith("CLEARANCE_VIOLATION"):
+        return "复位路径未通过避碰净空校验，已阻止下发，请现场人工调整姿态"
+    if c.startswith("RESET_DURATION_EXCEEDED"):
+        return "复位行程耗时超出上限，请分步人工核对后再复位"
+    if c.startswith("INVALID_RESET_SPEED"):
+        return "复位速度参数超出允许范围（2–15°/s）"
+    if c.startswith("REMOTE_STOP_REQUIRES_SITE_CHECK"):
+        return "未能确认远端停止状态，请立即现场核对"
     if c.startswith("REMOTE_RESULT_UNKNOWN"):
         return "远端结果未知，请现场核对停止状态"
     return c
@@ -168,6 +189,11 @@ def slim_motion_record(rec):
             "cancelled": bool(result.get("cancelled")),
             "cancelState": result.get("cancelState"),
             "controlReleased": result.get("controlReleased"),
+            "postState": {
+                k: (result.get("postState") or {}).get(k)
+                for k in ("status", "masterId", "maxInitOffsetDeg")
+                if isinstance(result.get("postState"), dict) and k in (result.get("postState") or {})
+            } if isinstance(result.get("postState"), dict) else {},
         },
     }
 
@@ -690,6 +716,7 @@ class MotionMixin:
         m["prepareError"] = None
         m["prepareAlternatives"] = []
         m["runConfirmed"] = False
+        m["resetConfirmed"] = False
         if isinstance(m.get("preview"), dict) and m["preview"].get("prepared"):
             tid = m.get("selectedCaseId")
             cache = getattr(self, "_default_motion_preview_by_case", None)
@@ -859,7 +886,7 @@ class MotionMixin:
             nv = str(value or "simulate")
             if nv not in ("simulate", "remote"):
                 return
-            if m.get("executing") or m.get("preparing"):
+            if m.get("executing") or m.get("preparing") or m.get("resetting"):
                 return
             old_mode = str(m.get("mode") or "simulate")
             if nv == old_mode:
@@ -867,6 +894,8 @@ class MotionMixin:
             m["mode"] = nv
             self._invalidate_prepared(m)
             if nv == "simulate":
+                m["resetPanelOpen"] = False
+                m["resetConfirmed"] = False
                 if m.get("paramAutoClamped"):
                     m["params"] = {}
                     m["paramAutoClamped"] = False
@@ -878,6 +907,13 @@ class MotionMixin:
             m[key] = nv
         elif key == "runConfirmed":
             m["runConfirmed"] = bool(value)
+        elif key == "resetConfirmed":
+            m["resetConfirmed"] = bool(value)
+        elif key == "resetPanelOpen":
+            open_flag = bool(value)
+            m["resetPanelOpen"] = open_flag
+            if not open_flag:
+                m["resetConfirmed"] = False
         elif key in ("includeHead", "includeArms", "includeLegs", "saveToFleet"):
             m[key] = bool(value)
         elif key in ("paramAmplitude", "paramSpeed", "paramScale"):
@@ -1444,12 +1480,29 @@ class MotionMixin:
         res_block = (slim or {}).get("result") or {}
         m["cancelState"] = res_block.get("cancelState")
         m["observation"] = _empty_obs()
-        self.notify()
         ev = (slim or {}).get("evaluation") or {}
         cs = res_block.get("cancelState") or ""
         ctrl_rel = res_block.get("controlReleased")
         is_remote_rec = (slim or {}).get("mode") == "remote"
         errs = [str(x) for x in (res_block.get("errors") or []) if str(x or "").strip()]
+        post_st = res_block.get("postState") if isinstance(res_block.get("postState"), dict) else {}
+        post_offset = post_st.get("maxInitOffsetDeg")
+        if is_remote_rec:
+            m["lastPostOffsetDeg"] = post_offset
+            need_reset = bool(
+                res_block.get("cancelled")
+                or errs
+                or ctrl_rel is not True
+                or (isinstance(post_offset, (int, float)) and float(post_offset) > 1.0)
+            )
+            if need_reset:
+                m["needsReset"] = True
+                m["resetPanelOpen"] = True
+                m["resetConfirmed"] = False
+                m["resetError"] = None
+            else:
+                m["needsReset"] = False
+        self.notify()
         if cs == "stop_unconfirmed_check_on_site" or (is_remote_rec and ctrl_rel is None and not errs):
             self.toast("运动停止状态未知", "运动停止状态未知，请立即现场核对并按停止预案处置", "fail")
         elif ctrl_rel is False:
@@ -1479,8 +1532,8 @@ class MotionMixin:
         if bool((self.s.get("activeInspectionMotion") or {}).get("executing")):
             self.toast("综合体检运动进行中", "请先等待体检运动结束或点击顶部取消按钮", "warn")
             return
-        if m.get("executing") or m.get("preparing"):
-            self.toast("已有运动任务进行中", "请等待当前任务结束或点击立即取消", "warn")
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
+            self.toast("已有运动任务进行中", "请等待当前任务结束或点击停止运动", "warn")
             return
         if m.get("caseLoading") or m.get("paramsLoading"):
             self.toast("正在更新 3D 预演", "请等预演刷新完成后再运行", "warn")
@@ -1563,7 +1616,7 @@ class MotionMixin:
                         self.notify()
                         self.toast("会话或机器人连接已变更", "已取消本次运行，请核对当前设备后重新确认", "warn")
                         return
-                    if m.get("executing"):
+                    if m.get("executing") or m.get("resetting"):
                         m["preparing"] = False
                         self.notify()
                         return
@@ -1736,8 +1789,8 @@ class MotionMixin:
     @Slot()
     def motion_prepare(self):
         m = self._motion()
-        if m.get("executing") or m.get("preparing"):
-            self.toast("已有运动任务进行中", "请先等待完成或点击立即取消运动后再生成新计划", "warn")
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
+            self.toast("已有运动任务进行中", "请先等待完成或点击停止运动后再生成新计划", "warn")
             return
         test_id = m.get("selectedCaseId")
         if not test_id:
@@ -1784,7 +1837,7 @@ class MotionMixin:
                 def apply():
                     if pgen != getattr(self, "_motion_prep_gen", 0):
                         return
-                    if m.get("executing"):
+                    if m.get("executing") or m.get("resetting"):
                         m["preparing"] = False
                         self.notify()
                         return
@@ -1851,8 +1904,8 @@ class MotionMixin:
         if not isinstance(prepared, dict):
             self.toast("请先生成预演计划", "", "warn")
             return
-        if m.get("executing"):
-            self.toast("已有运动测试在执行", "请等待当前测试结束或点击立即取消", "warn")
+        if m.get("executing") or m.get("resetting"):
+            self.toast("已有运动任务进行中", "请等待当前任务结束或点击停止运动", "warn")
             return
         if m.get("preparing"):
             self.toast("正在生成新预演计划", "请等待新预演完成后再执行", "warn")
@@ -1970,11 +2023,20 @@ class MotionMixin:
     @Slot()
     def motion_cancel(self):
         m = self._motion()
-        if not m.get("executing") or m.get("canceling"):
+        is_resetting = bool(m.get("resetting"))
+        is_executing = bool(m.get("executing"))
+        if (not is_executing and not is_resetting) or m.get("canceling"):
             return
-        plan_id = m.get("executingPlanId") or ((m.get("prepared") or {}).get("motionPlanId"))
+        if is_resetting:
+            plan_id = m.get("resetPlanId")
+            active_sid = m.get("resetSessionId")
+            fallback_local_sid = m.get("resetLocalSessionId")
+        else:
+            plan_id = m.get("executingPlanId") or ((m.get("prepared") or {}).get("motionPlanId"))
+            active_sid = m.get("executingSessionId")
+            fallback_local_sid = None
         if not plan_id:
-            self.toast("当前没有可取消的运动计划", "", "warn")
+            self.toast("当前没有可停止的运动任务", "", "warn")
             return
         exec_gen = getattr(self, "_motion_exec_gen", 0)
         m["canceling"] = True
@@ -1982,44 +2044,242 @@ class MotionMixin:
 
         def work():
             try:
-                sid = m.get("executingSessionId") or self._motion_session_id()
+                sid = active_sid or (
+                    self._ensure_server_session_ready(fallback_local_sid) if fallback_local_sid else self._motion_session_id()
+                )
                 res = self.api.post("/api/motion/cancel", {
                     "sessionId": sid,
                     "motionPlanId": plan_id,
                 }, timeout=20)
                 cstate = res.get("cancelState") if isinstance(res, dict) else None
-                msg = (res.get("message") if isinstance(res, dict) else None) or "已发送取消信号，等待执行器停止"
+                msg = (res.get("message") if isinstance(res, dict) else None) or "已向机器人发送停止信号，正在原地停稳…"
 
                 def done(cs=cstate, text=msg):
                     # 防止迟到的取消响应覆盖已结束的执行终态或污染下一轮执行
-                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not m.get("executing") or m.get("executingPlanId") != plan_id:
+                    cur_plan = m.get("resetPlanId") if is_resetting else m.get("executingPlanId")
+                    still_active = bool(m.get("resetting")) if is_resetting else bool(m.get("executing"))
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not still_active or cur_plan != plan_id:
                         return
                     m["canceling"] = False
                     if cs:
                         m["cancelState"] = cs
                     self.notify()
                     tone = "fail" if cs == "stop_unconfirmed_check_on_site" else "warn"
-                    self.toast("运动取消请求已受理", text, tone)
+                    self.toast("已发送停止指令", text, tone)
 
                 self.ui(done)
             except APIError as e:
                 err = e.message
                 def fail_c(text=err):
-                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not m.get("executing") or m.get("executingPlanId") != plan_id:
+                    cur_plan = m.get("resetPlanId") if is_resetting else m.get("executingPlanId")
+                    still_active = bool(m.get("resetting")) if is_resetting else bool(m.get("executing"))
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not still_active or cur_plan != plan_id:
                         return
                     m["canceling"] = False
                     self.notify()
-                    self.toast("取消请求失败", text, "fail")
+                    self.toast("停止请求失败", text, "fail")
                 self.ui(fail_c)
             except Exception as e:
                 err = str(e)
                 def fail_c2(text=err):
-                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not m.get("executing") or m.get("executingPlanId") != plan_id:
+                    cur_plan = m.get("resetPlanId") if is_resetting else m.get("executingPlanId")
+                    still_active = bool(m.get("resetting")) if is_resetting else bool(m.get("executing"))
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0) or not still_active or cur_plan != plan_id:
                         return
                     m["canceling"] = False
                     self.notify()
-                    self.toast("取消请求失败", text, "fail")
+                    self.toast("停止请求失败", text, "fail")
                 self.ui(fail_c2)
+
+        self.bg(work)
+
+    @Slot()
+    def motion_open_reset_panel(self):
+        m = self._motion()
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
+            self.toast("请先停止当前运动", "待机器人停稳并确认现场安全后再复位", "warn")
+            return
+        m["resetPanelOpen"] = True
+        m["resetError"] = None
+        self.notify()
+
+    @Slot()
+    def motion_reset(self):
+        """停后单次安全确认并限速平滑复位至标准初始姿态（过程中可随时点击停止）。"""
+        m = self._motion()
+        if bool((self.s.get("activeInspectionMotion") or {}).get("executing")):
+            self.toast("综合体检运动进行中", "请先等待体检运动结束或点击顶部停止按钮", "warn")
+            return
+        if m.get("executing") or m.get("preparing") or m.get("resetting"):
+            self.toast("当前已有运动任务进行中", "请先停止当前运动并确认停稳后再复位", "warn")
+            return
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
+        robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
+        robot_key = self._session_robot_key(robot_snap)
+        has_robot = bool(sess and (sess.get("robot") or sess.get("robots")))
+        if not has_robot:
+            self.toast("尚未连接机器人", "请先连接机器人后再执行实机安全复位", "warn")
+            return
+        if m.get("resetConfirmed") is not True:
+            m["resetPanelOpen"] = True
+            self.notify()
+            self.toast("请先确认现场安全", "勾选安全复位确认后再执行限速回位", "warn")
+            return
+
+        joints_snap = sorted(set(int(x) for x in (m.get("selectedJoints") or [])))
+        reset_plan_id = new_id("reset")
+        self._stop_param_timer()
+        self._motion_exec_gen = getattr(self, "_motion_exec_gen", 0) + 1
+        exec_gen = self._motion_exec_gen
+        m["resetting"] = True
+        m["canceling"] = False
+        m["cancelState"] = None
+        m["resetPlanId"] = reset_plan_id
+        m["resetSessionId"] = None
+        m["resetLocalSessionId"] = local_sid
+        m["resetError"] = None
+        m["resetResult"] = None
+        m["resetConfirmed"] = False
+        m["executionKind"] = "remote"
+        self.notify()
+
+        def _is_same_target_session():
+            cur_sess = self.active_session() if hasattr(self, "active_session") else None
+            cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
+            return self.s.get("activeSessionID") == local_sid and self._session_robot_key(cur_robot) == robot_key
+
+        def work():
+            try:
+                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
+
+                def set_sid(s=sid):
+                    if exec_gen == getattr(self, "_motion_exec_gen", 0) and m.get("resetting"):
+                        m["resetSessionId"] = s
+                self.ui(set_sid)
+
+                res = self.api.post("/api/motion/reset", {
+                    "sessionId": sid,
+                    "mode": "remote",
+                    "confirm": True,
+                    "safetyConfirmed": True,
+                    "maxSpeedDegPerSec": 10,
+                    "disabledJointIds": joints_snap,
+                    "motionPlanId": reset_plan_id,
+                }, timeout=150)
+
+                def apply(data=res):
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                        return
+                    m["resetting"] = False
+                    m["canceling"] = False
+                    m["resetPlanId"] = None
+                    m["resetSessionId"] = None
+                    m["resetLocalSessionId"] = None
+                    m["executionKind"] = ""
+                    inner = (data.get("result") if isinstance(data, dict) else None) or {}
+                    errs = [str(x) for x in (inner.get("errors") or []) if str(x or "").strip()]
+                    cancelled = bool(inner.get("cancelled") or (data.get("cancelled") if isinstance(data, dict) else False))
+                    cs = inner.get("cancelState") or (data.get("cancelState") if isinstance(data, dict) else None)
+                    ctrl_rel = inner.get("controlReleased")
+                    stopped_ok = bool(inner.get("stoppedSafely"))
+                    already = bool(inner.get("alreadyAtInit") or (data.get("alreadyAtInit") if isinstance(data, dict) else False))
+                    moved = inner.get("movedJointIds") or (data.get("movedJointIds") if isinstance(data, dict) else []) or []
+                    post = inner.get("postState") if isinstance(inner.get("postState"), dict) else {}
+                    post_off = post.get("maxInitOffsetDeg")
+                    reset_reached = inner.get("resetReached")
+                    has_post_off = isinstance(post_off, (int, float)) and not isinstance(post_off, bool)
+                    offset_ok = has_post_off and float(post_off) <= 3.0 and (reset_reached is not False)
+                    if not offset_ok and not cancelled and "RESET_INCOMPLETE_OFFSET" not in errs:
+                        errs.append("RESET_INCOMPLETE_OFFSET")
+
+                    # P2-8：仅在仍处于原发起会话与同一台机器人时回写页面待复位状态，防止串会话覆盖
+                    same_target = _is_same_target_session()
+                    if same_target:
+                        m["lastPostOffsetDeg"] = post_off
+                        m["cancelState"] = cs
+                        m["resetResult"] = {
+                            "stoppedSafely": stopped_ok and offset_ok,
+                            "alreadyAtInit": already,
+                            "movedJointIds": list(moved),
+                            "errors": errs,
+                            "cancelled": cancelled,
+                            "cancelState": cs,
+                            "controlReleased": ctrl_rel,
+                            "maxInitOffsetDeg": post_off,
+                        }
+                    if cancelled:
+                        if same_target:
+                            m["needsReset"] = True
+                            m["resetPanelOpen"] = True
+                            m["resetError"] = None
+                        self.notify()
+                        if cs == "control_released" and ctrl_rel is True:
+                            self.toast("复位已停止", "机器人已原地停稳，确认安全后可继续复位", "warn")
+                        else:
+                            self.toast("复位停止状态未确认", "请立即现场核对机器人状态后再操作", "fail")
+                    elif errs or not stopped_ok or ctrl_rel is False or not offset_ok:
+                        hints = [motion_error_hint(x) for x in errs] if errs else ["未能确认安全复位完成，请现场核对"]
+                        if same_target:
+                            m["needsReset"] = True
+                            m["resetPanelOpen"] = True
+                            m["resetError"] = "；".join(hints)
+                        self.notify()
+                        self.toast("安全复位未完成", "；".join(hints), "fail")
+                    else:
+                        if same_target:
+                            m["needsReset"] = False
+                            m["resetPanelOpen"] = False
+                            m["resetConfirmed"] = False
+                            m["resetError"] = None
+                        self.notify()
+                        if already:
+                            self.toast("已在初始姿态", "各关节已在标准初始姿态范围内，无需移动", "ok")
+                        else:
+                            off_str = f"（最大残留偏差 {float(post_off):.1f}°）" if isinstance(post_off, (int, float)) else ""
+                            self.toast("已安全复位至初始姿态", f"已限速回位 {len(moved)} 个关节{off_str}", "ok")
+
+                self.ui(apply)
+            except APIError as e:
+                msg = e.message
+
+                def fail_api(err=msg):
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                        return
+                    m["resetting"] = False
+                    m["canceling"] = False
+                    m["resetPlanId"] = None
+                    m["resetSessionId"] = None
+                    m["resetLocalSessionId"] = None
+                    m["executionKind"] = ""
+                    if _is_same_target_session():
+                        m["needsReset"] = True
+                        m["resetPanelOpen"] = True
+                        m["resetError"] = err
+                    self.notify()
+                    self.toast("安全复位失败", err, "fail")
+
+                self.ui(fail_api)
+            except Exception as e:
+                msg = str(e)
+
+                def fail_other(err=msg):
+                    if exec_gen != getattr(self, "_motion_exec_gen", 0):
+                        return
+                    m["resetting"] = False
+                    m["canceling"] = False
+                    m["resetPlanId"] = None
+                    m["resetSessionId"] = None
+                    m["resetLocalSessionId"] = None
+                    m["executionKind"] = ""
+                    if _is_same_target_session():
+                        m["needsReset"] = True
+                        m["resetPanelOpen"] = True
+                        m["resetError"] = err
+                    self.notify()
+                    self.toast("安全复位失败", err, "fail")
+
+                self.ui(fail_other)
 
         self.bg(work)
 

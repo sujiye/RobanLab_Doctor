@@ -5,6 +5,7 @@ from __future__ import print_function
 import argparse
 import json
 import math
+import os
 import signal
 import sys
 import threading
@@ -327,7 +328,7 @@ def ros_run(p, out):
     out['timestampSource'] = 'monotonic_receipt_no_sensor_stamp'
 
     def guard():
-        check(not cancelled.is_set() and not rospy.is_shutdown(), 'CANCELLED')
+        check(not cancelled.is_set() and not _cancel_marker_present() and not rospy.is_shutdown(), 'CANCELLED')
         check(clock() < deadline, 'WATCHDOG')
 
     # rospy.wait_for_service does not bound the RPC itself.
@@ -385,6 +386,13 @@ def ros_run(p, out):
                         cur_status = 'unknown'
                     out['postState'] = dict(status=cur_status, masterId=0)
                     if prev_state == 'held' and cur_status == 'preReady':
+                        try:
+                            final_angles = cache()
+                            out['postState']['angles'] = final_angles
+                            max_final = max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+                            out['postState']['maxInitOffsetDeg'] = round(max_final, 2)
+                        except Exception:
+                            pass
                         out['stoppedSafely'] = True
                         ownership['state'] = 'released'
                     else:
@@ -420,7 +428,13 @@ def ros_run(p, out):
                     ownership['state'] = 'released'
                     if prev_state == 'held':
                         out['stoppedSafely'] = True
-                    out['postState']['angles'] = cache()
+                    final_angles = cache()
+                    out['postState']['angles'] = final_angles
+                    dis_set = set(d for d in (p.get('disabledJointIds') or []) if isinstance(d, int))
+                    out['postState']['maxInitOffsetDeg'] = round(
+                        max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in dis_set]),
+                        2
+                    )
                     break
                 except Exception as exc:
                     if attempt == 2:
@@ -474,6 +488,7 @@ def ros_run(p, out):
     timer.daemon = True
     timer.start()
     try:
+        guard()
         pre = out['preflight']
         pre.update(status=status().data, masterId=master())
         check(pre['status'] == 'preReady' and pre['masterId'] == 0, 'BUSY')
@@ -614,6 +629,526 @@ def ros_run(p, out):
         timer.cancel()
         cleanup()
         timer.join()
+        _cleanup_pid_file(p)
+        if _cancel_marker_present():
+            _cleanup_cancel_file()
+
+
+def _cleanup_pid_file(p):
+    pid_file = (p.get('pidFile') if isinstance(p, dict) else None) or os.environ.get('ROBAN_PIDFILE')
+    if not pid_file:
+        return
+    try:
+        if os.path.isfile(pid_file):
+            with open(pid_file) as f:
+                recorded = f.read().strip().split('|', 1)[0].strip()
+            if recorded == str(os.getpid()):
+                os.remove(pid_file)
+    except Exception:
+        pass
+
+
+def _cancel_marker_present():
+    cancel_file = os.environ.get('ROBAN_CANCELFILE')
+    if not cancel_file:
+        return False
+    try:
+        return os.path.isfile(cancel_file)
+    except Exception:
+        return False
+
+
+def _cleanup_cancel_file():
+    cancel_file = os.environ.get('ROBAN_CANCELFILE')
+    if not cancel_file:
+        return
+    try:
+        if os.path.isfile(cancel_file):
+            os.remove(cancel_file)
+    except Exception:
+        pass
+
+
+def _reset_axis_speed_cap(jid, req_speed):
+    # 腿部承重/悬空轴统一更柔和限速（<=8°/s），上肢与头部 <=12°/s，且绝不超过机械单轴峰值
+    region_cap = 8.0 if jid <= 12 else 12.0
+    return min(req_speed, region_cap, float(BOUNDS[jid - 1][2]))
+
+
+def _check_reset_leg_closed_chain(angles22, label_err='RESET_LEG_CHAIN_VIOLATION'):
+    q3, q4, q5 = angles22[2], angles22[3], angles22[4]
+    q9, q10, q11 = angles22[8], angles22[9], angles22[10]
+    check(abs(q3 + q4 - q5) <= 3.0 and abs(q9 + q10 - q11) <= 3.0, label_err)
+
+
+def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0):
+    check(isinstance(current_angles, list) and len(current_angles) == 22 and all(finite(x) for x in current_angles),
+          'INVALID_CACHE')
+    disabled = set()
+    for d in (disabled_ids or []):
+        check(isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 22, 'INVALID_DISABLED_JOINTS')
+        disabled.add(d)
+    req_speed = float(max_speed_deg_per_sec if max_speed_deg_per_sec is not None else 10.0)
+    check(finite(req_speed) and 2.0 <= req_speed <= 15.0, 'INVALID_RESET_SPEED')
+
+    # P0-2：存在已隔离腿部关节且腿部（含隔离轴本身）偏离初姿时，禁止自动分轴复位或误报已在初姿
+    disabled_legs = [d for d in disabled if d <= 12]
+    offset_disabled_legs = [d for d in disabled_legs if abs(current_angles[d - 1] - INIT[d - 1]) > 0.5]
+    moved_ids = [i for i in range(1, 23) if i not in disabled and abs(current_angles[i - 1] - INIT[i - 1]) > 0.5]
+    if offset_disabled_legs or (disabled_legs and any(i <= 12 for i in moved_ids)):
+        check(False, 'RESET_LEG_DISABLED_CONFLICT')
+
+    for i in moved_ids:
+        lo, hi, _ = BOUNDS[i - 1]
+        # P1-6：禁止下发超出机械边界的起点或目标角
+        check(lo <= current_angles[i - 1] <= hi, 'RESET_START_OUT_OF_RANGE')
+        check(lo <= INIT[i - 1] <= hi, 'LIMIT_EXCEEDED')
+    if not moved_ids:
+        return [], [], []
+
+    # 避碰分级回位：若上肢前举/屈肘偏离初姿 >5° 且肩外展处于外展净空侧，先回前举/屈肘，再收回肩外展，避免手臂扫擦躯干
+    hold_r_abd = (
+        14 in moved_ids
+        and current_angles[13] > INIT[13] + 3.0
+        and any(j in moved_ids and abs(current_angles[j - 1] - INIT[j - 1]) > 5.0 for j in (13, 15))
+    )
+    hold_l_abd = (
+        17 in moved_ids
+        and current_angles[16] < INIT[16] - 3.0
+        and any(j in moved_ids and abs(current_angles[j - 1] - INIT[j - 1]) > 5.0 for j in (16, 18))
+    )
+    stage_targets = []
+    if hold_r_abd or hold_l_abd:
+        s1 = dict((i, INIT[i - 1]) for i in moved_ids)
+        if hold_r_abd:
+            s1[14] = current_angles[13]
+        if hold_l_abd:
+            s1[17] = current_angles[16]
+        stage_targets.append(('arm_clearance_return', s1))
+        stage_targets.append(('shoulder_adduct_init', dict((i, INIT[i - 1]) for i in moved_ids)))
+    else:
+        stage_targets.append(('return_to_init', dict((i, INIT[i - 1]) for i in moved_ids)))
+
+    samples = []
+    stages_meta = []
+    cur_q = dict((i, float(current_angles[i - 1])) for i in moved_ids)
+    t_cursor = 0.0
+    dt = 0.02
+    has_leg_motion = any(i <= 12 for i in moved_ids)
+    start_leg_closed = False
+    if has_leg_motion:
+        start_leg_closed = (
+            abs(current_angles[2] + current_angles[3] - current_angles[4]) <= 3.0
+            and abs(current_angles[8] + current_angles[9] - current_angles[10]) <= 3.0
+        )
+
+    for label, tgt_q in stage_targets:
+        dur = 0.4
+        for i in moved_ids:
+            delta = abs(tgt_q[i] - cur_q[i])
+            if delta > 1e-6:
+                # 三次平滑插值 3s^2 - 2s^3 的峰值速度为 1.5 * delta / T，因此 T >= 1.5 * delta / v_max 可严格保证瞬时限速
+                dur = max(dur, 1.5 * delta / _reset_axis_speed_cap(i, req_speed))
+        steps = max(20, int(math.ceil(dur / dt)))
+        start_t = t_cursor
+        for k in range(steps + 1):
+            if k == 0 and samples:
+                continue
+            s = float(k) / float(steps)
+            u = 3.0 * s * s - 2.0 * s * s * s
+            t_val = round(start_t + k * dt, 4)
+            q_frame = {}
+            full_ang = list(current_angles)
+            for i in moved_ids:
+                val = cur_q[i] + (tgt_q[i] - cur_q[i]) * u
+                lo, hi, _ = BOUNDS[i - 1]
+                check(lo <= val <= hi, 'LIMIT_EXCEEDED')
+                q_frame[str(i)] = val
+                full_ang[i - 1] = val
+            if start_leg_closed:
+                _check_reset_leg_closed_chain(full_ang)
+            samples.append(dict(t=t_val, targets=q_frame))
+        reach_t = samples[-1]['t']
+        # 末段 0.2s 稳态保持
+        for h in range(1, 11):
+            t_val = round(reach_t + h * dt, 4)
+            q_frame = dict((str(i), tgt_q[i]) for i in moved_ids)
+            samples.append(dict(t=t_val, targets=q_frame))
+        t_cursor = samples[-1]['t']
+        stages_meta.append(dict(label=label, startSec=round(start_t, 3), reachSec=round(reach_t, 3), holdEndSec=round(t_cursor, 3)))
+        cur_q = dict(tgt_q)
+
+    check(t_cursor <= 90.0, 'RESET_DURATION_EXCEEDED')
+    # P1-6：在申请控制权前对整条复位轨迹执行完整 50Hz 避碰包络校验（双足间距与手-躯干净空）
+    check_envelope_clearance(current_angles, samples, moved_ids)
+    return moved_ids, samples, stages_meta
+
+
+def simulate_reset(p, out):
+    current = list(p.get('startAngles') or INIT)
+    disabled = p.get('disabledJointIds') or []
+    req_speed = float(p.get('maxSpeedDegPerSec', 10.0))
+    disabled_set = set(d for d in disabled if isinstance(d, int))
+    max_init = max([0.0] + [abs(current[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+    moved_ids, samples, stages_meta = _build_reset_stages(current, disabled, req_speed)
+    out['preflight'] = dict(status='preReady', masterId=0, angles=current, maxInitOffsetDeg=round(max_init, 2))
+    out['movedJointIds'] = moved_ids
+    out['resetStages'] = stages_meta
+    out['feedbackSource'] = 'simulated_reset'
+    if not moved_ids:
+        out['alreadyAtInit'] = True
+        out['stoppedSafely'] = True
+        out['postState'] = dict(status='preReady', masterId=0, angles=current, maxInitOffsetDeg=round(max_init, 2))
+        return
+    final_angles = list(current)
+    for s in samples:
+        out['targetSeries'].append(dict(t=s['t'], targets=s['targets']))
+        out['feedbackSeries'].append(dict(t=s['t'], ageMs=0, angles=dict(s['targets'])))
+        for k, v in s['targets'].items():
+            final_angles[int(k) - 1] = v
+    max_final = max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+    out['alreadyAtInit'] = False
+    out['stoppedSafely'] = True
+    out['resetReached'] = max_final <= 3.0
+    if max_final > 3.0:
+        out['errors'].append('RESET_INCOMPLETE_OFFSET')
+    out['postState'] = dict(status='preReady', masterId=0, angles=final_angles, maxInitOffsetDeg=round(max_final, 2))
+
+
+def ros_reset(p, out):
+    import rospy
+    import bodyhub.srv as srv
+    from bodyhub.msg import ServoPositionAngle
+    from sensor_msgs.msg import JointState
+    root = '/MediumSize/BodyHub/'
+    timeout_sec = min(120.0, max(25.0, float(p.get('timeoutSec', 95.0))))
+    deadline = clock() + timeout_sec
+    cancelled = threading.Event()
+    acquired = threading.Event()
+    ownership = dict(state='idle')
+    lock = threading.RLock()
+    streaming = threading.Event()
+    moved_ids_ref = [[]]
+    out['feedbackSource'] = 'ServoPositions_topic'
+    out['cacheSource'] = 'GetJointAngle_cache'
+    out['independentMeasurement'] = False
+    out['timestampSource'] = 'monotonic_receipt_no_sensor_stamp'
+
+    def guard():
+        check(not cancelled.is_set() and not _cancel_marker_present() and not rospy.is_shutdown(), 'CANCELLED')
+        check(clock() < deadline, 'WATCHDOG')
+
+    def call(name, typ, *args):
+        result = []
+
+        def rpc():
+            try:
+                rospy.wait_for_service(root + name, timeout=.5)
+                result.append(rospy.ServiceProxy(root + name, typ)(*args))
+            except Exception as exc:
+                result.append(exc)
+        thread = threading.Thread(target=rpc)
+        thread.daemon = True
+        thread.start()
+        thread.join(6 if name == 'StateJump' else 2)
+        check(result, 'RPC_TIMEOUT_' + name)
+        if isinstance(result[0], Exception):
+            raise result[0]
+        return result[0]
+
+    def master():
+        return call('GetMasterID', srv.SrvTLSstring, 'get').data
+
+    def status():
+        return call('GetStatus', srv.SrvString, 'get')
+
+    def cache():
+        data = list(call('GetJointAngle', srv.SrvServoAllRead, list(range(1, 23)), 22).getData)
+        check(len(data) == 22 and all(finite(x) for x in data), 'INVALID_CACHE')
+        return data
+
+    def jump(op):
+        return call('StateJump', srv.SrvState, 98, op).stateRes
+
+    disabled = list(p.get('disabledJointIds') or [])
+    disabled_set = set(d for d in disabled if isinstance(d, int))
+
+    def cleanup():
+        streaming.clear()
+        with lock:
+            if not acquired.is_set() and ownership['state'] not in ('acquiring', 'partial_acquire', 'held'):
+                return
+            prev_state = ownership['state']
+            acquired.clear()
+            try:
+                cur_master = master()
+            except Exception as exc:
+                out['errors'].append('CLEANUP_MASTER_CHECK: ' + str(exc))
+                ownership['state'] = 'unknown'
+                return
+            if cur_master != 98:
+                if cur_master == 0:
+                    try:
+                        cur_status = status().data
+                    except Exception:
+                        cur_status = 'unknown'
+                    out['postState'] = dict(status=cur_status, masterId=0)
+                    if prev_state == 'held' and cur_status == 'preReady':
+                        try:
+                            final_angles = cache()
+                            out['postState']['angles'] = final_angles
+                            max_final = max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+                            out['postState']['maxInitOffsetDeg'] = round(max_final, 2)
+                        except Exception:
+                            pass
+                        out['stoppedSafely'] = True
+                        ownership['state'] = 'released'
+                    else:
+                        ownership['state'] = 'idle'
+                else:
+                    ownership['state'] = 'lost'
+                    out['postState'] = dict(status='unknown', masterId=cur_master)
+                    out['errors'].append('CONTROL_LOST_SKIP_RESET: masterId=' + str(cur_master))
+                return
+            if prev_state == 'held':
+                for attempt in range(3):
+                    try:
+                        if master() != 98:
+                            ownership['state'] = 'lost'
+                            out['errors'].append('CONTROL_LOST_BEFORE_STOP')
+                            return
+                        jump('stop')
+                        break
+                    except Exception as exc:
+                        if attempt == 2:
+                            out['errors'].append('STOP: ' + str(exc))
+                        else:
+                            time.sleep(.3)
+            for attempt in range(3):
+                try:
+                    if master() != 98:
+                        ownership['state'] = 'lost'
+                        out['errors'].append('CONTROL_LOST_BEFORE_RESET')
+                        return
+                    reset = jump('reset')
+                    out['postState'] = dict(status=status().data, masterId=master())
+                    check(reset == 21 and out['postState'] == dict(status='preReady', masterId=0), 'RELEASE_FAILED')
+                    ownership['state'] = 'released'
+                    if prev_state == 'held':
+                        out['stoppedSafely'] = True
+                    final_angles = cache()
+                    out['postState']['angles'] = final_angles
+                    max_final = max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+                    out['postState']['maxInitOffsetDeg'] = round(max_final, 2)
+                    break
+                except Exception as exc:
+                    if attempt == 2:
+                        out['errors'].append('RESET_OR_VERIFY: ' + str(exc))
+                    else:
+                        time.sleep(.3)
+
+    def receive(msg):
+        ids = moved_ids_ref[0]
+        if streaming.is_set() and ids and len(msg.angle) == 22 and all(finite(x) for x in msg.angle):
+            frame = dict(t=clock() - epoch, ageMs=0, angles=dict((str(i), msg.angle[i - 1]) for i in ids))
+            out['feedbackSeries'].append(frame)
+
+    def interrupt(signum, frame):
+        cancelled.set()
+
+    for sig in [signal.SIGINT, signal.SIGTERM] + ([signal.SIGHUP] if hasattr(signal, 'SIGHUP') else []):
+        signal.signal(sig, interrupt)
+    rospy.init_node('roban_motion_reset', anonymous=True, disable_signals=True)
+    rospy.on_shutdown(cleanup)
+    pub = rospy.Publisher(root + 'jointControl', JointState, queue_size=1)
+    sub = rospy.Subscriber(root + 'ServoPositions', ServoPositionAngle, receive, queue_size=1)
+
+    def watchdog():
+        cancelled.set()
+        out['errors'].append('WATCHDOG')
+        cleanup()
+
+    timer = threading.Timer(max(0, deadline - clock()), watchdog)
+    timer.daemon = True
+    timer.start()
+    epoch = clock()
+    try:
+        guard()
+        pre = out['preflight']
+        cur_status = status().data
+        cur_master = master()
+        pre.update(status=cur_status, masterId=cur_master)
+        # 若此前异常中断残留本工具主控 98，先就地 stop->reset 释放并触发 ReadJointValue 刷新；
+        # 若已在 preReady/master=0，做一次短暂控制读 setStatus->reset 确保 GetJointAngle 为真实舵机角度，绝不抢占其他主控
+        if cur_master == 98:
+            with lock:
+                guard()
+                ownership['state'] = 'held'
+                acquired.set()
+            cleanup()
+            check(ownership['state'] == 'released', 'RELEASE_FAILED')
+            out['stoppedSafely'] = False
+        elif cur_master == 0 and cur_status == 'preReady':
+            with lock:
+                guard()
+                ownership['state'] = 'acquiring'
+                jr = jump('setStatus')
+                cm = master()
+                if jr == 22 and cm == 98:
+                    ownership['state'] = 'held'
+                    acquired.set()
+                elif cm == 98:
+                    ownership['state'] = 'partial_acquire'
+                else:
+                    ownership['state'] = 'lost'
+                check(jr == 22 and cm == 98, 'ACQUIRE_FAILED')
+            cleanup()
+            check(ownership['state'] == 'released', 'RELEASE_FAILED')
+            out['stoppedSafely'] = False
+        else:
+            check(False, 'BUSY')
+
+        # 绝不清除 cancelled 事件，避免吞掉刷新期间到达的停止信号
+        guard()
+        ownership['state'] = 'idle'
+        pre.update(status=status().data, masterId=master())
+        check(pre['status'] == 'preReady' and pre['masterId'] == 0, 'BUSY')
+
+        temps = call('PresentTemperature', srv.SrvPresentTemperature).presentTemperature
+        check(len(temps) == 22 and any(t > 0 for t in temps), 'INVALID_TEMPERATURE')
+        pre['maxTemperature'] = max(temps)
+        pre['zeroTempIds'] = [i + 1 for i, t in enumerate(temps) if t <= 0]
+        check(max(temps) < 70, 'OVER_TEMP')
+
+        while not pub.get_num_connections() or not sub.get_num_connections():
+            guard()
+            time.sleep(.02)
+
+        current_angles = cache()
+        req_speed = float(p.get('maxSpeedDegPerSec', 10.0))
+        moved_ids, samples, stages_meta = _build_reset_stages(current_angles, disabled, req_speed)
+        moved_ids_ref[0] = moved_ids
+        max_init = max([0.0] + [abs(current_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
+        pre['angles'] = current_angles
+        pre['maxInitOffsetDeg'] = round(max_init, 2)
+        out['movedJointIds'] = moved_ids
+        out['resetStages'] = stages_meta
+
+        if not moved_ids:
+            out['alreadyAtInit'] = True
+            out['stoppedSafely'] = True
+            out['resetReached'] = True
+            out['postState'] = dict(status='preReady', masterId=0, angles=current_angles, maxInitOffsetDeg=round(max_init, 2))
+            return
+
+        current_st = status()
+        has_head_queue_srv = True
+        if hasattr(rospy, 'get_master'):
+            try:
+                code, _, state = rospy.get_master().getSystemState()
+                if code == 1 and isinstance(state, (list, tuple)) and len(state) >= 3:
+                    srv_names = set(item[0] for item in state[2] if item)
+                    has_head_queue_srv = (root + 'GetHeadQueueSize') in srv_names
+            except Exception:
+                has_head_queue_srv = True
+        head_queue_zero = (
+            call('GetHeadQueueSize', srv.SrvString, 'get_head_status').poseQueueSize == 0
+            if has_head_queue_srv else True
+        )
+        check(current_st.data == 'preReady' and master() == 0 and
+              current_st.jointQueueSize == 0 and current_st.poseQueueSize == 0 and
+              head_queue_zero, 'BUSY')
+
+        with lock:
+            guard()
+            ownership['state'] = 'acquiring'
+            jump_res = jump('setStatus')
+            cur_master = master()
+            if jump_res == 22 and cur_master == 98:
+                ownership['state'] = 'held'
+                acquired.set()
+            elif cur_master == 98:
+                ownership['state'] = 'partial_acquire'
+            else:
+                ownership['state'] = 'lost'
+            check(jump_res == 22 and cur_master == 98, 'ACQUIRE_FAILED')
+
+        epoch = start_epoch(out)
+        streaming.set()
+        for n, s in enumerate(samples):
+            if n % 25 == 0:
+                st_now = status()
+                check(st_now.data in ('ready', 'running', 'pause') and st_now.jointQueueSize < 12, 'CONTROL_LOST')
+            due = epoch + s['t']
+            if n:
+                previous = out['targetSeries'][-1]
+                min_dt = max(
+                    abs(q - previous['targets'][k]) / _reset_axis_speed_cap(int(k), req_speed)
+                    for k, q in s['targets'].items()
+                )
+                due = max(due, epoch + previous['t'] + min_dt)
+            cur_master = master()
+            with lock:
+                guard()
+                if cur_master != 98:
+                    ownership['state'] = 'lost'
+                    acquired.clear()
+                    check(False, 'CONTROL_LOST')
+            wait = due - clock()
+            if wait > 0:
+                time.sleep(wait)
+            guard()
+            elapsed = clock() - epoch
+            check(pub.get_num_connections(), 'PUBLISHER_DISCONNECTED')
+            check(elapsed - s['t'] < .25, 'STREAM_LATE')
+            feedback = out['feedbackSeries']
+            if elapsed > .25:
+                check(elapsed - (feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
+            values = [s['targets'][str(i)] for i in moved_ids]
+            msg = JointState(name=list(map(str, moved_ids + [98])), position=values)
+            with lock:
+                guard()
+                pub.publish(msg)
+            out['targetSeries'].append(dict(t=elapsed, targets=s['targets']))
+        while True:
+            guard()
+            feedback = out['feedbackSeries']
+            check(clock() - epoch - (feedback[-1]['t'] if feedback else 0) <= .35, 'FEEDBACK_TIMEOUT')
+            if not status().jointQueueSize:
+                break
+            time.sleep(.01)
+        out['alreadyAtInit'] = False
+        check(master() == 98 and feedback and clock() - epoch - feedback[-1]['t'] <= .35, 'FEEDBACK_TIMEOUT')
+        tail_frames = [f for f in feedback if f['t'] >= max(0.0, feedback[-1]['t'] - 0.2)]
+        if tail_frames:
+            tail_max_err = max(
+                abs(f['angles'][str(i)] - INIT[i - 1])
+                for f in tail_frames
+                for i in moved_ids
+                if str(i) in f['angles']
+            )
+            out['tailMaxOffsetDeg'] = round(tail_max_err, 2)
+    finally:
+        timer.cancel()
+        cleanup()
+        timer.join()
+        _cleanup_pid_file(p)
+        if not out['errors'] and out.get('stoppedSafely') is True:
+            post_off = (out.get('postState') or {}).get('maxInitOffsetDeg')
+            tail_off = out.get('tailMaxOffsetDeg')
+            has_post = isinstance(post_off, (int, float)) and not isinstance(post_off, bool)
+            has_tail = isinstance(tail_off, (int, float)) and not isinstance(tail_off, bool)
+            reached = (
+                has_post and float(post_off) <= 3.0
+                and (out.get('alreadyAtInit') is True or (has_tail and float(tail_off) <= 3.0))
+            )
+            out['resetReached'] = reached
+            if not reached:
+                out['errors'].append('RESET_INCOMPLETE_OFFSET')
+        else:
+            out.setdefault('resetReached', False)
+        if _cancel_marker_present():
+            _cleanup_cancel_file()
 
 
 def main():
@@ -621,7 +1156,10 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--simulate', action='store_true')
     mode.add_argument('--ros', action='store_true')
+    mode.add_argument('--ros-reset', action='store_true')
+    mode.add_argument('--simulate-reset', action='store_true')
     parser.add_argument('--plan')
+    parser.add_argument('--execution-id', default='')
     parser.add_argument('--fault', default='normal', choices=['normal', 'tracking_lag', 'stuck_joint',
                         'overshoot', 'stale_feedback', 'precondition_busy', 'over_temp', 'torso_tilt'])
     args = parser.parse_args()
@@ -638,12 +1176,20 @@ def main():
                 p = json.load(stream)
         else:
             p = json.load(sys.stdin)
-        validate(p)
-        out.update(executionId=p['executionId'], testId=p['testId'], version=p['version'])
-        if args.simulate:
-            simulate(p, out, args.fault)
+        if args.ros_reset or args.simulate_reset:
+            out.update(executionId=p.get('executionId') or '', testId='MOTION-RESET', version=1,
+                       movedJointIds=[], resetStages=[], alreadyAtInit=False)
+            if args.simulate_reset:
+                simulate_reset(p, out)
+            else:
+                ros_reset(p, out)
         else:
-            ros_run(p, out)
+            validate(p)
+            out.update(executionId=p['executionId'], testId=p['testId'], version=p['version'])
+            if args.simulate:
+                simulate(p, out, args.fault)
+            else:
+                ros_run(p, out)
     except Exception as exc:
         out['errors'].append(str(exc))
     out.setdefault('durationMs', int((clock()-begin)*1000))

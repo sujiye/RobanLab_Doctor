@@ -14,11 +14,12 @@ Rectangle {
     readonly property real sidebarWidth: root.sidebarCollapsed ? 0 : (root.width < 1120 ? 252 : 280)
     readonly property bool showInspector: root.st.route === "chat" && root.st.inspectorVisible === true
     readonly property bool inspectorOverlay: root.showInspector && (root.width - root.sidebarWidth) < 1220
-    readonly property bool motionExecuting: !!(root.st.motion && root.st.motion.executing === true)
+    readonly property bool motionResetting: !!(root.st.motion && root.st.motion.resetting === true)
+    readonly property bool motionExecuting: !!(root.st.motion && (root.st.motion.executing === true || root.st.motion.resetting === true))
     readonly property var activeInspectionMotion: (root.st.activeInspectionMotion && typeof root.st.activeInspectionMotion === "object") ? root.st.activeInspectionMotion : null
     readonly property bool inspectionMotionExecuting: !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true)
     readonly property bool inspectionIsReal: root.inspectionMotionExecuting && (root.activeInspectionMotion && root.activeInspectionMotion.mode === "remote")
-    readonly property bool motionIsReal: root.motionExecuting && !!(root.st.motion && root.st.motion.executionKind === "remote")
+    readonly property bool motionIsReal: root.motionExecuting && !!(root.st.motion && (root.st.motion.executionKind === "remote" || root.st.motion.resetting === true))
     // 若存在实机综合体检，全局紧急取消条始终优先绑定实机任务
     readonly property bool bannerShowsInspection: root.inspectionMotionExecuting && (!root.motionExecuting || (root.inspectionIsReal && !root.motionIsReal))
     readonly property bool anyMotionExecuting: root.motionExecuting || root.inspectionMotionExecuting
@@ -75,9 +76,13 @@ Rectangle {
                                 : (am.cancelState === "cancel_failed" ? " · 取消未确认，请再次点击重试" : "");
                             return prefix + label + cancelTail;
                         }
+                        if (root.motionResetting) {
+                            return "安全复位进行中：正在限速回位至初始姿态"
+                                + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在停止，等待原地停稳…" : "");
+                        }
                         return "运动测试运行中："
                               + ((root.st.motion && root.st.motion.executingTestId) ? String(root.st.motion.executingTestId) : "当前动作")
-                              + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在取消，等待停止…" : "");
+                              + ((root.st.motion && root.st.motion.cancelState === "cancel_requested") ? " · 正在停止，等待原地停稳…" : "");
                     }
                     color: pal.text
                     font.pixelSize: 14
@@ -114,15 +119,15 @@ Rectangle {
                             if (root.activeInspectionMotion && root.activeInspectionMotion.cancelState === "cancel_failed") return "重试取消运动";
                             return "立即取消运动";
                         }
-                        return (root.st.motion && root.st.motion.canceling === true) ? "正在中止…" : "立即取消运动";
+                        return (root.st.motion && root.st.motion.canceling === true) ? "正在停止…" : "停止运动";
                     }
                     kind: "danger"
-                    iconName: "xmark.circle"
+                    iconName: "stop.circle"
                     enabled: {
                         if (root.bannerShowsInspection) {
                             return !!(root.activeInspectionMotion && root.activeInspectionMotion.executing === true && root.activeInspectionMotion.canceling !== true);
                         }
-                        return !!(root.st.motion && root.st.motion.executing === true && root.st.motion.canceling !== true);
+                        return !!(root.st.motion && (root.st.motion.executing === true || root.st.motion.resetting === true) && root.st.motion.canceling !== true);
                     }
                     onClicked: {
                         if (root.bannerShowsInspection) {

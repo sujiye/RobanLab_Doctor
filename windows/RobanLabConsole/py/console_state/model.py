@@ -373,7 +373,7 @@ class ModelMixin:
             params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
             m = self._motion()
             self.navigate("motion")
-            if m.get("executing") or m.get("preparing"):
+            if m.get("executing") or m.get("preparing") or m.get("resetting"):
                 self.toast("当前有运动测试运行中", "请先等待完成或取消后再应用提案", "warn")
                 return
             mode = params.get("mode") or proposal.get("mode")
@@ -387,7 +387,7 @@ class ModelMixin:
             params = proposal.get("params") if isinstance(proposal.get("params"), dict) else proposal
             m = self._motion()
             self.navigate("motion")
-            if m.get("executing") or m.get("preparing"):
+            if m.get("executing") or m.get("preparing") or m.get("resetting"):
                 self.toast("当前有运动测试运行中", "请先等待完成或取消后再应用故障申报", "warn")
                 return
             support = params.get("supportMode") or proposal.get("supportMode")

@@ -406,6 +406,74 @@ async function handleMotion(req, res, url) {
     });
   }
 
+  if (req.method === 'POST' && action === 'reset') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    const mode = body.mode || 'remote';
+    if (!['remote', 'simulate'].includes(mode)) {
+      throw Object.assign(new Error('INVALID_MODE'), { statusCode: 400, code: 'INVALID_MODE' });
+    }
+    const fleetRobot = resolveMotionRobot(session, body, { strictSessionHost: mode === 'remote' });
+    const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
+    if (body.faultConfirmationId) {
+      resolveActiveConfirmation(session, fleetRobot, String(body.faultConfirmationId).trim(), targetRobotId);
+    }
+    if (mode === 'remote' && !(session.robot && session.robot.host)) {
+      throw Object.assign(new Error('尚未连接机器人，无法执行实机复位'), {
+        statusCode: 409,
+        code: 'ROBOT_NOT_CONNECTED'
+      });
+    }
+    if (body.confirm !== true || body.safetyConfirmed !== true) {
+      throw Object.assign(new Error('执行安全复位前必须确认机器人已停止且现场安全'), {
+        statusCode: 428,
+        code: 'RESET_CONFIRM_REQUIRED'
+      });
+    }
+    if (activity.motionBusy || activeRunsByKey.size > 0) {
+      throw Object.assign(Error('RUN_IN_PROGRESS'), { statusCode: 409, code: 'RUN_IN_PROGRESS' });
+    }
+    const rawPlanId = String(body.motionPlanId || '').trim();
+    const resetPlanId = /^[A-Za-z0-9_-]{4,80}$/.test(rawPlanId)
+      ? rawPlanId
+      : `reset-${crypto.randomBytes(6).toString('hex')}`;
+    const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds);
+    const ctx = {
+      ...makeCodeCtx(session, 'remote', { skipLockCheck: true }),
+      disabledJointIds: mergedDisabled
+    };
+    const abortController = new AbortController();
+    ctx.signal = abortController.signal;
+    activity.motionBusy = true;
+    activity.activeMotionAbort = abortController;
+    activity.activeMotion = {
+      motionPlanId: resetPlanId,
+      testId: 'MOTION-RESET',
+      mode,
+      sessionId: session.id,
+      startedAt: Date.now(),
+      isReset: true
+    };
+    try {
+      const record = await motion.reset(ctx, {
+        mode,
+        confirm: true,
+        safetyConfirmed: true,
+        maxSpeedDegPerSec: body.maxSpeedDegPerSec,
+        disabledJointIds: mergedDisabled,
+        executionId: resetPlanId,
+        startAngles: body.startAngles,
+        signal: abortController.signal
+      });
+      return reply({ ...record, motionPlanId: resetPlanId });
+    } finally {
+      activity.motionBusy = false;
+      activity.activeMotion = null;
+      activity.activeMotionAbort = null;
+      notifyRunSlot();
+    }
+  }
+
   if (req.method === 'POST' && ['prepare', 'execute', 'observe'].includes(action)) {
     const body = await readJson(req);
     const session = getSession(body.sessionId);

@@ -277,6 +277,9 @@ class AppState(
             "executionKind": "",
             "executingPlanId": None, "executingSessionId": None, "executingTestId": None,
             "executeError": None, "record": None,
+            "resetting": False, "needsReset": False, "resetPanelOpen": False,
+            "resetConfirmed": False, "resetError": None, "resetResult": None,
+            "resetPlanId": None, "resetSessionId": None, "lastPostOffsetDeg": None,
             "executions": [], "persistedExecutions": [],
             "observing": False, "observeError": None,
             "observation": {
@@ -395,7 +398,7 @@ class AppState(
         runs = s.get("runs", {})
         running = next((r for r in runs.values() if r.get("status") == "running"), None)
         motion_st = s.get("motion") or {}
-        motion_busy = bool(motion_st.get("executing") or motion_st.get("preparing"))
+        motion_busy = bool(motion_st.get("executing") or motion_st.get("preparing") or motion_st.get("resetting"))
         insp_exec = bool((s.get("activeInspectionMotion") or {}).get("executing"))
         s["activeSession"] = active
         s["hasRunningRun"] = (running is not None) or motion_busy or insp_exec

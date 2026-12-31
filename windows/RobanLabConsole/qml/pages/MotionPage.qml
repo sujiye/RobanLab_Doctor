@@ -22,7 +22,10 @@ Item {
     readonly property string modeKey: m.mode || "simulate"
     readonly property bool isRemoteMode: modeKey === "remote"
     readonly property bool isSimMode: modeKey === "simulate"
-    readonly property bool isBusy: m.executing === true || m.preparing === true
+    readonly property bool isResetting: m.resetting === true
+    readonly property bool isBusy: m.executing === true || m.preparing === true || m.resetting === true
+    readonly property bool canStopNow: (m.executing === true || m.resetting === true) && m.canceling !== true
+    readonly property bool showResetPanel: root.isRemoteMode && !root.isBusy && (m.resetPanelOpen === true || m.needsReset === true)
     readonly property var displayRecord: m.record || null
     readonly property var displayObs: m.observation || ({})
 
@@ -316,6 +319,14 @@ Item {
         if (c.indexOf("BUSY") === 0) return "BodyHub 忙或未处于空闲状态";
         if (c.indexOf("DISABLED_JOINT_OFFSET") === 0) return "隔离关节偏转超出容差";
         if (c.indexOf("LIMIT_EXCEEDED") === 0) return "超出限位或速度限制";
+        if (c.indexOf("CONTROL_NOT_RELEASED") === 0) return "执行器已停止，但控制权尚未释放，请现场检查";
+        if (c.indexOf("RELEASE_FAILED") === 0) return "状态机释放未确认，请现场核对机器人状态";
+        if (c.indexOf("RESET_START_OUT_OF_RANGE") === 0) return "当前关节偏转超出安全复位机械限位，请人工辅助复位";
+        if (c.indexOf("RESET_LEG_DISABLED_CONFLICT") === 0) return "存在已隔离腿部关节且腿部偏离初姿，禁止自动分轴复位";
+        if (c.indexOf("RESET_LEG_CHAIN_VIOLATION") === 0) return "腿部姿态不符合闭链约束，请现场人工确认后处置";
+        if (c.indexOf("RESET_INCOMPLETE_OFFSET") === 0) return "复位后仍有大于 3° 偏差，请检查阻滞后重试";
+        if (c.indexOf("CLEARANCE_VIOLATION") === 0) return "复位路径未通过避碰净空校验，请人工调整姿态";
+        if (c.indexOf("REMOTE_STOP_REQUIRES_SITE_CHECK") === 0) return "未能确认远端停止状态，请立即现场核对";
         if (c.indexOf("REMOTE_RESULT_UNKNOWN") === 0) return "远端结果未知，请现场核对停止状态";
         return c;
     }
@@ -327,9 +338,13 @@ Item {
         if (root.isRemoteMode) return root.robotConnected && root.m.runConfirmed === true;
         return false;
     }
+    function canResetNow() {
+        return root.isRemoteMode && root.robotConnected && !root.isBusy && root.m.resetConfirmed === true;
+    }
     function runButtonText() {
         if (root.m.preparing === true) return "正在准备轨迹…";
         if (root.m.executing === true) return "运行中…";
+        if (root.isResetting) return "复位进行中…";
         if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新预演…";
         if (root.isSimMode) return "运行仿真";
         return root.currentNeedsSuspension() ? "运行悬空测试" : "运行实机测试";
@@ -596,48 +611,6 @@ Item {
                                         kind: root.robotConnected ? "secondary" : "primary"
                                         iconName: "wifi"
                                         onClicked: app.open_connect()
-                                    }
-                                }
-                            }
-
-                            // 执行中常驻进度与取消条（任何时候都可见）
-                            Rectangle {
-                                visible: root.m.executing === true
-                                Layout.fillWidth: true
-                                implicitHeight: execBannerCol.implicitHeight + 20
-                                radius: 8
-                                color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.10)
-                                border.width: 1
-                                border.color: pal.red
-                                ColumnLayout {
-                                    id: execBannerCol
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.margins: 10
-                                    spacing: 8
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Spinner { size: 13; color: pal.red }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: "正在执行："
-                                                + (root.m.executingTestId ? OverviewData.caseShortTitle(root.m.executingTestId) + "（" + root.m.executingTestId + "）" : "当前动作")
-                                                + (root.m.cancelState === "cancel_requested" ? " · 正在取消，等待停止…" : "")
-                                            color: pal.text
-                                            font.pixelSize: 14
-                                            font.weight: Font.DemiBold
-                                            wrapMode: Text.Wrap
-                                        }
-                                        Btn {
-                                            objectName: "motionCancelBtn"
-                                            text: root.m.canceling === true ? "正在中止…" : "立即取消运动"
-                                            kind: "danger"
-                                            iconName: "xmark.circle"
-                                            enabled: root.m.executing === true && root.m.canceling !== true
-                                            onClicked: app.motion_cancel()
-                                        }
                                     }
                                 }
                             }
@@ -1526,7 +1499,7 @@ Item {
                                     }
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "紧急停止方式：按下硬件急停、断开机器人电源，或点击「立即取消运动」。"
+                                        text: "紧急停止方式：按下硬件急停、断开机器人电源，或点击下方「停止运动」。"
                                         color: pal.muted
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
@@ -1551,8 +1524,8 @@ Item {
                                 wrapMode: Text.Wrap
                             }
 
-                            // 主操作按钮行
-                            RowLayout {
+                            // 主操作按钮行：运行、停止、安全复位紧邻排布
+                            Flow {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Btn {
@@ -1563,22 +1536,199 @@ Item {
                                     enabled: root.canRunNow()
                                     onClicked: app.motion_run()
                                 }
-                                Text {
-                                    visible: !root.isBusy && !root.canRunNow()
-                                    Layout.fillWidth: true
-                                    text: {
-                                        if (!root.m.selectedCaseId) return "请先在上方选择一个动作";
-                                        if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新左侧 3D 预演，请稍候…";
-                                        if (root.m.previewStale === true) return "参数有误或预演更新失败，请修正或恢复默认参数";
-                                        if (root.isRemoteMode && !root.robotConnected) return "请先连接机器人后再运行实机测试";
-                                        if (root.isRemoteMode && root.m.runConfirmed !== true) return "请先勾选上方安全确认";
-                                        return "";
-                                    }
-                                    color: pal.muted
-                                    font.pixelSize: 13
-                                    wrapMode: Text.Wrap
+                                Btn {
+                                    objectName: "motionCancelBtn"
+                                    text: root.m.canceling === true ? "正在停止…" : "停止运动"
+                                    kind: "danger"
+                                    iconName: "stop.circle"
+                                    enabled: root.canStopNow
+                                    onClicked: app.motion_cancel()
                                 }
-                                Item { Layout.fillWidth: true }
+                                Btn {
+                                    objectName: "motionSafeResetBtn"
+                                    visible: root.isRemoteMode
+                                    text: root.isResetting ? "正在安全复位…" : "安全复位"
+                                    kind: (root.m.needsReset === true && !root.isBusy) ? "blue" : "secondary"
+                                    iconName: "arrow.counterclockwise"
+                                    enabled: root.robotConnected && !root.isBusy
+                                    onClicked: {
+                                        if (root.showResetPanel && root.m.resetConfirmed === true) {
+                                            app.motion_reset();
+                                        } else {
+                                            app.motion_open_reset_panel();
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 运行或复位中的实时状态提示（紧邻运行/停止按钮）
+                            Rectangle {
+                                visible: root.m.executing === true || root.isResetting
+                                Layout.fillWidth: true
+                                implicitHeight: activeRunRow.implicitHeight + 18
+                                radius: 8
+                                color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.08)
+                                border.width: 1
+                                border.color: Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.45)
+                                RowLayout {
+                                    id: activeRunRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 9
+                                    spacing: 10
+                                    Spinner { size: 13; color: pal.red }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            var tail = root.m.cancelState === "cancel_requested"
+                                                ? " · 已发送停止指令，正在原地停稳…"
+                                                : " · 点击上方「停止运动」可立即原地停稳";
+                                            if (root.isResetting) {
+                                                return "正在限速安全复位至初始姿态" + tail;
+                                            }
+                                            var title = root.m.executingTestId
+                                                ? (OverviewData.caseShortTitle(root.m.executingTestId) + "（" + root.m.executingTestId + "）")
+                                                : "当前动作";
+                                            return "正在执行：" + title + tail;
+                                        }
+                                        color: pal.text
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: !root.isBusy && !root.canRunNow()
+                                Layout.fillWidth: true
+                                text: {
+                                    if (!root.m.selectedCaseId) return "请先在上方选择一个动作";
+                                    if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新左侧 3D 预演，请稍候…";
+                                    if (root.m.previewStale === true) return "参数有误或预演更新失败，请修正或恢复默认参数";
+                                    if (root.isRemoteMode && !root.robotConnected) return "请先连接机器人后再运行实机测试";
+                                    if (root.isRemoteMode && root.m.runConfirmed !== true) return "请先勾选上方安全确认";
+                                    return "";
+                                }
+                                color: pal.muted
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
+                            }
+
+                            // 停后安全复位确认卡片（仅 1 次清晰勾选，停稳确认安全后再限速平滑回位）
+                            Rectangle {
+                                objectName: "motionResetPanel"
+                                visible: root.showResetPanel
+                                Layout.fillWidth: true
+                                implicitHeight: resetCol.implicitHeight + 22
+                                radius: 8
+                                color: Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.08)
+                                border.width: 1
+                                border.color: Qt.rgba(pal.blue.r, pal.blue.g, pal.blue.b, 0.45)
+                                ColumnLayout {
+                                    id: resetCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 11
+                                    spacing: 8
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Text {
+                                            text: root.m.needsReset === true ? "停后安全复位" : "安全复位至初始姿态"
+                                            color: pal.text
+                                            font.pixelSize: 14
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Pill {
+                                            visible: root.m.needsReset === true
+                                            text: "待确认安全"
+                                            tone: "warn"
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Btn {
+                                            visible: root.m.needsReset !== true
+                                            text: "收起"
+                                            kind: "ghost"
+                                            small: true
+                                            onClicked: app.set_motion_ui("resetPanelOpen", false)
+                                        }
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            if (root.m.needsReset === true) {
+                                                var off = root.m.lastPostOffsetDeg;
+                                                var offTxt = (off !== null && off !== undefined)
+                                                    ? ("（当前最大偏离初始姿态约 " + Number(off).toFixed(1) + "°）")
+                                                    : "";
+                                                return "运动已停止，机器人保持当前姿态" + offTxt + "。请先在现场检查确认安全，再勾选下方确认执行限速平滑复位（腿部 ≤8°/s，上肢与头部 ≤12°/s，已隔离关节不动作）。";
+                                            }
+                                            return "从当前实测角度按限速（腿部 ≤8°/s，上肢与头部 ≤12°/s）平滑回到标准初始姿态，已隔离关节不动作；复位过程中可随时点击「停止运动」。";
+                                        }
+                                        color: pal.muted
+                                        font.pixelSize: 13
+                                        wrapMode: Text.Wrap
+                                    }
+                                    CheckLine {
+                                        objectName: "motionResetConfirmCheck"
+                                        Layout.fillWidth: true
+                                        enabled: root.robotConnected && !root.isBusy
+                                        title: "确认机器人已停稳、周围净空且支撑/吊挂稳固，允许限速安全复位至初始姿态"
+                                        checked: root.m.resetConfirmed === true
+                                        onToggled: function(v) { app.set_motion_ui("resetConfirmed", v); }
+                                    }
+                                    Text {
+                                        visible: (root.m.resetError || "").length > 0
+                                        Layout.fillWidth: true
+                                        text: root.m.resetError || ""
+                                        color: pal.red
+                                        font.pixelSize: 13
+                                        wrapMode: Text.Wrap
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        Btn {
+                                            objectName: "motionResetConfirmBtn"
+                                            text: "确认安全并复位"
+                                            kind: "blue"
+                                            iconName: "arrow.counterclockwise"
+                                            enabled: root.canResetNow()
+                                            onClicked: app.motion_reset()
+                                        }
+                                        Text {
+                                            visible: !root.canResetNow()
+                                            Layout.fillWidth: true
+                                            text: !root.robotConnected ? "请先连接机器人" : "请先勾选上方现场安全确认"
+                                            color: pal.muted
+                                            font.pixelSize: 13
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: root.isRemoteMode && !root.isResetting && root.m.needsReset !== true
+                                    && root.m.resetResult !== null && root.m.resetResult !== undefined
+                                    && root.m.resetResult.stoppedSafely === true
+                                    && root.m.resetResult.cancelled !== true
+                                Layout.fillWidth: true
+                                text: {
+                                    var rr = root.m.resetResult;
+                                    if (!rr) return "";
+                                    if (rr.alreadyAtInit === true) return "✓ 机器人已在标准初始姿态，无需回位。";
+                                    var cnt = (rr.movedJointIds || []).length;
+                                    var off = rr.maxInitOffsetDeg;
+                                    var tail = (off !== null && off !== undefined) ? ("，最大残留偏差 " + Number(off).toFixed(1) + "°") : "";
+                                    return "✓ 已安全复位至初始姿态（回位 " + cnt + " 个关节" + tail + "）。";
+                                }
+                                color: pal.ok
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
                             }
                         }
                     }
