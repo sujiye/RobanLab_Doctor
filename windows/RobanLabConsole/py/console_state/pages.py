@@ -110,6 +110,9 @@ class PagesMixin:
             target = self.s.get("lastInspectRoute") or "motion"
         if target in ("motion", "diagnosis", "calibration"):
             self.s["lastInspectRoute"] = target
+        if self.s.get("route") == "motion" and target != "motion":
+            if hasattr(self, "_snapshot_motion_fleet_joints"):
+                self._snapshot_motion_fleet_joints()
         if self.s.get("route") == "kb" and target != "kb":
             self._kb_source_gen = getattr(self, "_kb_source_gen", 0) + 1
             self._kb_search_gen = getattr(self, "_kb_search_gen", 0) + 1
@@ -118,6 +121,8 @@ class PagesMixin:
             self.s["kbSearchLoading"] = False
         self.s["route"] = target
         self.s["sheet"] = None
+        if target == "motion" and hasattr(self, "_sync_motion_fleet_joints"):
+            self._sync_motion_fleet_joints()
         self.notify()
         self.bg(self._load_route_data_sync)
 
@@ -142,10 +147,36 @@ class PagesMixin:
                 self._load_calibration_sync(False)
         elif route == "motion":
             m_st = self.s.get("motion") or {}
+            sess_m = self.active_session() if hasattr(self, "active_session") else None
+            has_robot_m = bool(isinstance(sess_m, dict) and isinstance(sess_m.get("robot"), dict))
+            if has_robot_m and not self.s.get("fleetRobots") and not self.s.get("fleetSummary"):
+                try:
+                    fl = self.api.get("/api/fleet", timeout=10)
+                    if isinstance(fl, dict) and isinstance(fl.get("robots"), list):
+                        fl_robots = [r for r in fl.get("robots") if isinstance(r, dict)]
+                        fl_summary = fl.get("summary") if isinstance(fl.get("summary"), dict) else None
+
+                        def _apply_lazy_fleet(rb=fl_robots, sm=fl_summary):
+                            if not self.s.get("fleetRobots"):
+                                self.s["fleetRobots"] = rb
+                            if sm is not None and not self.s.get("fleetSummary"):
+                                self.s["fleetSummary"] = sm
+                            if hasattr(self, "_sync_motion_fleet_joints"):
+                                self._sync_motion_fleet_joints()
+                            self.notify()
+
+                        self.ui(_apply_lazy_fleet)
+                except Exception:
+                    pass
             if m_st.get("registry") is None:
                 self._load_motion_sync(False)
             elif m_st.get("executionsStale") and hasattr(self, "_refresh_motion_for_active_robot_sync"):
                 self._refresh_motion_for_active_robot_sync()
+            elif hasattr(self, "_sync_motion_fleet_joints"):
+                def _apply_motion_fleet_sync():
+                    if self._sync_motion_fleet_joints():
+                        self.notify()
+                self.ui(_apply_motion_fleet_sync)
         elif route == "fleet":
             self._fleet_load_sync()
 

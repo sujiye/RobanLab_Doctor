@@ -350,6 +350,7 @@ async function handleMotion(req, res, url) {
         notes: fleetRobot.notes,
         disabledJointIds: effectiveDisabledJointIds
       });
+      acceptanceReport.syncRobotMotionSummary(DATA_ROOT, fleetRobot.id, { refreshReport: true });
       savedToFleet = true;
     }
 
@@ -701,6 +702,12 @@ async function handleMotion(req, res, url) {
       const curRid = fleetRobot ? String(fleetRobot.id || '').trim() : '';
       let rec = records.get(body.executionId);
       if (rec) {
+        if (rec.kind === 'manual_pass') {
+          throw Object.assign(new Error('人工确认记录不支持补录运动观察，请在实验室台账调整'), {
+            statusCode: 409,
+            code: 'MANUAL_PASS_IMMUTABLE'
+          });
+        }
         if (rec.mode === 'remote') {
           const recHost = rec._robotHost || (rec.prepared && rec.prepared._binding && rec.prepared._binding.host) || '';
           const recRid = rec._robotId || (rec.prepared && rec.prepared._binding && rec.prepared._binding.robotId) || '';
@@ -721,11 +728,17 @@ async function handleMotion(req, res, url) {
       if (!persisted) {
         throw Object.assign(new Error('EXECUTION_NOT_FOUND'), { statusCode: 404, code: 'EXECUTION_NOT_FOUND' });
       }
-      const persistedHost = String((persisted.entry && persisted.entry.host) || '').trim();
+      const entry = persisted.entry;
+      if (entry && entry.kind === 'manual_pass') {
+        throw Object.assign(new Error('人工确认记录不支持补录运动观察，请在实验室台账调整'), {
+          statusCode: 409,
+          code: 'MANUAL_PASS_IMMUTABLE'
+        });
+      }
+      const persistedHost = String((entry && entry.host) || '').trim();
       if (!curHost || (persistedHost && persistedHost !== curHost) || (persisted.robotId && curRid && String(persisted.robotId) !== curRid)) {
         throw Object.assign(new Error(!curHost ? '机器人连接已断开，请重新连接对应设备后再提交现场观察' : '该历史运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
-      const entry = persisted.entry;
       const obs = {};
       for (const key of ['physicalMotionMatchesPreview', 'directionCorrect', 'visiblePoseOffset', 'unusualNoiseOrSlip', 'inabilityToHold']) {
         if (obsInput[key] == null) continue;
@@ -735,8 +748,14 @@ async function handleMotion(req, res, url) {
         obs[key] = obsInput[key];
       }
       obs.notes = redactIps(String(obsInput.notes || '').slice(0, 2000));
+      const entryErrs = Array.isArray(entry.errors) ? entry.errors : [];
+      const entryPureCancel = (entry.verdict === 'cancelled' || entry.cancelled === true) &&
+        entry.stoppedSafely === true &&
+        entry.controlReleased === true &&
+        entryErrs.every(e => e === 'CANCELLED');
       const softwareStatus = entry.softwareStatus || (
-        (!entry.stoppedSafely || (entry.errors && entry.errors.length)) ? 'aborted' :
+        entryPureCancel ? 'cancelled' :
+        (!entry.stoppedSafely || entryErrs.length) ? 'aborted' :
         (entry.verdict === 'abnormal' && entry.triage === 'suspected_device') ? 'abnormal' :
         'insufficient_evidence'
       );
@@ -803,9 +822,9 @@ async function handleMotion(req, res, url) {
         testId: targetPlan?.testCase?.testId || body.testId || null,
         mode: effectiveMode,
         startedAt: new Date().toISOString(),
-        verdict: 'aborted',
+        verdict: 'cancelled',
         triage: 'insufficient_evidence',
-        evaluation: { verdict: 'aborted', triage: 'insufficient_evidence', softwareStatus: 'aborted', joints: [] },
+        evaluation: { verdict: 'cancelled', triage: 'insufficient_evidence', softwareStatus: 'cancelled', joints: [] },
         result: {
           errors: ['CANCELLED'],
           stoppedSafely: true,

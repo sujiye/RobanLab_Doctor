@@ -44,6 +44,7 @@ class StubAPI:
         self.fleet_keep_j14 = False
         self.fleet_get_fail = False
         self.fleet_raw_override = None
+        self.fleet_summary_live = None
         self.fleet_robots_live = [
             {"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [14],
              "lastSelfcheck": {"status": "ok", "staleForCurrentHost": True}},
@@ -60,7 +61,10 @@ class StubAPI:
                 raise APIError("模拟台账接口不可达", status=503, code="FLEET_UNAVAILABLE")
             if self.fleet_raw_override is not None:
                 return self.fleet_raw_override
-            return {"robots": [dict(r) for r in self.fleet_robots_live]}
+            out = {"robots": [dict(r) for r in self.fleet_robots_live]}
+            if isinstance(self.fleet_summary_live, dict):
+                out["summary"] = dict(self.fleet_summary_live)
+            return out
         if path.startswith("/api/sessions/"):
             return {"session": {"id": "srv-1", "robot": {"host": "192.0.2.11", "port": 22}}}
         if path == "/api/knowledge/heatmap":
@@ -3449,6 +3453,85 @@ QtObject {
     assert "onSelectedJointsKeyChanged" in motion_qml and "onDisplayRecordIdChanged" in motion_qml
     assert "unclarifiedResetSkipIds" in motion_qml
     assert "latestSafetyRes" in motion_qml
+    assert 'v === "cancelled"' in motion_qml
+
+    # ===== 运动↔台账联动收口回归（fleetSummary 同步 + P2 + P3 + U2 + cancelled 映射） =====
+    from console_state.motion import VERDICT_CN
+    assert VERDICT_CN.get("cancelled") == "已手动停止"
+
+    # P2: 仅带 id（无 robotId）的机器人对象可被 _fleet_joints_for_active_robot 与 _fleet_disabled_joints_strict 精确识别及校验冲突
+    st.s["fleetRobots"] = [
+        {"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [14]},
+        {"id": "R02", "name": "二号机", "host": "192.0.2.12", "disabledJointIds": [17]},
+    ]
+    st.active_session()["robot"] = {"id": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22}
+    st.active_session()["robots"] = [dict(st.active_session()["robot"])]
+    st.active_session()["serverConnectKey"] = "192.0.2.11|lemon|22||R01"
+    assert st._fleet_joints_for_active_robot() == [14], "P2: 仅含 id 时应匹配台账 R01 的隔离关节 [14]"
+    assert st._fleet_disabled_joints_strict(st.s["fleetRobots"], {"id": "R01", "host": "192.0.2.11"}) == [14]
+    p2_mismatch_caught = False
+    try:
+        st._fleet_disabled_joints_strict(st.s["fleetRobots"], {"id": "R01", "host": "192.0.2.12"})
+    except APIError:
+        p2_mismatch_caught = True
+    assert p2_mismatch_caught, "P2: 仅含 id 时若 id 与 host 指向不同设备必须报错拦截"
+
+    # P3 + fleetSummary: 首次确认（confirmation=None）取消勾选既有台账关节 J14 且勾选 saveToFleet=True -> 首轮即带 clearJointIds:[14] 并刷新 fleetSummary
+    st._on_motion_device_changed(same_robot=False)
+    assert st.s["motion"]["selectedJoints"] == [14]
+    assert st.s["motion"]["confirmation"] is None
+    st.s["motion"]["selectedJoints"] = []
+    st.s["motion"]["saveToFleet"] = True
+    st.api.fleet_robots_live = [
+        {"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": []},
+        {"id": "R02", "name": "二号机", "host": "192.0.2.12", "disabledJointIds": [17]},
+    ]
+    st.api.fleet_summary_live = {"total": 2, "healthy": 1, "limited": 1, "fail": 0, "warn": 0}
+    st.s["fleetSummary"] = {"total": 2, "healthy": 0, "limited": 2, "fail": 0, "warn": 0}
+    orig_post_link = st.api.post
+    try:
+        def _link_post(path, body=None, timeout=30):
+            if path == "/api/motion/confirm-faults":
+                st.api.calls.append(("POST", path, dict(body or {})))
+                return {"status": "confirmed", "faultConfirmationId": "fc-p3", "effectiveDisabledJointIds": [], "savedToFleet": True}
+            if path == "/api/motion/plan-suite":
+                st.api.calls.append(("POST", path, dict(body or {})))
+                return {"steps": [], "disabledJointIds": []}
+            return orig_post_link(path, body=body, timeout=timeout)
+        st.api.post = _link_post
+        st.api.calls.clear()
+        st.motion_confirm_faults()
+        cf_p3 = [c for c in st.api.calls if c[1] == "/api/motion/confirm-faults"]
+        assert cf_p3 and cf_p3[-1][2].get("clearJointIds") == [14], f"P3: 首次 saveToFleet 解除台账故障必须传 clearJointIds:[14]，实际 {cf_p3}"
+        assert st.s["fleetSummary"].get("healthy") == 1 and st.s["fleetSummary"].get("limited") == 1, f"saveToFleet 后必须同步更新 fleetSummary：{st.s['fleetSummary']}"
+    finally:
+        st.api.post = orig_post_link
+        st.api.fleet_summary_live = None
+        st.api.fleet_robots_live = [
+            {"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [14],
+             "lastSelfcheck": {"status": "ok", "staleForCurrentHost": True}},
+            {"id": "R02", "name": "二号机", "host": "192.0.2.12", "disabledJointIds": []},
+        ]
+
+    # U2: 在台账修改当前主设备隔离关节后切回运动页 -> 自动同步选中隔离关节（保留临时隔离）并使旧预演/计划失效
+    st.s["route"] = "motion"
+    st.s["fleetRobots"] = [{"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [14]}]
+    st._on_motion_device_changed(same_robot=False)
+    assert st.s["motion"]["selectedJoints"] == [14]
+    st.s["motion"]["selectedJoints"] = [14, 15]  # 额外临时勾选 J15
+    st.s["motion"]["prepared"] = {"motionPlanId": "stale-p1", "testCase": {"testId": "CP-HEAD-SWEEP"}}
+    st.s["motion"]["plan"] = {"steps": [{"testId": "CP-HEAD-SWEEP"}]}
+    st.s["motion"]["confirmation"] = {"faultConfirmationId": "fc-old"}
+    st.s["motion"]["executionsStale"] = False
+    st.s["route"] = "fleet"
+    # 台账侧移除 J14、新增 J16
+    st.s["fleetRobots"] = [{"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [16]}]
+    st._defer_bg = True
+    st.navigate("motion")
+    assert st.s["motion"]["selectedJoints"] == [15, 16], f"U2: 切回运动页应移除已解除的 J14、合入新增的 J16 并保留临时 J15，实际 {st.s['motion']['selectedJoints']}"
+    assert st.s["motion"]["prepared"] is None and st.s["motion"]["plan"] is None and st.s["motion"]["confirmation"] is None, "U2: 台账变化后必须使旧预演/计划/确认失效"
+    st._queued_bg.clear()
+    st._defer_bg = False
 
     st.active_session()["robot"] = None
     st.active_session()["robots"] = []

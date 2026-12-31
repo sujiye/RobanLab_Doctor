@@ -165,6 +165,7 @@ Item {
         if (v === "fail" || v === "abnormal") return "异常";
         if (v === "warn") return "注意";
         if (v === "inconclusive") return "待现场观察确认";
+        if (v === "cancelled") return "已手动停止";
         if (v === "aborted") return "已中止";
         return String(v || "待确认");
     }
@@ -193,7 +194,9 @@ Item {
         if (!res) return "";
         var cs = res.cancelState || "";
         var rel = res.controlReleased;
-        if (cs === "control_released" && rel === true) return "已中止，控制权已释放";
+        if (cs === "control_released" && rel === true) {
+            return res.cancelled === true ? "已手动停止，控制权已释放" : "已中止，控制权已释放";
+        }
         if (cs === "executor_stopped" && rel === true) return "仿真执行已安全中止";
         if (rel === false) return "执行器已停止，控制权尚未释放，请立即现场检查并按急停预案处置";
         if (cs === "cancel_requested") return "正在取消，等待停止…";
@@ -399,6 +402,7 @@ Item {
         if (c.indexOf("BUSY") === 0) return "BodyHub 忙或未处于空闲状态";
         if (c.indexOf("DISABLED_JOINT_OFFSET") === 0) return "隔离关节偏转超出容差";
         if (c.indexOf("LIMIT_EXCEEDED") === 0) return "超出限位或速度限制";
+        if (c.indexOf("CANCELLED") === 0) return "已手动停止";
         if (c.indexOf("CONTROL_NOT_RELEASED") === 0) return "执行器已停止，但控制权尚未释放，请现场检查";
         if (c.indexOf("RELEASE_FAILED") === 0) return "状态机释放未确认，请现场核对机器人状态";
         if (c.indexOf("RESET_START_OUT_OF_RANGE") === 0) return "当前关节偏转超出安全复位机械限位，请人工辅助复位";
@@ -1886,7 +1890,19 @@ Item {
                             spacing: 10
 
                             Callout {
-                                visible: root.displayRecord !== null && root.displayRecord.result && (root.displayRecord.result.errors || []).length > 0
+                                visible: {
+                                    if (root.displayRecord === null || !root.displayRecord.result) return false;
+                                    var errs = root.displayRecord.result.errors || [];
+                                    if (!errs.length) return false;
+                                    var verdict = (root.displayRecord.evaluation && root.displayRecord.evaluation.verdict) || root.displayRecord.verdict || "";
+                                    if (verdict === "cancelled") {
+                                        for (var ei = 0; ei < errs.length; ei++) {
+                                            if (String(errs[ei] || "") !== "CANCELLED") return true;
+                                        }
+                                        return false;
+                                    }
+                                    return true;
+                                }
                                 Layout.fillWidth: true
                                 tone: "fail"
                                 symbol: "exclamationmark.triangle"

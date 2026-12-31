@@ -79,6 +79,7 @@ function symmetryMetrics(plan, result, joints) {
   });
 }
 function evaluateWithObservation(softwareStatus, o = {}) {
+  if (softwareStatus === 'cancelled') return { verdict: 'cancelled', triage: 'insufficient_evidence' };
   if (softwareStatus === 'aborted') return { verdict: 'aborted', triage: 'insufficient_evidence' };
   if (softwareStatus === 'abnormal') return { verdict: 'abnormal', triage: 'suspected_device' };
   if (softwareStatus === 'insufficient_evidence') return { verdict: 'inconclusive', triage: 'insufficient_evidence' };
@@ -98,8 +99,15 @@ function run(ctx, { prepared, result, observation: o = {} }) {
   const { testCase: c, plan } = prepared;
   const joints = c.jointIds.map(id => metrics(id, result, plan, c.thresholds));
   const imuSummary = result.imuSummary ?? { available: false, sampleCount: 0 };
+  const errs = Array.isArray(result.errors) ? result.errors : [];
+  const isPureManualCancel = result.cancelled === true &&
+    result.stoppedSafely === true &&
+    result.controlReleased === true &&
+    errs.every(e => e === 'CANCELLED');
   let softwareStatus = 'ok';
-  if (result.cancelled === true || result.errors.length || result.stoppedSafely !== true) {
+  if (isPureManualCancel) {
+    softwareStatus = 'cancelled';
+  } else if (result.cancelled === true || errs.length || result.stoppedSafely !== true) {
     softwareStatus = 'aborted';
   } else if (c.supportProfile === 'flat_ground_standing_guarded' && c.kinematicConstraint && imuSummary.available &&
       (imuSummary.maxRollDriftDeg > 6 || imuSummary.maxPitchDriftDeg > 8)) {

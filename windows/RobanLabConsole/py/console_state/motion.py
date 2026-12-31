@@ -12,6 +12,7 @@ VERDICT_CN = {
     "abnormal": "异常",
     "warn": "注意",
     "inconclusive": "待现场观察确认",
+    "cancelled": "已手动停止",
     "aborted": "已中止",
 }
 
@@ -218,6 +219,7 @@ def slim_motion_record(rec):
     )
     return {
         "executionId": rec.get("executionId"),
+        "kind": rec.get("kind") or "motion",
         "testId": rec.get("testId") or tc.get("testId"),
         "mode": rec.get("mode") or prepared.get("mode"),
         "startedAt": rec.get("startedAt"),
@@ -412,6 +414,7 @@ class MotionMixin:
                 m["executionsStale"] = False
                 if pending_drafts is not None:
                     self._restore_pending_fault_drafts(m, pending_drafts)
+            self._sync_motion_fleet_joints(m)
             cases = registry.get("cases") or []
             cur_id = m.get("selectedCaseId")
             plan = m.get("plan") if isinstance(m.get("plan"), dict) else {}
@@ -853,7 +856,7 @@ class MotionMixin:
         fleet = self.s.get("fleetRobots")
         if not isinstance(fleet, list):
             return []
-        rid = str(rob.get("robotId") or "").strip()
+        rid = str(rob.get("robotId") or rob.get("id") or "").strip()
         host = str(rob.get("host") or "").strip()
         matched = None
         if rid:
@@ -956,6 +959,63 @@ class MotionMixin:
         except Exception:
             pass
 
+    def _snapshot_motion_fleet_joints(self):
+        """在未建立台账快照时记录当前主设备的台账隔离关节，供切回运动页比对变更。"""
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        rob = sess.get("robot") if isinstance(sess, dict) else None
+        robot_key = self._session_robot_key(rob)
+        if not robot_key:
+            self._motion_fleet_sync_key = ""
+            self._motion_fleet_sync_joints = None
+            return
+        if getattr(self, "_motion_fleet_sync_key", "") != robot_key or getattr(self, "_motion_fleet_sync_joints", None) is None:
+            self._motion_fleet_sync_key = robot_key
+            self._motion_fleet_sync_joints = list(self._fleet_joints_for_active_robot())
+
+    def _sync_motion_fleet_joints(self, m=None):
+        """切回运动页或台账更新后同步当前主设备隔离关节，并按需使旧计划与预演失效。"""
+        mod = m if isinstance(m, dict) else self._motion()
+        if mod.get("executing") or mod.get("preparing") or mod.get("resetting") or mod.get("confirming"):
+            return False
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        rob = sess.get("robot") if isinstance(sess, dict) else None
+        robot_key = self._session_robot_key(rob)
+        if not robot_key:
+            self._motion_fleet_sync_key = ""
+            self._motion_fleet_sync_joints = None
+            return False
+        fleet_joints = self._fleet_joints_for_active_robot()
+        prev_key = getattr(self, "_motion_fleet_sync_key", "")
+        prev_joints = getattr(self, "_motion_fleet_sync_joints", None)
+        cur_sel = sorted(set(
+            int(x) for x in (mod.get("selectedJoints") or [])
+            if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
+        ))
+        if prev_key != robot_key or prev_joints is None:
+            self._motion_fleet_sync_key = robot_key
+            self._motion_fleet_sync_joints = list(fleet_joints)
+            merged = sorted(set(cur_sel) | set(fleet_joints))
+            if merged != cur_sel:
+                mod["selectedJoints"] = merged
+                mod["plan"] = None
+                mod["confirmation"] = None
+                self._invalidate_prepared(mod)
+                return True
+            return False
+        if list(fleet_joints) == list(prev_joints):
+            return False
+        prev_set = set(prev_joints)
+        next_set = set(fleet_joints)
+        removed_from_fleet = prev_set - next_set
+        next_sel = sorted((set(cur_sel) - removed_from_fleet) | next_set)
+        self._motion_fleet_sync_key = robot_key
+        self._motion_fleet_sync_joints = list(fleet_joints)
+        mod["selectedJoints"] = next_sel
+        mod["plan"] = None
+        mod["confirmation"] = None
+        self._invalidate_prepared(mod)
+        return True
+
     def _on_motion_device_changed(self, same_robot=False):
         """切换会话、删会话、同会话切换机器人或断连时统一刷新运动页设备上下文。"""
         m = self._motion()
@@ -964,6 +1024,11 @@ class MotionMixin:
             self._clear_stale_motion_draft()
             m["faultText"] = ""
             m["selectedJoints"] = self._fleet_joints_for_active_robot()
+            sess_chg = self.active_session() if hasattr(self, "active_session") else None
+            rob_chg = sess_chg.get("robot") if isinstance(sess_chg, dict) else None
+            rk_chg = self._session_robot_key(rob_chg)
+            self._motion_fleet_sync_key = rk_chg
+            self._motion_fleet_sync_joints = list(m["selectedJoints"]) if rk_chg else None
             m["saveToFleet"] = False
             m["plan"] = None
             m["needsReset"] = False
@@ -1024,6 +1089,7 @@ class MotionMixin:
                 m["persistedExecutions"] = pers_list
                 m["executionsStale"] = False
                 self._restore_pending_fault_drafts(m, pd)
+                self._sync_motion_fleet_joints(m)
                 self.notify()
 
             self.ui(apply)
@@ -1433,7 +1499,7 @@ class MotionMixin:
                 raise APIError("设备台账条目格式异常")
         if not isinstance(robot_snap, dict):
             return []
-        rid = str(robot_snap.get("robotId") or "").strip()
+        rid = str(robot_snap.get("robotId") or robot_snap.get("id") or "").strip()
         host = str(robot_snap.get("host") or "").strip()
         by_id = [it for it in fleet_list if rid and str(it.get("id") or "").strip() == rid]
         by_host = [it for it in fleet_list if host and str(it.get("host") or "").strip() == host]
@@ -1520,7 +1586,7 @@ class MotionMixin:
             if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
         )
         fleet_fixed_local = set(self._fleet_joints_for_active_robot())
-        removable_prev = prev_eff if save_to_fleet else (prev_eff - fleet_fixed_local)
+        removable_prev = (prev_eff | fleet_fixed_local) if save_to_fleet else (prev_eff - fleet_fixed_local)
         clear_joint_ids = sorted(removable_prev - joints_set)
 
         self._motion_fault_op_gen = getattr(self, "_motion_fault_op_gen", 0) + 1
@@ -1592,11 +1658,14 @@ class MotionMixin:
                     self.ui(finish_unlock)
                     return
                 refreshed_fleet = None
+                refreshed_summary = None
                 if save_to_fleet or (isinstance(confirmed, dict) and confirmed.get("savedToFleet")):
                     try:
                         fl = self.api.get("/api/fleet", timeout=10)
                         if isinstance(fl, dict) and isinstance(fl.get("robots"), list) and all(isinstance(it, dict) for it in fl.get("robots")):
                             refreshed_fleet = fl.get("robots")
+                            if isinstance(fl.get("summary"), dict):
+                                refreshed_summary = fl.get("summary")
                     except Exception:
                         pass
                 plan = None
@@ -1615,7 +1684,7 @@ class MotionMixin:
                     except Exception as pe:
                         plan_error = pe.message if isinstance(pe, APIError) else str(pe)
 
-                def apply(rf=refreshed_fleet, done_ids=cleared_draft_ids):
+                def apply(rf=refreshed_fleet, rsm=refreshed_summary, done_ids=cleared_draft_ids):
                     if op_gen == getattr(self, "_motion_fault_op_gen", 0):
                         m["confirming"] = False
                     if not self._is_fault_op_current(local_sid, robot_key, op_gen):
@@ -1623,6 +1692,10 @@ class MotionMixin:
                         return
                     if rf is not None:
                         self.s["fleetRobots"] = rf
+                        self._motion_fleet_sync_key = robot_key
+                        self._motion_fleet_sync_joints = list(self._fleet_joints_for_active_robot()) if robot_key else None
+                    if isinstance(rsm, dict):
+                        self.s["fleetSummary"] = rsm
                     m["confirmation"] = confirmed
                     done_set = set(done_ids or [])
                     rem_ids = [d for d in (getattr(self, "_motion_pending_draft_ids", None) or []) if d not in done_set]
@@ -1735,6 +1808,7 @@ class MotionMixin:
                     self.ui(finish_unlock)
                     return
                 refreshed_robots = None
+                refreshed_summary = None
                 fleet_fixed = set()
                 if connected_robot:
                     try:
@@ -1742,6 +1816,8 @@ class MotionMixin:
                         if not isinstance(fl, dict) or not isinstance(fl.get("robots"), list):
                             raise APIError("设备台账响应格式异常")
                         refreshed_robots = fl.get("robots")
+                        if isinstance(fl.get("summary"), dict):
+                            refreshed_summary = fl.get("summary")
                         fleet_fixed = set(self._fleet_disabled_joints_strict(refreshed_robots, robot_snap))
                     except Exception as fe:
                         err = fe.message if isinstance(fe, APIError) else str(fe)
@@ -1774,7 +1850,7 @@ class MotionMixin:
                         except Exception:
                             pass
 
-                    def apply_keep(fixed=sorted(fleet_fixed), robots=refreshed_robots):
+                    def apply_keep(fixed=sorted(fleet_fixed), robots=refreshed_robots, summary=refreshed_summary):
                         if op_gen == getattr(self, "_motion_fault_op_gen", 0):
                             m["confirming"] = False
                         if not self._is_fault_op_current(local_sid, robot_key, op_gen):
@@ -1782,6 +1858,10 @@ class MotionMixin:
                             return
                         if robots is not None:
                             self.s["fleetRobots"] = robots
+                            self._motion_fleet_sync_key = robot_key
+                            self._motion_fleet_sync_joints = list(fixed) if robot_key else None
+                        if isinstance(summary, dict):
+                            self.s["fleetSummary"] = summary
                         m["confirmation"] = None
                         m["selectedJoints"] = fixed
                         m["faultText"] = ""
@@ -1815,7 +1895,7 @@ class MotionMixin:
                     if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
                 ))
 
-                def apply(resp=res, kept=eff, robots=refreshed_robots):
+                def apply(resp=res, kept=eff, robots=refreshed_robots, summary=refreshed_summary):
                     if op_gen == getattr(self, "_motion_fault_op_gen", 0):
                         m["confirming"] = False
                     if not self._is_fault_op_current(local_sid, robot_key, op_gen):
@@ -1823,6 +1903,10 @@ class MotionMixin:
                         return
                     if robots is not None:
                         self.s["fleetRobots"] = robots
+                        self._motion_fleet_sync_key = robot_key
+                        self._motion_fleet_sync_joints = list(self._fleet_joints_for_active_robot()) if robot_key else None
+                    if isinstance(summary, dict):
+                        self.s["fleetSummary"] = summary
                     m["confirmation"] = resp
                     m["selectedJoints"] = kept
                     m["faultText"] = ""

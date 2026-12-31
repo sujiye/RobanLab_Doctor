@@ -1895,3 +1895,176 @@ test('运动测试二审回归（N1/P1/N2/N8/P7）：预期设备校验、草稿
     else process.env.ROBAN_CONNECT_CHECK = prevCheck;
   }
 });
+
+test('运动侧与台账联动收口：纯手动安全停止判 cancelled 且不污染台账、saveToFleet 重算 lastMotion、/observe 拒绝 manual_pass', async () => {
+  const motionEval = require('../skills/motion-evaluate.js');
+  const motionWorkflow = require('../workflow/motion-test-workflow.js');
+  const acceptanceReport = require('../skills/acceptance-report.js');
+  const fleetRegistry = require('../skills/fleet-registry.js');
+  const { DATA_ROOT } = require('../client/server/config.js');
+
+  // 1) motion-evaluate：纯手动安全停止（cancelled+stoppedSafely+controlReleased 且仅 CANCELLED）判 cancelled；后续观察不得改判 pass/abnormal
+  const prep = motionWorkflow.prepare({}, { testId: 'CP-HEAD-SWEEP', mode: 'simulate' });
+  const targetSeries = prep.plan.samples.map((s) => ({ t: s.t, targets: { ...s.targets } }));
+  const feedbackSeries = prep.plan.samples.map((s) => ({ t: s.t, ageMs: 0, angles: { ...s.targets } }));
+  const pureCancelEval = motionEval.run({}, {
+    prepared: prep,
+    result: {
+      targetSeries,
+      feedbackSeries,
+      feedbackSource: 'simulated_kinematics',
+      errors: ['CANCELLED'],
+      stoppedSafely: true,
+      cancelled: true,
+      controlReleased: true
+    },
+    observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+  });
+  assert.equal(pureCancelEval.softwareStatus, 'cancelled');
+  assert.equal(pureCancelEval.verdict, 'cancelled');
+  assert.equal(pureCancelEval.triage, 'insufficient_evidence');
+  assert.deepEqual(
+    motionEval.evaluateWithObservation('cancelled', { physicalMotionMatchesPreview: true, directionCorrect: true }),
+    { verdict: 'cancelled', triage: 'insufficient_evidence' }
+  );
+  assert.deepEqual(
+    motionEval.evaluateWithObservation('cancelled', { unusualNoiseOrSlip: true }),
+    { verdict: 'cancelled', triage: 'insufficient_evidence' }
+  );
+
+  // 未确认释控或含真实错误仍判 aborted
+  for (const badResult of [
+    { errors: ['CANCELLED'], stoppedSafely: true, cancelled: true, controlReleased: false },
+    { errors: ['CANCELLED'], stoppedSafely: true, cancelled: true, controlReleased: null },
+    { errors: ['CANCELLED'], stoppedSafely: false, cancelled: true, controlReleased: true },
+    { errors: ['CANCELLED', 'CONTROL_NOT_RELEASED'], stoppedSafely: true, cancelled: true, controlReleased: true }
+  ]) {
+    const evBad = motionEval.run({}, {
+      prepared: prep,
+      result: { targetSeries, feedbackSeries, feedbackSource: 'simulated_kinematics', ...badResult },
+      observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+    });
+    assert.equal(evBad.softwareStatus, 'aborted');
+    assert.equal(evBad.verdict, 'aborted');
+  }
+
+  // 2) HTTP 路由联动：confirm-faults(saveToFleet=true) 重算 lastMotion + /observe 拒绝 manual_pass + 纯手动停止不污染台账
+  const prevCheck = process.env.ROBAN_CONNECT_CHECK;
+  process.env.ROBAN_CONNECT_CHECK = '0';
+  const runtime = require('../client/server/runtime.js');
+  runtime.activeRunsByKey.clear();
+  runtime.activity.motionBusy = false;
+  runtime.activity.activeMotion = null;
+  runtime.activity.activeMotionAbort = null;
+  const srvMod = require('../client/server.js');
+  const { port } = await srvMod.startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const rid = 'R-LINK-TEST';
+  const host = '192.0.2.219';
+  try {
+    const sess = await httpJson(baseUrl, 'POST', '/api/sessions', { title: 'motion-ledger-link' });
+    const sessionId = sess.json.session.id;
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/fleet/robot', {
+      id: rid, name: '联动测试机', host, disabledJointIds: []
+    })).status, 200);
+    fleetRegistry.updateSelfcheck(DATA_ROOT, rid, { status: 'ok', summary: { ok: 12, warn: 0, fail: 0, unknown: 0 } });
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect', { sessionId, host, robotId: rid })).status, 200);
+
+    // 写入 J21/J22 通过 + J14 异常
+    acceptanceReport.recordExecution(DATA_ROOT, {
+      robotId: rid,
+      host,
+      inspectionId: 'insp-link-1',
+      record: {
+        executionId: 'exec-link-head-pass',
+        testId: 'CP-HEAD-SWEEP',
+        mode: 'remote',
+        startedAt: new Date().toISOString(),
+        prepared: { testCase: { version: 1, jointIds: [21, 22], testedJointIds: [21, 22] }, plan: { jointIds: [21, 22] }, testedJointIds: [21, 22] },
+        result: { stoppedSafely: true, controlReleased: true, errors: [], feedbackSource: 'ServoPositions_topic', postState: { status: 'preReady', masterId: 0 } },
+        evaluation: { verdict: 'pass', triage: 'student_software', softwareStatus: 'ok', joints: [] },
+        observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+      }
+    });
+    acceptanceReport.recordExecution(DATA_ROOT, {
+      robotId: rid,
+      host,
+      inspectionId: 'insp-link-1',
+      record: {
+        executionId: 'exec-link-j14-abn',
+        testId: 'SJ-14',
+        mode: 'remote',
+        startedAt: new Date().toISOString(),
+        prepared: { testCase: { version: 1, jointIds: [14], testedJointIds: [14] }, plan: { jointIds: [14] }, testedJointIds: [14] },
+        result: { stoppedSafely: true, controlReleased: true, errors: [], feedbackSource: 'ServoPositions_topic', postState: { status: 'preReady', masterId: 0 } },
+        evaluation: { verdict: 'abnormal', triage: 'suspected_device', softwareStatus: 'abnormal', joints: [] },
+        observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+      }
+    });
+
+    // 再写入一条纯手动安全停止（J21/J22）并尝试 /observe 补录肯定观察 -> 必须维持 cancelled 且不破坏 J21/J22 通过状态
+    acceptanceReport.recordExecution(DATA_ROOT, {
+      robotId: rid,
+      host,
+      inspectionId: 'insp-link-1',
+      record: {
+        executionId: 'exec-link-pure-cancel',
+        testId: 'CP-HEAD-SWEEP',
+        mode: 'remote',
+        startedAt: new Date().toISOString(),
+        cancelled: true,
+        cancelState: 'control_released',
+        controlReleased: true,
+        prepared: { testCase: { version: 1, jointIds: [21, 22], testedJointIds: [21, 22] }, plan: { jointIds: [21, 22] }, testedJointIds: [21, 22] },
+        result: { stoppedSafely: true, cancelled: true, cancelState: 'control_released', controlReleased: true, errors: ['CANCELLED'], feedbackSource: 'ServoPositions_topic', postState: { status: 'preReady', masterId: 0 } },
+        evaluation: { verdict: 'cancelled', triage: 'insufficient_evidence', softwareStatus: 'cancelled', joints: [] },
+        observation: {}
+      }
+    });
+    const obsCancel = await httpJson(baseUrl, 'POST', '/api/motion/observe', {
+      sessionId,
+      executionId: 'exec-link-pure-cancel',
+      observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+    });
+    assert.equal(obsCancel.status, 200);
+    assert.equal(obsCancel.json.evaluation.verdict, 'cancelled', '纯手动安全停止补录观察后绝不能改判 pass');
+    const afterObsCancel = fleetRegistry.get(DATA_ROOT, rid);
+    assert.equal(afterObsCancel.lastMotion.passedCount, 2);
+    assert.deepEqual(afterObsCancel.lastMotion.recheckJointIds, []);
+
+    // 通过 /api/motion/confirm-faults (saveToFleet=true) 隔离 J14 -> 自动重算 lastMotion，清除异常并转为局部受限
+    assert.deepEqual(fleetRegistry.get(DATA_ROOT, rid).lastMotion.abnormalJointIds, [14]);
+    const cfSave = await httpJson(baseUrl, 'POST', '/api/motion/confirm-faults', {
+      sessionId,
+      confirmedJointIds: [14],
+      clarificationResolved: false,
+      saveToFleet: true
+    });
+    assert.equal(cfSave.status, 200);
+    assert.equal(cfSave.json.savedToFleet, true);
+    const updatedRobot = fleetRegistry.get(DATA_ROOT, rid);
+    assert.deepEqual(updatedRobot.disabledJointIds, [14]);
+    assert.deepEqual(updatedRobot.lastMotion.abnormalJointIds, [], 'saveToFleet 后必须自动重算 lastMotion 消除已隔离关节异常');
+    assert.equal(fleetRegistry.computeRobotStatus(updatedRobot).code, 'limited');
+
+    // 创建台账人工确认通过记录 -> /api/motion/observe 必须返回 409 MANUAL_PASS_IMMUTABLE 拒绝改写
+    const mp = acceptanceReport.recordManualJointPass(DATA_ROOT, { robotId: rid, passJointIds: [15] });
+    assert.ok(mp.entry && mp.entry.executionId);
+    const obsManual = await httpJson(baseUrl, 'POST', '/api/motion/observe', {
+      sessionId,
+      executionId: mp.entry.executionId,
+      observation: { physicalMotionMatchesPreview: false, directionCorrect: false }
+    });
+    assert.equal(obsManual.status, 409);
+    assert.equal(obsManual.json.code, 'MANUAL_PASS_IMMUTABLE');
+  } finally {
+    await httpJson(baseUrl, 'DELETE', `/api/fleet/robot?id=${encodeURIComponent(rid)}`).catch(() => {});
+    const histFile = path.join(DATA_ROOT, 'fleet', 'motion-history', `${rid}.json`);
+    if (fs.existsSync(histFile)) fs.unlinkSync(histFile);
+    const repFile = path.join(DATA_ROOT, 'reports', 'fleet', `acceptance-${rid}.md`);
+    if (fs.existsSync(repFile)) fs.unlinkSync(repFile);
+    await srvMod.stopServer();
+    if (prevCheck === undefined) delete process.env.ROBAN_CONNECT_CHECK;
+    else process.env.ROBAN_CONNECT_CHECK = prevCheck;
+  }
+});
