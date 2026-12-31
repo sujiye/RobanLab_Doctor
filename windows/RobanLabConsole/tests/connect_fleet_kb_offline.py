@@ -301,6 +301,37 @@ def main():
     dead_reg_pwd = [it for it in inputs if "不保存到磁盘" in str(it.property("placeholder") or "")]
     assert len(dead_reg_pwd) == 0, "dead register password input should be removed"
 
+    # Verify strict vertical column alignment & zero horizontal overflow at both default (1000px page) and narrow (848px page) widths, including long status pills
+    api.robots[0]["effectiveStatus"] = {"code": "fail", "label": "异常", "tone": "fail"}
+    api.robots[1]["effectiveStatus"] = {"code": "unchecked", "label": "运动通过·待自检", "tone": "blue"}
+    st.fleet_load_list()
+    QTest.qWait(40)
+    for page_w in (1000, 848):
+        fleet_w.resize(page_w, 760)
+        QTest.qWait(40)
+        by_name = {it.objectName(): it for it in walk_items(fleet_root) if it.objectName()}
+        cols = ("fleetRowCheck", "fleetRowIdCol", "fleetRowHostCol", "fleetRowModelCol", "fleetRowStatusCol", "fleetRowDetailText", "fleetRowActionCol")
+        for col_prefix in cols:
+            i1 = by_name.get(f"{col_prefix}-R01")
+            i2 = by_name.get(f"{col_prefix}-R02")
+            assert i1 is not None and i2 is not None, f"missing alignment probe {col_prefix} at {page_w}"
+            x1 = i1.mapToItem(fleet_root, 0, 0).x()
+            x2 = i2.mapToItem(fleet_root, 0, 0).x()
+            assert abs(x1 - x2) < 0.5, f"{col_prefix} misaligned at w={page_w}: R01 x={x1}, R02 x={x2}"
+        # Verify no column overlaps next column and action column stays inside page width
+        ordered = ("fleetRowCheck", "fleetRowIdCol", "fleetRowHostCol", "fleetRowModelCol", "fleetRowStatusCol", "fleetRowActionCol")
+        for rid in ("R01", "R02"):
+            prev_right = -1.0
+            for col_prefix in ordered:
+                it = by_name[f"{col_prefix}-{rid}"]
+                left = it.mapToItem(fleet_root, 0, 0).x()
+                right = left + it.width()
+                assert left >= prev_right - 0.5, f"{rid} {col_prefix} overlaps prev at w={page_w}: left={left}, prev_right={prev_right}"
+                assert right <= page_w - 10, f"{rid} {col_prefix} overflows page at w={page_w}: right={right}"
+                prev_right = right
+    fleet_w.resize(1200, 760)
+    QTest.qWait(30)
+
     fleet_root.setProperty("newIdText", "R09")
     fleet_root.setProperty("newHostText", "192.0.2.99")
     fleet_root.setProperty("newNameText", "九号机")

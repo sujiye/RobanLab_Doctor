@@ -702,10 +702,14 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 10
-                                spacing: 10
+                                spacing: 8
                                 Rectangle {
+                                    objectName: "fleetRowCheck-" + deviceRow.rid
                                     Layout.preferredWidth: 18
+                                    Layout.minimumWidth: 18
+                                    Layout.maximumWidth: 18
                                     Layout.preferredHeight: 18
+                                    Layout.fillWidth: false
                                     radius: 4
                                     color: deviceRow.checked ? pal.accent : pal.panel
                                     border.width: 1
@@ -724,17 +728,22 @@ Item {
                                     }
                                 }
                                 ColumnLayout {
-                                    Layout.preferredWidth: 168
+                                    objectName: "fleetRowIdCol-" + deviceRow.rid
+                                    Layout.preferredWidth: 142
+                                    Layout.minimumWidth: 142
+                                    Layout.maximumWidth: 142
+                                    Layout.fillWidth: false
                                     spacing: 2
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 6
+                                        spacing: 5
                                         Text {
                                             text: deviceRow.rid
                                             color: pal.text
                                             font.pixelSize: 15
                                             font.family: "Consolas"
                                             font.weight: Font.DemiBold
+                                            Layout.maximumWidth: deviceRow.modelData.source === "connected" ? 68 : 142
                                             elide: Text.ElideRight
                                         }
                                         Pill {
@@ -743,6 +752,7 @@ Item {
                                             tone: "muted"
                                             uppercase: false
                                         }
+                                        Item { Layout.fillWidth: true }
                                     }
                                     Text {
                                         Layout.fillWidth: true
@@ -753,7 +763,11 @@ Item {
                                     }
                                 }
                                 ColumnLayout {
-                                    Layout.preferredWidth: 196
+                                    objectName: "fleetRowHostCol-" + deviceRow.rid
+                                    Layout.preferredWidth: 148
+                                    Layout.minimumWidth: 148
+                                    Layout.maximumWidth: 148
+                                    Layout.fillWidth: false
                                     spacing: 2
                                     Text {
                                         Layout.fillWidth: true
@@ -773,7 +787,11 @@ Item {
                                     }
                                 }
                                 ColumnLayout {
-                                    Layout.preferredWidth: 112
+                                    objectName: "fleetRowModelCol-" + deviceRow.rid
+                                    Layout.preferredWidth: 86
+                                    Layout.minimumWidth: 86
+                                    Layout.maximumWidth: 86
+                                    Layout.fillWidth: false
                                     spacing: 2
                                     Text {
                                         Layout.fillWidth: true
@@ -795,18 +813,31 @@ Item {
                                     }
                                 }
                                 ColumnLayout {
+                                    objectName: "fleetRowStatusCol-" + deviceRow.rid
                                     Layout.fillWidth: true
-                                    Layout.minimumWidth: 120
+                                    Layout.minimumWidth: 160
                                     spacing: 3
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 6
-                                        Pill {
-                                            text: root.overallLabel(deviceRow.modelData)
-                                            tone: root.overallTone(deviceRow.modelData)
-                                            uppercase: false
+                                        spacing: 8
+                                        Item {
+                                            Layout.preferredWidth: 114
+                                            Layout.minimumWidth: 114
+                                            Layout.maximumWidth: 114
+                                            Layout.fillWidth: false
+                                            implicitHeight: statusPill.implicitHeight
+                                            Pill {
+                                                id: statusPill
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                maxTextWidth: 96
+                                                text: root.overallLabel(deviceRow.modelData)
+                                                tone: root.overallTone(deviceRow.modelData)
+                                                uppercase: false
+                                            }
                                         }
                                         Text {
+                                            objectName: "fleetRowDetailText-" + deviceRow.rid
                                             Layout.fillWidth: true
                                             text: root.rowDetailText(deviceRow.modelData)
                                             color: deviceRow.staleHost ? pal.amber : pal.muted
@@ -832,7 +863,12 @@ Item {
                                     }
                                 }
                                 Flow {
-                                    Layout.preferredWidth: 280
+                                    objectName: "fleetRowActionCol-" + deviceRow.rid
+                                    readonly property real colW: deviceRow.width < 910 ? 166 : 292
+                                    Layout.preferredWidth: colW
+                                    Layout.minimumWidth: colW
+                                    Layout.maximumWidth: colW
+                                    Layout.fillWidth: false
                                     spacing: 4
                                     Btn {
                                         readonly property bool isPrim: root.isPrimaryConnected(deviceRow.rid, String(deviceRow.modelData.host || ""))
