@@ -753,6 +753,9 @@ class ConnectionMixin:
                         self.notify()
                         return
                     sess = self.s["sessions"][idx]
+                    prev_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
+                    if latest_fleet_robots is not None:
+                        self.s["fleetRobots"] = latest_fleet_robots
                     if successes:
                         sess["robots"] = session_robots
                         sess["robot"] = session_robots[0] if session_robots else None
@@ -764,8 +767,9 @@ class ConnectionMixin:
                         primary_host = str((session_robots[0].get("host") if session_robots else "") or "")
                         sess["sshPasswordMem"] = clean_pwds.get(primary_host) or None
                         self.s["sessions"][idx] = sess
-                    if latest_fleet_robots is not None:
-                        self.s["fleetRobots"] = latest_fleet_robots
+                        if sid == self.s.get("activeSessionID") and hasattr(self, "_on_motion_device_changed"):
+                            new_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
+                            self._on_motion_device_changed(same_robot=(bool(new_robot_key) and prev_robot_key == new_robot_key))
                     if connected_ids:
                         self._remember_recent_robot_ids(connected_ids)
                     self.s["connectBusy"] = False
@@ -906,6 +910,7 @@ class ConnectionMixin:
 
     def _disconnect_local(self, idx, sid, host):
         sess = self.s["sessions"][idx]
+        prev_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
         robots = self._session_robots(sess)
         if host:
             robots = [r for r in robots if r.get("host") != host and r.get("alias") != host]
@@ -925,6 +930,9 @@ class ConnectionMixin:
         sess["serverConnectKey"] = self._robots_key(robots) if robots else None
         self.s["sessions"][idx] = sess
         self._sync_last_robot_after_disconnect(robots)
+        if sid == self.s.get("activeSessionID") and hasattr(self, "_on_motion_device_changed"):
+            new_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
+            self._on_motion_device_changed(same_robot=(bool(new_robot_key) and prev_robot_key == new_robot_key))
         return robots
 
     def _disconnect_robot_impl(self, host):
@@ -958,6 +966,7 @@ class ConnectionMixin:
                         psess = payload.get("session") if isinstance(payload, dict) else None
                         if isinstance(psess, dict) and isinstance(psess.get("robots"), list):
                             sess = self.s["sessions"][idx]
+                            prev_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
                             robots = [dict(r) for r in psess["robots"] if isinstance(r, dict)]
                             sess["robots"] = robots
                             sess["robot"] = robots[0] if robots else None
@@ -970,6 +979,9 @@ class ConnectionMixin:
                             sess["serverConnectKey"] = self._robots_key(robots) if robots else None
                             self.s["sessions"][idx] = sess
                             self._sync_last_robot_after_disconnect(robots)
+                            if sid == self.s.get("activeSessionID") and hasattr(self, "_on_motion_device_changed"):
+                                new_robot_key = self._session_robot_key(sess.get("robot")) if hasattr(self, "_session_robot_key") else ""
+                                self._on_motion_device_changed(same_robot=(bool(new_robot_key) and prev_robot_key == new_robot_key))
                         else:
                             self._disconnect_local(idx, sid, host)
                     self.toast("已断开 " + (host if host else "全部机器人"), "", "ok")

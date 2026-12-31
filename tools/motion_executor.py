@@ -89,10 +89,15 @@ def _fk_end_effectors(angles22):
     return ee
 
 
+RIGHT_ARM_IDS = (13, 14, 15, 19)
+LEFT_ARM_IDS = (16, 17, 18, 20)
+
+
 def check_envelope_clearance(base_angles, samples, ids):
     check_legs = any(i <= 12 for i in ids)
-    check_arms = any(13 <= i <= 20 for i in ids)
-    if not check_legs and not check_arms:
+    check_rarm = any(i in RIGHT_ARM_IDS for i in ids)
+    check_larm = any(i in LEFT_ARM_IDS for i in ids)
+    if not check_legs and not check_rarm and not check_larm:
         return {}
     min_foot = float('inf')
     min_rhand = float('inf')
@@ -109,19 +114,20 @@ def check_envelope_clearance(base_angles, samples, ids):
             d = math.sqrt((l6[0] - r12[0]) ** 2 + (l6[1] - r12[1]) ** 2 + (l6[2] - r12[2]) ** 2)
             if d < min_foot:
                 min_foot = d
-        if check_arms:
-            if ee[19][0] < min_rhand:
-                min_rhand = ee[19][0]
-            if -ee[20][0] < min_lhand:
-                min_lhand = -ee[20][0]
+        if check_rarm and ee[19][0] < min_rhand:
+            min_rhand = ee[19][0]
+        if check_larm and -ee[20][0] < min_lhand:
+            min_lhand = -ee[20][0]
     res = {}
     if check_legs:
         res['minFootDistM'] = round(min_foot, 4)
         check(min_foot >= 0.12, 'CLEARANCE_VIOLATION')
-    if check_arms:
+    if check_rarm:
         res['minRightHandSideClearanceM'] = round(min_rhand, 4)
+        check(min_rhand >= 0.08, 'CLEARANCE_VIOLATION')
+    if check_larm:
         res['minLeftHandSideClearanceM'] = round(min_lhand, 4)
-        check(min_rhand >= 0.08 and min_lhand >= 0.08, 'CLEARANCE_VIOLATION')
+        check(min_lhand >= 0.08, 'CLEARANCE_VIOLATION')
     return res
 
 
@@ -321,6 +327,7 @@ def ros_run(p, out):
     lock = threading.RLock()
     streaming = threading.Event()
     ids = p['jointIds']
+    disabled_set = set(d for d in (p.get('disabledJointIds') or []) if isinstance(d, int))
     head = p['transport'] == 'headPosition'
     out['feedbackSource'] = 'ServoPositions_topic'
     out['cacheSource'] = 'GetJointAngle_cache'
@@ -430,9 +437,8 @@ def ros_run(p, out):
                         out['stoppedSafely'] = True
                     final_angles = cache()
                     out['postState']['angles'] = final_angles
-                    dis_set = set(d for d in (p.get('disabledJointIds') or []) if isinstance(d, int))
                     out['postState']['maxInitOffsetDeg'] = round(
-                        max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in dis_set]),
+                        max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set]),
                         2
                     )
                     break
@@ -506,10 +512,14 @@ def ros_run(p, out):
         if disabled_ids and not p.get('allowOffsetDisabledJoints'):
             same_region = []
             has_leg = any(i <= 12 for i in ids)
-            has_arm = any(13 <= i <= 20 for i in ids)
+            has_rarm = any(i in RIGHT_ARM_IDS for i in ids)
+            has_larm = any(i in LEFT_ARM_IDS for i in ids)
             has_head = any(i >= 21 for i in ids)
             for d in disabled_ids:
-                if (has_leg and d <= 12) or (has_arm and 13 <= d <= 20) or (has_head and d >= 21):
+                if ((has_leg and d <= 12)
+                        or (has_rarm and d in RIGHT_ARM_IDS)
+                        or (has_larm and d in LEFT_ARM_IDS)
+                        or (has_head and d >= 21)):
                     same_region.append(d)
             default_tol = p.get('disabledPoseToleranceDeg', 5)
             offset_disabled = []
@@ -774,6 +784,7 @@ def simulate_reset(p, out):
     if not moved_ids:
         out['alreadyAtInit'] = True
         out['stoppedSafely'] = True
+        out['resetReached'] = True
         out['postState'] = dict(status='preReady', masterId=0, angles=current, maxInitOffsetDeg=round(max_init, 2))
         return
     final_angles = list(current)
@@ -1108,7 +1119,11 @@ def ros_reset(p, out):
         timer.join()
         _cleanup_pid_file(p)
         if not out['errors'] and out.get('stoppedSafely') is True:
-            out['resetReached'] = True
+            post_off = (out.get('postState') or {}).get('maxInitOffsetDeg')
+            if out.get('alreadyAtInit') is True:
+                out['resetReached'] = True
+            else:
+                out['resetReached'] = isinstance(post_off, (int, float)) and float(post_off) <= 3.0
         else:
             out.setdefault('resetReached', False)
         if _cancel_marker_present():

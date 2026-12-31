@@ -173,6 +173,7 @@ BACKEND_WATCH_FILES = (
     ("skills", "motion-degrade.js"),
     ("skills", "motion-gate.js"),
     ("skills", "motion-run.js"),
+    ("skills", "motion-evaluate.js"),
     ("skills", "motion-joint-parser.js"),
     ("skills", "safety.js"),
     ("workflow", "motion-test-workflow.js"),

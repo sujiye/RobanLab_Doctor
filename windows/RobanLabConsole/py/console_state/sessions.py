@@ -40,15 +40,10 @@ class SessionsMixin:
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]
-        if hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
-            m = self._motion()
-            self._invalidate_prepared(m)
-            m["needsReset"] = False
-            m["resetPanelOpen"] = False
-            m["resetConfirmed"] = False
-            m["resetError"] = None
-            m["resetResult"] = None
-            m["lastPostOffsetDeg"] = None
+        if hasattr(self, "_on_motion_device_changed"):
+            self._on_motion_device_changed(same_robot=False)
+        elif hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
+            self._invalidate_prepared(self._motion())
         self.s["route"] = "chat"
         self.notify()
         return session
@@ -71,16 +66,11 @@ class SessionsMixin:
         if self.s.get("modelBusy"):
             self.stop_model_chat()
         self.s["activeSessionID"] = sid
-        if changed and hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
-            m = self._motion()
-            self._invalidate_prepared(m)
-            # 切换会话后不把原机器人的待复位状态串入新会话（全局停止条仍按 resetting 保留原任务急停能力）
-            m["needsReset"] = False
-            m["resetPanelOpen"] = False
-            m["resetConfirmed"] = False
-            m["resetError"] = None
-            m["resetResult"] = None
-            m["lastPostOffsetDeg"] = None
+        if changed:
+            if hasattr(self, "_on_motion_device_changed"):
+                self._on_motion_device_changed(same_robot=False)
+            elif hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
+                self._invalidate_prepared(self._motion())
         idx = self.session_index(sid)
         self.s["sessions"][idx]["updatedAt"] = now_ms()
         self.s["route"] = "chat"
@@ -88,11 +78,14 @@ class SessionsMixin:
 
     @Slot(str)
     def delete_session(self, sid):
+        was_active = self.s.get("activeSessionID") == sid
         self.s["sessions"] = [x for x in self.s["sessions"] if x.get("id") != sid]
-        if self.s.get("activeSessionID") == sid:
+        if was_active:
             self.s["activeSessionID"] = self.s["sessions"][0]["id"] if self.s["sessions"] else None
         if not self.s["sessions"]:
             self.create_session()
+        elif was_active and hasattr(self, "_on_motion_device_changed"):
+            self._on_motion_device_changed(same_robot=False)
         self.notify()
 
     @Slot(str, str)

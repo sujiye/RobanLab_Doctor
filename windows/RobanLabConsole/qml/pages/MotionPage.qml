@@ -24,10 +24,28 @@ Item {
     readonly property bool isSimMode: modeKey === "simulate"
     readonly property bool isResetting: m.resetting === true
     readonly property bool isBusy: m.executing === true || m.preparing === true || m.resetting === true
+    readonly property bool isFaultBusy: m.faultParsing === true || m.confirming === true || m.planning === true
     readonly property bool canStopNow: (m.executing === true || m.resetting === true) && m.canceling !== true
-    readonly property bool showResetPanel: root.isRemoteMode && !root.isBusy && (m.resetPanelOpen === true || m.needsReset === true)
+    readonly property bool showResetPanel: root.isRemoteMode && !root.isBusy && m.resetPanelOpen === true
+    readonly property int planJumpSeq: Number(m.planJumpSeq || 0)
     readonly property var displayRecord: m.record || null
     readonly property var displayObs: m.observation || ({})
+
+    onPlanJumpSeqChanged: {
+        if (planJumpSeq > 0) {
+            caseSection.expanded = true;
+            Qt.callLater(root.scrollToCaseSection);
+        }
+    }
+
+    function scrollToCaseSection() {
+        if (!rightScroll || !rightScroll.contentItem || !caseSection) return;
+        var flick = rightScroll.contentItem;
+        if (flick.contentY === undefined) return;
+        var maxY = Math.max(0, (flick.contentHeight || 0) - (flick.height || 0));
+        var targetY = Math.max(0, Math.min(maxY, (caseSection.y || 0) - 8));
+        flick.contentY = targetY;
+    }
 
     property bool showAdvancedParams: false
     property bool showHistory: false
@@ -65,7 +83,25 @@ Item {
     }
     readonly property var primaryRobot: root.sessionRobots.length ? root.sessionRobots[0] : null
     readonly property bool robotConnected: root.sessionRobots.length > 0
-    readonly property int historyTotal: ((root.m.executions || []).length + ((root.m.persistedExecutions || []).length))
+    readonly property var historyRecords: {
+        var seen = {};
+        var out = [];
+        var sessList = root.m.executions || [];
+        var persList = root.m.persistedExecutions || [];
+        var i, item, id;
+        for (i = 0; i < sessList.length; i++) {
+            item = sessList[i];
+            id = item && item.executionId ? String(item.executionId) : "";
+            if (id && !seen[id]) { seen[id] = true; out.push(item); }
+        }
+        for (i = 0; i < persList.length; i++) {
+            item = persList[i];
+            id = item && item.executionId ? String(item.executionId) : "";
+            if (id && !seen[id]) { seen[id] = true; out.push(item); }
+        }
+        return out;
+    }
+    readonly property int historyTotal: root.historyRecords.length
 
     function jointList(ids, limit) {
         var list = (ids || []).slice(0, limit || 22);
@@ -134,7 +170,10 @@ Item {
         if (!rec || !rec.result) return false;
         var res = rec.result;
         if (res.cancelled || res.cancelState) return true;
-        if (rec.mode === "remote" && res.controlReleased !== true) return true;
+        if (rec.mode === "remote" && res.controlReleased !== true) {
+            if (res.isPersistedSummary === true && res.stoppedSafely !== false) return false;
+            return true;
+        }
         return false;
     }
     function cancelStateLabel(res) {
@@ -198,13 +237,25 @@ Item {
         if (root.isLegacyRegistry() || root.caseCategory === "all") return cs;
         return cs.filter(function(c) { return root.categoryOf(c) === root.caseCategory; });
     }
-    function selectCase(testId) {
+    function selectCase(testId, recParams) {
         if (!testId) return;
         var c = caseById(testId);
         if (c && c.catalogGroup && c.catalogGroup !== "planner_only") {
             root.caseCategory = c.catalogGroup;
         }
-        app.motion_select_case(testId);
+        var hasRec = false;
+        if (recParams && typeof recParams === "object") {
+            var keys = Object.keys(recParams);
+            for (var i = 0; i < keys.length; i++) {
+                var v = recParams[keys[i]];
+                if (v !== undefined && v !== null && String(v).trim() !== "") { hasRec = true; break; }
+            }
+        }
+        if (hasRec) {
+            app.motion_select_case_with_params(testId, recParams);
+        } else {
+            app.motion_select_case(testId);
+        }
     }
     function planTotalSec() {
         var steps = (root.plan && root.plan.steps) || [];
@@ -325,13 +376,13 @@ Item {
         if (c.indexOf("RESET_LEG_DISABLED_CONFLICT") === 0) return "存在已隔离腿部关节且腿部偏离初姿，禁止自动分轴复位";
         if (c.indexOf("RESET_LEG_CHAIN_VIOLATION") === 0) return "腿部姿态不符合闭链约束，请现场人工确认后处置";
         if (c.indexOf("RESET_INCOMPLETE_OFFSET") === 0) return "复位后仍有大于 3° 偏差，请检查阻滞后重试";
-        if (c.indexOf("CLEARANCE_VIOLATION") === 0) return "复位路径未通过避碰净空校验，请人工调整姿态";
+        if (c.indexOf("CLEARANCE_VIOLATION") === 0) return "运动路径未通过避碰净空校验，已阻止下发，请核对机器人姿态与周围净空";
         if (c.indexOf("REMOTE_STOP_REQUIRES_SITE_CHECK") === 0) return "未能确认远端停止状态，请立即现场核对";
         if (c.indexOf("REMOTE_RESULT_UNKNOWN") === 0) return "远端结果未知，请现场核对停止状态";
         return c;
     }
     function canRunNow() {
-        if (root.isBusy) return false;
+        if (root.isBusy || root.isFaultBusy) return false;
         if (root.m.caseLoading === true || root.m.paramsLoading === true || root.m.previewStale === true) return false;
         if (!root.m.selectedCaseId) return false;
         if (root.isSimMode) return true;
@@ -339,7 +390,7 @@ Item {
         return false;
     }
     function canResetNow() {
-        return root.isRemoteMode && root.robotConnected && !root.isBusy && root.m.resetConfirmed === true;
+        return root.isRemoteMode && root.robotConnected && !root.isBusy && !root.isFaultBusy && root.m.resetConfirmed === true;
     }
     function runButtonText() {
         if (root.m.preparing === true) return "正在准备轨迹…";
@@ -646,7 +697,7 @@ Item {
                                     small: true
                                     kind: "secondary"
                                     text: modelData
-                                    enabled: !root.isBusy
+                                    enabled: !root.isBusy && !root.isFaultBusy
                                     onClicked: {
                                         app.set_motion_ui("faultText", modelData);
                                         app.motion_parse_faults();
@@ -659,7 +710,7 @@ Item {
                             Layout.fillWidth: true
                             minHeight: 68
                             fontSize: 14
-                            enabled: !root.isBusy
+                            enabled: !root.isBusy && !root.isFaultBusy
                             text: root.m.faultText || ""
                             placeholder: "例如：左膝盖弯不了，右肩不能正常侧举"
                             onEdited: function(t) { app.set_motion_ui("faultText", t); }
@@ -729,7 +780,7 @@ Item {
                                     required property var modelData
                                     small: true
                                     kind: "secondary"
-                                    enabled: !root.isBusy
+                                    enabled: !root.isBusy && !root.isFaultBusy
                                     text: "+ J" + modelData + " " + OverviewData.jointShort(modelData)
                                     onClicked: app.motion_add_joint(modelData)
                                 }
@@ -806,7 +857,7 @@ Item {
                                                 }
                                                 MouseArea {
                                                     anchors.fill: parent
-                                                    enabled: !root.isBusy
+                                                    enabled: !root.isBusy && !root.isFaultBusy
                                                     cursorShape: Qt.PointingHandCursor
                                                     onClicked: app.motion_toggle_joint(jointChip.jid)
                                                 }
@@ -836,7 +887,7 @@ Item {
                                     delegate: Btn {
                                         required property var modelData
                                         small: true
-                                        enabled: !root.isBusy
+                                        enabled: !root.isBusy && !root.isFaultBusy
                                         kind: (root.m.supportMode || "ground_then_suspended") === modelData.key ? "primary" : "secondary"
                                         text: modelData.label
                                         onClicked: app.motion_apply_support_mode(modelData.key)
@@ -858,7 +909,7 @@ Item {
                             CheckLine {
                                 Layout.preferredWidth: 140
                                 width: 140
-                                enabled: !root.isBusy
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 title: "包含头部"
                                 checked: root.m.includeHead !== false
                                 onToggled: function(v) { app.set_motion_ui("includeHead", v); }
@@ -866,7 +917,7 @@ Item {
                             CheckLine {
                                 Layout.preferredWidth: 140
                                 width: 140
-                                enabled: !root.isBusy
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 title: "包含双臂"
                                 checked: root.m.includeArms !== false
                                 onToggled: function(v) { app.set_motion_ui("includeArms", v); }
@@ -874,7 +925,7 @@ Item {
                             CheckLine {
                                 Layout.preferredWidth: 140
                                 width: 140
-                                enabled: !root.isBusy
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 title: "包含腿部"
                                 checked: root.m.includeLegs !== false
                                 onToggled: function(v) { app.set_motion_ui("includeLegs", v); }
@@ -883,7 +934,7 @@ Item {
                                 visible: root.robotConnected
                                 Layout.preferredWidth: 185
                                 width: 185
-                                enabled: !root.isBusy
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 title: "同时记入设备台账"
                                 checked: root.m.saveToFleet === true
                                 onToggled: function(v) { app.set_motion_ui("saveToFleet", v); }
@@ -896,14 +947,14 @@ Item {
                             Btn {
                                 text: root.m.confirming === true ? "正在生成…" : (root.selectedJoints.length > 0 ? "应用隔离并推荐动作" : "推荐测试动作")
                                 kind: "primary"
-                                enabled: !root.isBusy && root.m.confirming !== true && root.m.planning !== true
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 onClicked: app.motion_confirm_faults()
                             }
                             Btn {
                                 visible: root.selectedJoints.length > 0 || root.plan !== null || root.confirmation !== null
                                 text: "清除本次隔离"
                                 kind: "ghost"
-                                enabled: !root.isBusy && root.m.confirming !== true
+                                enabled: !root.isBusy && !root.isFaultBusy
                                 onClicked: app.motion_clear_confirmation()
                             }
                         }
@@ -920,6 +971,8 @@ Item {
 
                     // ---------- ② 选择动作 ----------
                     MotionSection {
+                        id: caseSection
+                        objectName: "motionCaseSection"
                         title: "② 选择动作"
                         subtitle: "点击任一动作立即在左侧 3D 预演"
                         symbol: "list.bullet"
@@ -1052,14 +1105,14 @@ Item {
                                                 kind: planStepCard.active ? "primary" : "secondary"
                                                 small: true
                                                 enabled: !root.isBusy
-                                                onClicked: root.selectCase(modelData.testId)
+                                                onClicked: root.selectCase(modelData.testId, modelData.recommendedParams)
                                             }
                                         }
                                         MouseArea {
                                             anchors.fill: parent
                                             enabled: !root.isBusy
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.selectCase(modelData.testId)
+                                            onClicked: root.selectCase(modelData.testId, modelData.recommendedParams)
                                         }
                                     }
                                 }
@@ -1267,8 +1320,10 @@ Item {
                                         }
                                         Text {
                                             readonly property var curMeta: root.metaFor(root.m.selectedCaseId)
-                                            visible: !!(curMeta && curMeta.durationSec)
-                                            text: curMeta && curMeta.durationSec ? ("约 " + curMeta.durationSec + " 秒") : ""
+                                            readonly property real previewDur: (root.m.preview && root.m.preview.durationSec) ? Number(root.m.preview.durationSec) : 0
+                                            readonly property real displayDur: previewDur > 0 ? previewDur : Number((curMeta && curMeta.durationSec) || 0)
+                                            visible: displayDur > 0
+                                            text: displayDur > 0 ? ("约 " + (displayDur >= 10 ? Math.round(displayDur) : displayDur.toFixed(1)) + " 秒") : ""
                                             color: pal.muted
                                             font.pixelSize: 13
                                             font.family: "Consolas"
@@ -1464,7 +1519,13 @@ Item {
                                                 kind: "primary"
                                                 small: true
                                                 enabled: !root.isBusy
-                                                onClicked: app.motion_switch_alternative(modelData.testId)
+                                                onClicked: {
+                                                    var altMeta = root.caseById(modelData.testId);
+                                                    if (altMeta && altMeta.catalogGroup && altMeta.catalogGroup !== "planner_only") {
+                                                        root.caseCategory = altMeta.catalogGroup;
+                                                    }
+                                                    app.motion_switch_alternative(modelData.testId, modelData.recommendedParams || ({}));
+                                                }
                                             }
                                         }
                                     }
@@ -1547,13 +1608,13 @@ Item {
                                 Btn {
                                     objectName: "motionSafeResetBtn"
                                     visible: root.isRemoteMode
-                                    text: root.isResetting ? "正在安全复位…" : "安全复位"
+                                    text: root.isResetting ? "正在安全复位…" : (root.showResetPanel ? "收起安全复位" : (root.m.needsReset === true ? "安全复位（待复位）" : "安全复位"))
                                     kind: (root.m.needsReset === true && !root.isBusy) ? "blue" : "secondary"
                                     iconName: "arrow.counterclockwise"
-                                    enabled: root.robotConnected && !root.isBusy
+                                    enabled: root.robotConnected && !root.isBusy && !root.isFaultBusy
                                     onClicked: {
-                                        if (root.showResetPanel && root.m.resetConfirmed === true) {
-                                            app.motion_reset();
+                                        if (root.showResetPanel) {
+                                            app.set_motion_ui("resetPanelOpen", false);
                                         } else {
                                             app.motion_open_reset_panel();
                                         }
@@ -1604,6 +1665,7 @@ Item {
                                 visible: !root.isBusy && !root.canRunNow()
                                 Layout.fillWidth: true
                                 text: {
+                                    if (root.isFaultBusy) return "正在更新故障隔离状态，请稍候…";
                                     if (!root.m.selectedCaseId) return "请先在上方选择一个动作";
                                     if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新左侧 3D 预演，请稍候…";
                                     if (root.m.previewStale === true) return "参数有误或预演更新失败，请修正或恢复默认参数";
@@ -1649,7 +1711,7 @@ Item {
                                         }
                                         Item { Layout.fillWidth: true }
                                         Btn {
-                                            visible: root.m.needsReset !== true
+                                            objectName: "motionResetCollapseBtn"
                                             text: "收起"
                                             kind: "ghost"
                                             small: true
@@ -1664,11 +1726,20 @@ Item {
                                                 var offTxt = (off !== null && off !== undefined)
                                                     ? ("（当前最大偏离初始姿态约 " + Number(off).toFixed(1) + "°）")
                                                     : "";
+                                                var rr = root.m.resetResult;
+                                                if (rr && rr.stoppedSafely === true && rr.cancelled !== true && rr.resetReached === false) {
+                                                    return "上次复位已结束，但关节仍有残余偏差" + offTxt + "。请现场核对是否有机械阻滞，确认安全后再勾选执行再次复位（已隔离关节不动作）。";
+                                                }
+                                                if (root.m.cancelState === "stop_unconfirmed_check_on_site") {
+                                                    return "停止状态未确认" + offTxt + "。请立即在现场核对机器人已完全停稳且安全，再勾选下方确认按标准速度 0.75 倍平滑复位（已隔离关节不动作）。";
+                                                }
                                                 return "运动已停止，机器人保持当前姿态" + offTxt + "。请先在现场检查确认安全，再勾选下方确认按标准速度 0.75 倍平滑复位（已隔离关节不动作）。";
                                             }
                                             return "从当前实测角度按标准速度 0.75 倍平滑回到标准初始姿态（已隔离关节与已在初姿的关节不动作）；复位过程中可随时点击「停止运动」。";
                                         }
-                                        color: pal.muted
+                                        color: (root.m.resetResult && root.m.resetResult.resetReached === false && root.m.resetResult.stoppedSafely === true && root.m.resetResult.cancelled !== true)
+                                            ? pal.warn
+                                            : pal.muted
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
                                     }
@@ -1716,6 +1787,7 @@ Item {
                                     && root.m.resetResult !== null && root.m.resetResult !== undefined
                                     && root.m.resetResult.stoppedSafely === true
                                     && root.m.resetResult.cancelled !== true
+                                    && root.m.resetResult.resetReached !== false
                                 Layout.fillWidth: true
                                 text: {
                                     var rr = root.m.resetResult;
@@ -1917,7 +1989,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Repeater {
-                                    model: root.m.executions || []
+                                    model: root.historyRecords
                                     delegate: RowLayout {
                                         required property var modelData
                                         Layout.fillWidth: true

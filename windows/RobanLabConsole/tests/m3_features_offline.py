@@ -2428,13 +2428,21 @@ def main():
         assert st.s["motion"]["resetConfirmed"] is False, "单次安全确认发起后必须立即消费清空"
         rplan_id = st.s["motion"]["resetPlanId"]
         assert rplan_id, "安全复位必须分配可取消的 resetPlanId"
-        # 复位中途调用 motion_cancel 必须携带同一个 resetPlanId
+        # 复位中途调用 motion_cancel 必须携带同一个 resetPlanId，且早停锁存会阻止尚未发出的 /reset 真正下发
         st.motion_cancel()
         assert len(reset_jobs) == 2
         reset_jobs.pop(1)()  # 先跑 cancel 后台任务
         assert any(c[1] == "/api/motion/cancel" and (c[2] or {}).get("motionPlanId") == rplan_id for c in st.api.calls), \
             "复位中途点击停止必须向 /api/motion/cancel 发送本次 resetPlanId"
-        # 放行复位完成任务
+        # 放行被早停拦截的复位任务：应直接本地中止且保留 needsReset=True
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["resetting"] is False
+        assert st.s["motion"]["needsReset"] is True
+
+        # 再发起一次未被取消的完整安全复位，验证正常到位后清空 needsReset 与 resetPanelOpen
+        reset_jobs.clear()
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
         reset_jobs.pop(0)()
         assert st.s["motion"]["resetting"] is False
         assert st.s["motion"]["needsReset"] is False
@@ -2470,19 +2478,273 @@ def main():
         assert "偏离初始姿态超过 3°" not in (st.s["motion"]["resetError"] or ""), \
             f"预检报错不得拼接虚假偏差超限提示：{st.s['motion']['resetError']}"
 
-        # P2-8：复位进行中切换至另一会话，原复位回调只释放全局锁，不得覆盖新会话的 needsReset / resetResult
-        st.api.post = _reset_post
+        # P0-3：复位无错误结束但最大残余偏差 > 3° 时，保留 needsReset=True 并标记 resetReached=False（橙色警示，不报错阻断）
+        reset_jobs.clear()
+        def _reset_post_residual(path, body=None, timeout=60):
+            if path == "/api/motion/reset":
+                return {
+                    "ok": True,
+                    "executionId": (body or {}).get("motionPlanId") or "reset-res",
+                    "mode": "remote",
+                    "stoppedSafely": True,
+                    "alreadyAtInit": False,
+                    "resetReached": False,
+                    "movedJointIds": [13, 15],
+                    "result": {
+                        "errors": [],
+                        "stoppedSafely": True,
+                        "cancelled": False,
+                        "controlReleased": True,
+                        "alreadyAtInit": False,
+                        "resetReached": False,
+                        "movedJointIds": [13, 15],
+                        "postState": {"status": "preReady", "masterId": 0, "maxInitOffsetDeg": 8.5},
+                    },
+                }
+            return _reset_post(path, body, timeout=timeout)
+        st.api.post = _reset_post_residual
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["needsReset"] is True, "残余偏差 > 3° 时必须保留 needsReset=True"
+        assert st.s["motion"]["resetPanelOpen"] is True
+        assert st.s["motion"]["resetError"] is None, "残余偏差警示不得作为红色错误阻断"
+        assert st.s["motion"]["resetResult"]["resetReached"] is False
+
+        # 用户新增需求 #1：即使 needsReset=True，安全复位面板也可通过「收起」收起，再次点安全复位可重新展开
+        st.set_motion_ui("resetPanelOpen", False)
+        app.processEvents()
+        assert st.s["motion"]["needsReset"] is True
+        assert st.s["motion"]["resetPanelOpen"] is False
+        assert bool(reset_panel.property("visible")) is False, "点击收起后即使 needsReset=True 也必须允许收起复位面板"
+        st.motion_open_reset_panel()
+        app.processEvents()
+        assert bool(reset_panel.property("visible")) is True, "再次点击安全复位应能重新展开复位面板"
+
+        # 草稿自愈、409 不重试、未核对歧义草稿拦截、以及 2 条已核对草稿批量解决回归
+        draft_retry_calls = []
+        def _confirm_expired_post(path, body=None, timeout=60):
+            if path == "/api/motion/confirm-faults":
+                draft_retry_calls.append(dict(body or {}))
+                if (body or {}).get("draftId") == "fd-expired-1":
+                    raise APIError("故障申报草稿不存在或已过期，请重新解析", status=404, code="DRAFT_NOT_FOUND")
+                if (body or {}).get("draftId") == "fd-robot-changed":
+                    raise APIError("机器人连接或编号已变更，旧故障申报草稿已作废", status=409, code="ROBOT_CHANGED")
+                return {"status": "confirmed", "faultConfirmationId": "fc-ok", "effectiveDisabledJointIds": list((body or {}).get("confirmedJointIds") or []), "savedToFleet": False}
+            if path == "/api/motion/plan-suite":
+                return {"steps": [{"testId": "CP-ARM-LEFT-FULL", "recommendedParams": {"scale": 0.5, "speedDegPerSec": 12}}], "disabledJointIds": list((body or {}).get("disabledJointIds") or [])}
+            return _reset_post(path, body, timeout=timeout)
+        st.api.post = _confirm_expired_post
+        # 1) 404 DRAFT_NOT_FOUND 复核身份后剥离 draftId 重试一次成功
+        st.s["motion"]["faultDraft"] = {"draftId": "fd-expired-1", "needsClarification": False}
+        st._motion_pending_draft_ids = ["fd-expired-1"]
+        st._motion_pending_drafts = {"fd-expired-1": {"draftId": "fd-expired-1", "needsClarification": False, "candidateIds": []}}
+        st.s["motion"]["selectedJoints"] = [14]
+        # 同时验证用户新增需求 #2：② 选择动作收起时，点击推荐完成后自动展开
+        case_sec = view.rootObject().findChild(QObject, "motionCaseSection")
+        assert case_sec is not None, "缺少 motionCaseSection 对象"
+        case_sec.setProperty("expanded", False)
+        app.processEvents()
+        assert bool(case_sec.property("expanded")) is False
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        reset_jobs.pop(0)()
+        app.processEvents()
+        assert len(draft_retry_calls) == 2, f"404 过期草稿应剥离旧 draftId 重试一次成功，实际调用次数 {len(draft_retry_calls)}"
+        assert "draftId" not in draft_retry_calls[1]
+        assert st.s["motion"]["faultDraft"] is None and st.s["motion"]["selectedJoints"] == [14]
+        assert bool(case_sec.property("expanded")) is True, "点击推荐完成后若 ② 选择动作收起，必须自动展开并跳转"
+
+        # 2) 409 ROBOT_CHANGED 必须立即终止并清草稿，严禁去掉 draftId 自动重提
+        draft_retry_calls.clear()
+        st.s["motion"]["faultDraft"] = {"draftId": "fd-robot-changed", "needsClarification": False}
+        st._motion_pending_draft_ids = ["fd-robot-changed"]
+        st._motion_pending_drafts = {"fd-robot-changed": {"draftId": "fd-robot-changed", "needsClarification": False, "candidateIds": []}}
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        reset_jobs.pop(0)()
+        assert len(draft_retry_calls) == 1, f"409 ROBOT_CHANGED 严禁自动重试，实际调用 {len(draft_retry_calls)} 次"
+        assert st.s["motion"]["faultDraft"] is None
+
+        # 3) P0-E：多组歧义（如膝盖 [4,10] + 肘部 [15,18]）只选一组时必须阻断，全部组满足才允许提交；无草稿普通确认必须发 clarificationResolved=False
+        draft_retry_calls.clear()
+        st.s["motion"]["faultDraft"] = {
+            "draftId": "fd-ambig-multi",
+            "needsClarification": True,
+            "ambiguous": [
+                {"question": "左膝还是右膝？", "candidates": [{"id": 4}, {"id": 10}]},
+                {"question": "左肘还是右肘？", "candidates": [{"id": 15}, {"id": 18}]},
+            ],
+        }
+        st.s["motion"]["selectedJoints"] = [4]  # 只选了第一组，漏了第二组
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        assert len(reset_jobs) == 0 and len(draft_retry_calls) == 0, "多组歧义仅选一组时必须阻断提交"
+        st.s["motion"]["selectedJoints"] = [4, 15]
+        st.motion_confirm_faults()
+        reset_jobs.pop(0)()
+        assert len(draft_retry_calls) == 1 and draft_retry_calls[0].get("clarificationResolved") is True
+        st.s["motion"]["faultDraft"] = None
+
+        # 无草稿的普通手动确认必须传 clarificationResolved=False，防止服务端静默消解孤立草稿
+        draft_retry_calls.clear()
+        st._motion_pending_draft_ids = []
+        st._motion_pending_drafts = {}
+        st.s["motion"]["selectedJoints"] = [14]
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        reset_jobs.pop(0)()
+        assert len(draft_retry_calls) == 1 and draft_retry_calls[0].get("clarificationResolved") is False
+
+        # P0-D：确认请求在途期间新增的手动关节不得被旧响应覆写丢失
+        draft_retry_calls.clear()
+        st.s["motion"]["selectedJoints"] = [4]
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        st.motion_toggle_joint(14)  # 在途期间新增 J14
+        reset_jobs.pop(0)()
+        assert st.s["motion"]["selectedJoints"] == [4, 14], f"确认在途期间新增的 J14 不得被旧响应覆写，实际：{st.s['motion']['selectedJoints']}"
+
+        # 4) P1-2：取消勾选已确认的临时故障关节时，必须向服务端发送 clearJointIds
+        draft_retry_calls.clear()
+        st.s["fleetRobots"] = [{"id": "R01", "name": "一号机", "host": "192.0.2.11", "disabledJointIds": [14]}]
+        st.s["motion"]["confirmation"] = {"effectiveDisabledJointIds": [14, 15]}
+        st.s["motion"]["selectedJoints"] = [14]
+        reset_jobs.clear()
+        st.motion_confirm_faults()
+        reset_jobs.pop(0)()
+        assert draft_retry_calls and draft_retry_calls[0].get("clearJointIds") == [15], f"取消勾选临时关节 J15 必须传 clearJointIds=[15]，实际：{draft_retry_calls}"
+
+        # 5) P0-1 & P1-2：motion_parse_faults 与 motion_load_draft 均合并保留手动关节，且 load_draft 不卡死 faultParsing
+        parse_payloads = []
+        def _parse_post(path, body=None, timeout=60):
+            if path == "/api/motion/parse-faults":
+                parse_payloads.append(dict(body or {}))
+                return {"draftId": "fd-parse-1", "resolvedJointIds": [4], "mergedDisabledJointIds": [4], "needsClarification": False}
+            return _confirm_expired_post(path, body, timeout=timeout)
+        st.api.post = _parse_post
+        orig_get_r = st.api.get
+        def _draft_get(path, params=None, timeout=30):
+            if path == "/api/motion/fault-draft":
+                return {"draftId": "fd-load-1", "resolvedJointIds": [10], "mergedDisabledJointIds": [10], "needsClarification": False}
+            return orig_get_r(path, params, timeout=timeout)
+        st.api.get = _draft_get
+        try:
+            st.s["motion"]["selectedJoints"] = [14]
+            st.set_motion_ui("faultText", "左膝盖弯不了")
+            reset_jobs.clear()
+            st.motion_parse_faults()
+            st.motion_load_draft("fd-load-1")
+            assert len(reset_jobs) == 2
+            reset_jobs.pop(1)()  # 先完成 load_draft
+            assert st.s["motion"]["selectedJoints"] == [10, 14], "load_draft 必须合并保留手动 J14"
+            reset_jobs.pop(0)()  # 再完成 parse_faults
+            assert st.s["motion"]["faultParsing"] is False, "load_draft 不得导致 faultParsing 永久卡死"
+            assert parse_payloads and parse_payloads[0].get("disabledJointIds") == [14]
+            assert st.s["motion"]["selectedJoints"] == [4, 10, 14], f"解析结果必须合并保留已有手动/载入关节，实际：{st.s['motion']['selectedJoints']}"
+        finally:
+            st.api.get = orig_get_r
+
+        # P0-F & P1-3：默认 /case 失败置 previewStale=True 阻断运行；caseLoading 期间切换模式不得永久卡住 caseLoading
+        orig_get_cf = st.api.get
+        def _fail_default_case(path, params=None, timeout=30):
+            if path == "/api/motion/case":
+                raise APIError("case timeout", status=504)
+            return orig_get_cf(path, params, timeout=timeout)
+        st.api.get = _fail_default_case
+        try:
+            reset_jobs.clear()
+            st.motion_select_case("CP-HEAD-SWEEP")
+            assert st.s["motion"]["caseLoading"] is True
+            st.set_motion_ui("mode", "simulate")
+            assert st.s["motion"]["caseLoading"] is True
+            reset_jobs.pop(0)()
+            assert st.s["motion"]["caseLoading"] is False
+            assert st.s["motion"]["previewStale"] is True, "默认 /case 失败必须置 previewStale=True"
+        finally:
+            st.api.get = orig_get_cf
+            st.s["motion"]["previewStale"] = False
+
+        # 6) P0-B & P1-7：早停锁存与发前切换机器人均阻止发出 /api/motion/reset
+        reset_sent = []
+        def _reset_guard_post(path, body=None, timeout=60):
+            reset_sent.append((path, dict(body or {})))
+            return _reset_post(path, body, timeout=timeout)
+        st.api.post = _reset_guard_post
+        reset_jobs.clear()
+        st.set_motion_ui("mode", "remote")
+        st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        assert st.s["motion"]["resetting"] is True
+        st.motion_cancel()
+        for fn in list(reset_jobs):
+            fn()
+        reset_jobs.clear()
+        assert not any(p == "/api/motion/reset" for p, _ in reset_sent), f"早停锁存应阻止发出 /api/motion/reset，实际：{reset_sent}"
+        assert st.s["motion"]["resetting"] is False
+
+        # P0-B：复位请求发出前同会话主机器人 A -> B 切换，必须拦截绝不向 B 发 /reset
+        reset_sent.clear()
         reset_jobs.clear()
         st.set_motion_ui("resetConfirmed", True)
+        st.motion_reset()
+        active_s["robot"] = {"id": "R99", "robotId": "R99", "host": "192.0.2.99", "user": "lemon", "port": 22}
+        reset_jobs.pop(0)()
+        assert not any(p == "/api/motion/reset" for p, _ in reset_sent), "切机后必须阻止向新机器人发出旧复位请求"
+        assert st.s["motion"]["resetting"] is False
+        active_s["robot"] = {"id": "R01", "robotId": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22}
+
+        # 7) P1-5 & P1-6 & P1-9：推荐参数透传、SJ-14 恢复默认并切回仿真不卡 previewStale、持久化 dict jointMetrics 与观察回填恢复
+        st.motion_select_case_with_params("CP-ARM-LEFT-FULL", {"scale": 0.5, "speedDegPerSec": 12})
+        assert st.s["motion"]["params"].get("scale") == "0.5" and st.s["motion"]["params"].get("speedDegPerSec") == "12"
+        st.s["motion"]["caseLoading"] = False
+        st.s["motion"]["casePreview"] = {"testCase": {"testId": "SJ-14", "lifecycle": "experimental", "allowCommissioning": True, "trajectorySpec": {"amplitudeDeg": 25, "maxSpeedDegPerSec": 25}}}
+        st.s["motion"]["selectedCaseId"] = "SJ-14"
+        st.s["motion"]["mode"] = "remote"
+        st.motion_clear_params()
+        assert st.s["motion"]["params"].get("amplitudeDeg") == "20" and st.s["motion"]["previewStale"] is False
+        st.set_motion_ui("mode", "simulate")
+        assert st.s["motion"]["previewStale"] is False
+        from console_state.motion import slim_motion_record
+        flat_persisted = slim_motion_record({
+            "executionId": "ex-hist-1", "testId": "CP-HEAD-SWEEP", "mode": "remote",
+            "verdict": "abnormal", "triage": "suspected_device", "errors": ["FEEDBACK_TIMEOUT"],
+            "stoppedSafely": True, "cancelled": False,
+            "jointMetrics": {"21": {"maxAbsErrorDeg": 1.2, "withinThresholds": True}},
+            "observation": {"physicalMotionMatchesPreview": True, "directionCorrect": False, "notes": "方向反了"},
+        })
+        assert flat_persisted["evaluation"]["verdict"] == "abnormal"
+        assert flat_persisted["result"]["errors"] == ["FEEDBACK_TIMEOUT"]
+        assert flat_persisted["result"]["isPersistedSummary"] is True
+        assert len(flat_persisted["evaluation"]["joints"]) == 1 and flat_persisted["evaluation"]["joints"][0]["id"] == 21
+        st.s["motion"]["executions"] = [flat_persisted]
+        st.s["motion"]["persistedExecutions"] = [flat_persisted, slim_motion_record({"executionId": "ex-hist-2", "testId": "CP-ARMS-FULL", "verdict": "pass"})]
+        st.motion_load_execution("ex-hist-1")
+        assert st.s["motion"]["observation"]["physicalMotionMatchesPreview"] is True
+        assert st.s["motion"]["observation"]["directionCorrect"] is False
+        assert st.s["motion"]["observation"]["notes"] == "方向反了", "载入历史记录必须恢复已有现场观察，不得清空"
+
+        # 8) P1-1 & P2-8 & P0-2：复位/执行进行中切换至另一会话，原回调只释放全局锁，不得覆盖新会话的 record / needsReset / resetResult
+        st.api.post = _reset_post
+        st.set_motion_ui("mode", "remote")
+        st.set_motion_ui("resetConfirmed", True)
+        reset_jobs.clear()
         st.motion_reset()
         assert st.s["motion"]["resetting"] is True
         other_sess = st.create_session("另一台机器人会话", inherit_robot=False)
         st.select_session(other_sess["id"])
         assert st.s["motion"]["needsReset"] is False
+        assert st.s["motion"]["saveToFleet"] is False
+        assert st.s["motion"]["executions"] == []
         reset_jobs.pop(0)()
         assert st.s["motion"]["resetting"] is False
         assert st.s["hasRunningRun"] is False
         assert st.s["motion"]["resetResult"] is None, "原会话复位结果不得串入切换后的新会话"
+        # 验证 _apply_exec_result(same_target=False) 只解全局锁不污染当前会话 record / needsReset
+        st.s["motion"]["executing"] = True
+        st._apply_exec_result(st.s["motion"], {"executionId": "old-ex", "mode": "remote", "result": {"cancelled": True, "errors": ["CANCELLED"], "controlReleased": True}, "evaluation": {}}, None, same_target=False)
+        assert st.s["motion"]["executing"] is False
+        assert st.s["motion"]["record"] is None and st.s["motion"]["needsReset"] is False
         st.select_session(active_s["id"])
         st.delete_session(other_sess["id"])
     finally:

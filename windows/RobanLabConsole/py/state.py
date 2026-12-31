@@ -263,7 +263,7 @@ class AppState(
             "includeHead": True, "includeArms": True, "includeLegs": True, "saveToFleet": False,
             "faultDraft": None, "faultParsing": False, "faultError": None,
             "selectedJoints": [], "confirming": False, "confirmation": None,
-            "plan": None, "planning": False, "planError": None,
+            "plan": None, "planning": False, "planError": None, "planJumpSeq": 0,
             "prepared": None, "preparing": False, "prepareError": None, "prepareAlternatives": [],
             "mode": "simulate", "params": {},
             "paramsLoading": False, "paramAutoClamped": False, "previewStale": False,

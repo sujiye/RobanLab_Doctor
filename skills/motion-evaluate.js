@@ -80,7 +80,7 @@ function run(ctx, { prepared, result, observation: o = {} }) {
   const joints = c.jointIds.map(id => metrics(id, result, plan, c.thresholds));
   const imuSummary = result.imuSummary ?? { available: false, sampleCount: 0 };
   let softwareStatus = 'ok';
-  if (result.errors.length || result.stoppedSafely !== true) {
+  if (result.cancelled === true || result.errors.length || result.stoppedSafely !== true) {
     softwareStatus = 'aborted';
   } else if (c.supportProfile === 'flat_ground_standing_guarded' && c.kinematicConstraint && imuSummary.available &&
       (imuSummary.maxRollDriftDeg > 6 || imuSummary.maxPitchDriftDeg > 8)) {

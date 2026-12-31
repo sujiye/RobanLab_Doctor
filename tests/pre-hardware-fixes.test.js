@@ -1405,3 +1405,142 @@ test('POST /api/motion/reset：单次安全确认门禁、模拟限速复位与�
     fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('motion_executor：右肩 J14 故障下垂时运行左臂用例不被同侧偏移或净空误拦，且右臂保护仍生效', () => {
+  const pyBin = process.env.ROBAN_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const script = `
+import importlib.util, json
+spec = importlib.util.spec_from_file_location('me', r'${path.join(REPO_ROOT, 'tools', 'motion_executor.py').replace(/\\/g, '\\\\')}')
+me = importlib.util.module_from_spec(spec); spec.loader.exec_module(me)
+angles = list(me.INIT)
+angles[13] = -95.0  # 右肩外展 J14 严重故障下垂
+# 左臂用例（J16/J17/J18）不应因右肩 J14 下垂触发净空误拦
+me.check_envelope_clearance(angles, [{'t': 0.0, 'targets': {'16': 0.0, '17': 0.0, '18': 0.0}}], [16, 17, 18])
+# 同侧右臂用例在 J14 下垂且在隔离列表时，仍受同侧分组保护（RIGHT_ARM_IDS 包含 14）
+assert 14 in me.RIGHT_ARM_IDS and 14 not in me.LEFT_ARM_IDS
+assert 16 in me.LEFT_ARM_IDS and 17 in me.LEFT_ARM_IDS and 18 in me.LEFT_ARM_IDS
+print('OK')
+`;
+  const r = spawnSync(pyBin, ['-c', script], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'OK');
+});
+
+test('motion-evaluate 与 motion_executor：cancelled=true 判中止，ros_run 含 disabled_set，ros_reset 按 3° 标记 resetReached 且不阻断', async () => {
+  const pyBin = process.env.ROBAN_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const motionEval = require('../skills/motion-evaluate.js');
+  const motionWorkflow = require('../workflow/motion-test-workflow.js');
+  const prep = motionWorkflow.prepare({}, { testId: 'CP-HEAD-SWEEP', mode: 'simulate' });
+  const targetSeries = prep.plan.samples.map((s) => ({ t: s.t, targets: { ...s.targets } }));
+  const feedbackSeries = prep.plan.samples.map((s) => ({ t: s.t, ageMs: 0, angles: { ...s.targets } }));
+  const cancelledEval = motionEval.run({}, {
+    prepared: prep,
+    result: {
+      targetSeries,
+      feedbackSeries,
+      feedbackSource: 'simulated_kinematics',
+      errors: [],
+      stoppedSafely: true,
+      cancelled: true
+    },
+    observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+  });
+  assert.equal(cancelledEval.softwareStatus, 'aborted');
+  assert.equal(cancelledEval.verdict, 'aborted');
+
+  const execSrc = fs.readFileSync(path.join(REPO_ROOT, 'tools', 'motion_executor.py'), 'utf8');
+  const rosRunIdx = execSrc.indexOf('def ros_run(p, out):');
+  const cleanupIdx = execSrc.indexOf('def cleanup():', rosRunIdx);
+  assert.ok(rosRunIdx > 0 && cleanupIdx > rosRunIdx);
+  assert.match(execSrc.slice(rosRunIdx, cleanupIdx), /disabled_set\s*=\s*set\(/, 'ros_run 必须在 cleanup() 之前定义 disabled_set');
+
+  const pyRes = spawnSync(pyBin, ['-c', `
+import importlib.util, json
+spec = importlib.util.spec_from_file_location('me', r'${path.join(REPO_ROOT, 'tools', 'motion_executor.py').replace(/\\/g, '\\\\')}')
+me = importlib.util.module_from_spec(spec); spec.loader.exec_module(me)
+out_init = {'preflight': {}, 'targetSeries': [], 'feedbackSeries': [], 'postState': {}, 'stoppedSafely': False, 'errors': []}
+me.simulate_reset({'startAngles': list(me.INIT), 'disabledJointIds': [14]}, out_init)
+print(json.dumps({'alreadyAtInit': out_init.get('alreadyAtInit'), 'resetReached': out_init.get('resetReached'), 'errors': out_init.get('errors')}))
+`], { encoding: 'utf8' });
+  assert.equal(pyRes.status, 0, pyRes.stderr);
+  const parsed = JSON.parse(pyRes.stdout.trim());
+  assert.equal(parsed.alreadyAtInit, true);
+  assert.equal(parsed.resetReached, true);
+  assert.deepEqual(parsed.errors, []);
+});
+
+test('motion.js 网关安全补强：普通确认不可解除台账固定故障、/reset 校验 expectedHost、早停取消意图跨请求锁存', async () => {
+  const prevCheck = process.env.ROBAN_CONNECT_CHECK;
+  process.env.ROBAN_CONNECT_CHECK = '0';
+
+  const runtime = require('../client/server/runtime.js');
+  runtime.activeRunsByKey.clear();
+  runtime.activity.motionBusy = false;
+  runtime.activity.activeMotion = null;
+  runtime.activity.activeMotionAbort = null;
+  const srvMod = require('../client/server.js');
+  const { port } = await srvMod.startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const sess = await httpJson(baseUrl, 'POST', '/api/sessions', { title: 'motion-sec-test' });
+    assert.ok(sess.status === 200 || sess.status === 201);
+    const sessionId = sess.json.session.id;
+
+    const fRes = await httpJson(baseUrl, 'POST', '/api/fleet/robot', {
+      id: 'R14-SEC', name: '14号故障机', host: '192.0.2.114', disabledJointIds: [14]
+    });
+    assert.ok(fRes.status === 200 || fRes.status === 201);
+    const cRes = await httpJson(baseUrl, 'POST', '/api/connect', {
+      sessionId, host: '192.0.2.114', user: 'lemon', port: 22, robotId: 'R14-SEC', authMode: 'key'
+    });
+    assert.equal(cRes.status, 200);
+
+    // P0-C：saveToFleet=false 时即便传 clearJointIds:[14] 也绝不能解除台账固定坏关节 J14
+    const confRes = await httpJson(baseUrl, 'POST', '/api/motion/confirm-faults', {
+      sessionId,
+      confirmedJointIds: [],
+      clearJointIds: [14],
+      clarificationResolved: false,
+      saveToFleet: false
+    });
+    assert.equal(confRes.status, 200);
+    assert.deepEqual(confRes.json.effectiveDisabledJointIds, [14], '非写台账确认绝不能清除台账固定坏关节 J14');
+
+    // P0-B：/api/motion/reset 的 expectedHost 与当前连接机器人不一致时必须 409 ROBOT_CHANGED 拦截
+    const mismatchReset = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId,
+      mode: 'remote',
+      confirm: true,
+      safetyConfirmed: true,
+      expectedHost: '192.0.2.99',
+      motionPlanId: 'reset-mismatch-1'
+    });
+    assert.equal(mismatchReset.status, 409);
+    assert.equal(mismatchReset.json.code, 'ROBOT_CHANGED');
+
+    // P1-4：/cancel 提前到达并锁存 planId 后，紧随到达的同 planId /reset 应直接按已取消返回而不触发远端运动
+    const earlyCancel = await httpJson(baseUrl, 'POST', '/api/motion/cancel', {
+      sessionId,
+      motionPlanId: 'reset-early-cancel-1'
+    });
+    assert.equal(earlyCancel.status, 409);
+    assert.equal(earlyCancel.json.code, 'NO_ACTIVE_MOTION');
+    const earlyReset = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId,
+      mode: 'remote',
+      confirm: true,
+      safetyConfirmed: true,
+      expectedHost: '192.0.2.114',
+      motionPlanId: 'reset-early-cancel-1'
+    });
+    assert.equal(earlyReset.status, 200);
+    assert.equal(earlyReset.json.cancelled, true);
+    assert.equal(earlyReset.json.controlReleased, true);
+
+    await httpJson(baseUrl, 'DELETE', '/api/fleet/robot?id=R14-SEC');
+  } finally {
+    await srvMod.stopServer();
+    if (prevCheck === undefined) delete process.env.ROBAN_CONNECT_CHECK;
+    else process.env.ROBAN_CONNECT_CHECK = prevCheck;
+  }
+});

@@ -17,6 +17,36 @@ const { activity, activeRunsByKey, notifyRunSlot } = require('../runtime.js');
 const { modelService } = require('../agent/service.js');
 
 const modelCredentials = () => (modelService.hasKey() ? modelService.getRuntimeCredentials() : null);
+const earlyCancelBySession = new Map();
+const EARLY_CANCEL_TTL_MS = 15000;
+
+function recordEarlyCancel(sessionId, planId) {
+  if (!sessionId || !planId) return;
+  const now = Date.now();
+  let map = earlyCancelBySession.get(sessionId);
+  if (!map) {
+    map = new Map();
+    earlyCancelBySession.set(sessionId, map);
+  }
+  for (const [k, exp] of map.entries()) {
+    if (exp <= now) map.delete(k);
+  }
+  map.set(planId, now + EARLY_CANCEL_TTL_MS);
+}
+
+function consumeEarlyCancel(sessionId, planId) {
+  if (!sessionId || !planId) return false;
+  const map = earlyCancelBySession.get(sessionId);
+  if (!map) return false;
+  const now = Date.now();
+  const exp = map.get(planId);
+  map.delete(planId);
+  for (const [k, v] of map.entries()) {
+    if (v <= now) map.delete(k);
+  }
+  if (map.size === 0) earlyCancelBySession.delete(sessionId);
+  return Boolean(exp && exp > now);
+}
 const {
   sameJointSet,
   findUnclarifiedFaultDrafts,
@@ -71,8 +101,16 @@ async function handleMotion(req, res, url) {
     if (action === 'executions') {
       const session = getSession(url.searchParams.get('sessionId'));
       const fleetRobot = resolveMotionRobot(session, { robotId: url.searchParams.get('robotId') });
+      const curHost = session.robot ? String(session.robot.host || '').trim() : '';
+      const curRid = fleetRobot ? String(fleetRobot.id || '').trim() : '';
+      const rawExecs = [...session.motionExecutions.values()].filter((rec) => {
+        if (!rec || rec.mode !== 'remote') return true;
+        if (rec._robotHost && curHost && rec._robotHost !== curHost) return false;
+        if (rec._robotId && curRid && rec._robotId !== curRid) return false;
+        return true;
+      });
       const persisted = fleetRobot ? acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).executions : [];
-      return reply({ executions: [...session.motionExecutions.values()], persistedExecutions: persisted });
+      return reply({ executions: rawExecs, persistedExecutions: persisted });
     }
     if (action === 'fault-draft') {
       const session = getSession(url.searchParams.get('sessionId'));
@@ -213,11 +251,13 @@ async function handleMotion(req, res, url) {
       : [];
     const clearSet = new Set(clearJointIds);
     const prevConf = resolveActiveConfirmation(session, fleetRobot, null, targetRobotId);
-    const currentBase = prevConf
-      ? prevConf.effectiveDisabledJointIds
-      : (fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? fleetRobot.disabledJointIds : []);
+    const fleetPermanent = fleetRobot && Array.isArray(fleetRobot.disabledJointIds) ? fleetRobot.disabledJointIds : [];
+    const currentBase = prevConf ? prevConf.effectiveDisabledJointIds : fleetPermanent;
     const keptBase = currentBase.filter(id => !clearSet.has(id));
-    const effectiveDisabledJointIds = motionGate.collectDisabled(keptBase, confirmedJointIds);
+    // 非写台账的普通确认严禁借 clearJointIds 解除设备台账已登记的固有故障关节
+    const effectiveDisabledJointIds = body.saveToFleet === true
+      ? motionGate.collectDisabled(keptBase, confirmedJointIds)
+      : motionGate.collectDisabled(fleetPermanent, keptBase, confirmedJointIds);
 
     let savedToFleet = false;
     if (body.saveToFleet === true) {
@@ -373,6 +413,8 @@ async function handleMotion(req, res, url) {
     }
     const session = getSession(sessionId);
     if (!activity.motionBusy || !activity.activeMotionAbort || !activity.activeMotion) {
+      // 短期锁存提前到达的取消意图，防止紧随其后登记的同 planId /execute 或 /reset 仍下发到真机
+      recordEarlyCancel(session.id, motionPlanId);
       throw Object.assign(new Error('当前没有正在执行的标准运动测试'), {
         statusCode: 409,
         code: 'NO_ACTIVE_MOTION'
@@ -424,6 +466,18 @@ async function handleMotion(req, res, url) {
         code: 'ROBOT_NOT_CONNECTED'
       });
     }
+    if (mode === 'remote') {
+      const expHost = body.expectedHost ? String(body.expectedHost).trim() : '';
+      const expRid = body.expectedRobotId ? String(body.expectedRobotId).trim() : '';
+      const curHost = session.robot ? String(session.robot.host || '').trim() : '';
+      const curRid = String((fleetRobot && fleetRobot.id) || (session.robot && (session.robot.robotId || session.robot.id)) || '').trim();
+      if ((expHost && expHost !== curHost) || (expRid && expRid !== curRid)) {
+        throw Object.assign(new Error('目标机器人连接已变更，已拒绝向新设备下发旧复位指令'), {
+          statusCode: 409,
+          code: 'ROBOT_CHANGED'
+        });
+      }
+    }
     if (body.confirm !== true || body.safetyConfirmed !== true) {
       throw Object.assign(new Error('执行安全复位前必须确认机器人已停止且现场安全'), {
         statusCode: 428,
@@ -437,6 +491,27 @@ async function handleMotion(req, res, url) {
     const resetPlanId = /^[A-Za-z0-9_-]{4,80}$/.test(rawPlanId)
       ? rawPlanId
       : `reset-${crypto.randomBytes(6).toString('hex')}`;
+    if (consumeEarlyCancel(session.id, resetPlanId)) {
+      return reply({
+        executionId: resetPlanId,
+        mode,
+        stoppedSafely: true,
+        alreadyAtInit: false,
+        cancelled: true,
+        cancelState: 'control_released',
+        controlReleased: true,
+        movedJointIds: [],
+        result: {
+          errors: ['CANCELLED'],
+          stoppedSafely: true,
+          cancelled: true,
+          cancelState: 'control_released',
+          controlReleased: true,
+          movedJointIds: [],
+          postState: {}
+        }
+      });
+    }
     const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds);
     const ctx = {
       ...makeCodeCtx(session, 'remote', { skipLockCheck: true }),
@@ -598,6 +673,27 @@ async function handleMotion(req, res, url) {
     if (activity.motionBusy || activeRunsByKey.size > 0) {
       throw Object.assign(Error('RUN_IN_PROGRESS'), { statusCode: 409, code: 'RUN_IN_PROGRESS' });
     }
+    if (body.motionPlanId && consumeEarlyCancel(session.id, String(body.motionPlanId).trim())) {
+      plans.delete(body.motionPlanId);
+      const earlyRecord = {
+        executionId: `exec-cancelled-${crypto.randomBytes(4).toString('hex')}`,
+        testId: targetPlan?.testCase?.testId || body.testId || null,
+        mode: effectiveMode,
+        startedAt: new Date().toISOString(),
+        verdict: 'aborted',
+        triage: 'insufficient_evidence',
+        evaluation: { verdict: 'aborted', triage: 'insufficient_evidence', softwareStatus: 'aborted', joints: [] },
+        result: {
+          errors: ['CANCELLED'],
+          stoppedSafely: true,
+          cancelled: true,
+          cancelState: 'control_released',
+          controlReleased: true,
+          postState: {}
+        }
+      };
+      return reply(earlyRecord);
+    }
     const execDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, targetPlan && targetPlan.disabledJointIds, body.disabledJointIds);
     ctx.disabledJointIds = execDisabled;
     const abortController = new AbortController();
@@ -617,6 +713,10 @@ async function handleMotion(req, res, url) {
         record = await motion.execute(ctx, targetPlan, { ...body, disabledJointIds: execDisabled, signal: abortController.signal }, () => plans.delete(body.motionPlanId));
       } catch (err) {
         attachDegradeHint(err, targetPlan?.testCase?.testId || body.testId, execDisabled, body.supportMode || 'standing');
+      }
+      if (record && record.mode === 'remote') {
+        record._robotHost = session.robot ? String(session.robot.host || '').trim() : '';
+        record._robotId = fleetRobot ? String(fleetRobot.id || '').trim() : '';
       }
       if (records.size >= 20) records.delete(records.keys().next().value);
       records.set(record.executionId, record);
