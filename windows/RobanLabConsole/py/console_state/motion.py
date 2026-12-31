@@ -3211,23 +3211,29 @@ class MotionMixin:
 
         self.bg(work)
 
-    @Slot()
-    def motion_submit_observation(self):
+    def _submit_motion_observation(self, obs_override=None, action="submit"):
         m = self._motion()
+        if m.get("observing"):
+            return
         rec = m.get("record")
         if not isinstance(rec, dict) or not rec.get("executionId"):
             self.toast("请先完成运动测试或选择一条记录", "", "warn")
             return
-        m["observing"] = True
-        m["observeError"] = None
-        self.notify()
-        obs_state = m.get("observation") if isinstance(m.get("observation"), dict) else {}
+        obs_state = obs_override if isinstance(obs_override, dict) else (
+            m.get("observation") if isinstance(m.get("observation"), dict) else {}
+        )
         observation = {}
         for key in ("physicalMotionMatchesPreview", "directionCorrect", "visiblePoseOffset", "unusualNoiseOrSlip", "inabilityToHold"):
             if obs_state.get(key) is True or obs_state.get(key) is False:
                 observation[key] = bool(obs_state[key])
         observation["notes"] = str(obs_state.get("notes") or "")
+        applied_obs = dict(obs_override) if isinstance(obs_override, dict) else None
         execution_id = rec.get("executionId")
+
+        m["observing"] = True
+        m["observingAction"] = action
+        m["observeError"] = None
+        self.notify()
 
         sess_obs = self.active_session() if hasattr(self, "active_session") else None
         local_sid_obs = sess_obs["id"] if isinstance(sess_obs, dict) and sess_obs.get("id") else None
@@ -3245,6 +3251,7 @@ class MotionMixin:
 
                 def apply():
                     m["observing"] = False
+                    m["observingAction"] = ""
                     m["observeError"] = None
                     cur_sess = self.active_session() if hasattr(self, "active_session") else None
                     cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
@@ -3252,6 +3259,8 @@ class MotionMixin:
                         cur_rec = m.get("record") if isinstance(m.get("record"), dict) else {}
                         if cur_rec.get("executionId") == execution_id:
                             m["record"] = slim
+                            if applied_obs is not None:
+                                m["observation"] = dict(applied_obs)
                         self._refresh_motion_executions_async(sid, local_sid_obs, robot_key_obs)
                     self.notify()
                     ev = (slim or {}).get("evaluation") or {}
@@ -3266,6 +3275,7 @@ class MotionMixin:
 
                 def fail(err=msg):
                     m["observing"] = False
+                    m["observingAction"] = ""
                     m["observeError"] = err
                     self.notify()
                     self.toast("观察提交失败", err, "fail")
@@ -3276,6 +3286,7 @@ class MotionMixin:
 
                 def fail2(err=msg):
                     m["observing"] = False
+                    m["observingAction"] = ""
                     m["observeError"] = err
                     self.notify()
                     self.toast("观察提交失败", err, "fail")
@@ -3283,6 +3294,27 @@ class MotionMixin:
                 self.ui(fail2)
 
         self.bg(work)
+
+    @Slot()
+    def motion_submit_observation(self):
+        self._submit_motion_observation(obs_override=None, action="submit")
+
+    @Slot()
+    def motion_confirm_observation_normal(self):
+        """一键将 5 项现场肉眼观察置为正常并直接提交评估（保留已有补充说明，仅提交成功后写回界面）。"""
+        m = self._motion()
+        if m.get("observing"):
+            return
+        cur_obs = m.get("observation") if isinstance(m.get("observation"), dict) else _empty_obs()
+        normal_obs = {
+            "physicalMotionMatchesPreview": True,
+            "directionCorrect": True,
+            "visiblePoseOffset": False,
+            "unusualNoiseOrSlip": False,
+            "inabilityToHold": False,
+            "notes": str(cur_obs.get("notes") or ""),
+        }
+        self._submit_motion_observation(obs_override=normal_obs, action="quick")
 
     @Slot(str)
     def motion_load_execution(self, execution_id):

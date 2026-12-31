@@ -177,6 +177,33 @@ class StubAPI:
         if path == "/api/motion/cancel":
             # 真实服务端返回 cancel_requested
             return {"ok": True, "cancelState": "cancel_requested", "message": "已发出取消请求，等待执行器停止"}
+        if path == "/api/motion/observe":
+            if body.get("executionId") == "exec-obs-fail":
+                raise APIError("人工确认记录不支持补录运动观察，请在实验室台账调整", status=409, code="MANUAL_PASS_IMMUTABLE")
+            obs = body.get("observation") if isinstance(body.get("observation"), dict) else {}
+            ok_obs = (
+                obs.get("physicalMotionMatchesPreview") is True
+                and obs.get("directionCorrect") is True
+                and obs.get("visiblePoseOffset") is not True
+                and obs.get("unusualNoiseOrSlip") is not True
+                and obs.get("inabilityToHold") is not True
+            )
+            return {
+                "ok": True,
+                "executionId": body.get("executionId"),
+                "testId": "CP-HEAD-SWEEP",
+                "mode": "remote",
+                "verdict": "pass" if ok_obs else "inconclusive",
+                "triage": "student_software" if ok_obs else "insufficient_evidence",
+                "observation": dict(obs),
+                "evaluation": {
+                    "verdict": "pass" if ok_obs else "inconclusive",
+                    "triage": "student_software" if ok_obs else "insufficient_evidence",
+                    "softwareStatus": "ok",
+                    "reasons": [],
+                },
+                "result": {"errors": [], "stoppedSafely": True, "cancelled": False, "controlReleased": True},
+            }
         if path == "/api/code/inspect":
             # 真实服务端返回 inspection，且 action-frames.js 使用 severity: "blocking"
             return {"ok": True, "inspection": {
@@ -3454,6 +3481,7 @@ QtObject {
     assert "unclarifiedResetSkipIds" in motion_qml
     assert "latestSafetyRes" in motion_qml
     assert 'v === "cancelled"' in motion_qml
+    assert "motionQuickNormalObsBtn" in motion_qml and "一键确认正常" in motion_qml and "motion_confirm_observation_normal()" in motion_qml
 
     # ===== 运动↔台账联动收口回归（fleetSummary 同步 + P2 + P3 + U2 + cancelled 映射） =====
     from console_state.motion import VERDICT_CN
@@ -3532,6 +3560,52 @@ QtObject {
     assert st.s["motion"]["prepared"] is None and st.s["motion"]["plan"] is None and st.s["motion"]["confirmation"] is None, "U2: 台账变化后必须使旧预演/计划/确认失效"
     st._queued_bg.clear()
     st._defer_bg = False
+
+    # 现场肉眼观察回填：一键确认正常（5 项全置正常、保留备注、直提 /api/motion/observe、忙碌锁与空记录保护）
+    st.s["motion"]["record"] = None
+    st.s["motion"]["observation"] = {
+        "physicalMotionMatchesPreview": None, "directionCorrect": None,
+        "visiblePoseOffset": True, "unusualNoiseOrSlip": None, "inabilityToHold": None, "notes": "保留原备注",
+    }
+    st.api.calls.clear()
+    st.motion_confirm_observation_normal()
+    assert st.s["motion"]["observation"]["visiblePoseOffset"] is True, "无当前记录时一键确认正常不得改写观察状态"
+    assert not any(c[1] == "/api/motion/observe" for c in st.api.calls), "无当前记录时不得提交 /api/motion/observe"
+
+    st.s["motion"]["record"] = {"executionId": "exec-obs-quick", "testId": "CP-HEAD-SWEEP", "mode": "remote"}
+    st.s["motion"]["observing"] = True
+    st.api.calls.clear()
+    st.motion_confirm_observation_normal()
+    st.motion_submit_observation()
+    assert st.s["motion"]["observation"]["visiblePoseOffset"] is True, "observing=True 时一键确认正常不得改写观察状态"
+    assert not any(c[1] == "/api/motion/observe" for c in st.api.calls), "observing=True 时必须拦截重复提交"
+
+    st.s["motion"]["observing"] = False
+    st.s["motion"]["record"] = {"executionId": "exec-obs-fail", "testId": "MANUAL-CONFIRM", "mode": "remote"}
+    st.api.calls.clear()
+    st.motion_confirm_observation_normal()
+    assert st.s["motion"]["observing"] is False and st.s["motion"]["observingAction"] == ""
+    assert "人工确认记录" in str(st.s["motion"].get("observeError") or ""), f"提交失败应回填 observeError：{st.s['motion'].get('observeError')}"
+    assert st.s["motion"]["observation"]["visiblePoseOffset"] is True and st.s["motion"]["observation"]["notes"] == "保留原备注", "提交失败时不得提前覆写界面观察项"
+
+    st.s["motion"]["record"] = {"executionId": "exec-obs-quick", "testId": "CP-HEAD-SWEEP", "mode": "remote"}
+    st.api.calls.clear()
+    st.motion_confirm_observation_normal()
+    obs_calls = [c for c in st.api.calls if c[1] == "/api/motion/observe"]
+    assert len(obs_calls) == 1, f"一键确认正常应发起一次 /api/motion/observe 请求，实际 {obs_calls}"
+    sent_obs = obs_calls[-1][2].get("observation") or {}
+    assert sent_obs == {
+        "physicalMotionMatchesPreview": True,
+        "directionCorrect": True,
+        "visiblePoseOffset": False,
+        "unusualNoiseOrSlip": False,
+        "inabilityToHold": False,
+        "notes": "保留原备注",
+    }, f"一键确认正常提交载荷不符：{sent_obs}"
+    assert st.s["motion"]["observation"] == sent_obs
+    assert st.s["motion"]["observing"] is False and st.s["motion"]["observingAction"] == ""
+    assert st.s["motion"]["observeError"] is None
+    assert (st.s["motion"]["record"].get("evaluation") or {}).get("verdict") == "pass"
 
     st.active_session()["robot"] = None
     st.active_session()["robots"] = []

@@ -2019,24 +2019,32 @@ Item {
                                 onEdited: function(t) { app.set_motion_ui("obs.notes", t); }
                             }
 
-                            RowLayout {
+                            Flow {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Btn {
-                                    objectName: "motionSubmitObsBtn"
-                                    text: root.m.observing === true ? "提交中…" : "提交观察并更新评估"
+                                    objectName: "motionQuickNormalObsBtn"
+                                    text: (root.m.observing === true && root.m.observingAction === "quick") ? "提交中…" : "一键确认正常"
                                     kind: "primary"
+                                    enabled: root.m.observing !== true
+                                    onClicked: app.motion_confirm_observation_normal()
+                                }
+                                Btn {
+                                    objectName: "motionSubmitObsBtn"
+                                    text: (root.m.observing === true && root.m.observingAction !== "quick") ? "提交中…" : "提交观察并更新评估"
+                                    kind: "secondary"
                                     enabled: root.m.observing !== true
                                     onClicked: app.motion_submit_observation()
                                 }
-                                Text {
-                                    visible: (root.m.observeError || "").length > 0
-                                    Layout.fillWidth: true
-                                    text: root.m.observeError || ""
-                                    color: pal.red
-                                    font.pixelSize: 13
-                                    wrapMode: Text.Wrap
-                                }
+                            }
+
+                            Text {
+                                visible: (root.m.observeError || "").length > 0
+                                Layout.fillWidth: true
+                                text: root.m.observeError || ""
+                                color: pal.red
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
                             }
                         }
 
