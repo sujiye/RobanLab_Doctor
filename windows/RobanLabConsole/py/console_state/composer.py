@@ -79,9 +79,17 @@ class ComposerMixin:
 
     @Slot()
     def focus_composer(self):
+        self.s["route"] = "chat"
         self.s["composerFocusToken"] = int(self.s.get("composerFocusToken") or 0) + 1
         self.focusComposer.emit()
         self.notify()
+
+    @Slot()
+    def start_troubleshoot_prompt(self):
+        self.s["route"] = "chat"
+        if not (self.s.get("composerText") or "").strip():
+            self.set_composer_text("我的机器人实验时遇到异常：")
+        self.focus_composer()
 
     @Slot()
     def open_composer_image_picker(self):

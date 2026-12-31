@@ -159,6 +159,9 @@ def main():
     app.setApplicationName("RobanLab Console")
     app.setOrganizationName("RobanLab")
     app.setStyle("Fusion")
+    QFont.insertSubstitution("MS Sans Serif", "Microsoft YaHei UI")
+    QFont.insertSubstitution("MS Shell Dlg", "Microsoft YaHei UI")
+    QFont.insertSubstitution("MS Shell Dlg 2", "Microsoft YaHei UI")
     app.setFont(QFont("Microsoft YaHei UI", 10))
 
     palette = Palette("light")

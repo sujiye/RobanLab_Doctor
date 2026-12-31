@@ -168,7 +168,8 @@ ColumnLayout {
             Layout.minimumHeight: 196
             implicitHeight: card1Col.implicitHeight + 32
             radius: 12
-            strokeColor: card1Mouse.containsMouse ? pal.accent : pal.lineStrong
+            strokeColor: card1Hover.hovered ? pal.accent : pal.lineStrong
+            HoverHandler { id: card1Hover }
             ColumnLayout {
                 id: card1Col
                 anchors.fill: parent
@@ -220,12 +221,6 @@ ColumnLayout {
                     Item { Layout.fillWidth: true }
                 }
             }
-            MouseArea {
-                id: card1Mouse
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
-            }
         }
 
         // 场景 2：实验排障（显式突出视觉传图）
@@ -235,7 +230,8 @@ ColumnLayout {
             Layout.minimumHeight: 196
             implicitHeight: card2Col.implicitHeight + 32
             radius: 12
-            strokeColor: card2Mouse.containsMouse ? pal.blue : pal.lineStrong
+            strokeColor: card2Hover.hovered ? pal.blue : pal.lineStrong
+            HoverHandler { id: card2Hover }
             ColumnLayout {
                 id: card2Col
                 anchors.fill: parent
@@ -275,7 +271,7 @@ ColumnLayout {
                         text: "描述问题"
                         iconName: "message"
                         kind: "secondary"
-                        onClicked: app.focus_composer()
+                        onClicked: app.start_troubleshoot_prompt()
                     }
                     Btn {
                         text: "上传现场图"
@@ -284,12 +280,6 @@ ColumnLayout {
                         onClicked: app.open_composer_image_picker()
                     }
                 }
-            }
-            MouseArea {
-                id: card2Mouse
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
             }
         }
 
@@ -300,7 +290,8 @@ ColumnLayout {
             Layout.minimumHeight: 196
             implicitHeight: card3Col.implicitHeight + 32
             radius: 12
-            strokeColor: card3Mouse.containsMouse ? pal.violet : pal.lineStrong
+            strokeColor: card3Hover.hovered ? pal.violet : pal.lineStrong
+            HoverHandler { id: card3Hover }
             ColumnLayout {
                 id: card3Col
                 anchors.fill: parent
@@ -344,12 +335,6 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                 }
-            }
-            MouseArea {
-                id: card3Mouse
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
             }
         }
     }

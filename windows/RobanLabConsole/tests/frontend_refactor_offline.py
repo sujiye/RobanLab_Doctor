@@ -415,6 +415,17 @@ def main():
     assert not any(m.get("type") == "model" for m in sess_b["messages"]), "不得串发到切换后的会话 B"
     st.select_session(real_sid)
 
+    # 验证「描述问题」入口：空输入自动预填可编辑引导前缀并触发聚焦，已有输入不覆盖
+    st.set_composer_text("")
+    focus_hits = []
+    st.focusComposer.connect(lambda: focus_hits.append(True))
+    st.start_troubleshoot_prompt()
+    assert st.composerText == "我的机器人实验时遇到异常：" and len(focus_hits) == 1
+    st.set_composer_text("右腿舵机抖动")
+    st.start_troubleshoot_prompt()
+    assert st.composerText == "右腿舵机抖动" and len(focus_hits) == 2
+    st.set_composer_text("")
+
     # 5. 实际 QML 渲染校验（包含新卡片、视觉证据、UserBubble 缩略图与 InspectionCard，零 Qt 警告）
     view = QQuickWidget()
     view.setResizeMode(QQuickWidget.SizeRootObjectToView)

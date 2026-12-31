@@ -15,6 +15,14 @@ Item {
     readonly property var running: st.runningRun || null
     readonly property var pending: L.list(st.pendingImages)
     readonly property real innerWidth: Math.min(1080, Math.max(320, root.width - 48))
+    property bool focusPulse: false
+
+    Timer {
+        id: focusPulseTimer
+        interval: 2200
+        repeat: false
+        onTriggered: root.focusPulse = false
+    }
 
     implicitHeight: outer.implicitHeight + 24
 
@@ -102,9 +110,9 @@ Item {
             Layout.fillWidth: true
             radius: 12
             fillColor: pal.panel
-            strokeColor: dropArea.containsDrag ? pal.blue : (area.activeFocus ? pal.lineStrong : pal.line)
-            strokeWidth: dropArea.containsDrag ? 2 : 1
-            shadowOpacity: 0.08
+            strokeColor: (dropArea.containsDrag || root.focusPulse || area.activeFocus) ? pal.blue : pal.line
+            strokeWidth: (dropArea.containsDrag || root.focusPulse || area.activeFocus) ? 2 : 1
+            shadowOpacity: (root.focusPulse || area.activeFocus) ? 0.14 : 0.08
             implicitHeight: cardCol.implicitHeight + 24
 
             DropArea {
@@ -218,6 +226,22 @@ Item {
                     }
                 }
 
+                // 聚焦提示条（点击「描述问题」时短暂出现，明确引导视线落到输入框）
+                RowLayout {
+                    visible: root.focusPulse
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Icon { name: "message"; color: pal.blue; size: 13 }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "已定位到输入框：请直接补充机器人异常现象，也可点下方「上传现场图」或 Ctrl+V 粘贴照片"
+                        color: pal.blue
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                    }
+                }
+
                 // 输入区域
                 Item {
                     Layout.fillWidth: true
@@ -230,6 +254,7 @@ Item {
                             ? "补充说明画面中出现的问题（也可直接发送让助手分析图片）…"
                             : "描述机器人现象、粘贴或拖入现场照片，或输入 / 使用命令…"
                         color: pal.muted
+                        font.family: Qt.application.font.family
                         font.pixelSize: 14
                         enabled: false
                     }
@@ -239,6 +264,7 @@ Item {
                         color: pal.text
                         selectionColor: pal.accent
                         selectedTextColor: pal.accentInk
+                        font.family: Qt.application.font.family
                         font.pixelSize: 14
                         wrapMode: TextArea.Wrap
                         background: null
@@ -375,7 +401,14 @@ Item {
     }
     Connections {
         target: app
-        function onFocusComposer() { area.forceActiveFocus(); }
+        function onFocusComposer() {
+            root.focusPulse = true;
+            focusPulseTimer.restart();
+            Qt.callLater(function() {
+                area.forceActiveFocus();
+                area.cursorPosition = area.text.length;
+            });
+        }
         function onRequestImagePicker() { fileDialog.open(); }
     }
     Connections {
