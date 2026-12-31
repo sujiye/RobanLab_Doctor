@@ -73,12 +73,14 @@ Item {
 
                 Column {
                     id: col
-                    // 分层宽度：空白首页居中 1080px；会话态外层放宽至 1380px，正文/气泡在 1080px 内左对齐，宽卡片向右舒展
-                    readonly property real outerW: root.isEmpty
-                        ? Math.min(1080, Math.max(320, flick.width - 48))
-                        : Math.min(1380, Math.max(320, flick.width - 48))
-                    readonly property real proseW: Math.min(1080, outerW)
-                    x: Math.max(24, (flick.width - width) / 2)
+                    // 详情栏收起时铺满主内容区（右侧不再留对称空白）；展开详情栏时保留 1080px 阅读宽度并居中。
+                    readonly property bool inspectorOpen: root.st.inspectorVisible === true
+                    readonly property real availW: Math.max(320, flick.width - 48)
+                    readonly property real outerW: root.inspectorOpen
+                        ? (root.isEmpty ? Math.min(1080, availW) : Math.min(1380, availW))
+                        : availW
+                    readonly property real proseW: root.inspectorOpen ? Math.min(1080, outerW) : outerW
+                    x: root.inspectorOpen ? Math.max(24, (flick.width - width) / 2) : 24
                     y: 22
                     width: outerW
                     spacing: 16

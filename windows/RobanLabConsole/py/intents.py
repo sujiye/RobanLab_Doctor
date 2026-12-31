@@ -6,12 +6,12 @@ QUICK_ACTIONS = [
     {
         "id": "selfcheck", "label": "一键综合体检", "detail": "检查系统状态、传感器与标准关节运动，自动同步实验室台账并生成验收记录",
         "symbol": "stethoscope", "slash": "/selfcheck",
-        "intent": {"kind": "workflow", "mode": "selfcheck", "requiresRobot": True},
+        "intent": {"kind": "inspection"},
     },
     {
         "id": "troubleshoot", "label": "实验排障", "detail": "描述现象或上传现场照片，结合课程知识库与现场实测定位软硬件故障",
         "symbol": "camera", "slash": "/diagnose",
-        "intent": {"kind": "focus_composer"},
+        "intent": {"kind": "troubleshoot"},
     },
     {
         "id": "code", "label": "脚本检查与修改", "detail": "指定机器人端或本地 Python 脚本，检查语法与动作帧安全，预览差异后受控修改",
@@ -75,6 +75,43 @@ def command_named(name):
     return None
 
 
+INSPECTION_CMD_RE = re.compile(
+    r"综合体检|全面体检|全身体检|整机体检|功能自检|综合自检|健康检查|整机检测|全身检查|全身检测|"
+    r"全面检查|整体检查|完整检查|整机检查|功能检查|功能检测|一键.{0,6}(?:体检|自检|检查|检测)|"
+    r"(?:做|来|跑|开始|执行|进行|启动|发起|帮我|帮忙|给我|我要|我想).{0,8}(?:体检|自检)|"
+    r"(?:帮我|请|帮忙|给|对)?\s*(?:检查|检测)(?:一下|下)?(?:机器人|设备)(?:整体|状态|情况)?[。.!！\s]*$|"
+    r"^(?:给|对|帮我把)?(?:机器人|设备)(?:做|来|进行|开始)?(?:一次|一个|一下)?(?:检查|检测|体检|自检)(?:一下|下)?[。.!！\s]*$|"
+    r"^(?:体检|自检)(?:一下|下)?[。.!！\s]*$",
+    re.I,
+)
+TROUBLESHOOT_CMD_RE = re.compile(
+    r"^(?:(?:请|帮我|帮忙|给我|我要|我想|麻烦)\s*)?"
+    r"(?:(?:做|进行|开始|进入|打开|启动|来|使用)\s*)?"
+    r"(?:(?:一次|一个|一下)\s*)?"
+    r"(?:(?:实验|故障|异常|机器人|设备|问题)*)\s*(?:排障|排查)\s*"
+    r"(?:一下|下|故障|问题|机器人|设备|实验)?[。.!！\s]*$",
+    re.I,
+)
+CODE_CMD_RE = re.compile(
+    r"代码\s*(?:修复|修改|检查|审查|诊断|优化)|脚本\s*(?:检查|修复|修改|审查|诊断|优化)|"
+    r"(?:检查|修复|修改|审查|诊断|优化|查看|看看|看一下|看下|改|修).{0,40}\.py\b|"
+    r"\.py\b.{0,24}(?:检查|修复|修改|审查|优化|改|修|报错|出错)|"
+    r"(?:检查|修复|修改|审查|诊断|优化|查看|看看|看一下|看下|改|修).{0,12}(?:代码|脚本)|"
+    r"(?:代码|脚本|程序).{0,8}(?:修复|修改|检查|审查|诊断|优化|报错|出错|异常|错误)|"
+    r"学生代码|动作帧.{0,4}(?:超限|检查|修改)|按需求修改",
+    re.I,
+)
+CODE_TARGET_RE = re.compile(r"[A-Za-z0-9_~][A-Za-z0-9_./\\\-]*\.py\b")
+
+
+def extract_code_target(text):
+    """从自然语言里提取第一个 .py 脚本路径，供代码修复面板预填。"""
+    m = CODE_TARGET_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return m.group(0).strip("`'\"")
+
+
 def infer(raw):
     text = (raw or "").strip()
     if not text:
@@ -122,10 +159,19 @@ def infer(raw):
         return intent("model")
     if rx(r"演示|demo", re.I):
         return intent("demo")
+    # 三个首页功能组件的自然语言入口：综合体检 / 实验排障 / 脚本检查与修改
+    if INSPECTION_CMD_RE.search(text):
+        return intent("inspection")
+    if TROUBLESHOOT_CMD_RE.search(text):
+        return intent("troubleshoot")
     if rx(r"视觉|看图|图片|照片|摄像头|画面|拍一张"):
         return intent("navigate", page="diagnosis")
-    if rx(r"改代码|修改代码|修代码|修脚本|改脚本|检查代码|代码修复|代码修改|python\s*脚本", re.I):
-        return intent("code_repair")
+    if CODE_CMD_RE.search(text):
+        it = intent("code_repair")
+        target = extract_code_target(text)
+        if target:
+            it["targetPath"] = target
+        return it
     if rx(r"台账|实验室.*(设备|机器人)|批量体检|多机.*(对比|比较)|验收报告|fleet", re.I):
         return intent("navigate", page="fleet")
     if rx(r"运动测试|动作测试|关节运动|测关节|3d\s*预演|降级验机", re.I):
@@ -163,6 +209,10 @@ def label(intent_obj):
         return "命令"
     if kind == "model":
         return "模型设置"
+    if kind == "inspection":
+        return "综合体检"
+    if kind == "troubleshoot":
+        return "实验排障"
     if kind == "workflow":
         mode = intent_obj.get("mode")
         if mode == "selfcheck":
@@ -201,7 +251,7 @@ def intent_tone(intent_obj):
         return "violet"
     if kind == "navigate" and intent_obj.get("page") in ("calibration", "diagnosis", "motion", "fleet"):
         return "violet"
-    if kind == "code_repair":
+    if kind in ("code_repair", "inspection", "troubleshoot"):
         return "violet"
     if kind == "empty":
         return "muted"

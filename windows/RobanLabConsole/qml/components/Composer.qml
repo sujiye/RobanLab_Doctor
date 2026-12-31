@@ -14,7 +14,11 @@ Item {
     readonly property var slashCandidates: showSlash ? L.list(app.slash_matches(stText)).slice(0, 7) : []
     readonly property var running: st.runningRun || null
     readonly property var pending: L.list(st.pendingImages)
-    readonly property real innerWidth: Math.min(1080, Math.max(320, root.width - 48))
+    readonly property bool inspectorOpen: st.inspectorVisible === true
+    // 详情栏收起时输入区跟随对话区铺满主内容宽度；展开详情栏时保留 1080 居中阅读宽度。
+    readonly property real innerWidth: root.inspectorOpen
+        ? Math.min(1080, Math.max(320, root.width - 48))
+        : Math.max(320, root.width - 48)
     property bool focusPulse: false
 
     Timer {
@@ -42,7 +46,7 @@ Item {
     ColumnLayout {
         id: outer
         objectName: "composerOuter"
-        x: Math.max(24, (root.width - width) / 2)
+        x: root.inspectorOpen ? Math.max(24, (root.width - width) / 2) : 24
         y: 12
         width: root.innerWidth
         spacing: 8
@@ -248,7 +252,8 @@ Item {
                     implicitHeight: Math.min(140, Math.max(28, area.contentHeight + 4))
 
                     Text {
-                        visible: area.text.length === 0
+                        // 输入法拼音尚在预编辑（preedit）阶段时 text 仍为空，必须隐藏占位提示避免重叠。
+                        visible: area.text.length === 0 && area.preeditText.length === 0
                         x: 2; y: 4
                         text: root.pending.length > 0
                             ? "补充说明画面中出现的问题（也可直接发送让助手分析图片）…"

@@ -214,7 +214,7 @@ ColumnLayout {
                             if (typeof app.start_comprehensive_inspection === "function") {
                                 app.start_comprehensive_inspection();
                             } else {
-                                app.handle_intent({ kind: "workflow", mode: "selfcheck", requiresRobot: true });
+                                app.handle_intent({ kind: "inspection" });
                             }
                         }
                     }

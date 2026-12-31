@@ -4,6 +4,10 @@ import "../labels.js" as L
 
 PanelBox {
     id: root
+    readonly property bool inspectorOpen: {
+        var d = app.stateStore.data || ({});
+        return d.inspectorVisible === true;
+    }
     property var payload: ({})
     readonly property var msg: payload.message || ({})
     property bool thinkingOpen: false
@@ -183,7 +187,7 @@ PanelBox {
     SelectableText {
         visible: root.textValue.length > 0
         Layout.fillWidth: true
-        Layout.maximumWidth: 940
+        Layout.maximumWidth: root.inspectorOpen ? 940 : 100000
         text: root.textValue
         markdown: !root.streamingNow
         color: pal.text

@@ -354,11 +354,15 @@ class ChatWidgetsMixin:
         self.append_to_session(sid, {"type": "user", "text": trimmed})
         self.rename_session_if_default(sid, trimmed)
         self.notify()
+        feature_intent = infer_intent(trimmed)
+        if feature_intent.get("kind") in ("inspection", "troubleshoot", "code_repair"):
+            self.handle_intent(feature_intent)
+            return
         ms = self.s.get("modelStatus") or {}
         if ms.get("configured"):
             self.send_model_chat(trimmed)
         else:
-            self.handle_intent(infer_intent(trimmed))
+            self.handle_intent(feature_intent)
 
     # ------------------------------------------------------------------ 实验室台账（只读总览 + 验收报告）
     def _cw_load_fleet(self, widget_id):

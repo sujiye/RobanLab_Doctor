@@ -66,11 +66,15 @@ class ComposerMixin:
     @Slot(str, result="QVariant")
     def intent_meta(self, text):
         ms = self.s.get("modelStatus") or {}
-        if ms.get("configured") and not (text or "").startswith("/"):
-            return {"label": "模型", "tone": "violet", "symbol": "sparkles"}
+        it = infer_intent(text)
         if not (text or "").strip():
             return {"label": "只读", "tone": "muted", "symbol": "lock.open"}
-        it = infer_intent(text)
+        # 三个首页功能组件支持在对话流中直接用自然语言调用；
+        # 即使已配置模型，也要让输入框提示显示为本地功能而不是“模型”。
+        if it.get("kind") in ("inspection", "troubleshoot", "code_repair"):
+            return {"label": intent_label(it), "tone": intent_tone(it), "symbol": "lock.open"}
+        if ms.get("configured") and not (text or "").startswith("/"):
+            return {"label": "模型", "tone": "violet", "symbol": "sparkles"}
         return {"label": intent_label(it), "tone": intent_tone(it), "symbol": "lock.open"}
 
     @Slot(str, result="QVariantList")
@@ -148,6 +152,13 @@ class ComposerMixin:
         if re.search(r"模型设置|接入模型|API\s*Key|apiKey", text, re.I):
             self.s["sheet"] = "model"
             self.notify()
+            return
+        # 首页的三个功能组件（一键综合体检 / 实验排障 / 脚本检查与修改）在进入对话流后
+        # 仍可通过自然语言触发：本地功能优先于模型自由回复，避免被当成普通聊天消息。
+        feature_intent = infer_intent(text)
+        if feature_intent.get("kind") in ("inspection", "troubleshoot", "code_repair"):
+            self.notify()
+            self.handle_intent(feature_intent)
             return
         ip = extract_ipv4(text)
         sess = self.active_session() or {}
@@ -316,12 +327,20 @@ class ComposerMixin:
                 self.start_comprehensive_inspection()
             else:
                 self.start_action_run("workflow", "selfcheck")
+        elif kind == "troubleshoot":
+            if hasattr(self, "start_troubleshoot_prompt"):
+                self.start_troubleshoot_prompt()
+            else:
+                self.focus_composer()
         elif kind == "focus_composer":
             self.focus_composer()
         elif kind == "connect":
             self.open_connect()
         elif kind == "code_repair":
             self.open_code_repair_proactive()
+            target = str(intent_obj.get("targetPath") or "").strip()
+            if target and hasattr(self, "set_code_repair_field"):
+                self.set_code_repair_field("targetPath", target)
         elif kind == "demo":
             self.start_action_run("demo", scenario="camera")
         elif kind == "model":
