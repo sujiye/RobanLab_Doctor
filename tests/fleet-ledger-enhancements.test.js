@@ -1,0 +1,379 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+
+const REPO = path.resolve(__dirname, '..');
+const fleetRegistry = require('../skills/fleet-registry');
+const acceptanceReport = require('../skills/acceptance-report');
+
+function makeRemoteRecord(executionId, testedJointIds, {
+  verdict = 'pass',
+  softwareStatus = 'ok',
+  stoppedSafely = true,
+  cancelled = false,
+  cancelState = null,
+  controlReleased = true,
+  errors = [],
+  observation = { physicalMotionMatchesPreview: true, directionCorrect: true }
+} = {}) {
+  return {
+    executionId,
+    mode: 'remote',
+    testId: 'CP-ARMS-FULL',
+    startedAt: new Date().toISOString(),
+    cancelled,
+    cancelState,
+    controlReleased,
+    prepared: {
+      testCase: { version: 1, jointIds: testedJointIds, testedJointIds },
+      plan: { jointIds: testedJointIds },
+      testedJointIds
+    },
+    approval: { mode: 'remote' },
+    result: {
+      stoppedSafely,
+      cancelled,
+      cancelState,
+      controlReleased,
+      errors,
+      durationMs: 1200,
+      preflight: { maxTemperature: 36 },
+      postState: controlReleased ? { status: 'preReady', masterId: 0 } : { status: 'running', masterId: 98 }
+    },
+    evaluation: {
+      verdict,
+      triage: verdict === 'pass' ? 'student_software' : (verdict === 'abnormal' ? 'suspected_device' : 'insufficient_evidence'),
+      softwareStatus,
+      joints: testedJointIds.map((id) => ({
+        id,
+        maxAbsErrorDeg: 0.2,
+        returnErrorDeg: 0.1,
+        sampleRateHz: 50,
+        dataQuality: 'valid',
+        withinThresholds: verdict === 'pass'
+      }))
+    },
+    observation
+  };
+}
+
+test('纯手动安全停止留痕不覆盖旧通过记录，真实异常中断仍触发需复检', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-cancel-ledger-'));
+  try {
+    fleetRegistry.upsert(tmp, { id: 'R10', name: '十号机', host: '192.0.2.10' });
+    fleetRegistry.updateSelfcheck(tmp, 'R10', { status: 'ok', summary: { ok: 12, warn: 0, fail: 0, unknown: 0 } });
+
+    // 先通过 J13-J18
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R10',
+      host: '192.0.2.10',
+      inspectionId: 'insp-1',
+      record: makeRemoteRecord('exec-pass-1', [13, 14, 15, 16, 17, 18], { verdict: 'pass', softwareStatus: 'ok' })
+    });
+
+    // 再来一次纯手动安全停止（即使上游尚未改 motion-evaluate 传了 aborted，history 也应识别为 cancelled 且不覆盖）
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R10',
+      host: '192.0.2.10',
+      inspectionId: 'insp-1',
+      record: makeRemoteRecord('exec-cancel-pure', [13, 14, 15], {
+        verdict: 'aborted',
+        softwareStatus: 'aborted',
+        stoppedSafely: true,
+        cancelled: true,
+        cancelState: 'control_released',
+        controlReleased: true,
+        errors: ['CANCELLED'],
+        observation: {}
+      })
+    });
+
+    const hist = acceptanceReport.readHistory(tmp, 'R10');
+    const cancelEntry = hist.executions.find((e) => e.executionId === 'exec-cancel-pure');
+    assert.equal(cancelEntry.verdict, 'cancelled');
+    assert.equal(cancelEntry.cancelled, true);
+    assert.equal(cancelEntry.controlReleased, true);
+
+    const robotAfterPureCancel = fleetRegistry.get(tmp, 'R10');
+    assert.deepEqual(robotAfterPureCancel.lastMotion.passedCount, 6);
+    assert.deepEqual(robotAfterPureCancel.lastMotion.recheckJointIds, []);
+    assert.equal(fleetRegistry.computeRobotStatus(robotAfterPureCancel).code, 'ok');
+
+    // 未确认释控的中止仍必须触发需复检
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R10',
+      host: '192.0.2.10',
+      inspectionId: 'insp-1',
+      record: makeRemoteRecord('exec-cancel-unsafe', [14], {
+        verdict: 'aborted',
+        softwareStatus: 'aborted',
+        stoppedSafely: false,
+        cancelled: true,
+        cancelState: 'executor_stopped',
+        controlReleased: false,
+        errors: ['CANCELLED', 'CONTROL_NOT_RELEASED'],
+        observation: {}
+      })
+    });
+
+    const robotAfterUnsafe = fleetRegistry.get(tmp, 'R10');
+    assert.deepEqual(robotAfterUnsafe.lastMotion.recheckJointIds, [14]);
+    assert.equal(robotAfterUnsafe.lastMotion.verdict, 'recheck');
+    assert.equal(fleetRegistry.computeRobotStatus(robotAfterUnsafe).code, 'warn');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('按关节人工确认正常、撤销、新实机测试覆盖、200 条截断保护与禁止 observe 改写', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-manual-pass-'));
+  try {
+    fleetRegistry.upsert(tmp, { id: 'R20', name: '二十号机', host: '192.0.2.20' });
+    fleetRegistry.updateSelfcheck(tmp, 'R20', { status: 'ok', summary: { ok: 12, warn: 0, fail: 0, unknown: 0 } });
+
+    // J14、J15 检出运动异常
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R20',
+      host: '192.0.2.20',
+      inspectionId: 'insp-mp',
+      record: makeRemoteRecord('exec-bad', [14, 15], {
+        verdict: 'abnormal',
+        softwareStatus: 'abnormal',
+        observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+      })
+    });
+
+    // 静态自检 ok 不能掩盖运动异常
+    let listOut = fleetRegistry.list(tmp);
+    assert.equal(listOut.robots[0].effectiveStatus.code, 'fail');
+    assert.equal(listOut.summary.fail, 1);
+    assert.equal(listOut.summary.healthy, 0);
+
+    // 仅人工确认 J15 正常，J14 仍保持异常
+    const mp = acceptanceReport.recordManualJointPass(tmp, { robotId: 'R20', passJointIds: [15] });
+    assert.deepEqual(mp.passedJointIds, [15]);
+    assert.deepEqual(mp.robot.lastMotion.abnormalJointIds, [14]);
+    assert.deepEqual(mp.robot.lastMotion.manualPassedJointIds, [15]);
+
+    // observe 不允许改写 manual_pass
+    assert.throws(
+      () => acceptanceReport.updatePersistedObservation(tmp, {
+        executionId: mp.entry.executionId,
+        observation: { physicalMotionMatchesPreview: false, directionCorrect: false },
+        evaluation: { verdict: 'abnormal', triage: 'suspected_device', reasons: [] }
+      }),
+      (err) => err && err.code === 'MANUAL_PASS_IMMUTABLE'
+    );
+
+    // 隔离 J14 后重算 lastMotion，异常消除变为局部受限
+    fleetRegistry.upsert(tmp, { id: 'R20', host: '192.0.2.20', disabledJointIds: [14] });
+    acceptanceReport.syncRobotMotionSummary(tmp, 'R20');
+    listOut = fleetRegistry.list(tmp);
+    assert.equal(listOut.robots[0].effectiveStatus.code, 'limited');
+    assert.equal(listOut.summary.fail, 0);
+    assert.equal(listOut.summary.limited, 1);
+
+    // 撤销 J15 的人工确认 -> J15 回到原先异常状态
+    acceptanceReport.recordManualJointPass(tmp, { robotId: 'R20', revokeJointIds: [15] });
+    const afterRevoke = fleetRegistry.get(tmp, 'R20');
+    assert.deepEqual(afterRevoke.lastMotion.manualPassedJointIds, []);
+    assert.ok(afterRevoke.lastMotion.abnormalJointIds.includes(15));
+
+    // 重新人工确认 J15，超过 200 条执行时仍保留活跃批次 manual_pass
+    acceptanceReport.recordManualJointPass(tmp, { robotId: 'R20', passJointIds: [15] });
+    for (let i = 0; i < 205; i += 1) {
+      acceptanceReport.recordExecution(tmp, {
+        robotId: 'R20',
+        host: '192.0.2.20',
+        inspectionId: 'insp-mp',
+        record: makeRemoteRecord(`exec-pad-${i}`, [21], { verdict: 'pass', softwareStatus: 'ok' })
+      });
+    }
+    const afterPad = fleetRegistry.get(tmp, 'R20');
+    assert.ok(afterPad.lastMotion.manualPassedJointIds.includes(15), '活跃批次 manual_pass 不可被 200 条截断挤掉');
+
+    // 随后用新的实机异常测试覆盖 J15 的人工确认
+    assert.deepEqual(fleetRegistry.get(tmp, 'R20').lastMotion.abnormalJointIds, []);
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R20',
+      host: '192.0.2.20',
+      inspectionId: 'insp-mp',
+      record: makeRemoteRecord('exec-retest-bad', [15], { verdict: 'abnormal', softwareStatus: 'abnormal' })
+    });
+    assert.deepEqual(fleetRegistry.get(tmp, 'R20').lastMotion.abnormalJointIds, [15]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('保修单原话故障、前缀防误删（R1 vs R1-A）与仅保留最新版报告', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-report-latest-'));
+  try {
+    fleetRegistry.upsert(tmp, { id: 'R1', name: '一号机', host: '192.0.2.1', manualFaultNote: '下巴相机松动，线束接触不良' });
+    fleetRegistry.upsert(tmp, { id: 'R1-A', name: '一A机', host: '192.0.2.11' });
+    fleetRegistry.updateSelfcheck(tmp, 'R1', { status: 'ok', summary: { ok: 12, warn: 0, fail: 0, unknown: 0 } });
+    fleetRegistry.updateSelfcheck(tmp, 'R1-A', { status: 'ok', summary: { ok: 12, warn: 0, fail: 0, unknown: 0 } });
+
+    // 预置旧版时间戳报告与多机对比报告
+    const fleetDir = path.join(tmp, 'reports', 'fleet');
+    fs.mkdirSync(fleetDir, { recursive: true });
+    const legacyR1 = path.join(fleetDir, 'acceptance-R1-insp1-2026-01-01-aaaa.md');
+    const legacyR1A = path.join(fleetDir, 'acceptance-R1-A-insp1-2026-01-01-bbbb.md');
+    const compareFile = path.join(fleetDir, 'compare-abc.md');
+    fs.writeFileSync(legacyR1, '# Roban 单机综合验收报告 · R1\nold\n', 'utf8');
+    fs.writeFileSync(legacyR1A, '# Roban 单机综合验收报告 · R1-A\nkeep\n', 'utf8');
+    fs.writeFileSync(compareFile, '# 多机对比\nkeep\n', 'utf8');
+
+    const rep = acceptanceReport.generateAcceptanceReport(tmp, { robotId: 'R1' });
+    assert.equal(rep.reportPath, 'reports/fleet/acceptance-R1.md');
+    assert.equal(rep.overallStatus, '建议报修换机');
+    assert.ok(rep.markdown.includes('下巴相机松动，线束接触不良'));
+
+    // R1 旧报告应被清理，但 R1-A 与 compare 报告绝不能误删
+    assert.equal(fs.existsSync(legacyR1), false);
+    assert.equal(fs.existsSync(legacyR1A), true);
+    assert.equal(fs.existsSync(compareFile), true);
+
+    // 汇总与导出均体现 manualFaultNote
+    const listed = fleetRegistry.list(tmp);
+    const r1 = listed.robots.find((r) => r.id === 'R1');
+    const r1a = listed.robots.find((r) => r.id === 'R1-A');
+    assert.equal(r1.effectiveStatus.code, 'fail');
+    assert.equal(r1a.effectiveStatus.code, 'ok');
+    assert.equal(r1a.effectiveStatus.label, '自检通过');
+    assert.equal(listed.summary.fail, 1);
+    assert.equal(listed.summary.healthy, 1);
+    assert.equal(listed.summary.withManualFault, 1);
+    assert.ok(fleetRegistry.exportLedgerMarkdown(tmp).includes('下巴相机松动，线束接触不良'));
+    assert.ok(fleetRegistry.exportLedgerCsv(tmp).includes('下巴相机松动，线束接触不良'));
+
+    // 清空故障原话后恢复正常
+    fleetRegistry.upsert(tmp, { id: 'R1', host: '192.0.2.1', manualFaultNote: '' });
+    assert.equal(fleetRegistry.list(tmp).robots.find((r) => r.id === 'R1').effectiveStatus.code, 'ok');
+
+    // 历史批次调用 generateAcceptanceReport / syncRobotMotionSummary 绝不覆写活跃批次或返回活跃报告路径
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R1',
+      host: '192.0.2.1',
+      inspectionId: 'insp-old',
+      record: makeRemoteRecord('exec-old-1', [21], { verdict: 'pass', softwareStatus: 'ok' })
+    });
+    acceptanceReport.recordExecution(tmp, {
+      robotId: 'R1',
+      host: '192.0.2.1',
+      inspectionId: 'insp-new',
+      record: makeRemoteRecord('exec-new-1', [21], { verdict: 'abnormal', softwareStatus: 'abnormal' })
+    });
+    acceptanceReport.generateAcceptanceReport(tmp, { robotId: 'R1', inspectionId: 'insp-new' });
+    const oldRep = acceptanceReport.generateAcceptanceReport(tmp, { robotId: 'R1', inspectionId: 'insp-old' });
+    assert.equal(oldRep.reportPath, null, '历史批次报告不得误返回活跃批次固定路径');
+    acceptanceReport.syncRobotMotionSummary(tmp, 'R1', { inspectionId: 'insp-old' });
+    assert.equal(fleetRegistry.get(tmp, 'R1').lastMotion.inspectionId, 'insp-new', '历史批次 syncRobotMotionSummary 不得覆写活跃台账');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('HTTP API：/api/fleet/robot/manual-pass、编辑自动重算 lastMotion 与 onlyUntouchedConnected 保护 manualFaultNote', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'roban-fleet-api-'));
+  const childCode = `
+    process.env.ROBAN_DATA_DIR = ${JSON.stringify(tmpData)};
+    process.env.ROBAN_CONNECT_CHECK = '0';
+    process.env.CLIENT_PORT = '0';
+    const { startServer, stopServer } = require(${JSON.stringify(path.join(REPO, 'client', 'server.js'))});
+    startServer({ port: 0, quiet: true }).then((info) => {
+      process.stdout.write(JSON.stringify({ url: info.url }) + '\\n');
+    });
+    process.on('SIGTERM', () => stopServer().then(() => process.exit(0)));
+  `;
+  const child = spawn(process.execPath, ['-e', childCode], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const reqJson = (base, method, p, body) => new Promise((resolve, reject) => {
+    const u = new URL(p, base);
+    const data = body !== undefined ? JSON.stringify(body) : null;
+    const req = http.request(u, {
+      method,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}
+    }, (res) => {
+      let raw = '';
+      res.on('data', (c) => { raw += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: raw ? JSON.parse(raw) : {} }));
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+
+  try {
+    const urlBase = await new Promise((resolve, reject) => {
+      let buf = '';
+      child.stdout.on('data', (d) => {
+        buf += d.toString();
+        const line = buf.split('\n')[0];
+        if (line && line.startsWith('{')) resolve(JSON.parse(line).url);
+      });
+      child.on('exit', (code) => reject(new Error(`server exited ${code}`)));
+    });
+
+    // 1) 创建设备并写入一条 J14 异常执行
+    const createRes = await reqJson(urlBase, 'POST', '/api/fleet/robot', {
+      id: 'R30', host: '192.0.2.30', name: '三十号机', source: 'connected', manualFaultNote: '电池电压不稳'
+    });
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.body.fleet.summary.fail, 1);
+    assert.equal(createRes.body.fleet.summary.checked, 0, '未体检设备仅填保修原话不得虚增已检计数');
+
+    // 1b) manual-pass 非法参数校验（非数组或交集均返回 400）
+    const badType = await reqJson(urlBase, 'POST', '/api/fleet/robot/manual-pass', {
+      robotId: 'R30', passJointIds: '15'
+    });
+    assert.equal(badType.status, 400);
+    const badOverlap = await reqJson(urlBase, 'POST', '/api/fleet/robot/manual-pass', {
+      robotId: 'R30', passJointIds: [15], revokeJointIds: [15]
+    });
+    assert.equal(badOverlap.status, 400);
+
+    // 2) onlyUntouchedConnected=1 不得删除含 manualFaultNote 的自动记住设备
+    const delGuard = await reqJson(urlBase, 'DELETE', '/api/fleet/robot?id=R30&onlyUntouchedConnected=1');
+    assert.equal(delGuard.status, 200);
+    assert.equal(delGuard.body.skipped, true);
+
+    // 3) 写入异常关节并通过 /api/fleet/robot/manual-pass 人工确认通过
+    acceptanceReport.recordExecution(tmpData, {
+      robotId: 'R30',
+      host: '192.0.2.30',
+      inspectionId: 'insp-api',
+      record: makeRemoteRecord('exec-api-bad', [14, 15], { verdict: 'abnormal', softwareStatus: 'abnormal' })
+    });
+    const mpRes = await reqJson(urlBase, 'POST', '/api/fleet/robot/manual-pass', {
+      robotId: 'R30',
+      passJointIds: [15]
+    });
+    assert.equal(mpRes.status, 200);
+    assert.deepEqual(mpRes.body.robot.lastMotion.manualPassedJointIds, [15]);
+    assert.deepEqual(mpRes.body.robot.lastMotion.abnormalJointIds, [14]);
+
+    // 4) 编辑隔离 J14 并清空整机故障 -> 自动重算 lastMotion，返回最新 summary
+    const editRes = await reqJson(urlBase, 'POST', '/api/fleet/robot', {
+      id: 'R30', host: '192.0.2.30', disabledJointIds: [14], manualFaultNote: ''
+    });
+    assert.equal(editRes.status, 200);
+    assert.deepEqual(editRes.body.robot.lastMotion.abnormalJointIds, []);
+    assert.equal(editRes.body.fleet.summary.fail, 0);
+    assert.equal(editRes.body.fleet.summary.limited, 1);
+
+    // 5) 生成/查看单机报告并返回 fleet
+    const repRes = await reqJson(urlBase, 'POST', '/api/fleet/report', { robotId: 'R30' });
+    assert.equal(repRes.status, 200);
+    assert.equal(repRes.body.reportPath, 'reports/fleet/acceptance-R30.md');
+    assert.ok(repRes.body.fleet && repRes.body.fleet.summary);
+  } finally {
+    child.kill('SIGTERM');
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});

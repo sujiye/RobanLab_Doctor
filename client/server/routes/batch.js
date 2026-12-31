@@ -1,8 +1,11 @@
 'use strict';
 
 const fleetRegistry = require('../../../skills/fleet-registry.js');
+const acceptanceReport = require('../../../skills/acceptance-report.js');
+const { safeId } = require('../../../skills/inspection/history.js');
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const { TASKS: WORKFLOW_TASKS, runTask: runWorkflowTask } = require('../../../workflow/workflow.js');
 const { fleetBatches, activity, activeRunsByKey, waitForRunSlot, runs, notifyRunSlot } = require('../runtime.js');
 const { sendError, sendJson, readJson } = require('../http/json.js');
@@ -119,7 +122,7 @@ async function handleBatch(req, res, url) {
               },
               robotId: target.id,
               preserveRobotIdentity,
-              reportDir: dataPath('reports', 'fleet'),
+              reportDir: dataPath('reports', 'fleet', 'selfcheck'),
               kbDir: KB_ROOT
             };
             const out = await runWorkflowTask(ctx, WORKFLOW_TASKS['roban-selfcheck'], { until: 'report' });
@@ -128,17 +131,31 @@ async function handleBatch(req, res, url) {
             const sshOk = st.probe && st.probe.sshOk === true;
             const cls = classifySelfcheckStatus(sshOk, sum, st.checks || []);
             const status = cls.status;
-            const repPath = st.report && st.report.path ? dataRel(st.report.path) : null;
+            let rawSelfcheckPath = st.report && st.report.path ? st.report.path : null;
+            let repPath = rawSelfcheckPath ? dataRel(rawSelfcheckPath) : null;
             const latestNow = fleetRegistry.get(DATA_ROOT, target.id);
             if (!latestNow || latestNow.host !== target.host) {
+              if (rawSelfcheckPath) {
+                try { fs.unlinkSync(rawSelfcheckPath); } catch (_) { /* ignore */ }
+              }
               item.status = 'skipped_changed';
               item.summary = null;
               item.reportPath = null;
               item.error = '设备台账在执行期间已删除或地址已变更，结果已作废';
             } else {
-              item.status = status;
-              item.summary = sum;
-              item.reportPath = repPath;
+              if (rawSelfcheckPath && fs.existsSync(rawSelfcheckPath)) {
+                const selfcheckDir = dataPath('reports', 'fleet', 'selfcheck');
+                fs.mkdirSync(selfcheckDir, { recursive: true });
+                const fixedSelfcheck = path.join(selfcheckDir, `${safeId(target.id)}.md`);
+                try {
+                  if (path.resolve(rawSelfcheckPath) !== path.resolve(fixedSelfcheck)) {
+                    fs.renameSync(rawSelfcheckPath, fixedSelfcheck);
+                  }
+                  repPath = dataRel(fixedSelfcheck);
+                } catch (_) {
+                  repPath = dataRel(rawSelfcheckPath);
+                }
+              }
               fleetRegistry.updateSelfcheck(DATA_ROOT, target.id, {
                 status,
                 criticalUnknown: cls.criticalUnknown,
@@ -149,6 +166,14 @@ async function handleBatch(req, res, url) {
                 reportPath: repPath,
                 error: sshOk ? null : 'SSH 不可达'
               });
+              let acceptancePath = repPath;
+              try {
+                const generated = acceptanceReport.generateAcceptanceReport(DATA_ROOT, { robotId: target.id, preserveRobotIdentity });
+                if (generated && generated.reportPath) acceptancePath = generated.reportPath;
+              } catch (_) { /* keep selfcheck reportPath fallback */ }
+              item.status = status;
+              item.summary = sum;
+              item.reportPath = acceptancePath;
             }
           } catch (err) {
             const latestNow = fleetRegistry.get(DATA_ROOT, target.id);
@@ -164,6 +189,10 @@ async function handleBatch(req, res, url) {
                 status: 'unreachable',
                 error: err.message
               });
+              try {
+                const generated = acceptanceReport.generateAcceptanceReport(DATA_ROOT, { robotId: target.id, preserveRobotIdentity });
+                if (generated && generated.reportPath) item.reportPath = generated.reportPath;
+              } catch (_) { /* ignore */ }
             }
           } finally {
             pseudoRun.status = 'completed';

@@ -2,7 +2,7 @@
 
 const { joints } = require('../../motion/joint-map.json');
 const motionDegrade = require('../motion-degrade');
-const { readHistory } = require('./history.js');
+const { readHistory, isPureManualCancel } = require('./history.js');
 
 const JOINT_LABEL = new Map(joints.map(j => [j.id, j.label]));
 
@@ -31,9 +31,10 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
     (!effInspectionId || e.inspectionId === effInspectionId)
   );
 
-  // 按时间正序覆盖，保留每个被测关节的最新一次实机记录（仅统计 testedJointIds，不把辅助避碰轴算作已验收）
+  // 按时间正序覆盖，保留每个被测关节的最新一次有效记录；纯手动安全停止只留痕不覆盖旧记录
   const latestByJoint = new Map();
   for (const exec of matching) {
+    if (isPureManualCancel(exec)) continue;
     const tested = Array.isArray(exec.testedJointIds) && exec.testedJointIds.length
       ? exec.testedJointIds
       : (exec.jointIds || []);
@@ -44,6 +45,7 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
 
   const jointRows = [];
   const passedJointIds = [];
+  const manualPassedJointIds = [];
   const abnormalJointIds = [];
   const pendingObservationJointIds = [];
   const pendingJointIds = [];
@@ -88,8 +90,14 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
     let status = '需复检';
     let conclusion = '需复检';
     if (exec.verdict === 'pass') {
-      status = '通过';
-      conclusion = '关节运动正常';
+      if (exec.kind === 'manual_pass') {
+        status = '通过（人工确认）';
+        conclusion = '台账人工确认正常';
+        manualPassedJointIds.push(id);
+      } else {
+        status = '通过';
+        conclusion = '关节运动正常';
+      }
       passedJointIds.push(id);
     } else if (exec.verdict === 'abnormal') {
       status = '异常';
@@ -117,10 +125,10 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
       id,
       label,
       status,
-      testId: exec.testId,
+      testId: exec.kind === 'manual_pass' ? '人工确认' : exec.testId,
       maxAbsErrorDeg: jm.maxAbsErrorDeg ?? null,
       returnErrorDeg: jm.returnErrorDeg ?? null,
-      observation: obsText,
+      observation: exec.kind === 'manual_pass' ? ((exec.observation && exec.observation.notes) || '台账人工确认正常') : obsText,
       conclusion
     });
   }
@@ -159,6 +167,7 @@ function summarizeRobotMotion(dataRoot, robot, { inspectionId = null } = {}) {
     passedCount: passedJointIds.length,
     confirmedCount,
     passedJointIds,
+    manualPassedJointIds,
     abnormalJointIds,
     pendingObservationJointIds,
     pendingJointIds,

@@ -6,6 +6,7 @@
  * 严格不保存任何 SSH 密码或 API 密钥。
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -45,7 +46,7 @@ function writeRaw(dataRoot, data) {
   const file = fleetFile(dataRoot);
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   fs.writeFileSync(tmp, JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), robots: data.robots }, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, file);
 }
@@ -98,6 +99,9 @@ function validateRobotEntry(input = {}, { existing = null } = {}) {
   const name = input.name !== undefined ? String(input.name || id).trim().slice(0, 80) : (existing?.name || id);
   const model = input.model !== undefined ? String(input.model || '').trim().slice(0, 40) : (existing?.model || '');
   const notes = input.notes !== undefined ? String(input.notes || '').trim().slice(0, 500) : (existing?.notes || '');
+  const manualFaultNote = input.manualFaultNote !== undefined
+    ? String(input.manualFaultNote || '').trim().slice(0, 500)
+    : (existing && typeof existing.manualFaultNote === 'string' ? existing.manualFaultNote.trim().slice(0, 500) : '');
   const rawSource = input.source !== undefined ? String(input.source || '').trim() : (existing?.source || 'ledger');
   const source = rawSource === 'connected' ? 'connected' : 'ledger';
   return {
@@ -110,8 +114,87 @@ function validateRobotEntry(input = {}, { existing = null } = {}) {
     model,
     disabledJointIds,
     notes,
+    manualFaultNote,
     source
   };
+}
+
+function computeRobotStatus(r) {
+  const sc = r && r.lastSelfcheck ? r.lastSelfcheck : null;
+  const lm = r && r.lastMotion ? r.lastMotion : null;
+  const disabled = Array.isArray(r && r.disabledJointIds) ? r.disabledJointIds : [];
+  const faultNote = String((r && r.manualFaultNote) || '').trim();
+  const scStale = Boolean(sc && sc.staleForCurrentHost === true);
+  const scStatus = sc ? String(sc.status || '') : '';
+  const scHasCriticalUnknown = Boolean(
+    sc && !scStale && (
+      scStatus === 'unknown' ||
+      scStatus === 'incomplete' ||
+      sc.criticalUnknown === true ||
+      (Array.isArray(sc.criticalUnknownIds) && sc.criticalUnknownIds.length > 0)
+    )
+  );
+  const lmVerdict = lm ? String(lm.verdict || '') : '';
+  const hasMotionAbnormal = Boolean(
+    lm && (lmVerdict === 'abnormal' || (Array.isArray(lm.abnormalJointIds) && lm.abnormalJointIds.length > 0))
+  );
+  const hasMotionRecheck = Boolean(
+    lm && (lmVerdict === 'recheck' || (Array.isArray(lm.recheckJointIds) && lm.recheckJointIds.length > 0))
+  );
+  const scOk = Boolean(sc && !scStale && (scStatus === 'ok' || scStatus === 'pass') && !scHasCriticalUnknown);
+
+  if (!scStale && scStatus === 'unreachable') {
+    return { code: 'unreachable', label: '不可达', tone: 'fail', reason: 'SSH 或设备不可达' };
+  }
+  if ((!scStale && scStatus === 'fail') || disabled.length >= 22 || hasMotionAbnormal || faultNote.length > 0) {
+    const reasons = [];
+    if (!scStale && scStatus === 'fail') reasons.push('静态自检异常');
+    if (disabled.length >= 22) reasons.push('全部 22 轴已隔离');
+    if (hasMotionAbnormal) reasons.push('运动检测发现异常关节');
+    if (faultNote.length > 0) reasons.push(faultNote);
+    return { code: 'fail', label: '异常', tone: 'fail', reason: reasons.join('；') };
+  }
+  if (scStale) {
+    return { code: 'warn', label: '已换址·待复检', tone: 'warn', reason: '设备地址已变更，需重新自检' };
+  }
+  if (hasMotionRecheck) {
+    return { code: 'warn', label: '需复检', tone: 'warn', reason: '运动检测存在需复检关节' };
+  }
+  if (sc && (scStatus === 'warn' || scHasCriticalUnknown)) {
+    return {
+      code: 'warn',
+      label: scStatus === 'warn' ? '注意' : '待复核',
+      tone: 'warn',
+      reason: scStatus === 'warn' ? '静态自检存在告警项' : '静态自检存在关键未知项'
+    };
+  }
+  if (disabled.length > 0) {
+    const healthyAllPassed = Boolean(
+      scOk && lm && Number.isFinite(lm.healthyCount) && lm.healthyCount > 0 && lm.passedCount === lm.healthyCount
+    );
+    return {
+      code: 'limited',
+      label: healthyAllPassed ? '局部受限可用' : '局部受限',
+      tone: 'orange',
+      reason: `已隔离 ${disabled.map((j) => `J${j}`).join('、')}`
+    };
+  }
+  if (scOk) {
+    const allMotionPassed = Boolean(lm && lmVerdict === 'pass');
+    return {
+      code: 'ok',
+      label: allMotionPassed ? '全部通过' : '自检通过',
+      tone: 'ok',
+      reason: allMotionPassed ? '静态自检与 22 轴运动均通过' : '静态自检通过，待完成运动检测'
+    };
+  }
+  if (lm && lmVerdict === 'pass') {
+    return { code: 'unchecked', label: '运动通过·待自检', tone: 'blue', reason: '运动已通过，待补静态自检' };
+  }
+  if (lm && (lm.testedCount || 0) > 0) {
+    return { code: 'unchecked', label: '验机中', tone: 'blue', reason: lm.verdictLabel || '运动验机进行中' };
+  }
+  return { code: 'unchecked', label: '未体检', tone: 'muted', reason: '尚未执行体检' };
 }
 
 function summarizeFleet(robots) {
@@ -119,34 +202,59 @@ function summarizeFleet(robots) {
     total: robots.length,
     checked: 0,
     healthy: 0,
+    limited: 0,
     warn: 0,
     fail: 0,
     unreachable: 0,
     staleSelfcheck: 0,
-    withDisabledJoints: 0
+    withDisabledJoints: 0,
+    withManualFault: 0
   };
   for (const r of robots) {
     if (Array.isArray(r.disabledJointIds) && r.disabledJointIds.length > 0) {
       summary.withDisabledJoints += 1;
     }
-    const sc = r.lastSelfcheck;
-    if (!sc) continue;
-    if (sc.staleForCurrentHost === true) {
-      summary.staleSelfcheck += 1;
-      continue;
+    if (String(r.manualFaultNote || '').trim()) {
+      summary.withManualFault += 1;
     }
-    summary.checked += 1;
-    if (sc.status === 'unreachable') summary.unreachable += 1;
-    else if (sc.status === 'fail') summary.fail += 1;
-    else if (sc.status === 'warn') summary.warn += 1;
-    else if (sc.status === 'ok') summary.healthy += 1;
+    const sc = r.lastSelfcheck;
+    const lm = r.lastMotion;
+    const scStale = Boolean(sc && sc.staleForCurrentHost === true);
+    const hasFreshCheck = Boolean((sc && !scStale) || (lm && ((lm.testedCount || 0) > 0 || (lm.passedCount || 0) > 0 || (lm.abnormalJointIds && lm.abnormalJointIds.length > 0) || (lm.recheckJointIds && lm.recheckJointIds.length > 0))));
+    if (scStale) {
+      summary.staleSelfcheck += 1;
+    }
+    const st = computeRobotStatus(r);
+    if (st.code === 'unreachable') {
+      if (hasFreshCheck) summary.checked += 1;
+      summary.unreachable += 1;
+    } else if (st.code === 'fail') {
+      if (hasFreshCheck) summary.checked += 1;
+      summary.fail += 1;
+    } else if (st.code === 'warn') {
+      if (hasFreshCheck) summary.checked += 1;
+      summary.warn += 1;
+    } else if (st.code === 'limited') {
+      if (hasFreshCheck) summary.checked += 1;
+      summary.limited += 1;
+    } else if (st.code === 'ok') {
+      summary.checked += 1;
+      summary.healthy += 1;
+    }
   }
   return summary;
 }
 
 function list(dataRoot) {
   const data = readRaw(dataRoot);
-  const robots = data.robots.slice().sort((a, b) => String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true }));
+  const robots = data.robots
+    .slice()
+    .sort((a, b) => String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true }))
+    .map((r) => ({
+      ...r,
+      manualFaultNote: typeof r.manualFaultNote === 'string' ? r.manualFaultNote : '',
+      effectiveStatus: computeRobotStatus(r)
+    }));
   return { robots, summary: summarizeFleet(robots) };
 }
 
@@ -390,14 +498,15 @@ function exportLedgerMarkdown(dataRoot) {
     '# Roban 实验室机器人验收总览台账',
     '',
     `- 导出时间：${new Date().toISOString()}`,
-    `- 登记总台数：${summary.total}（已检 ${summary.checked} / 正常 ${summary.healthy} / 警告 ${summary.warn} / 异常 ${summary.fail} / 不可达 ${summary.unreachable} / 含坏损关节 ${summary.withDisabledJoints}）`,
+    `- 登记总台数：${summary.total}（已检 ${summary.checked} / 正常 ${summary.healthy} / 局部受限 ${summary.limited} / 注意 ${summary.warn} / 异常 ${summary.fail} / 不可达 ${summary.unreachable} / 含隔离关节 ${summary.withDisabledJoints} / 含报修故障 ${summary.withManualFault}）`,
     '',
-    '| 编号 | 名称 | IP | 主机名 | 机型 | 自检结论 | OK/WARN/FAIL/UNK | 已知坏损/屏蔽关节 | 运动覆盖 | 运动结论 | 综合验收报告 | 备注 |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|'
+    '| 编号 | 名称 | IP | 主机名 | 机型 | 综合状态 | 自检结论 | OK/WARN/FAIL/UNK | 已知坏损/屏蔽关节 | 运动覆盖 | 运动结论 | 整机故障说明 | 综合验收报告 | 备注 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'
   ];
   for (const r of robots) {
     const sc = r.lastSelfcheck;
     const lm = r.lastMotion;
+    const st = r.effectiveStatus || computeRobotStatus(r);
     const sumStr = sc && sc.summary
       ? `${sc.summary.ok || 0}/${sc.summary.warn || 0}/${sc.summary.fail || 0}/${sc.summary.unknown || 0}`
       : '—';
@@ -416,8 +525,8 @@ function exportLedgerMarkdown(dataRoot) {
         : sc.status);
     lines.push(
       `| ${escMd(r.id)} | ${escMd(r.name)} | ${escMd(r.host)} | ${escMd(sc && sc.hostname || '—')} | ` +
-      `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(scStatusLabel)} | ${sumStr} | ` +
-      `${escMd(disabledStr)} | ${escMd(coverageStr)} | ${escMd(motionStr)} | ${escMd(reportRef)} | ${escMd(r.notes || '')} |`
+      `${escMd(r.model || (sc && sc.robotModel) || '—')} | ${escMd(st.label)} | ${escMd(scStatusLabel)} | ${sumStr} | ` +
+      `${escMd(disabledStr)} | ${escMd(coverageStr)} | ${escMd(motionStr)} | ${escMd(r.manualFaultNote || '无')} | ${escMd(reportRef)} | ${escMd(r.notes || '')} |`
     );
   }
   lines.push('');
@@ -427,22 +536,24 @@ function exportLedgerMarkdown(dataRoot) {
 function exportLedgerCsv(dataRoot) {
   const { robots } = list(dataRoot);
   const header = [
-    'id', 'name', 'host', 'hostname', 'model', 'selfcheck_status',
+    'id', 'name', 'host', 'hostname', 'model', 'effective_status', 'selfcheck_status',
     'ok', 'warn', 'fail', 'unknown', 'disabled_joints',
     'motion_verdict', 'motion_healthy_count', 'motion_tested_count', 'motion_passed_count', 'motion_abnormal_joints',
-    'report_path', 'acceptance_report_path', 'notes', 'checked_at'
+    'manual_fault_note', 'report_path', 'acceptance_report_path', 'notes', 'checked_at'
   ];
   const rows = [header.join(',')];
   for (const r of robots) {
     const sc = r.lastSelfcheck || {};
     const lm = r.lastMotion || {};
     const s = sc.summary || {};
+    const st = r.effectiveStatus || computeRobotStatus(r);
     rows.push([
       r.id,
       r.name,
       r.host,
       sc.hostname || '',
       r.model || sc.robotModel || '',
+      st.code,
       sc.staleForCurrentHost === true ? 'stale_recheck_required' : (sc.status || 'unchecked'),
       s.ok ?? '',
       s.warn ?? '',
@@ -454,6 +565,7 @@ function exportLedgerCsv(dataRoot) {
       lm.testedCount ?? '',
       lm.passedCount ?? '',
       (lm.abnormalJointIds || []).join(';'),
+      r.manualFaultNote || '',
       sc.reportPath || '',
       lm.reportPath || '',
       r.notes || '',
@@ -473,6 +585,7 @@ module.exports = {
   remove,
   updateSelfcheck,
   updateMotion,
+  computeRobotStatus,
   validateRobotEntry,
   exportLedgerMarkdown,
   exportLedgerCsv

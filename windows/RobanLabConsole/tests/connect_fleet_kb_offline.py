@@ -96,14 +96,37 @@ class StubAPI:
                 "port": body.get("port") or 22,
                 "proxy": body.get("proxy") or None,
                 "notes": body.get("notes") or "",
+                "manualFaultNote": body.get("manualFaultNote") or "",
                 "disabledJointIds": list(body.get("disabledJointIds") or []),
                 "source": body.get("source") or "ledger",
             }
             if existing is not None:
+                prev_lm = self.robots[existing].get("lastMotion")
+                if prev_lm:
+                    rec["lastMotion"] = dict(prev_lm)
                 self.robots[existing] = rec
             else:
                 self.robots.append(rec)
             return {"ok": True, "robot": rec, "fleet": {"robots": [dict(r) for r in self.robots], "summary": {"total": len(self.robots)}}}
+        if path == "/api/fleet/robot/manual-pass":
+            rid = body.get("robotId") or body.get("id")
+            pass_ids = list(body.get("passJointIds") or [])
+            revoke_ids = list(body.get("revokeJointIds") or [])
+            target = next((r for r in self.robots if r["id"] == rid), None)
+            if target is not None:
+                lm = dict(target.get("lastMotion") or {})
+                cur_abn = [j for j in (lm.get("abnormalJointIds") or []) if j not in pass_ids]
+                cur_mp = sorted(set([j for j in (lm.get("manualPassedJointIds") or []) if j not in revoke_ids] + pass_ids))
+                lm["abnormalJointIds"] = cur_abn
+                lm["manualPassedJointIds"] = cur_mp
+                target["lastMotion"] = lm
+            return {
+                "ok": True,
+                "robot": target,
+                "passedJointIds": pass_ids,
+                "revokedJointIds": revoke_ids,
+                "fleet": {"robots": [dict(r) for r in self.robots], "summary": {"total": len(self.robots)}},
+            }
         if path == "/api/connect":
             host = body["host"]
             if body.get("authPolicy") == "key_only" and self.key_only_offline:
@@ -278,14 +301,35 @@ def main():
 
     fleet_root.startEdit(next(r for r in api.robots if r["id"] == "R09"))
     fleet_root.setProperty("editNotes", "校准完成")
+    fleet_root.setProperty("editManualFaultNote", "下巴相机松动")
     QTest.qWait(20)
     fleet_root.submitEdit()
     QTest.qWait(40)
     post_edit = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/fleet/robot" and c[2].get("notes") == "校准完成"]
     assert len(post_edit) == 1, f"fleet_save_robot not called: {api.calls}"
+    assert post_edit[0][2].get("manualFaultNote") == "下巴相机松动"
     assert fleet_root.property("editingId") == "", "edit panel should close after save"
+
+    # Verify per-joint manual pass & revoke in FleetPage (R09 has disabled [14, 15]; J16 is non-disabled abnormal)
+    r09 = next(r for r in api.robots if r["id"] == "R09")
+    r09["lastMotion"] = {"verdict": "abnormal", "abnormalJointIds": [16, 17], "recheckJointIds": [], "manualPassedJointIds": []}
+    fleet_root.startEdit(r09)
+    fleet_root.setProperty("editConfirmPickJoints", [16])
+    QTest.qWait(20)
+    fleet_root.submitManualPassJoints()
+    QTest.qWait(40)
+    mp_calls = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/fleet/robot/manual-pass"]
+    assert len(mp_calls) == 1 and mp_calls[0][2]["passJointIds"] == [16], mp_calls
+    assert to_py(fleet_root.property("editManualPassedJoints")) == [16]
+    fleet_root.setProperty("editConfirmPickJoints", [16])
+    QTest.qWait(20)
+    fleet_root.submitRevokeManualPassJoints()
+    QTest.qWait(40)
+    mp_calls2 = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/fleet/robot/manual-pass"]
+    assert len(mp_calls2) == 2 and mp_calls2[1][2]["revokeJointIds"] == [16], mp_calls2
+    fleet_root.cancelEdit()
     fleet_w.close()
-    print("PASS: FleetPage register, edit, and batch password width")
+    print("PASS: FleetPage register, edit, manual fault note, per-joint manual pass/revoke, and batch password width")
 
     # 3) Minimal Connect Sheet: no ack checkbox, auto-remember new IP, switch vs append, auth failure expands password, new session inherits device, startup auto-reconnect
     st.open_connect()

@@ -4,8 +4,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fleetRegistry = require('../fleet-registry');
 const motionDegrade = require('../motion-degrade');
+const safety = require('../safety');
 const crypto = require('node:crypto');
-const { readHistory, safeId, writeHistory } = require('./history.js');
+const { readHistory, safeId, writeHistory, isPureManualCancel } = require('./history.js');
 const { summarizeRobotMotion } = require('./coverage.js');
 
 function readSelfcheckHighlights(dataRoot, reportPath) {
@@ -27,7 +28,48 @@ function escMd(v) {
   return String(v == null ? '' : v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supportMode = 'ground_then_suspended', updateLedger = null } = {}) {
+function cleanupLegacyRobotReports(outDir, robotId, keepName) {
+  const sid = safeId(robotId);
+  const prefix = `acceptance-${sid}-`;
+  const expectedHeading = `# Roban 单机综合验收报告 · ${robotId}`;
+  let names = [];
+  try {
+    names = fs.readdirSync(outDir);
+  } catch (_) {
+    return;
+  }
+  for (const name of names) {
+    if (name === keepName || !name.endsWith('.md') || !name.startsWith(prefix)) continue;
+    const full = path.join(outDir, name);
+    try {
+      const fd = fs.openSync(full, 'r');
+      let head = '';
+      try {
+        const buf = Buffer.alloc(256);
+        const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+        head = buf.slice(0, bytes).toString('utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      const firstLine = (head.split(/\r?\n/, 1)[0] || '').trim();
+      if (firstLine === expectedHeading) {
+        fs.unlinkSync(full);
+      }
+    } catch (_) { /* ignore cleanup race */ }
+  }
+}
+
+function formatExecutionVerdict(ex) {
+  if (isPureManualCancel(ex)) return '已手动停止（未计入异常）';
+  if (ex.kind === 'manual_pass') return '台账人工确认正常';
+  if (ex.verdict === 'pass') return '通过';
+  if (ex.verdict === 'abnormal') return '异常';
+  if (ex.verdict === 'aborted') return '异常中断';
+  if (ex.verdict === 'inconclusive') return '待观察确认';
+  return ex.verdict || '—';
+}
+
+function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supportMode = 'ground_then_suspended', updateLedger = null, preserveRobotIdentity = true } = {}) {
   const robot = fleetRegistry.get(dataRoot, robotId);
   if (!robot) {
     throw Object.assign(new Error(`台账中不存在机器人编号：${robotId}`), { statusCode: 404, code: 'ROBOT_NOT_FOUND' });
@@ -42,10 +84,9 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
   const sc = robot.lastSelfcheck;
   const scHighlights = readSelfcheckHighlights(dataRoot, sc && sc.reportPath);
   const now = new Date();
-  const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const outDir = path.join(path.resolve(dataRoot), 'reports', 'fleet');
   fs.mkdirSync(outDir, { recursive: true });
-  const batchTag = safeId(motionSum.inspectionId || 'default').slice(0, 24);
+  const manualFaultNote = String(robot.manualFaultNote || '').trim();
 
   // 综合定性与课程使用建议（严格白名单校验静态自检状态，先判故障与未完成项再判可用等级）
   let overallStatus = '验机进行中';
@@ -62,12 +103,13 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     )
   );
   const scKnownGood = !scStale && (scStatus === 'ok' || scStatus === 'warn') && !scHasCriticalUnknown;
-  if (scFailed || motionSum.healthyCount === 0 || motionSum.abnormalJointIds.length > 0) {
+  if (scFailed || motionSum.healthyCount === 0 || motionSum.abnormalJointIds.length > 0 || manualFaultNote.length > 0) {
     overallStatus = '建议报修换机';
     const reasons = [];
     if (scFailed) reasons.push(`静态体检状态为 ${scStatus}`);
     if (motionSum.healthyCount === 0) reasons.push('全部 22 个关节均已隔离，无可用健康关节');
     if (motionSum.abnormalJointIds.length > 0) reasons.push(`运动检测发现异常关节 ${motionSum.abnormalJointIds.map(j => 'J' + j).join('、')}`);
+    if (manualFaultNote.length > 0) reasons.push(`现场报修说明：${manualFaultNote}`);
     recommendation = `${reasons.join('；')}。建议登记报修并更换健康机器人开展实验。`;
   } else if (motionSum.recheckJointIds.length > 0) {
     overallStatus = '需复检';
@@ -87,11 +129,11 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     recommendation = `当前健康关节已通过 ${motionSum.passedCount}/${motionSum.healthyCount}（${gaps.join('，')}），补齐后即可定型。`;
   } else if (motionSum.disabledJointIds.length > 0) {
     overallStatus = '局部受限可用';
-    const warnNote = scStatus === 'warn' ? '（静态自检存在告警项，使用前请复核告警详情）' : '';
-    recommendation = `静态自检状态为 ${scStatus}${warnNote}，已隔离损坏关节 ${motionSum.disabledJointIds.map(j => 'J' + j).join('、')}，其余健康关节已按降级方案全部通过（${motionSum.passedCount}/${motionSum.healthyCount}）。不涉及损坏关节的实验可降级使用；涉及损坏部位的课程任务建议更换设备。`;
+    const warnNote = scStatus === 'warn' ? '（静态自检存在告警项）' : '';
+    recommendation = `静态自检状态为 ${scStatus}${warnNote}，已隔离损坏关节 ${motionSum.disabledJointIds.map(j => 'J' + j).join('、')}，其余健康关节已全部通过（${motionSum.passedCount}/${motionSum.healthyCount}）。不涉及损坏关节的实验可降级使用。`;
   } else if (scStatus === 'warn') {
     overallStatus = '带告警可用';
-    recommendation = '全部 22 个关节运动检测均已通过，静态自检存在告警项，建议复核告警详情后再安排对应实验。';
+    recommendation = '全部 22 个关节运动检测均已通过，静态自检存在告警项，按需核查告警项后可安排实验。';
   } else {
     overallStatus = '可用';
     recommendation = '该机器人静态体检（ok）与全部 22 个关节运动检测均已通过，可直接用于课程实验。';
@@ -109,10 +151,13 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     `- **验机批次**：${motionSum.inspectionId || '默认批次'}`,
     `- **报告生成时间**：${now.toISOString()}`,
     `- **综合验收结论**：**${overallStatus}**`,
-    '',
-    '## 二、静态自检摘要',
+    `- **整机故障说明（原话）**：${manualFaultNote || '无'}`,
     ''
   ];
+  if (robot.notes) {
+    lines.push(`- **设备备注**：${robot.notes}`, '');
+  }
+  lines.push('## 二、静态自检摘要', '');
 
   if (!sc) {
     lines.push('- 尚未执行静态自检，建议先通过单机自检或批量体检补齐静态基线。');
@@ -167,9 +212,10 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     for (const ex of motionSum.executions) {
       const postStr = ex.postState ? `${ex.postState.status} / masterID=${ex.postState.masterId}` : '—';
       const durStr = ex.durationMs != null ? (ex.durationMs / 1000).toFixed(1) : '—';
+      const caseLabel = ex.kind === 'manual_pass' ? '人工确认' : ex.testId;
       lines.push(
-        `| ${escMd(ex.startedAt)} | ${escMd(ex.testId)} | ${(ex.testedJointIds || ex.jointIds || []).map(j => `J${j}`).join(',')} | ` +
-        `${durStr} | ${ex.maxTemperature ?? '—'} | ${escMd(postStr)} | ${escMd(ex.verdict)} |`
+        `| ${escMd(ex.startedAt)} | ${escMd(caseLabel)} | ${(ex.testedJointIds || ex.jointIds || []).map(j => `J${j}`).join(',')} | ` +
+        `${durStr} | ${ex.maxTemperature ?? '—'} | ${escMd(postStr)} | ${escMd(formatExecutionVerdict(ex))} |`
       );
     }
   }
@@ -183,31 +229,29 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
     ''
   );
 
-  const markdown = lines.join('\n');
+  const rawMarkdown = lines.join('\n');
+  const markdown = preserveRobotIdentity === false ? safety.redactIps(rawMarkdown) : rawMarkdown;
+  const isActiveBatch = !hist.activeInspectionId || !motionSum.inspectionId || motionSum.inspectionId === hist.activeInspectionId;
+  const shouldUpdateLedger = updateLedger !== null ? Boolean(updateLedger && isActiveBatch) : isActiveBatch;
+
+  let relPath = null;
   let absPath = null;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const uniq = crypto.randomBytes(4).toString('hex');
-    const filename = `acceptance-${safeId(robot.id)}-${batchTag}-${stamp}-${uniq}.md`;
-    const candidate = path.join(outDir, filename);
-    try {
-      fs.writeFileSync(candidate, markdown, { encoding: 'utf8', flag: 'wx' });
-      absPath = candidate;
-      break;
-    } catch (err) {
-      if (err && err.code === 'EEXIST') continue;
-      throw err;
+
+  if (isActiveBatch) {
+    const filename = `acceptance-${safeId(robot.id)}.md`;
+    absPath = path.join(outDir, filename);
+    const tmp = `${absPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tmp, markdown, 'utf8');
+    fs.renameSync(tmp, absPath);
+    cleanupLegacyRobotReports(outDir, robot.id, filename);
+    relPath = path.relative(path.resolve(dataRoot), absPath).split(path.sep).join('/');
+
+    if (motionSum.inspectionId) {
+      hist.reportsByInspection[motionSum.inspectionId] = relPath;
+      writeHistory(dataRoot, robot.id, hist);
     }
   }
-  if (!absPath) throw new Error('无法分配唯一的单机综合验收报告文件名');
-  const relPath = path.relative(path.resolve(dataRoot), absPath).split(path.sep).join('/');
 
-  if (motionSum.inspectionId) {
-    hist.reportsByInspection[motionSum.inspectionId] = relPath;
-    writeHistory(dataRoot, robot.id, hist);
-  }
-  const shouldUpdateLedger = updateLedger !== null
-    ? updateLedger
-    : (!hist.activeInspectionId || !motionSum.inspectionId || motionSum.inspectionId === hist.activeInspectionId);
   if (shouldUpdateLedger) {
     fleetRegistry.updateMotion(dataRoot, robot.id, {
       inspectionId: motionSum.inspectionId,
@@ -218,6 +262,8 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
       testedCount: motionSum.testedCount,
       passedCount: motionSum.passedCount,
       abnormalJointIds: motionSum.abnormalJointIds,
+      recheckJointIds: motionSum.recheckJointIds,
+      manualPassedJointIds: motionSum.manualPassedJointIds,
       disabledJointIds: motionSum.disabledJointIds,
       pendingJointIds: motionSum.pendingJointIds,
       pendingObservationJointIds: motionSum.pendingObservationJointIds,
@@ -241,6 +287,8 @@ function generateAcceptanceReport(dataRoot, { robotId, inspectionId = null, supp
       passedCount: motionSum.passedCount,
       confirmedCount: motionSum.confirmedCount,
       abnormalJointIds: motionSum.abnormalJointIds,
+      recheckJointIds: motionSum.recheckJointIds,
+      manualPassedJointIds: motionSum.manualPassedJointIds,
       disabledJointIds: motionSum.disabledJointIds,
       pendingJointIds: motionSum.pendingJointIds,
       pendingObservationJointIds: motionSum.pendingObservationJointIds

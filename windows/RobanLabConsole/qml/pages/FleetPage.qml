@@ -55,10 +55,12 @@ Item {
         add("总数", s.total, "muted");
         add("已检", s.checked, "blue");
         add("正常", s.healthy, "ok");
+        if (s.limited !== undefined && s.limited !== null && Number(s.limited) > 0) add("局部受限", s.limited, "orange");
         add("注意", s.warn, "warn");
         add("异常", s.fail, "fail");
         add("不可达", s.unreachable, "fail");
         add("带隔离关节", s.withDisabledJoints, "orange");
+        if (s.withManualFault !== undefined && s.withManualFault !== null && Number(s.withManualFault) > 0) add("待修故障", s.withManualFault, "fail");
         return out;
     }
 
@@ -83,46 +85,75 @@ Item {
     property string editPort: ""
     property string editProxy: ""
     property string editNotes: ""
+    property string editManualFaultNote: ""
     property var editJoints: []
+    property var editSavedDisabledJoints: []
+    property var editAbnormalJoints: []
+    property var editRecheckJoints: []
+    property var editManualPassedJoints: []
+    property var editConfirmPickJoints: []
 
     property int seenRegisterToken: 0
     property int seenEditToken: 0
+    property int seenManualPassToken: 0
     property string pendingFocusId: ""
 
     function overallLabel(r) {
-        var sc = r ? r.lastSelfcheck : null;
-        if (sc) {
-            if (sc.staleForCurrentHost === true) return "已换址·待复检";
-            var s = String(sc.status || "");
-            if (s === "ok" || s === "pass") return "通过";
-            if (s === "warn") return "注意";
-            if (s === "fail") return "异常";
-            if (s === "unreachable") return "不可达";
-            if (s === "unknown") return "未知";
-            if (s.length > 0) return s;
-        }
-        var lm = r ? r.lastMotion : null;
-        if (lm) return String(lm.verdictLabel || lm.verdict || "已测");
+        if (!r) return "未体检";
+        var es = r.effectiveStatus;
+        if (es && es.label) return String(es.label);
+        var sc = r.lastSelfcheck || null;
+        var lm = r.lastMotion || null;
+        var disabled = L.list(r.disabledJointIds);
+        var faultNote = String(r.manualFaultNote || "").trim();
+        var scStale = !!(sc && sc.staleForCurrentHost === true);
+        var scStatus = sc ? String(sc.status || "") : "";
+        var lmVerdict = lm ? String(lm.verdict || "") : "";
+        if (!scStale && scStatus === "unreachable") return "不可达";
+        if ((!scStale && scStatus === "fail") || disabled.length >= 22 || lmVerdict === "abnormal" || L.list(lm && lm.abnormalJointIds).length > 0 || faultNote.length > 0) return "异常";
+        if (scStale) return "已换址·待复检";
+        if (lmVerdict === "recheck" || L.list(lm && lm.recheckJointIds).length > 0) return "需复检";
+        if (sc && (scStatus === "warn" || scStatus === "unknown" || scStatus === "incomplete" || sc.criticalUnknown === true || L.list(sc.criticalUnknownIds).length > 0)) return scStatus === "warn" ? "注意" : "待复核";
+        if (disabled.length > 0) return "局部受限";
+        if (sc && !scStale && (scStatus === "ok" || scStatus === "pass")) return lmVerdict === "pass" ? "全部通过" : "自检通过";
+        if (lmVerdict === "pass") return "运动通过·待自检";
+        if (lm && Number(lm.testedCount || 0) > 0) return "验机中";
         return "未体检";
     }
     function overallTone(r) {
-        var sc = r ? r.lastSelfcheck : null;
-        if (sc) {
-            if (sc.staleForCurrentHost === true) return "warn";
-            var s = String(sc.status || "");
-            if (s === "ok" || s === "pass") return "ok";
-            if (s === "warn") return "warn";
-            if (s === "fail" || s === "unreachable" || s === "error") return "fail";
-            return "muted";
-        }
-        var lm = r ? r.lastMotion : null;
-        if (lm) {
-            var v = String(lm.verdict || "");
-            if (v === "pass") return "ok";
-            if (v === "fail" || v === "abnormal") return "fail";
-            if (v === "warn" || v === "inconclusive") return "warn";
-        }
+        if (!r) return "muted";
+        var es = r.effectiveStatus;
+        if (es && es.tone) return String(es.tone);
+        var sc = r.lastSelfcheck || null;
+        var lm = r.lastMotion || null;
+        var disabled = L.list(r.disabledJointIds);
+        var faultNote = String(r.manualFaultNote || "").trim();
+        var scStale = !!(sc && sc.staleForCurrentHost === true);
+        var scStatus = sc ? String(sc.status || "") : "";
+        var lmVerdict = lm ? String(lm.verdict || "") : "";
+        if (!scStale && (scStatus === "unreachable" || scStatus === "fail")) return "fail";
+        if (disabled.length >= 22 || lmVerdict === "abnormal" || L.list(lm && lm.abnormalJointIds).length > 0 || faultNote.length > 0) return "fail";
+        if (scStale || lmVerdict === "recheck" || L.list(lm && lm.recheckJointIds).length > 0) return "warn";
+        if (sc && (scStatus === "warn" || scStatus === "unknown" || scStatus === "incomplete" || sc.criticalUnknown === true || L.list(sc.criticalUnknownIds).length > 0)) return "warn";
+        if (disabled.length > 0) return "orange";
+        if (sc && !scStale && (scStatus === "ok" || scStatus === "pass")) return "ok";
+        if (lm && (lmVerdict === "pass" || Number(lm.testedCount || 0) > 0)) return "blue";
         return "muted";
+    }
+    function rowDetailText(r) {
+        if (!r) return "";
+        var parts = [];
+        var sc = r.lastSelfcheck || null;
+        var lm = r.lastMotion || null;
+        if (sc && sc.staleForCurrentHost === true) parts.push("旧地址自检已过期");
+        if (lm && lm.verdictLabel) {
+            var mText = "运动 " + String(lm.verdictLabel);
+            if (lm.testedCount !== undefined && lm.testedCount !== null) mText += " · 已测 " + String(lm.testedCount) + " 轴";
+            parts.push(mText);
+        } else if (sc && sc.staleForCurrentHost !== true && (sc.status === "ok" || sc.status === "pass")) {
+            parts.push("待测运动");
+        }
+        return parts.join(" · ");
     }
     function jointText(ids) {
         var list = ids || [];
@@ -177,6 +208,21 @@ Item {
     function selectedJson() {
         return JSON.stringify(root.selected);
     }
+    function syncEditingMotionMeta() {
+        if (!root.editingId) return;
+        var list = L.list(root.devices);
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i];
+            if (r && String(r.id || "") === root.editingId) {
+                root.editSavedDisabledJoints = L.list(r.disabledJointIds);
+                var lm = r.lastMotion || null;
+                root.editAbnormalJoints = L.list(lm && lm.abnormalJointIds);
+                root.editRecheckJoints = L.list(lm && lm.recheckJointIds);
+                root.editManualPassedJoints = L.list(lm && lm.manualPassedJointIds);
+                return;
+            }
+        }
+    }
     function startEdit(robot) {
         if (!robot) return;
         root.editingId = String(robot.id || "");
@@ -187,11 +233,24 @@ Item {
         root.editPort = String(robot.port || 22);
         root.editProxy = String(robot.proxy || "");
         root.editNotes = String(robot.notes || "");
-        root.editJoints = (robot.disabledJointIds || []).slice();
+        root.editManualFaultNote = String(robot.manualFaultNote || "");
+        root.editJoints = L.list(robot.disabledJointIds).slice();
+        root.editSavedDisabledJoints = L.list(robot.disabledJointIds);
+        var lm = robot.lastMotion || null;
+        root.editAbnormalJoints = L.list(lm && lm.abnormalJointIds);
+        root.editRecheckJoints = L.list(lm && lm.recheckJointIds);
+        root.editManualPassedJoints = L.list(lm && lm.manualPassedJointIds);
+        root.editConfirmPickJoints = [];
     }
     function cancelEdit() {
         root.editingId = "";
+        root.editManualFaultNote = "";
         root.editJoints = [];
+        root.editSavedDisabledJoints = [];
+        root.editAbnormalJoints = [];
+        root.editRecheckJoints = [];
+        root.editManualPassedJoints = [];
+        root.editConfirmPickJoints = [];
     }
     function resetRegisterForm() {
         root.newIdText = "";
@@ -206,7 +265,7 @@ Item {
             host: String(root.newHostText || "").trim(),
             name: String(root.newNameText || "").trim(),
             model: String(root.newModelText || "").trim(),
-            disabledJointIds: (root.newJoints || []).slice()
+            disabledJointIds: L.list(root.newJoints).slice()
         };
         app.fleet_register(payload);
     }
@@ -220,12 +279,23 @@ Item {
             port: String(root.editPort || "").trim(),
             proxy: String(root.editProxy || "").trim(),
             notes: String(root.editNotes || "").trim(),
-            disabledJointIds: (root.editJoints || []).slice()
+            manualFaultNote: String(root.editManualFaultNote || "").trim(),
+            disabledJointIds: L.list(root.editJoints).slice()
         };
         app.fleet_save_robot(payload);
     }
+    function submitManualPassJoints() {
+        var picked = L.list(root.editConfirmPickJoints).filter(function(jid) { return !root.hasJoint(root.editSavedDisabledJoints, jid); });
+        if (!root.editingId || !picked.length) return;
+        app.fleet_manual_pass({ robotId: root.editingId, passJointIds: picked, revokeJointIds: [] });
+    }
+    function submitRevokeManualPassJoints() {
+        var picked = L.list(root.editConfirmPickJoints).filter(function(jid) { return root.hasJoint(root.editManualPassedJoints, jid); });
+        if (!root.editingId || !picked.length) return;
+        app.fleet_manual_pass({ robotId: root.editingId, passJointIds: [], revokeJointIds: picked });
+    }
     function reportRobot(rid) {
-        root.startEdit(null);
+        root.cancelEdit();
         app.fleet_report(rid);
     }
     function startCompare() {
@@ -272,6 +342,11 @@ Item {
             root.seenEditToken = et;
             root.cancelEdit();
         }
+        var mt = Number(root.st.fleetManualPassToken || 0);
+        if (mt !== root.seenManualPassToken) {
+            root.seenManualPassToken = mt;
+            root.editConfirmPickJoints = [];
+        }
     }
     function batchStatusLabel(s) {
         if (s === "running") return "执行中";
@@ -301,6 +376,7 @@ Item {
     Component.onCompleted: {
         root.seenRegisterToken = Number(root.st.fleetRegisterToken || 0);
         root.seenEditToken = Number(root.st.fleetEditToken || 0);
+        root.seenManualPassToken = Number(root.st.fleetManualPassToken || 0);
         root.pendingFocusId = String(root.st.fleetFocusRobotId || "");
         if (Number(root.st.fleetOpenRequest || 0) > 0) app.chat_widget_consume_fleet_open();
         root.applyPendingFocus();
@@ -310,6 +386,7 @@ Item {
         target: app
         function onStateChanged() {
             root.handleTokens();
+            root.syncEditingMotionMeta();
             if (Number(root.st.fleetOpenRequest || 0) > 0) {
                 root.pendingFocusId = String(root.st.fleetFocusRobotId || "");
                 app.chat_widget_consume_fleet_open();
@@ -692,18 +769,26 @@ Item {
                                         }
                                         Text {
                                             Layout.fillWidth: true
-                                            text: deviceRow.staleHost ? "旧地址自检已过期" : (deviceRow.modelData.lastMotion && deviceRow.modelData.lastMotion.verdictLabel ? ("运动 " + deviceRow.modelData.lastMotion.verdictLabel + (deviceRow.modelData.lastMotion.testedCount !== undefined && deviceRow.modelData.lastMotion.testedCount !== null ? (" · 已测 " + deviceRow.modelData.lastMotion.testedCount + " 轴") : "")) : "")
+                                            text: root.rowDetailText(deviceRow.modelData)
                                             color: deviceRow.staleHost ? pal.amber : pal.muted
-                                            font.pixelSize: 11
+                                            font.pixelSize: 12
                                             elide: Text.ElideRight
                                         }
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: String(deviceRow.modelData.manualFaultNote || "").trim().length > 0
+                                        text: "故障说明：" + String(deviceRow.modelData.manualFaultNote || "").trim()
+                                        color: pal.red
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         visible: String(deviceRow.modelData.notes || "").length > 0
                                         text: String(deviceRow.modelData.notes || "")
                                         color: pal.faint
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -725,18 +810,11 @@ Item {
                                         }
                                     }
                                     Btn {
-                                        text: "生成报告"
+                                        text: "查看报告"
                                         kind: "secondary"
                                         small: true
                                         enabled: !root.busy
                                         onClicked: root.reportRobot(deviceRow.rid)
-                                    }
-                                    Btn {
-                                        text: "读最近"
-                                        kind: "ghost"
-                                        small: true
-                                        enabled: !root.busy
-                                        onClicked: app.fleet_read_report(deviceRow.rid)
                                     }
                                     Btn {
                                         text: "编辑"
@@ -845,6 +923,33 @@ Item {
                             InputField { Layout.preferredWidth: 220; Layout.minimumWidth: 220; text: root.editNotes; onEdited: function(t) { root.editNotes = t; } }
                         }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 3
+                            Text { text: "整机故障说明（原话保留，非空即在总表标异常）"; color: pal.muted; font.pixelSize: 12 }
+                            InputField {
+                                Layout.fillWidth: true
+                                text: root.editManualFaultNote
+                                placeholder: "例如：下巴相机松动、线束接触不良、电池电压不稳（留空即无整机故障）"
+                                onEdited: function(t) { root.editManualFaultNote = t; }
+                            }
+                        }
+                        Btn {
+                            Layout.alignment: Qt.AlignBottom
+                            visible: String(root.editManualFaultNote || "").trim().length > 0
+                            text: "已修复"
+                            kind: "secondary"
+                            small: true
+                            enabled: !root.busy && String(root.editHost || "").trim().length > 0
+                            onClicked: {
+                                root.editManualFaultNote = "";
+                                root.submitEdit();
+                            }
+                        }
+                    }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 4
@@ -863,8 +968,8 @@ Item {
                                 required property int index
                                 readonly property int jid: index + 1
                                 readonly property bool on: root.editingId.length > 0 && root.hasJoint(root.editJoints, editChip.jid)
-                                width: 36
-                                height: 24
+                                width: 38
+                                height: 26
                                 radius: 5
                                 color: editChip.on ? Qt.rgba(pal.orange.r, pal.orange.g, pal.orange.b, 0.14) : pal.panel
                                 border.width: editChip.on ? 1.2 : 0.8
@@ -873,7 +978,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: "J" + editChip.jid
                                     color: editChip.on ? pal.orange : pal.muted
-                                    font.pixelSize: 10
+                                    font.pixelSize: 12
                                     font.family: "Consolas"
                                     font.weight: Font.DemiBold
                                 }
@@ -885,11 +990,126 @@ Item {
                             }
                         }
                         Text {
-                            height: 24
+                            height: 26
                             verticalAlignment: Text.AlignVCenter
-                            text: (root.editJoints || []).length > 0 ? root.jointText(root.editJoints) : "未隔离任何关节"
-                            color: (root.editJoints || []).length > 0 ? pal.orange : pal.faint
+                            text: L.list(root.editJoints).length > 0 ? root.jointText(root.editJoints) : "未隔离任何关节"
+                            color: L.list(root.editJoints).length > 0 ? pal.orange : pal.faint
                             font.pixelSize: 12
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: manualPassCol.implicitHeight + 16
+                        radius: 8
+                        color: pal.panel
+                        border.width: 0.8
+                        border.color: pal.line
+                        ColumnLayout {
+                            id: manualPassCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 8
+                            spacing: 6
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Text {
+                                    text: "按关节人工确认正常（点选关节后立即生效）"
+                                    color: pal.text
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    visible: L.list(root.editAbnormalJoints).length > 0
+                                    text: "异常：" + root.jointText(root.editAbnormalJoints)
+                                    color: pal.red
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    visible: L.list(root.editRecheckJoints).length > 0
+                                    text: "需复检：" + root.jointText(root.editRecheckJoints)
+                                    color: pal.amber
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    visible: L.list(root.editManualPassedJoints).length > 0
+                                    text: "已人工确认：" + root.jointText(root.editManualPassedJoints)
+                                    color: pal.ok
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Repeater {
+                                    model: 22
+                                    delegate: Rectangle {
+                                        id: mpChip
+                                        required property int index
+                                        readonly property int jid: index + 1
+                                        readonly property bool isDisabled: root.hasJoint(root.editSavedDisabledJoints, mpChip.jid)
+                                        readonly property bool isAbnormal: root.hasJoint(root.editAbnormalJoints, mpChip.jid)
+                                        readonly property bool isRecheck: root.hasJoint(root.editRecheckJoints, mpChip.jid)
+                                        readonly property bool isManualPass: root.hasJoint(root.editManualPassedJoints, mpChip.jid)
+                                        readonly property bool picked: root.hasJoint(root.editConfirmPickJoints, mpChip.jid)
+                                        width: 38
+                                        height: 26
+                                        radius: 5
+                                        opacity: mpChip.isDisabled ? 0.45 : 1.0
+                                        color: mpChip.picked
+                                               ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.2)
+                                               : (mpChip.isAbnormal
+                                                  ? Qt.rgba(pal.red.r, pal.red.g, pal.red.b, 0.14)
+                                                  : (mpChip.isRecheck
+                                                     ? Qt.rgba(pal.amber.r, pal.amber.g, pal.amber.b, 0.14)
+                                                     : (mpChip.isManualPass
+                                                        ? Qt.rgba(pal.ok.r, pal.ok.g, pal.ok.b, 0.14)
+                                                        : pal.panelAlt)))
+                                        border.width: mpChip.picked ? 1.5 : 0.8
+                                        border.color: mpChip.picked
+                                                      ? pal.accent
+                                                      : (mpChip.isAbnormal ? pal.red : (mpChip.isRecheck ? pal.amber : (mpChip.isManualPass ? pal.ok : pal.line)))
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "J" + mpChip.jid
+                                            color: mpChip.picked
+                                                   ? pal.accent
+                                                   : (mpChip.isAbnormal ? pal.red : (mpChip.isRecheck ? pal.amber : (mpChip.isManualPass ? pal.ok : pal.muted)))
+                                            font.pixelSize: 12
+                                            font.family: "Consolas"
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: !mpChip.isDisabled && !root.busy
+                                            cursorShape: mpChip.isDisabled ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                            onClicked: root.editConfirmPickJoints = root.toggleJointIn(root.editConfirmPickJoints, mpChip.jid)
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Btn {
+                                    text: "确认所选关节正常 (" + L.list(root.editConfirmPickJoints).length + ")"
+                                    kind: "secondary"
+                                    small: true
+                                    enabled: !root.busy && L.list(root.editConfirmPickJoints).length > 0
+                                    onClicked: root.submitManualPassJoints()
+                                }
+                                Btn {
+                                    readonly property int revokeCount: L.list(root.editConfirmPickJoints).filter(function(jid) { return root.hasJoint(root.editManualPassedJoints, jid); }).length
+                                    visible: L.list(root.editManualPassedJoints).length > 0
+                                    text: "撤销所选人工确认 (" + revokeCount + ")"
+                                    kind: "ghost"
+                                    small: true
+                                    enabled: !root.busy && revokeCount > 0
+                                    onClicked: root.submitRevokeManualPassJoints()
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
                         }
                     }
                     RowLayout {

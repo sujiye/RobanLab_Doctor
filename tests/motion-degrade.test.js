@@ -359,10 +359,10 @@ test('acceptance report, persistent motion history, 409 recommendations and HTTP
   assert.equal(obs.status, 200);
   assert.equal(obs.body.verdict, 'pass');
 
-  // 5) 生成单机综合验收报告 -> 落盘到 reports/fleet/，且可被 /api/reports 与 /api/fleet/export 发现
+  // 5) 生成单机综合验收报告 -> 落盘到 reports/fleet/acceptance-R-14.md（每台仅保留最新版），且可被 /api/reports 与 /api/fleet/export 发现
   const rep = await post('/api/fleet/report', { robotId: 'R-14', inspectionId: 'insp-test-01' });
   assert.equal(rep.status, 200);
-  assert.match(rep.body.reportPath, /^reports\/fleet\/acceptance-R-14-/);
+  assert.equal(rep.body.reportPath, 'reports/fleet/acceptance-R-14.md');
   assert.equal(rep.body.overallStatus, '验机进行中'); // 仅测了 3/21，不得误判局部受限可用
   assert.ok(rep.body.markdown.includes('192.0.2.42'));
   assert.ok(rep.body.markdown.includes('J14'));
@@ -1054,7 +1054,8 @@ test('cross-batch observation never overwrites active batch ledger and static se
   const rOk1 = acceptanceReport.generateAcceptanceReport(tmpRoot, { robotId: 'R-M', inspectionId: 'batch-A' });
   const rOk2 = acceptanceReport.generateAcceptanceReport(tmpRoot, { robotId: 'R-M', inspectionId: 'batch-A' });
   assert.equal(rOk1.overallStatus, '可用');
-  assert.notEqual(rOk1.reportPath, rOk2.reportPath, '同秒连续生成报告不得覆盖文件名');
+  assert.equal(rOk1.reportPath, 'reports/fleet/acceptance-R-M.md');
+  assert.equal(rOk2.reportPath, rOk1.reportPath, '每台机器人应只保留最新一份固定文件名报告');
 
   // 2) 开启新活跃批次 B 且检出异常 -> 生成报告为「建议报修换机」
   seedBatch('batch-B', 'exec-B', { verdict: 'abnormal', softwareStatus: 'abnormal', observation: { physicalMotionMatchesPreview: true, directionCorrect: true } });

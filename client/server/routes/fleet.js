@@ -75,7 +75,57 @@ async function handleFleet(req, res, url) {
     if (previous && previous.host && previous.host !== robot.host) {
       invalidateStaleRobotAcrossSessions(null, robot.id, previous.host, clearRemoteCodePlans);
     }
-    sendJson(res, 200, { ok: true, robot, fleet: fleetRegistry.list(DATA_ROOT) });
+    const syncedRobot = acceptanceReport.syncRobotMotionSummary(DATA_ROOT, robot.id, {
+      refreshReport: Boolean(robot.lastMotion && robot.lastMotion.reportPath)
+    }) || robot;
+    sendJson(res, 200, { ok: true, robot: syncedRobot, fleet: fleetRegistry.list(DATA_ROOT) });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fleet/robot/manual-pass') {
+    const body = await readJson(req);
+    const robotId = String(body.robotId || body.id || '').trim();
+    if (!robotId) {
+      sendError(res, 400, '缺少机器人编号 robotId');
+      return true;
+    }
+    const existingRobot = fleetRegistry.get(DATA_ROOT, robotId);
+    if (!existingRobot) {
+      sendError(res, 404, `台账中不存在机器人编号：${robotId}`, { code: 'ROBOT_NOT_FOUND' });
+      return true;
+    }
+    if (activity.motionBusy || activeRunsByKey.has('host:' + existingRobot.host)) {
+      sendError(res, 409, '运动测试或任务进行中，不能调整该设备关节状态', { code: 'RUN_IN_PROGRESS' });
+      return true;
+    }
+    if (body.passJointIds !== undefined && !Array.isArray(body.passJointIds)) {
+      sendError(res, 400, 'passJointIds 必须是 1–22 整数数组');
+      return true;
+    }
+    if (body.revokeJointIds !== undefined && !Array.isArray(body.revokeJointIds)) {
+      sendError(res, 400, 'revokeJointIds 必须是 1–22 整数数组');
+      return true;
+    }
+    const passRaw = Array.isArray(body.passJointIds) ? body.passJointIds : [];
+    const revokeRaw = Array.isArray(body.revokeJointIds) ? body.revokeJointIds : [];
+    const revokeNumSet = new Set(revokeRaw.map(Number));
+    if (passRaw.some((x) => revokeNumSet.has(Number(x)))) {
+      sendError(res, 400, '同一关节不能同时人工确认通过和撤销');
+      return true;
+    }
+    const out = acceptanceReport.recordManualJointPass(DATA_ROOT, {
+      robotId,
+      passJointIds: passRaw,
+      revokeJointIds: revokeRaw,
+      note: typeof body.note === 'string' ? body.note : ''
+    });
+    sendJson(res, 200, {
+      ok: true,
+      robot: out.robot,
+      passedJointIds: out.passedJointIds,
+      revokedJointIds: out.revokedJointIds,
+      fleet: fleetRegistry.list(DATA_ROOT)
+    });
     return true;
   }
 
@@ -95,6 +145,7 @@ async function handleFleet(req, res, url) {
         && !existingRobot.lastSelfcheck
         && !existingRobot.lastMotion
         && !existingRobot.notes
+        && !existingRobot.manualFaultNote
         && !existingRobot.model
         && !(Array.isArray(existingRobot.disabledJointIds) && existingRobot.disabledJointIds.length > 0);
       if (!untouchedConnected) {
@@ -146,7 +197,8 @@ async function handleFleet(req, res, url) {
       recommendation: generated.recommendation,
       reportPath: generated.reportPath,
       motionSummary: generated.motionSummary,
-      markdown: generated.markdown
+      markdown: generated.markdown,
+      fleet: fleetRegistry.list(DATA_ROOT)
     });
     return true;
   }
