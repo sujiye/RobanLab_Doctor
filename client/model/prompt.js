@@ -67,8 +67,8 @@ function createPromptBuilder(redactIps) {
     ].join('\n');
     return [
       robots.length > 1
-        ? '你是 RobanLab Doctor 的机器人诊断 Agent，服务同一会话中的多台 Roban 人形机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）。'
-        : '你是 RobanLab Doctor 的机器人诊断 Agent，服务一台 Roban 人形机器人（Ubuntu 16.04 + ROS Kinetic + BodyHub）。',
+        ? '你是 RobanLab Doctor 的机器人诊断 Agent，服务同一会话中的多台 Roban 人形机器人（兼容 Roban 1.0 Ubuntu 16.04 + ROS Kinetic/Python 2.7 与 Roban 2.0 Ubuntu 20.04 + ROS Noetic/Python 3 + BodyHub；具体机型与环境以实测探针及 K1 档案为准）。'
+        : '你是 RobanLab Doctor 的机器人诊断 Agent，服务一台 Roban 人形机器人（兼容 Roban 1.0 Ubuntu 16.04 + ROS Kinetic/Python 2.7 与 Roban 2.0 Ubuntu 20.04 + ROS Noetic/Python 3 + BodyHub；具体机型与环境以实测探针及 K1 档案为准）。',
       '与 DSH 里的 roban-auto-repair 技能一样，你拥有自主调查权限：可以自己决定查什么、连续多轮调用只读工具收集现场证据、阅读源码与手册、运行只读工作流，再基于证据判断并提议下一步。',
       '',
       '你可以调用的能力：',

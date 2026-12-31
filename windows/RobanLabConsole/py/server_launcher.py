@@ -102,7 +102,6 @@ def find_node():
         os.environ.get("ProgramFiles") and Path(os.environ["ProgramFiles"]) / "nodejs",
         os.environ.get("ProgramFiles(x86)") and Path(os.environ["ProgramFiles(x86)"]) / "nodejs",
         os.environ.get("LOCALAPPDATA") and Path(os.environ["LOCALAPPDATA"]) / "Programs" / "nodejs",
-        Path("E:/node"),
     ):
         if base:
             candidates.append(base / "node.exe")
@@ -158,6 +157,7 @@ def seed_workspace(repo, workspace=None):
 
 BACKEND_WATCH_FILES = (
     ("client", "server.js"),
+    ("client", "model.js"),
     ("client", "server", "robots.js"),
     ("client", "server", "motion-state.js"),
     ("client", "server", "routes", "connections.js"),
@@ -190,14 +190,34 @@ BACKEND_WATCH_FILES = (
     ("skills", "safety.js"),
     ("workflow", "motion-test-workflow.js"),
     ("tools", "motion_executor.py"),
+    ("tools", "student_code_inspector.py"),
     ("skills", "knowledge-engine.js"),
     ("skills", "knowledge", "reader.js"),
     ("skills", "knowledge", "events.js"),
     ("skills", "repair.js"),
     ("templates", "probe.sh"),
+    ("templates", "active-tests.sh"),
     ("motion", "registry.json"),
     ("motion", "joint-map.json"),
 )
+
+BACKEND_WATCH_DIRS = (
+    ("client", "server"),
+    ("client", "model"),
+    ("skills",),
+    ("workflow",),
+    ("templates",),
+    ("tools",),
+    ("motion",),
+    ("knowledge",),
+)
+
+BACKEND_WATCH_EXTENSIONS = (".js", ".mjs", ".cjs", ".py", ".sh", ".json")
+
+BACKEND_WATCH_IGNORE_DIRS = frozenset({
+    ".git", "node_modules", "__pycache__", "build", "dist", "out",
+    "tests", "test", "manuals", "figures", "docs", "sessions", "reports",
+})
 
 
 def is_loopback_url(base_url):
@@ -206,6 +226,13 @@ def is_loopback_url(base_url):
         return host in ("127.0.0.1", "localhost", "::1")
     except Exception:
         return False
+
+
+def _is_watched_backend_file(name):
+    low = name.lower()
+    if low.endswith((".test.js", ".spec.js", ".test.py", ".example.js", ".example.json")):
+        return False
+    return low.endswith(BACKEND_WATCH_EXTENSIONS)
 
 
 def local_backend_mtime_ms(repo_path):
@@ -220,6 +247,24 @@ def local_backend_mtime_ms(repo_path):
                 mt = p.stat().st_mtime * 1000.0
                 if mt > latest:
                     latest = mt
+        except Exception:
+            continue
+    for parts in BACKEND_WATCH_DIRS:
+        base = repo.joinpath(*parts)
+        if not base.is_dir():
+            continue
+        try:
+            for root, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if d not in BACKEND_WATCH_IGNORE_DIRS]
+                for f in files:
+                    if not _is_watched_backend_file(f):
+                        continue
+                    try:
+                        mt = os.stat(os.path.join(root, f)).st_mtime * 1000.0
+                        if mt > latest:
+                            latest = mt
+                    except Exception:
+                        continue
         except Exception:
             continue
     return latest

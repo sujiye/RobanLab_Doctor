@@ -4,7 +4,7 @@
  */
 
 const sshRun = require('./ssh-run.js');
-const { LAYER_PATH } = require('./calibration-plan.js');
+const { LAYER_PATH, buildReadLayerScript, parseReadLayerOutput } = require('./calibration-plan.js');
 const { parseOffset } = require('./calibration-offset.js');
 
 const id = 'calibration-verify';
@@ -29,12 +29,13 @@ async function run(ctx, {
   }
   if (!LAYER_PATH[layer]) throw new Error('layer 只能是 pose 或 pack');
 
-  const remotePath = LAYER_PATH[layer];
-  const read = await sshRun.run(ctx, { command: `cat ${remotePath}` });
+  const fallbackPath = LAYER_PATH[layer];
+  const read = await sshRun.run(ctx, { command: 'bash -s', input: buildReadLayerScript(layer) });
   if (read.code !== 0) {
-    throw new Error(`读取 ${remotePath} 失败：${read.stderr.slice(-1000)}`);
+    throw new Error(`读取 ${fallbackPath} 失败：${read.stderr.slice(-1000)}`);
   }
-  const current = parseOffset(read.stdout, idNum);
+  const { resolvedPath: remotePath, content: offsetContent } = parseReadLayerOutput(read.stdout, fallbackPath);
+  const current = parseOffset(offsetContent, idNum);
   const expected = expectedOffset == null || expectedOffset === '' ? null : Number(expectedOffset);
   if (expected !== null && !Number.isFinite(expected)) {
     throw new Error('expectedOffset 必须是有限数字');

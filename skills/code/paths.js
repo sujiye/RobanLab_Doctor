@@ -10,14 +10,18 @@ const BACKUP_DIR_NAME = '.roban-doctor-backups';
 const MAX_CODE_BYTES = 256 * 1024;
 const MAX_LOG_BYTES = 128 * 1024;
 
+const DEFAULT_REMOTE_USER_SUBDIRS = [
+  'student_ws',
+  'experiments',
+  'roban_experiments',
+  'workspace',
+  'catkin_ws/src',
+  'robot_ros_application/catkin_ws/src/ros_actions_node/scripts',
+  'robot_ros_application_newest/catkin_ws/src/ros_actions_node/scripts'
+];
+
 const DEFAULT_REMOTE_ALLOWLIST = [
-  '/home/lemon/student_ws',
-  '/home/lemon/experiments',
-  '/home/lemon/roban_experiments',
-  '/home/lemon/workspace',
-  '/home/lemon/catkin_ws/src',
-  '/home/lemon/robot_ros_application/catkin_ws/src/ros_actions_node/scripts',
-  '/home/lemon/robot_ros_application_newest/catkin_ws/src/ros_actions_node/scripts',
+  ...DEFAULT_REMOTE_USER_SUBDIRS.map((sub) => `/home/lemon/${sub}`),
   '/tmp/roban_lab'
 ];
 
@@ -78,7 +82,9 @@ function getDefaultRemoteAllowlist(user = 'lemon') {
   if (envRoots.length) return envRoots;
   const base = DEFAULT_REMOTE_ALLOWLIST.slice();
   if (user && user !== 'lemon' && /^[a-z_][a-z0-9_-]{0,31}$/i.test(user)) {
-    base.push(`/home/${user}/student_ws`, `/home/${user}/experiments`, `/home/${user}/workspace`);
+    for (const sub of DEFAULT_REMOTE_USER_SUBDIRS) {
+      base.push(`/home/${user}/${sub}`);
+    }
   }
   return base;
 }

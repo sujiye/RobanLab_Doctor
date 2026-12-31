@@ -63,11 +63,14 @@ function pickDelimiter(command) {
 function buildRemoteScript(command, seconds) {
   const delimiter = pickDelimiter(String(command || ''));
   return [
+    'set +u',
     'export ROS_MASTER_URI="${ROS_MASTER_URI:-http://localhost:11311}"',
     'for distro in kinetic noetic melodic; do',
     '  if [ -f "/opt/ros/$distro/setup.bash" ]; then . "/opt/ros/$distro/setup.bash" 2>/dev/null; break; fi',
     'done',
-    'if [ -f "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" ]; then . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" 2>/dev/null; fi',
+    'for ws in "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" "$HOME/robot_ros_application_newest/catkin_ws/devel/setup.bash"; do',
+    '  if [ -f "$ws" ]; then . "$ws" 2>/dev/null; break; fi',
+    'done',
     'if command -v timeout >/dev/null 2>&1; then',
     `  timeout -k 2 ${seconds} bash -s <<'${delimiter}'`,
     String(command || ''),

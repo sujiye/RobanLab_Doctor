@@ -5,17 +5,7 @@ const { num, fmt, numList, intList, frameSummary, compactSample, yamlSection, re
 
 const SERVO_IDS = Array.from({ length: 22 }, (_, i) => i + 1);
 
-const STATE_LEVEL = {
-  init: 'warn',
-  preReady: 'ok',
-  ready: 'warn',
-  running: 'warn',
-  pause: 'ok',
-  stoping: 'warn',
-  error: 'fail',
-  directOperate: 'warn',
-  walking: 'warn'
-};
+const STATE_LEVEL = selfcheck.STATE_LEVEL;
 
 function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
   const steps = [];
@@ -320,8 +310,13 @@ function evaluate(raw, tests, { probe = null, blocks = {} } = {}) {
       status = 'fail';
       detail = 'ROS 节点实测：rosnode list 失败，ROS Master 可能不可访问';
     } else {
-      const expected = selfcheck.EXPECTED_NODES || [];
-      const missing = expected.filter((n) => !nodes.includes(n));
+      // 实时节点实测不得回退使用过期的 probe.bodyhubState/bodyhubServices，防止掩盖 BodyHub 宕机
+      const liveBhState = raw.LIVE_BH_STATE || 'UNKNOWN';
+      const liveBhServices = Number(raw.LIVE_BH_SERVICES || 0);
+      const missing = selfcheck.findMissingExpectedNodes(nodes, {
+        bodyhubState: liveBhState,
+        bodyhubServices: Number.isFinite(liveBhServices) ? liveBhServices : 0
+      });
       status = missing.length ? 'warn' : 'ok';
       detail = missing.length
         ? `ROS 节点实测：在线 ${nodes.length} 个；缺少 ${missing.length} 个：${missing.join(', ')}`

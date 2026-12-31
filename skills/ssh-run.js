@@ -49,12 +49,75 @@ function knownHostTarget(host, port = 22) {
   return Number(port) && Number(port) !== 22 ? `[${host}]:${port}` : String(host);
 }
 
+function resolveSiblingSshTool(envKey, fallbackName) {
+  if (process.env[envKey]) return process.env[envKey];
+  const sshBin = process.env.ROBAN_SSH_BIN;
+  if (sshBin && /[\\/]/.test(sshBin)) {
+    const dir = path.dirname(sshBin);
+    const names = process.platform === 'win32'
+      ? [`${fallbackName}.exe`, fallbackName]
+      : [fallbackName];
+    for (const name of names) {
+      const cand = path.join(dir, name);
+      try {
+        if (fs.existsSync(cand)) return cand;
+      } catch (_) { /* ignore */ }
+    }
+  }
+  return fallbackName;
+}
+
 function sshKeygenBinary() {
-  return process.env.ROBAN_SSH_KEYGEN_BIN || 'ssh-keygen';
+  return resolveSiblingSshTool('ROBAN_SSH_KEYGEN_BIN', 'ssh-keygen');
 }
 
 function sshKeyscanBinary() {
-  return process.env.ROBAN_SSH_KEYSCAN_BIN || 'ssh-keyscan';
+  return resolveSiblingSshTool('ROBAN_SSH_KEYSCAN_BIN', 'ssh-keyscan');
+}
+
+function validateProxySpec(proxy) {
+  const text = String(proxy == null ? '' : proxy).trim();
+  const m = /^([A-Za-z0-9][A-Za-z0-9.-]{0,252}):(\d{1,5})$/.exec(text);
+  const port = m ? Number(m[2]) : NaN;
+  if (!m || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`非法的 SSH 代理地址（应为 host:port，端口 1–65535）：${text}`);
+  }
+  return `${m[1]}:${port}`;
+}
+
+function resolveProxyCommand(proxy, { platform = process.platform, sshBin = process.env.ROBAN_SSH_BIN, existsSync = fs.existsSync } = {}) {
+  const safeProxy = validateProxySpec(proxy);
+  if (platform === 'win32') {
+    const candidates = [];
+    if (sshBin && /[\\/]/.test(sshBin)) {
+      const binDir = path.dirname(sshBin);
+      candidates.push(
+        path.join(binDir, 'connect.exe'),
+        path.resolve(binDir, '..', '..', 'mingw64', 'bin', 'connect.exe'),
+        path.resolve(binDir, '..', 'mingw64', 'bin', 'connect.exe')
+      );
+    }
+    for (const base of [
+      process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Git'),
+      process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Git'),
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Git')
+    ].filter(Boolean)) {
+      candidates.push(path.join(base, 'mingw64', 'bin', 'connect.exe'));
+    }
+    const found = candidates.find((cand) => {
+      try { return existsSync(cand); } catch (_) { return false; }
+    });
+    if (found) {
+      // 统一使用正斜杠且含空格路径用双引号，同时兼容 Win32-OpenSSH (cmd/CreateProcessW) 与 Git MSYS2 ssh.exe (/bin/sh)
+      const posixPath = String(found).replace(/\\/g, '/');
+      if (/[\x00-\x1f\x7f"$`]/.test(posixPath)) {
+        throw new Error(`非法的 ProxyCommand 可执行文件路径：${posixPath}`);
+      }
+      const safeCmd = /^[A-Za-z0-9._:/-]+$/.test(posixPath) ? posixPath : `"${posixPath}"`;
+      return `${safeCmd} -S ${safeProxy} %h %p`;
+    }
+  }
+  return `nc -X 5 -x ${safeProxy} %h %p`;
 }
 
 function resolveToolCommand(bin, args) {
@@ -206,7 +269,7 @@ function sshArgs(remote, command) {
   }
   if (remote.port) args.push('-p', String(remote.port));
   if (remote.proxy) {
-    args.push('-o', `ProxyCommand=nc -X 5 -x ${remote.proxy} %h %p`);
+    args.push('-o', `ProxyCommand=${resolveProxyCommand(remote.proxy)}`);
   }
   args.push(`${remote.user || 'lemon'}@${remote.host}`, command);
   return args;
@@ -720,5 +783,6 @@ module.exports = {
   sshArgs, ensureLocalPublicKey, clearKnownHost, pinKnownHostLine, createPinnedKnownHostsFile,
   findKnownHostLineByFingerprint, verifyAndClearKnownHost, bootstrapKey,
   knownHostsPath, knownHostTarget, isHostKeyChangedError, parseFingerprintLines,
-  getKnownHostFingerprints, scanRemoteHostFingerprints
+  getKnownHostFingerprints, scanRemoteHostFingerprints,
+  sshKeygenBinary, sshKeyscanBinary, resolveProxyCommand
 };

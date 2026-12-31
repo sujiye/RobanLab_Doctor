@@ -70,17 +70,35 @@ def stage_backend():
     pc = REPO / "tools"
     if pc.is_dir():
         shutil.copytree(pc, backend / "tools", dirs_exist_ok=True)
-    # node.exe
+    # node.exe：优先 ROBAN_NODE → 系统 PATH → 标准安装目录
     runtime = STAGE / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
-    node = Path(os.environ.get("ROBAN_NODE", r"E:\node\node.EXE"))
-    if not node.is_file():
-        found = shutil.which("node")
-        node = Path(found) if found else None
+    node = _find_node()
     if not node or not node.is_file():
-        raise SystemExit("未找到 node.exe，无法打包独立运行环境")
+        raise SystemExit("未找到 node.exe，请安装 Node.js 或设置环境变量 ROBAN_NODE 指向 node.exe")
     shutil.copy2(node, runtime / "node.exe")
     print("staged backend ->", backend)
+
+
+def _find_node():
+    env_node = os.environ.get("ROBAN_NODE", "").strip()
+    if env_node:
+        p = Path(env_node)
+        if p.is_file():
+            return p
+    found = shutil.which("node")
+    if found:
+        return Path(found)
+    for base in (
+        os.environ.get("ProgramFiles") and Path(os.environ["ProgramFiles"]) / "nodejs",
+        os.environ.get("ProgramFiles(x86)") and Path(os.environ["ProgramFiles(x86)"]) / "nodejs",
+        os.environ.get("LOCALAPPDATA") and Path(os.environ["LOCALAPPDATA"]) / "Programs" / "nodejs",
+    ):
+        if base:
+            cand = base / "node.exe"
+            if cand.is_file():
+                return cand
+    return None
 
 
 def run_pyinstaller():

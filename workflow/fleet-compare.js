@@ -2,11 +2,22 @@
 
 // Pure comparison and orchestration. All I/O is injected by the server.
 const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
 const { isIPv4 } = require('node:net');
+const path = require('node:path');
 const ACTION = 'restart-chin-camera';
 const CAMERA = ['camera_chin', 'chin_camera_node'];
 const TTL = 10 * 60 * 1000;
 const abnormal = value => value === 'warn' || value === 'fail';
+
+const SUPPORTED_MODELS = (() => {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'knowledge', 'robot-profiles.json'), 'utf8'));
+    const models = (data.profiles || []).map(p => p && p.robotModel).filter(m => m && m !== 'UNKNOWN');
+    if (models.length) return new Set(models);
+  } catch (_) { /* fallback below */ }
+  return new Set(['Roban 1.0', 'Roban 2.0']);
+})();
 
 function requireTrue(ok, message, statusCode = 409) {
   if (!ok) throw Object.assign(new Error(message), { statusCode });
@@ -29,8 +40,9 @@ function compare(samples) {
   const blocked = reason => ({ robots, matrix, reason, candidate: null });
   if (samples.length < 2 || robots.some(r => !r.online))
     return blocked('存在离线或未完成检测的设备，禁止退回单机修复。');
-  if (robots.some(r => r.model !== 'Roban 1.0') || samples.some(s => s.modelMismatch))
-    return blocked('仅支持已识别为 Roban 1.0 的同型组进行相机修复。');
+  const uniqueModels = new Set(robots.map(r => r.model));
+  if (robots.some(r => !SUPPORTED_MODELS.has(r.model)) || uniqueModels.size !== 1 || samples.some(s => s.modelMismatch))
+    return blocked('仅支持已识别为同一已知机型（如 Roban 1.0 / Roban 2.0）的同型组进行相机修复。');
   if (samples.some((s, i) => s.probe.usbCam !== 'OK' || s.probe.chinLaunch !== 'OK' ||
       !(s.probe.uptimeSeconds >= 120) || statuses[i].get('ros_master') !== 'ok' ||
       CAMERA.some(k => !['ok', 'fail', 'warn'].includes(statuses[i].get(k)))))

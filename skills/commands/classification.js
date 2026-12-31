@@ -306,7 +306,7 @@ function analyzeSegment(rawSegment, state, isFirst) {
     if (scriptPath) {
       if (/^\/opt\/ros|\/etc\/|\/usr\//i.test(scriptPath)) {
         addReason(state, 'approval', `运行系统/ROS 目录下脚本（${scriptPath}）需要人工确认`);
-      } else if (/\/robot_ros_application\/|\/bodyhub(_new)?\//i.test(scriptPath)) {
+      } else if (/(?:^|\/)(?:robot_ros_application(?:_newest)?|bodyhub(?:_new)?)\//i.test(scriptPath)) {
         addReason(state, 'approval', `运行机器人厂商控制包内脚本（${scriptPath}）可能驱动关节，需要人工确认`);
       }
     }

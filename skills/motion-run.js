@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const ssh = require('./ssh-run');
 const gate = require('./motion-gate');
@@ -10,6 +10,7 @@ const file = path.join(__dirname, '..', 'tools', 'motion_executor.py');
 const INIT_ANGLES_22 = JOINT_MAP.map((j) => Number(j.initPoseDeg || 0));
 
 const ROS_SETUP_SNIPPET = [
+  'set +u',
   'export ROS_MASTER_URI="${ROS_MASTER_URI:-http://localhost:11311}"',
   'for setup in /opt/ros/kinetic/setup.bash /opt/ros/melodic/setup.bash /opt/ros/noetic/setup.bash; do',
   '  if [ -f "$setup" ]; then . "$setup" >&2 || exit 1; break; fi',
@@ -17,8 +18,33 @@ const ROS_SETUP_SNIPPET = [
   'for ws in "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" "$HOME/robot_ros_application_newest/catkin_ws/devel/setup.bash"; do',
   '  if [ -f "$ws" ]; then . "$ws" >&2 || exit 1; break; fi',
   'done',
-  'py=python; if [ "${ROS_PYTHON_VERSION:-}" = 3 ]; then py=python3; fi'
+  'py=""',
+  'if [ "${ROS_PYTHON_VERSION:-}" = 3 ] || [ "${ROS_DISTRO:-}" = "noetic" ]; then',
+  '  if command -v python3 >/dev/null 2>&1; then py=python3; elif command -v python >/dev/null 2>&1; then py=python; fi',
+  'elif [ "${ROS_DISTRO:-}" = "kinetic" ] || [ "${ROS_DISTRO:-}" = "melodic" ]; then',
+  '  if command -v python >/dev/null 2>&1; then py=python; elif command -v python3 >/dev/null 2>&1; then py=python3; fi',
+  'elif command -v python3 >/dev/null 2>&1; then py=python3;',
+  'elif command -v python >/dev/null 2>&1; then py=python; fi'
 ];
+
+let _cachedLocalPython = null;
+function resolveLocalPython() {
+  const override = String(process.env.ROBAN_PYTHON_BIN || '').trim();
+  if (override) return { bin: override, prefixArgs: [] };
+  if (_cachedLocalPython) return _cachedLocalPython;
+  const candidates = process.platform === 'win32' ? ['python', 'python3', 'py'] : ['python3', 'python'];
+  for (const bin of candidates) {
+    try {
+      const args = bin === 'py' ? ['-3', '--version'] : ['--version'];
+      const probe = spawnSync(bin, args, { encoding: 'utf8', timeout: 5000, windowsHide: true });
+      if (!probe.error && probe.status === 0) {
+        _cachedLocalPython = { bin, prefixArgs: bin === 'py' ? ['-3'] : [] };
+        return _cachedLocalPython;
+      }
+    } catch (_) { /* try next */ }
+  }
+  return { bin: process.platform === 'win32' ? 'python' : 'python3', prefixArgs: [] };
+}
 
 function sanitizeExecToken(id) {
   const clean = String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
@@ -46,6 +72,7 @@ function buildRemoteExecutorScript(plan, modeFlag = '--ros') {
     lines.push('printf \'%s\\n\' "$$" > "$ROBAN_PIDFILE"');
   }
   const execArg = token ? ` --execution-id '${token}'` : '';
+  lines.push('if [ -z "$py" ]; then echo "NO_PYTHON" >&2; exit 127; fi');
   // Keep large plans off argv. The here-document delimiter cannot occur in base64.
   lines.push(
     `exec "$py" - ${modeFlag}${execArg} <<'ROBAN_EXECUTOR'`,
@@ -136,6 +163,7 @@ function remoteStopScript(executionId) {
     'POSE_Q="$(printf \'%s\\n\' "$STATUS_RAW" | awk \'/^poseQueueSize:/{print $2; exit}\')"',
     'AFTER_MASTER="$(timeout 2 rosservice call /MediumSize/BodyHub/GetMasterID \'str: stop\' 2>/dev/null | awk \'/^data:/{print $2; exit}\')"',
     'ANGLES_RAW="$(timeout 2 rosservice call /MediumSize/BodyHub/GetJointAngle \'[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22]\' 22 2>/dev/null | head -1 || true)"',
+    'if [ -n "$py" ]; then',
     'ROBAN_PID_FOUND="$PID_FOUND" ROBAN_PID_SIGNALED="$PID_SIGNALED" ROBAN_PID_EXITED="$PID_EXITED" ROBAN_CANCEL_MARKED="$CANCEL_MARKED" \\',
     'ROBAN_AFTER_STATUS="$AFTER_STATUS" ROBAN_AFTER_MASTER="$AFTER_MASTER" ROBAN_JOINT_Q="$JOINT_Q" ROBAN_POSE_Q="$POSE_Q" ROBAN_ANGLES="$ANGLES_RAW" \\',
     '"$py" - <<\'ROBAN_STOP_FMT\'',
@@ -164,6 +192,9 @@ function remoteStopScript(executionId) {
     '}',
     'print("ROBAN_STOP_JSON=" + json.dumps(out))',
     'ROBAN_STOP_FMT',
+    'else',
+    '  echo "NO_PYTHON" >&2',
+    'fi',
     ''
   ].join('\n');
 }
@@ -279,8 +310,8 @@ function spawnLocalExecutor(args, plan, { signal = null, timeoutMs = 15000, labe
       reject(Object.assign(new Error(`${label} 已取消`), { code: 'ABORTED' }));
       return;
     }
-    const child = spawn(process.platform === 'win32' ? 'python' : 'python3',
-      [file, ...args], { windowsHide: true });
+    const py = resolveLocalPython();
+    const child = spawn(py.bin, [...py.prefixArgs, file, ...args], { windowsHide: true });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     let stdout = '';
@@ -913,5 +944,7 @@ module.exports = {
   stopRemote,
   pidFilePath,
   cancelFilePath,
-  parseRemoteStopStdout
+  parseRemoteStopStdout,
+  ROS_SETUP_SNIPPET,
+  resolveLocalPython
 };

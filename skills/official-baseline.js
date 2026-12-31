@@ -120,8 +120,19 @@ function compare(probe, baseline, topicMap) {
     add('机型识别', 'ok', `实测机型 ${model}（${probe.osRelease || ''}，ROS ${probe.rosDistro || '未知'}）`, models.citation || FALLBACK.modelDetection.citation, { osRelease: probe.osRelease, rosDistro: probe.rosDistro });
   }
 
-  if (model === 'Roban 1.0' && probe.rosDistro && probe.rosDistro !== 'kinetic') {
-    add('ROS 版本与机型', 'warn', `官方规格 Roban 1.0 使用 ROS Kinetic，实测为 ${probe.rosDistro}`, '《ROBAN机器人使用入门》p.6；《版本查询手册》p.2', { rosDistro: probe.rosDistro });
+  const expectedDistro = (() => {
+    if (model === 'UNKNOWN') return null;
+    try {
+      const resolved = knowledgeEngine.resolveRobotProfile({ robotModel: model, recordTelemetry: false });
+      const d = resolved && resolved.profile && resolved.profile.softwareBaseline && resolved.profile.softwareBaseline.rosDistro;
+      if (d && d !== 'unknown') return String(d).toLowerCase();
+    } catch (_) { /* fallback below */ }
+    if (model === 'Roban 1.0') return 'kinetic';
+    if (model === 'Roban 2.0') return 'noetic';
+    return null;
+  })();
+  if (expectedDistro && probe.rosDistro && probe.rosDistro !== 'UNKNOWN' && String(probe.rosDistro).toLowerCase() !== expectedDistro) {
+    add('ROS 版本与机型', 'warn', `官方规格 ${model} 使用 ROS ${expectedDistro}，实测为 ${probe.rosDistro}`, '《ROBAN机器人使用入门》p.6；《版本查询手册》p.2', { expectedRosDistro: expectedDistro, rosDistro: probe.rosDistro });
   }
 
   // 2) 代码新鲜度（官方阈值 2023-11-29）

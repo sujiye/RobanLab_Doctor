@@ -54,8 +54,19 @@ const STATE_LEVEL = {
   stoping: 'warn',
   error: 'fail',
   directOperate: 'warn',
-  walking: 'warn'
+  walking: 'warn',
+  external_control: 'warn'
 };
+
+function findMissingExpectedNodes(nodes = [], { bodyhubState = 'UNKNOWN', bodyhubServices = 0 } = {}) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const hasBodyhubNode = list.some((n) => /^\/BodyHubNode(?:New)?$/i.test(n)) ||
+    Boolean(bodyhubState && bodyhubState !== 'UNKNOWN' && (bodyhubServices || 0) > 0);
+  return EXPECTED_NODES.filter((n) => {
+    if (n === '/BodyHubNodeNew') return !hasBodyhubNode;
+    return !list.includes(n);
+  });
+}
 
 function add(checks, checkId, status, detail, evidence) {
   const item = { id: checkId, status, detail };
@@ -111,11 +122,9 @@ function evaluate(probe) {
     add(checks, 'ros_master', 'fail', 'ROS Master 不可访问');
   }
 
-  const hasBodyhubNode = nodes.some((n) => /^\/BodyHubNode(?:New)?$/i.test(n)) ||
-    Boolean(probe.bodyhubState && probe.bodyhubState !== 'UNKNOWN' && (probe.bodyhubServices || 0) > 0);
-  const missingNodes = EXPECTED_NODES.filter((n) => {
-    if (n === '/BodyHubNodeNew') return !hasBodyhubNode;
-    return !nodes.includes(n);
+  const missingNodes = findMissingExpectedNodes(nodes, {
+    bodyhubState: probe.bodyhubState,
+    bodyhubServices: probe.bodyhubServices
   });
   const justBooted =
     probe.uptimeSeconds !== null && probe.uptimeSeconds !== undefined && probe.uptimeSeconds < BOOT_GRACE_SECONDS;
@@ -317,4 +326,7 @@ async function run(ctx, { probe } = {}) {
   };
 }
 
-module.exports = { id, title, description, inputs, run, evaluate, EXPECTED_NODES };
+module.exports = {
+  id, title, description, inputs, run, evaluate,
+  EXPECTED_NODES, STATE_LEVEL, findMissingExpectedNodes
+};

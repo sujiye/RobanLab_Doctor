@@ -9,7 +9,7 @@
 const fsDefault = require('fs');
 const path = require('path');
 const sshRun = require('./ssh-run.js');
-const { LAYER_PATH } = require('./calibration-plan.js');
+const { LAYER_PATH, LAYER_CANDIDATES, buildReadLayerScript, parseReadLayerOutput } = require('./calibration-plan.js');
 
 const id = 'calibration-offset';
 const title = '候选零位 offset 与人工补丁';
@@ -52,13 +52,14 @@ async function run(ctx, {
   if (!Number.isFinite(deltaNum)) throw new Error('delta 必须是数字');
   const signNum = sign === -1 ? -1 : 1;
 
-  const remotePath = LAYER_PATH[layer];
-  const read = await sshRun.run(ctx, { command: `cat ${remotePath}` });
+  const fallbackPath = LAYER_PATH[layer];
+  const read = await sshRun.run(ctx, { command: 'bash -s', input: buildReadLayerScript(layer) });
   if (read.code !== 0) {
-    throw new Error(`读取 ${remotePath} 失败：${read.stderr.slice(-1000)}`);
+    throw new Error(`读取 ${fallbackPath} 失败：${read.stderr.slice(-1000)}`);
   }
 
-  const current = parseOffset(read.stdout, idNum);
+  const { resolvedPath: remotePath, content: offsetContent } = parseReadLayerOutput(read.stdout, fallbackPath);
+  const current = parseOffset(offsetContent, idNum);
   if (current === null) {
     throw new Error(`在 ${remotePath} 中找不到 ID${idNum} 的 offset 行`);
   }
@@ -80,7 +81,7 @@ async function run(ctx, {
   fs.mkdirSync(scriptDir, { recursive: true });
 
   const backupPath = path.join(backupDir, `offset-${layer}-${stamp}.yaml`);
-  fs.writeFileSync(backupPath, read.stdout, 'utf8');
+  fs.writeFileSync(backupPath, offsetContent, 'utf8');
 
   const patchPath = path.join(patchDir, `offset-${layer}-ID${idNum}-${stamp}.patch`);
   const patch = [
@@ -94,10 +95,20 @@ async function run(ctx, {
   fs.writeFileSync(patchPath, patch, 'utf8');
 
   const applyScriptPath = path.join(scriptDir, `apply-offset-${layer}-ID${idNum}-${stamp}.sh`);
+  const hasConcreteAbsPath = typeof remotePath === 'string' && remotePath.startsWith('/') && !/[\x00-\x1f\x7f"'`$\\]/.test(remotePath);
+  const targetResolveLines = hasConcreteAbsPath
+    ? [`TARGET=${sshRun.shQuote(remotePath)}`]
+    : [
+        'TARGET=""',
+        `for cand in ${LAYER_CANDIDATES[layer].map((c) => `"${c}"`).join(' ')}; do`,
+        '  if [ -f "$cand" ]; then TARGET="$cand"; break; fi',
+        'done',
+        `if [ -z "$TARGET" ]; then echo "未找到 ${layer} 层 offset.yaml" >&2; exit 1; fi`
+      ];
   const applyScript = [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
-    `TARGET="${remotePath}"`,
+    ...targetResolveLines,
     `BACKUP="\${TARGET}.bak-${stamp}"`,
     'cp "$TARGET" "$BACKUP"',
     `sed -i "s/^\\([[:space:]]*ID${idNum}[[:space:]]*:\\).*/\\1 ${candidate}/" "$TARGET"`,
@@ -108,6 +119,21 @@ async function run(ctx, {
   ].join('\n');
   fs.writeFileSync(applyScriptPath, applyScript, { mode: 0o755 });
   try { fs.chmodSync(applyScriptPath, 0o755); } catch (_) { /* ignore */ }
+
+  const rawUser = ctx && ctx.remote && ctx.remote.user !== undefined ? String(ctx.remote.user).trim() : 'lemon';
+  const remoteUser = rawUser || 'lemon';
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(remoteUser)) {
+    throw new Error(`非法的 SSH 用户名：${remoteUser}`);
+  }
+  const hasPort = ctx && ctx.remote && ctx.remote.port !== undefined && ctx.remote.port !== null && ctx.remote.port !== '';
+  const remotePort = hasPort ? Number(ctx.remote.port) : 22;
+  if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+    throw new Error(`非法的 SSH 端口：${ctx && ctx.remote ? ctx.remote.port : remotePort}`);
+  }
+  const scpPortArg = remotePort !== 22 ? `-P ${remotePort} ` : '';
+  const sshPortArg = remotePort !== 22 ? `-p ${remotePort} ` : '';
+  const safeLocalScript = sshRun.shQuote(applyScriptPath);
+  const scriptBase = path.basename(applyScriptPath);
 
   const result = {
     jointId: idNum,
@@ -121,7 +147,7 @@ async function run(ctx, {
     backupPath,
     patchPath,
     applyScriptPath,
-    applyCommand: `scp "${applyScriptPath}" lemon@<ROBOT_IP>:/tmp/ && ssh lemon@<ROBOT_IP> 'bash /tmp/${path.basename(applyScriptPath)}'`,
+    applyCommand: `scp ${scpPortArg}${safeLocalScript} ${remoteUser}@<ROBOT_IP>:/tmp/ && ssh ${sshPortArg}${remoteUser}@<ROBOT_IP> 'bash /tmp/${scriptBase}'`,
     policy: 'agent 不执行 apply；必须由用户手动运行并手动重启 BodyHub'
   };
 

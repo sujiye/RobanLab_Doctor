@@ -20,9 +20,50 @@ const inputs = {
 };
 
 const LAYER_PATH = {
-  pose: '/home/lemon/.lejuconfig/offset.yaml',
-  pack: '/home/lemon/robot_ros_application/catkin_ws/src/bodyhub_new/config/offset.yaml'
+  pose: '~/.lejuconfig/offset.yaml',
+  pack: '~/robot_ros_application/catkin_ws/src/bodyhub_new/config/offset.yaml'
 };
+
+const LAYER_CANDIDATES = {
+  pose: ['$HOME/.lejuconfig/offset.yaml'],
+  pack: [
+    '$HOME/robot_ros_application/catkin_ws/src/bodyhub_new/config/offset.yaml',
+    '$HOME/robot_ros_application_newest/catkin_ws/src/bodyhub_new/config/offset.yaml'
+  ]
+};
+
+const OFFSET_PATH_MARKER = '__ROBAN_OFFSET_PATH__=';
+
+function buildReadLayerScript(layer = 'pose') {
+  const candidates = LAYER_CANDIDATES[layer];
+  if (!candidates) throw new Error('layer 只能是 pose 或 pack');
+  const checks = candidates.map((c) => `  "${c}"`).join(' \\\n');
+  return [
+    'TARGET=""',
+    `for cand in \\\n${checks}; do`,
+    '  if [ -f "$cand" ]; then TARGET="$cand"; break; fi',
+    'done',
+    'if [ -z "$TARGET" ]; then',
+    `  echo "offset file not found for layer=${layer}" >&2`,
+    '  exit 1',
+    'fi',
+    `printf '${OFFSET_PATH_MARKER}%s\\n' "$TARGET"`,
+    'cat "$TARGET"',
+    ''
+  ].join('\n');
+}
+
+function parseReadLayerOutput(stdout, fallbackPath) {
+  const text = String(stdout || '');
+  if (text.startsWith(OFFSET_PATH_MARKER)) {
+    const nl = text.indexOf('\n');
+    const firstLine = (nl === -1 ? text : text.slice(0, nl)).replace(/\r$/, '');
+    const resolved = firstLine.slice(OFFSET_PATH_MARKER.length).trim();
+    const content = nl === -1 ? '' : text.slice(nl + 1);
+    return { resolvedPath: resolved || fallbackPath, content };
+  }
+  return { resolvedPath: fallbackPath, content: text };
+}
 
 function numberOrNull(value) {
   const n = Number(value);
@@ -110,4 +151,8 @@ async function run(ctx, input = {}) {
   return { state: { calibrationPlan: plan }, plan };
 }
 
-module.exports = { id, title, description, inputs, run, LAYER_PATH };
+module.exports = {
+  id, title, description, inputs, run,
+  LAYER_PATH, LAYER_CANDIDATES, OFFSET_PATH_MARKER,
+  buildReadLayerScript, parseReadLayerOutput
+};
