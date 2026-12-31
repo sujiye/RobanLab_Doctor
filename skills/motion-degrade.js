@@ -553,11 +553,19 @@ function planInspectionSuite({
     decisionTree.push(...l.nodes);
   }
 
+  const RIGHT_ARM_IDS = new Set([13, 14, 15, 19]);
+  const LEFT_ARM_IDS = new Set([16, 17, 18, 20]);
   const hasDisabledInRegion = (step) => {
     const legStep = step.jointIds.some(id => id <= 12);
-    const armStep = step.jointIds.some(id => id >= 13 && id <= 20);
+    const rArmStep = step.jointIds.some(id => RIGHT_ARM_IDS.has(id));
+    const lArmStep = step.jointIds.some(id => LEFT_ARM_IDS.has(id));
     const headStep = step.jointIds.some(id => id >= 21);
-    return disabled.some(d => (legStep && d <= 12) || (armStep && d >= 13 && d <= 20) || (headStep && d >= 21));
+    return disabled.some(d =>
+      (legStep && d <= 12) ||
+      (rArmStep && RIGHT_ARM_IDS.has(d)) ||
+      (lArmStep && LEFT_ARM_IDS.has(d)) ||
+      (headStep && d >= 21)
+    );
   };
 
   const numberedSteps = steps.map((s, idx) => {
@@ -569,9 +577,22 @@ function planInspectionSuite({
       const prepared = registry.prepare(item.testId, item.recommendedParams);
       const env = registry.checkEnvelopeClearance(prepared.plan, disabledPoseOverrides);
       item.envelopeCheck = env;
-      if (env.minFootDistM < 0.12 || env.minRightHandSideClearanceM < 0.08 || env.minLeftHandSideClearanceM < 0.08) {
+      const checkLegs = item.jointIds.some(id => id <= 12);
+      const checkRarm = item.jointIds.some(id => RIGHT_ARM_IDS.has(id));
+      const checkLarm = item.jointIds.some(id => LEFT_ARM_IDS.has(id));
+      const violations = [];
+      if (checkLegs && env.minFootDistM < 0.12) {
+        violations.push(`双脚最小间距 ${env.minFootDistM} m`);
+      }
+      if (checkRarm && env.minRightHandSideClearanceM < 0.08) {
+        violations.push(`右手侧向净空 ${env.minRightHandSideClearanceM} m`);
+      }
+      if (checkLarm && env.minLeftHandSideClearanceM < 0.08) {
+        violations.push(`左手侧向净空 ${env.minLeftHandSideClearanceM} m`);
+      }
+      if (violations.length > 0) {
         item.clearanceBlocked = true;
-        item.clearanceNotice = `已隔离关节偏转位导致净空不足（双脚最小间距 ${env.minFootDistM} m），需先人工复位或确认净空后再执行。`;
+        item.clearanceNotice = `已隔离关节偏转位导致净空不足（${violations.join('，')}），需先人工复位或确认净空后再执行。`;
       }
     }
     return item;

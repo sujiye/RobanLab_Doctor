@@ -50,11 +50,32 @@ function consumeEarlyCancel(sessionId, planId) {
 const {
   sameJointSet,
   findUnclarifiedFaultDrafts,
+  listPendingFaultDraftsForCurrentRobot,
+  collectDraftCandidateJointIds,
+  discardFaultDraftsForCurrentRobot,
   resolveMotionRobot,
   resolveActiveConfirmation,
   mergeMotionDisabled,
   parseMotionFaultsForSession
 } = require('../motion-state.js');
+
+function assertExpectedMotionRobot(session, body, fleetRobot, label = '运动指令') {
+  const expHost = body && body.expectedHost ? String(body.expectedHost).trim() : '';
+  const expRid = body && body.expectedRobotId ? String(body.expectedRobotId).trim() : '';
+  if (!expHost && !expRid) return;
+  const curHost = session && session.robot ? String(session.robot.host || '').trim() : '';
+  const curRid = String(
+    (fleetRobot && fleetRobot.id) ||
+    (session && session.robot && (session.robot.robotId || session.robot.id)) ||
+    ''
+  ).trim();
+  if ((expHost && expHost !== curHost) || (expRid && expRid !== curRid)) {
+    throw Object.assign(new Error(`目标机器人连接已变更，已拒绝向新设备下发旧${label}`), {
+      statusCode: 409,
+      code: 'ROBOT_CHANGED'
+    });
+  }
+}
 
 async function handleMotion(req, res, url) {
   const { pathname } = url;
@@ -105,14 +126,22 @@ async function handleMotion(req, res, url) {
       const curRid = fleetRobot ? String(fleetRobot.id || '').trim() : '';
       const rawExecs = [...session.motionExecutions.values()].filter((rec) => {
         if (!rec || rec.mode !== 'remote') return true;
+        if (!curHost) return false;
         const recHost = rec._robotHost || (rec.prepared && rec.prepared._binding && rec.prepared._binding.host) || '';
         const recRid = rec._robotId || (rec.prepared && rec.prepared._binding && rec.prepared._binding.robotId) || '';
-        if (recHost && curHost && recHost !== curHost) return false;
+        if (recHost && recHost !== curHost) return false;
         if (recRid && curRid && recRid !== curRid) return false;
         return true;
       });
       const persisted = fleetRobot ? acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).executions : [];
-      return reply({ executions: rawExecs, persistedExecutions: persisted });
+      const pendingFaultDrafts = listPendingFaultDraftsForCurrentRobot(session, curRid || null).map((d) => ({
+        draftId: d.draftId,
+        robotId: d.robotId,
+        ...d.parsed,
+        fleetDisabledJointIds: [...(d.fleetDisabledJointIds || [])],
+        mergedDisabledJointIds: mergeMotionDisabled(fleetRobot, session, d.robotId, d.parsed && d.parsed.resolvedJointIds)
+      }));
+      return reply({ executions: rawExecs, persistedExecutions: persisted, pendingFaultDrafts });
     }
     if (action === 'fault-draft') {
       const session = getSession(url.searchParams.get('sessionId'));
@@ -197,12 +226,28 @@ async function handleMotion(req, res, url) {
       }
     }
 
-    // 校验未澄清草稿：只删除本次显式解决的草稿，绝不静默清空其他无关待澄清草稿
+    // 校验未澄清草稿：只删除本次显式解决的草稿，绝不静默清空其他无关待澄清草稿；
+    // 显式「清除本次隔离」路径（discardPendingDrafts=true 且 saveToFleet!==true 且 clearJointIds 非空）在校验通过后原子撤销对应草稿。
+    const explicitClearDiscard = Boolean(
+      body.discardPendingDrafts === true
+      && body.saveToFleet !== true
+      && Array.isArray(body.clearJointIds)
+      && body.clearJointIds.length > 0
+      && !draft
+    );
     const otherPending = findUnclarifiedFaultDrafts(session, targetRobotId, {
       excludeDraftId: draft ? draft.draftId : null
     });
     let draftsToDelete = [];
-    if (draft) {
+    if (explicitClearDiscard) {
+      const discardFilter = Array.isArray(body.discardDraftIds) && body.discardDraftIds.length > 0
+        ? new Set(body.discardDraftIds.map((x) => String(x || '').trim()).filter(Boolean))
+        : null;
+      const curDrafts = listPendingFaultDraftsForCurrentRobot(session, targetRobotId);
+      draftsToDelete = curDrafts
+        .map((d) => d.draftId)
+        .filter((id) => !discardFilter || discardFilter.has(id));
+    } else if (draft) {
       if (draft.parsed && draft.parsed.needsClarification) {
         if (body.clarificationResolved !== true || !Array.isArray(body.confirmedJointIds)) {
           throw Object.assign(new Error('草稿仍存在未澄清的歧义、分歧或未识别描述，必须由用户逐项选择并显式提交 clarificationResolved=true 与合法 confirmedJointIds 数组'), {
@@ -248,6 +293,26 @@ async function handleMotion(req, res, url) {
       confirmedJointIds = [...draft.parsed.resolvedJointIds];
     } else {
       confirmedJointIds = [];
+    }
+
+    // 对包含候选组的待澄清草稿，校验每组歧义/分歧至少命中一个已确认关节（显式清除撤销走 explicitClearDiscard 或 /discard-fault-drafts）
+    const confirmedSet = new Set(confirmedJointIds);
+    const resolvingDrafts = explicitClearDiscard ? [] : draftsToDelete
+      .map((id) => (session && session.faultDrafts ? session.faultDrafts.get(id) : null))
+      .filter((d) => d && d.parsed && d.parsed.needsClarification);
+    for (const rd of resolvingDrafts) {
+      const groups = [...(rd.parsed.ambiguous || []), ...(rd.parsed.disagreements || [])]
+        .map((g) => (g && Array.isArray(g.candidates)
+          ? g.candidates.map((c) => Number(c && c.id)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+          : []))
+        .filter((ids) => ids.length > 0);
+      if (groups.length > 0 && !groups.every((g) => g.some((id) => confirmedSet.has(id)))) {
+        throw Object.assign(new Error('草稿仍存在未点选具体候选关节的歧义项，请逐项点选后再确认，或先清空故障描述放弃该草稿'), {
+          statusCode: 400,
+          code: 'CLARIFICATION_REQUIRED',
+          extra: { pendingDraftIds: resolvingDrafts.map((x) => x.draftId) }
+        });
+      }
     }
 
     const clearJointIds = body.clearJointIds !== undefined
@@ -315,6 +380,22 @@ async function handleMotion(req, res, url) {
       effectiveDisabledJointIds,
       savedToFleet,
       expiresAt
+    });
+  }
+
+  if (req.method === 'POST' && action === 'discard-fault-drafts') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    const fleetRobot = resolveMotionRobot(session, body);
+    const targetRobotId = fleetRobot ? fleetRobot.id : (body.robotId ? String(body.robotId).trim() : null);
+    const discardedDraftIds = discardFaultDraftsForCurrentRobot(
+      session,
+      targetRobotId,
+      Array.isArray(body.draftIds) ? body.draftIds : null
+    );
+    return reply({
+      discardedDraftIds,
+      remainingCount: listPendingFaultDraftsForCurrentRobot(session, targetRobotId).length
     });
   }
 
@@ -470,17 +551,14 @@ async function handleMotion(req, res, url) {
         code: 'ROBOT_NOT_CONNECTED'
       });
     }
+    if (mode === 'remote' && session.connecting) {
+      throw Object.assign(new Error('正在验证或切换机器人连接，请稍候再执行复位'), {
+        statusCode: 409,
+        code: 'CONNECT_IN_PROGRESS'
+      });
+    }
     if (mode === 'remote') {
-      const expHost = body.expectedHost ? String(body.expectedHost).trim() : '';
-      const expRid = body.expectedRobotId ? String(body.expectedRobotId).trim() : '';
-      const curHost = session.robot ? String(session.robot.host || '').trim() : '';
-      const curRid = String((fleetRobot && fleetRobot.id) || (session.robot && (session.robot.robotId || session.robot.id)) || '').trim();
-      if ((expHost && expHost !== curHost) || (expRid && expRid !== curRid)) {
-        throw Object.assign(new Error('目标机器人连接已变更，已拒绝向新设备下发旧复位指令'), {
-          statusCode: 409,
-          code: 'ROBOT_CHANGED'
-        });
-      }
+      assertExpectedMotionRobot(session, body, fleetRobot, '复位指令');
     }
     if (body.confirm !== true || body.safetyConfirmed !== true) {
       throw Object.assign(new Error('执行安全复位前必须确认机器人已停止且现场安全'), {
@@ -517,9 +595,14 @@ async function handleMotion(req, res, url) {
       });
     }
     const mergedDisabled = mergeMotionDisabled(fleetRobot, session, targetRobotId, body.disabledJointIds);
+    const unclarifiedDrafts = findUnclarifiedFaultDrafts(session, targetRobotId);
+    const unclarifiedCandidates = collectDraftCandidateJointIds(unclarifiedDrafts);
+    const mergedSet = new Set(mergedDisabled);
+    const skippedCandidateJointIds = unclarifiedCandidates.filter((id) => !mergedSet.has(id));
+    const resetDisabled = motionGate.collectDisabled(mergedDisabled, unclarifiedCandidates);
     const ctx = {
       ...makeCodeCtx(session, 'remote', { skipLockCheck: true }),
-      disabledJointIds: mergedDisabled
+      disabledJointIds: resetDisabled
     };
     const abortController = new AbortController();
     ctx.signal = abortController.signal;
@@ -539,12 +622,17 @@ async function handleMotion(req, res, url) {
         confirm: true,
         safetyConfirmed: true,
         maxSpeedDegPerSec: body.maxSpeedDegPerSec,
-        disabledJointIds: mergedDisabled,
+        disabledJointIds: resetDisabled,
         executionId: resetPlanId,
         startAngles: body.startAngles,
         signal: abortController.signal
       });
-      return reply({ ...record, motionPlanId: resetPlanId });
+      return reply({
+        ...record,
+        motionPlanId: resetPlanId,
+        skippedCandidateJointIds,
+        effectiveDisabledJointIds: resetDisabled
+      });
     } finally {
       activity.motionBusy = false;
       activity.activeMotion = null;
@@ -572,6 +660,15 @@ async function handleMotion(req, res, url) {
     const plans = session.motionPlans;
     for (const [id, p] of plans) if (p.expiresAt <= Date.now()) plans.delete(id);
     if (action === 'prepare') {
+      if (body.mode === 'remote') {
+        if (session.connecting) {
+          throw Object.assign(new Error('正在验证或切换机器人连接，请稍候再准备实机运动'), {
+            statusCode: 409,
+            code: 'CONNECT_IN_PROGRESS'
+          });
+        }
+        assertExpectedMotionRobot(session, body, fleetRobot, '实机运动计划');
+      }
       const unclarified = findUnclarifiedFaultDrafts(session, targetRobotId);
       if (unclarified.length > 0 && body.mode !== 'simulate') {
         throw Object.assign(new Error('当前设备存在未澄清的故障关节申报草稿，请先核对确认后再准备运动计划'), {
@@ -607,8 +704,8 @@ async function handleMotion(req, res, url) {
         if (rec.mode === 'remote') {
           const recHost = rec._robotHost || (rec.prepared && rec.prepared._binding && rec.prepared._binding.host) || '';
           const recRid = rec._robotId || (rec.prepared && rec.prepared._binding && rec.prepared._binding.robotId) || '';
-          if ((recHost && curHost && recHost !== curHost) || (recRid && curRid && recRid !== curRid)) {
-            throw Object.assign(new Error('该运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+          if (!curHost || (recHost && recHost !== curHost) || (recRid && curRid && recRid !== curRid)) {
+            throw Object.assign(new Error(!curHost ? '机器人连接已断开，请重新连接对应设备后再提交现场观察' : '该运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
           }
         }
         rec = motion.observe(ctx, rec, obsInput);
@@ -624,8 +721,9 @@ async function handleMotion(req, res, url) {
       if (!persisted) {
         throw Object.assign(new Error('EXECUTION_NOT_FOUND'), { statusCode: 404, code: 'EXECUTION_NOT_FOUND' });
       }
-      if (persisted.robotId && curRid && String(persisted.robotId) !== curRid) {
-        throw Object.assign(new Error('该历史运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+      const persistedHost = String((persisted.entry && persisted.entry.host) || '').trim();
+      if (!curHost || (persistedHost && persistedHost !== curHost) || (persisted.robotId && curRid && String(persisted.robotId) !== curRid)) {
+        throw Object.assign(new Error(!curHost ? '机器人连接已断开，请重新连接对应设备后再提交现场观察' : '该历史运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
       const entry = persisted.entry;
       const obs = {};
@@ -656,6 +754,15 @@ async function handleMotion(req, res, url) {
     }
     const targetPlan = plans.get(body.motionPlanId);
     const effectiveMode = body.mode || targetPlan?.mode || null;
+    if (effectiveMode === 'remote') {
+      if (session.connecting) {
+        throw Object.assign(new Error('正在验证或切换机器人连接，请稍候再执行实机运动'), {
+          statusCode: 409,
+          code: 'CONNECT_IN_PROGRESS'
+        });
+      }
+      assertExpectedMotionRobot(session, body, fleetRobot, '实机运动指令');
+    }
     if (effectiveMode !== 'simulate') {
       const unclarified = findUnclarifiedFaultDrafts(session, targetRobotId);
       if (unclarified.length > 0) {

@@ -30,6 +30,19 @@ Item {
     readonly property int planJumpSeq: Number(m.planJumpSeq || 0)
     readonly property var displayRecord: m.record || null
     readonly property var displayObs: m.observation || ({})
+    readonly property string selectedJointsKey: (selectedJoints || []).join(",")
+    readonly property string displayRecordId: (displayRecord && displayRecord.executionId) ? String(displayRecord.executionId) : ""
+
+    onSelectedJointsKeyChanged: {
+        if ((root.selectedJoints || []).length > 0) {
+            faultSection.expanded = true;
+        }
+    }
+    onDisplayRecordIdChanged: {
+        if (root.displayRecordId.length > 0) {
+            resultSection.expanded = true;
+        }
+    }
 
     onPlanJumpSeqChanged: {
         if (planJumpSeq > 0) {
@@ -277,7 +290,23 @@ Item {
         }
         return out.join("\n");
     }
+    function unclarifiedResetSkipIds() {
+        var d = root.faultDraft;
+        if (!d || d.needsClarification !== true) return [];
+        var base = root.candidateIds().concat(d.resolvedJointIds || []);
+        var out = [];
+        for (var i = 0; i < base.length; i++) {
+            var id = Number(base[i]);
+            if (id >= 1 && id <= 22 && !root.hasJoint(id) && out.indexOf(id) < 0) {
+                out.push(id);
+            }
+        }
+        out.sort(function(a, b) { return a - b; });
+        return out;
+    }
     function robotDisplay(r, idx) {
+        var rid = r ? String(r.id || r.robotId || "").trim() : "";
+        if (rid.length > 0) return rid;
         return (r && r.alias) ? r.alias : ((r && r.name) ? r.name : ("robot-" + (idx + 1)));
     }
     function previewDisabledJoints() {
@@ -381,16 +410,27 @@ Item {
         if (c.indexOf("REMOTE_RESULT_UNKNOWN") === 0) return "远端结果未知，请现场核对停止状态";
         return c;
     }
+    function hasValidCasePreview() {
+        var tid = String(root.m.selectedCaseId || "");
+        if (!tid.length) return false;
+        if (root.m.preview && String(root.m.preview.caseId || "") === tid) return true;
+        if (root.casePreview && root.casePreview.testCase && String(root.casePreview.testCase.testId || "") === tid) return true;
+        return false;
+    }
     function canRunNow() {
         if (root.isBusy || root.isFaultBusy) return false;
         if (root.m.caseLoading === true || root.m.paramsLoading === true || root.m.previewStale === true) return false;
         if (!root.m.selectedCaseId) return false;
         if (root.isSimMode) return true;
-        if (root.isRemoteMode) return root.robotConnected && root.m.runConfirmed === true;
+        if (root.isRemoteMode) {
+            if (!root.robotConnected || root.st.connectBusy === true) return false;
+            if (!root.hasValidCasePreview()) return false;
+            return root.m.runConfirmed === true;
+        }
         return false;
     }
     function canResetNow() {
-        return root.isRemoteMode && root.robotConnected && !root.isBusy && !root.isFaultBusy && root.m.resetConfirmed === true;
+        return root.isRemoteMode && root.robotConnected && root.st.connectBusy !== true && !root.isBusy && !root.isFaultBusy && root.m.resetConfirmed === true;
     }
     function runButtonText() {
         if (root.m.preparing === true) return "正在准备轨迹…";
@@ -661,6 +701,7 @@ Item {
                                         text: root.robotConnected ? "管理连接" : "连接机器人"
                                         kind: root.robotConnected ? "secondary" : "primary"
                                         iconName: "wifi"
+                                        enabled: !root.isBusy && root.st.connectBusy !== true
                                         onClicked: app.open_connect()
                                     }
                                 }
@@ -951,7 +992,7 @@ Item {
                                 onClicked: app.motion_confirm_faults()
                             }
                             Btn {
-                                visible: root.selectedJoints.length > 0 || root.plan !== null || root.confirmation !== null
+                                visible: root.selectedJoints.length > 0 || root.plan !== null || root.confirmation !== null || root.faultDraft !== null
                                 text: "清除本次隔离"
                                 kind: "ghost"
                                 enabled: !root.isBusy && !root.isFaultBusy
@@ -1669,7 +1710,9 @@ Item {
                                     if (!root.m.selectedCaseId) return "请先在上方选择一个动作";
                                     if (root.m.caseLoading === true || root.m.paramsLoading === true) return "正在更新左侧 3D 预演，请稍候…";
                                     if (root.m.previewStale === true) return "参数有误或预演更新失败，请修正或恢复默认参数";
+                                    if (root.isRemoteMode && root.st.connectBusy === true) return "正在连接或切换机器人，请稍候…";
                                     if (root.isRemoteMode && !root.robotConnected) return "请先连接机器人后再运行实机测试";
+                                    if (root.isRemoteMode && !root.hasValidCasePreview()) return "正在加载左侧 3D 预演，请稍候…";
                                     if (root.isRemoteMode && root.m.runConfirmed !== true) return "请先勾选上方安全确认";
                                     return "";
                                 }
@@ -1720,26 +1763,44 @@ Item {
                                     }
                                     Text {
                                         Layout.fillWidth: true
+                                        readonly property var lastRemoteRes: (root.displayRecord && root.displayRecord.mode === "remote")
+                                            ? (root.displayRecord.result || null) : null
+                                        readonly property var latestSafetyRes: (root.m.resetResult !== null && root.m.resetResult !== undefined)
+                                            ? root.m.resetResult : lastRemoteRes
+                                        readonly property bool hasResetResidual: !!(root.m.resetResult && root.m.resetResult.stoppedSafely === true
+                                            && root.m.resetResult.cancelled !== true && root.m.resetResult.resetReached === false)
+                                        readonly property bool stopUnconfirmed: root.m.cancelState === "stop_unconfirmed_check_on_site"
+                                            || (latestSafetyRes !== null && latestSafetyRes.cancelState === "stop_unconfirmed_check_on_site")
+                                            || (latestSafetyRes !== null && latestSafetyRes.controlReleased === null && latestSafetyRes.isPersistedSummary !== true)
+                                        readonly property bool controlNotReleased: latestSafetyRes !== null && latestSafetyRes.controlReleased === false
                                         text: {
+                                            var off = root.m.lastPostOffsetDeg;
+                                            var offTxt = (off !== null && off !== undefined)
+                                                ? ("（当前最大偏离初始姿态约 " + Number(off).toFixed(1) + "°）")
+                                                : "";
+                                            if (hasResetResidual) {
+                                                return "上次复位已结束，但关节仍有残余偏差" + offTxt + "。请现场核对是否有机械阻滞，确认安全后再勾选执行再次复位（已隔离关节不动作）。";
+                                            }
                                             if (root.m.needsReset === true) {
-                                                var off = root.m.lastPostOffsetDeg;
-                                                var offTxt = (off !== null && off !== undefined)
-                                                    ? ("（当前最大偏离初始姿态约 " + Number(off).toFixed(1) + "°）")
-                                                    : "";
-                                                var rr = root.m.resetResult;
-                                                if (rr && rr.stoppedSafely === true && rr.cancelled !== true && rr.resetReached === false) {
-                                                    return "上次复位已结束，但关节仍有残余偏差" + offTxt + "。请现场核对是否有机械阻滞，确认安全后再勾选执行再次复位（已隔离关节不动作）。";
-                                                }
-                                                if (root.m.cancelState === "stop_unconfirmed_check_on_site") {
+                                                if (stopUnconfirmed) {
                                                     return "停止状态未确认" + offTxt + "。请立即在现场核对机器人已完全停稳且安全，再勾选下方确认按标准速度 0.75 倍平滑复位（已隔离关节不动作）。";
+                                                }
+                                                if (controlNotReleased) {
+                                                    return "执行器已停止，但控制权尚未释放" + offTxt + "。请先在现场核对并按急停预案处置，确认安全后再勾选下方按标准速度 0.75 倍平滑复位（已隔离关节不动作）。";
                                                 }
                                                 return "运动已停止，机器人保持当前姿态" + offTxt + "。请先在现场检查确认安全，再勾选下方确认按标准速度 0.75 倍平滑复位（已隔离关节不动作）。";
                                             }
                                             return "从当前实测角度按标准速度 0.75 倍平滑回到标准初始姿态（已隔离关节与已在初姿的关节不动作）；复位过程中可随时点击「停止运动」。";
                                         }
-                                        color: (root.m.resetResult && root.m.resetResult.resetReached === false && root.m.resetResult.stoppedSafely === true && root.m.resetResult.cancelled !== true)
-                                            ? pal.warn
-                                            : pal.muted
+                                        color: hasResetResidual ? pal.warn : ((root.m.needsReset === true && (stopUnconfirmed || controlNotReleased)) ? pal.red : pal.muted)
+                                        font.pixelSize: 13
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Text {
+                                        visible: root.unclarifiedResetSkipIds().length > 0
+                                        Layout.fillWidth: true
+                                        text: "未确认故障草稿涉及的候选关节（" + root.jointCodeList(root.unclarifiedResetSkipIds()) + "）本次复位将自动跳过。"
+                                        color: pal.warn
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
                                     }
@@ -1773,7 +1834,7 @@ Item {
                                         Text {
                                             visible: !root.canResetNow()
                                             Layout.fillWidth: true
-                                            text: !root.robotConnected ? "请先连接机器人" : "请先勾选上方现场安全确认"
+                                            text: root.st.connectBusy === true ? "正在连接或切换机器人" : (!root.robotConnected ? "请先连接机器人" : "请先勾选上方现场安全确认")
                                             color: pal.muted
                                             font.pixelSize: 13
                                             wrapMode: Text.Wrap
@@ -1792,11 +1853,13 @@ Item {
                                 text: {
                                     var rr = root.m.resetResult;
                                     if (!rr) return "";
-                                    if (rr.alreadyAtInit === true) return "✓ 机器人已在标准初始姿态，无需回位。";
+                                    var skipIds = rr.skippedCandidateJointIds || [];
+                                    var skipTxt = skipIds.length > 0 ? ("；已自动跳过未确认草稿候选轴 " + root.jointCodeList(skipIds)) : "";
+                                    if (rr.alreadyAtInit === true) return "✓ 机器人已在标准初始姿态，无需回位" + skipTxt + "。";
                                     var cnt = (rr.movedJointIds || []).length;
                                     var off = rr.maxInitOffsetDeg;
                                     var tail = (off !== null && off !== undefined) ? ("，最大残留偏差 " + Number(off).toFixed(1) + "°") : "";
-                                    return "✓ 已安全复位至初始姿态（回位 " + cnt + " 个关节" + tail + "）。";
+                                    return "✓ 已安全复位至初始姿态（回位 " + cnt + " 个关节" + tail + skipTxt + "）。";
                                 }
                                 color: pal.ok
                                 font.pixelSize: 13
@@ -1807,6 +1870,7 @@ Item {
 
                     // ---------- ④ 测试结果与现场观察 ----------
                     MotionSection {
+                        id: resultSection
                         visible: root.displayRecord !== null || root.historyTotal > 0
                         title: "④ 测试结果"
                         symbol: "eye"

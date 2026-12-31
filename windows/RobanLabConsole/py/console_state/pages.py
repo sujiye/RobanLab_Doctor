@@ -141,8 +141,11 @@ class PagesMixin:
             if self.s.get("calibrationData") is None:
                 self._load_calibration_sync(False)
         elif route == "motion":
-            if self.s.get("motion", {}).get("registry") is None:
+            m_st = self.s.get("motion") or {}
+            if m_st.get("registry") is None:
                 self._load_motion_sync(False)
+            elif m_st.get("executionsStale") and hasattr(self, "_refresh_motion_for_active_robot_sync"):
+                self._refresh_motion_for_active_robot_sync()
         elif route == "fleet":
             self._fleet_load_sync()
 

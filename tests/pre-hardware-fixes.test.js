@@ -1544,3 +1544,354 @@ test('motion.js 网关安全补强：普通确认不可解除台账固定故障�
     else process.env.ROBAN_CONNECT_CHECK = prevCheck;
   }
 });
+
+test('运动测试二审回归（P5/N3/N4/U5）：旁路停机证据严格校验、主备结果合并、断链短超时兜底与偏差计算', async () => {
+  const motionRun = require('../skills/motion-run.js');
+  const motionWorkflow = require('../workflow/motion-test-workflow.js');
+  const { joints } = require('../motion/joint-map.json');
+
+  // N3: 脚本不得硬编码 cancelMarked=True 或用 || true 掩盖 touch 失败
+  const stopScript = motionRun.remoteStopScript('exec-n3-1');
+  assert.match(stopScript, /CANCEL_MARKED=0/);
+  assert.match(stopScript, /ROBAN_CANCEL_MARKED/);
+  assert.ok(!stopScript.includes('"cancelMarked": True'));
+
+  // N3: pidFound=true 且 pidExited=false 时即使 BodyHub 暂显示 preReady/0 也不得判 controlReleased=true；
+  // 且 pidFound=true、pidExited=false、masterId=98 时不得返回 executor_stopped
+  const aliveJson = 'ROBAN_STOP_JSON=' + JSON.stringify({
+    pidFound: true, pidSignaled: true, pidExited: false, cancelMarked: false,
+    status: 'preReady', masterId: 0
+  }) + '\n';
+  const parsedAlive = motionRun.parseRemoteStopStdout(aliveJson);
+  assert.equal(parsedAlive.ok, true);
+  assert.equal(parsedAlive.executorStopped, false);
+  assert.equal(parsedAlive.controlReleased, null, '执行器未确认退出时绝不能判 controlReleased=true');
+
+  const aliveHeldJson = 'ROBAN_STOP_JSON=' + JSON.stringify({
+    pidFound: true, pidSignaled: true, pidExited: false, cancelMarked: true,
+    status: 'running', masterId: 98
+  }) + '\n';
+  const acAliveHeld = new AbortController();
+  const aliveHeldOut = await motionRun.run(
+    {
+      remote: { host: '192.0.2.81', user: 'lemon' },
+      signal: acAliveHeld.signal,
+      sshRun: {
+        run: async (_ctx, opts) => {
+          if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+            return { code: 0, stderr: '', stdout: aliveHeldJson };
+          }
+          acAliveHeld.abort();
+          return new Promise((_res, rej) => {
+            opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { code: 'ABORTED' })), { once: true });
+          });
+        }
+      }
+    },
+    {
+      prepared: motionWorkflow.prepare({ remote: { host: '192.0.2.81', user: 'lemon' } }, { testId: 'CP-HEAD-SWEEP', mode: 'remote' }),
+      approval: {
+        mode: 'remote', confirm: true, motionApproved: true, previewConfirmed: true, commissioningApproved: true,
+        operatorPresent: true, workspaceClear: true, supportConfirmed: true, stopPlan: '硬件急停',
+        trajectoryHash: motionWorkflow.prepare({ remote: { host: '192.0.2.81', user: 'lemon' } }, { testId: 'CP-HEAD-SWEEP', mode: 'remote' }).trajectoryHash,
+        testId: 'CP-HEAD-SWEEP'
+      },
+      executionId: 'exec-alive-held'
+    }
+  );
+  assert.equal(aliveHeldOut.controlReleased, false);
+  assert.equal(aliveHeldOut.cancelState, 'stop_unconfirmed_check_on_site', '执行器未退出且控制权仍占用时不得回报 executor_stopped');
+
+  // U5: 旁路停机回读 22 轴角度时自动计算 maxInitOffsetDeg 并排除已隔离轴
+  const angles22 = joints.map((j) => Number(j.initPoseDeg || 0));
+  angles22[13] += 45.0; // J14 已隔离
+  angles22[15] += 8.25; // J16 健康轴偏移 8.25°
+  const exitedJson = 'ROBAN_STOP_JSON=' + JSON.stringify({
+    pidFound: true, pidSignaled: true, pidExited: true, cancelMarked: true,
+    status: 'preReady', masterId: 0, angles: angles22
+  }) + '\n';
+  const parsedExited = motionRun.parseRemoteStopStdout(exitedJson, { disabledJointIds: [14] });
+  assert.equal(parsedExited.controlReleased, true);
+  assert.equal(parsedExited.postState.maxInitOffsetDeg, 8.25);
+
+  const prep = motionWorkflow.prepare({ remote: { host: '192.0.2.81', user: 'lemon' } }, {
+    testId: 'CP-HEAD-SWEEP',
+    mode: 'remote'
+  });
+  const baseApproval = {
+    mode: 'remote',
+    confirm: true,
+    motionApproved: true,
+    previewConfirmed: true,
+    commissioningApproved: true,
+    operatorPresent: true,
+    workspaceClear: true,
+    supportConfirmed: true,
+    stopPlan: '硬件急停',
+    trajectoryHash: prep.trajectoryHash,
+    testId: prep.testCase.testId
+  };
+
+  // P5: 主通道退出 0 返回未释放 JSON，但旁路已确认执行器退出且 BodyHub 释放 -> 合并为 control_released
+  const ac = new AbortController();
+  const merged = await motionRun.run(
+    {
+      remote: { host: '192.0.2.81', user: 'lemon' },
+      signal: ac.signal,
+      sshRun: {
+        run: async (_ctx, opts) => {
+          if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+            return { code: 0, stderr: '', stdout: exitedJson };
+          }
+          ac.abort();
+          await new Promise((r) => setTimeout(r, 30));
+          return {
+            code: 0,
+            stderr: '',
+            stdout: JSON.stringify({
+              errors: ['CANCELLED', 'CLEANUP_MASTER_CHECK: timeout'],
+              stoppedSafely: false,
+              preflight: {},
+              postState: {},
+              feedbackSeries: [],
+              targetSeries: []
+            })
+          };
+        }
+      }
+    },
+    { prepared: prep, approval: baseApproval, executionId: 'exec-p5-merge' }
+  );
+  assert.equal(merged.cancelled, true);
+  assert.equal(merged.controlReleased, true);
+  assert.equal(merged.cancelState, 'control_released');
+  assert.equal(merged.stoppedSafely, true);
+  assert.equal(merged.postState.masterId, 0);
+
+  // N4: 主 SSH 意外断链（ECONNRESET）触发 1 次旁路停机核验并保留 REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE
+  let stopCalls = 0;
+  const dropped = await motionRun.run(
+    {
+      remote: { host: '192.0.2.81', user: 'lemon' },
+      sshRun: {
+        run: async (_ctx, opts) => {
+          if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+            stopCalls += 1;
+            return { code: 0, stderr: '', stdout: exitedJson };
+          }
+          throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+        }
+      }
+    },
+    { prepared: prep, approval: baseApproval, executionId: 'exec-n4-drop' }
+  );
+  assert.equal(stopCalls, 1, '运行中断链应触发 1 次旁路停机核验');
+  assert.ok(dropped.errors.includes('REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE'));
+  assert.equal(dropped.controlReleased, true);
+  assert.equal(dropped.postState.masterId, 0);
+
+  // N4 裁剪约束：普通连不上（ECONNREFUSED）不触发旁路停机
+  let refusedStopCalls = 0;
+  const refused = await motionRun.run(
+    {
+      remote: { host: '192.0.2.81', user: 'lemon' },
+      sshRun: {
+        run: async (_ctx, opts) => {
+          if ((opts.input || '').includes('ROBAN_STOP_JSON')) {
+            refusedStopCalls += 1;
+            return { code: 0, stderr: '', stdout: exitedJson };
+          }
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+        }
+      }
+    },
+    { prepared: prep, approval: baseApproval, executionId: 'exec-n4-refused' }
+  );
+  assert.equal(refusedStopCalls, 0, '预检未连上（ECONNREFUSED）不得触发旁路停机');
+  assert.ok(refused.errors.includes('REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE'));
+  assert.equal(refused.controlReleased, null);
+});
+
+test('运动测试二审回归（P6/N7）：规划层左右臂独立净空与评估器实际时间轴保持段映射', () => {
+  const motionEval = require('../skills/motion-evaluate.js');
+  const motionWorkflow = require('../workflow/motion-test-workflow.js');
+
+  // P6: 右肩 J14 严重下垂（-105°）只阻断右臂步骤，绝不误拦左臂/头部/腿部步骤
+  const suite = motionDegrade.planInspectionSuite({
+    disabledJointIds: [14],
+    disabledPoseOverrides: { 14: -105 },
+    supportMode: 'ground_then_suspended'
+  });
+  const rightStep = suite.steps.find((s) => s.testId === 'CP-ARM-RIGHT-NO-ABD');
+  const leftStep = suite.steps.find((s) => s.testId === 'CP-ARM-LEFT-FULL');
+  const headStep = suite.steps.find((s) => s.testId === 'CP-HEAD-SWEEP');
+  assert.ok(rightStep && rightStep.clearanceBlocked === true, '右臂应识别右手净空不足');
+  assert.match(rightStep.clearanceNotice, /右手侧向净空/);
+  assert.ok(leftStep && !leftStep.clearanceBlocked, '右肩下垂绝不能误拦左臂步骤');
+  assert.ok(headStep && !headStep.clearanceBlocked, '右肩下垂绝不能误拦头部步骤');
+
+  // N7: 允许范围内（245ms）发送延迟且 0° 实际跟踪误差时，评估器按实际 targetSeries 时间映射保持段不误判异常
+  const prep = motionWorkflow.prepare({}, { testId: 'CP-HEAD-SWEEP', mode: 'simulate' });
+  const n = prep.plan.samples.length;
+  const targetSeries = prep.plan.samples.map((s, idx) => ({
+    t: Number((s.t + 0.245 * (idx / Math.max(1, n - 1))).toFixed(5)),
+    targets: { ...s.targets }
+  }));
+  const feedbackSeries = targetSeries.map((s) => ({
+    t: s.t,
+    ageMs: 0,
+    angles: { ...s.targets }
+  }));
+  const ev = motionEval.run({}, {
+    prepared: prep,
+    result: {
+      targetSeries,
+      feedbackSeries,
+      feedbackSource: 'simulated_kinematics',
+      errors: [],
+      stoppedSafely: true,
+      cancelled: false
+    },
+    observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+  });
+  assert.equal(ev.softwareStatus, 'ok', `245ms 正常发送延迟下不应误判异常：${JSON.stringify(ev.joints)}`);
+  assert.equal(ev.verdict, 'pass');
+  for (const j of ev.joints) {
+    assert.equal(j.holdDriftDeg, 0);
+    assert.equal(j.endpointErrorDeg, 0);
+  }
+});
+
+test('运动测试二审回归（N1/P1/N2/N8/P7）：预期设备校验、草稿撤销与候选轴保守复位、断连历史与观察隔离', async () => {
+  const prevCheck = process.env.ROBAN_CONNECT_CHECK;
+  process.env.ROBAN_CONNECT_CHECK = '0';
+
+  const { DATA_ROOT } = require('../client/server/config.js');
+  const runtime = require('../client/server/runtime.js');
+  runtime.activeRunsByKey.clear();
+  runtime.activity.motionBusy = false;
+  runtime.activity.activeMotion = null;
+  runtime.activity.activeMotionAbort = null;
+  const srvMod = require('../client/server.js');
+  const { port } = await srvMod.startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const sess = await httpJson(baseUrl, 'POST', '/api/sessions', { title: 'r2-motion-sec' });
+    const sessionId = sess.json.session.id;
+
+    // 连接 R-A (.201) 并追加 R-B (.202)
+    await httpJson(baseUrl, 'POST', '/api/fleet/robot', { id: 'R-A', name: 'A机', host: '192.0.2.201', disabledJointIds: [] });
+    await httpJson(baseUrl, 'POST', '/api/fleet/robot', { id: 'R-B', name: 'B机', host: '192.0.2.202', disabledJointIds: [] });
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect', { sessionId, host: '192.0.2.201', robotId: 'R-A' })).status, 200);
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect', { sessionId, host: '192.0.2.202', robotId: 'R-B', append: true })).status, 200);
+
+    // N1: 实机 prepare 传入不匹配的 expectedHost 必须 409 ROBOT_CHANGED
+    const badPrep = await httpJson(baseUrl, 'POST', '/api/motion/prepare', {
+      sessionId, testId: 'CP-HEAD-SWEEP', mode: 'remote', expectedHost: '192.0.2.202'
+    });
+    assert.equal(badPrep.status, 409);
+    assert.equal(badPrep.json.code, 'ROBOT_CHANGED');
+
+    // N2 & P1: 申报歧义故障「肩外展坏了」-> 确认空数组必须被逐组澄清拦截；安全复位保守跳过 J14/J17
+    const amb = await httpJson(baseUrl, 'POST', '/api/motion/parse-faults', {
+      sessionId, text: '肩外展坏了', useLlm: false
+    });
+    assert.equal(amb.status, 200);
+    assert.equal(amb.json.needsClarification, true);
+    const emptyClarify = await httpJson(baseUrl, 'POST', '/api/motion/confirm-faults', {
+      sessionId, draftId: amb.json.draftId, clarificationResolved: true, confirmedJointIds: []
+    });
+    assert.equal(emptyClarify.status, 400);
+    assert.equal(emptyClarify.json.code, 'CLARIFICATION_REQUIRED');
+
+    const { joints } = require('../motion/joint-map.json');
+    const startAngles = joints.map((j) => Number(j.initPoseDeg || 0));
+    startAngles[13] = -95; // J14 偏离
+    startAngles[20] = 10;  // J21 健康轴偏离
+    const resetRes = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId, mode: 'simulate', confirm: true, safetyConfirmed: true, startAngles
+    });
+    assert.equal(resetRes.status, 200);
+    assert.deepEqual(resetRes.json.skippedCandidateJointIds, [14, 17]);
+    assert.ok(!resetRes.json.movedJointIds.includes(14), '未澄清草稿候选轴 J14 不得参与复位');
+    assert.ok(resetRes.json.movedJointIds.includes(21), '健康轴 J21 应正常复位');
+
+    // P1: 切到 B 机再切回 A 机，/api/motion/executions 必须带回 A 机待澄清草稿 pendingFaultDrafts
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect/primary', { sessionId, robot: 'R-B' })).status, 200);
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect/primary', { sessionId, robot: 'R-A' })).status, 200);
+    const exBack = await httpJson(baseUrl, 'GET', `/api/motion/executions?sessionId=${encodeURIComponent(sessionId)}`);
+    assert.equal(exBack.status, 200);
+    assert.ok(Array.isArray(exBack.json.pendingFaultDrafts) && exBack.json.pendingFaultDrafts.some((d) => d.draftId === amb.json.draftId));
+
+    // P1 & N2: 调用 /api/motion/discard-fault-drafts 主动撤销草稿 -> 复位立即恢复 J14 且 prepare 放行
+    const disc = await httpJson(baseUrl, 'POST', '/api/motion/discard-fault-drafts', { sessionId });
+    assert.equal(disc.status, 200);
+    assert.ok(disc.json.discardedDraftIds.includes(amb.json.draftId));
+    const resetAfterDiscard = await httpJson(baseUrl, 'POST', '/api/motion/reset', {
+      sessionId, mode: 'simulate', confirm: true, safetyConfirmed: true, startAngles
+    });
+    assert.equal(resetAfterDiscard.status, 200);
+    assert.deepEqual(resetAfterDiscard.json.skippedCandidateJointIds, []);
+    assert.ok(resetAfterDiscard.json.movedJointIds.includes(14));
+
+    // P1 & N2 & 原子清除回归：在 /confirm-faults 通过 discardPendingDrafts 原子清除临时隔离与草稿
+    const ambAtomic = await httpJson(baseUrl, 'POST', '/api/motion/parse-faults', {
+      sessionId, text: '肩外展坏了', useLlm: false
+    });
+    assert.equal(ambAtomic.status, 200);
+    const atomicClear = await httpJson(baseUrl, 'POST', '/api/motion/confirm-faults', {
+      sessionId,
+      confirmedJointIds: [],
+      clearJointIds: [4],
+      clarificationResolved: false,
+      discardPendingDrafts: true,
+      discardDraftIds: [ambAtomic.json.draftId],
+      saveToFleet: false
+    });
+    assert.equal(atomicClear.status, 200);
+    const exAfterAtomic = await httpJson(baseUrl, 'GET', `/api/motion/executions?sessionId=${encodeURIComponent(sessionId)}`);
+    assert.equal(exAfterAtomic.json.pendingFaultDrafts.length, 0);
+
+    // P7: 持久化历史记录在断连或切至未登记新机（不同 host）时，/observe 必须 409 ROBOT_CHANGED 拒绝；断连后 /executions 不漏出实机记录
+    const prepOk = await httpJson(baseUrl, 'POST', '/api/motion/prepare', {
+      sessionId, testId: 'CP-HEAD-SWEEP', mode: 'remote', expectedHost: '192.0.2.201', expectedRobotId: 'R-A'
+    });
+    assert.equal(prepOk.status, 200);
+    acceptanceReport.recordExecution(DATA_ROOT, {
+      robotId: 'R-A',
+      host: '192.0.2.201',
+      record: {
+        executionId: 'exec-ra-p7',
+        testId: 'CP-HEAD-SWEEP',
+        mode: 'remote',
+        startedAt: new Date().toISOString(),
+        prepared: prepOk.json,
+        result: { stoppedSafely: true, errors: [], feedbackSource: 'ServoPositions_topic', postState: { status: 'preReady', masterId: 0 } },
+        evaluation: { verdict: 'inconclusive', triage: 'insufficient_evidence', softwareStatus: 'ok', joints: [] }
+      }
+    });
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/disconnect', { sessionId })).status, 200);
+    const obsDisc = await httpJson(baseUrl, 'POST', '/api/motion/observe', {
+      sessionId, executionId: 'exec-ra-p7', observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+    });
+    assert.equal(obsDisc.status, 409);
+    assert.equal(obsDisc.json.code, 'ROBOT_CHANGED');
+
+    // 连接到未登记台账的新机 (.250) 后仍不可补录 R-A (.201) 的持久化记录
+    assert.equal((await httpJson(baseUrl, 'POST', '/api/connect', { sessionId, host: '192.0.2.250' })).status, 200);
+    const obsUnreg = await httpJson(baseUrl, 'POST', '/api/motion/observe', {
+      sessionId, executionId: 'exec-ra-p7', observation: { physicalMotionMatchesPreview: true, directionCorrect: true }
+    });
+    assert.equal(obsUnreg.status, 409);
+    assert.equal(obsUnreg.json.code, 'ROBOT_CHANGED');
+
+    await httpJson(baseUrl, 'DELETE', '/api/fleet/robot?id=R-A');
+    await httpJson(baseUrl, 'DELETE', '/api/fleet/robot?id=R-B');
+    const histFile = path.join(DATA_ROOT, 'fleet', 'motion-history', 'R-A.json');
+    if (fs.existsSync(histFile)) fs.unlinkSync(histFile);
+  } finally {
+    await srvMod.stopServer();
+    if (prevCheck === undefined) delete process.env.ROBAN_CONNECT_CHECK;
+    else process.env.ROBAN_CONNECT_CHECK = prevCheck;
+  }
+});

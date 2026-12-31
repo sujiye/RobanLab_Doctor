@@ -283,7 +283,7 @@ class AppState(
             "resetting": False, "needsReset": False, "resetPanelOpen": False,
             "resetConfirmed": False, "resetError": None, "resetResult": None,
             "resetPlanId": None, "resetSessionId": None, "lastPostOffsetDeg": None,
-            "executions": [], "persistedExecutions": [],
+            "executions": [], "persistedExecutions": [], "executionsStale": False,
             "observing": False, "observeError": None,
             "observation": {
                 "physicalMotionMatchesPreview": None, "directionCorrect": None,

@@ -5,7 +5,9 @@ const path = require('node:path');
 const ssh = require('./ssh-run');
 const gate = require('./motion-gate');
 const safety = require('./safety');
+const { joints: JOINT_MAP } = require('../motion/joint-map.json');
 const file = path.join(__dirname, '..', 'tools', 'motion_executor.py');
+const INIT_ANGLES_22 = JOINT_MAP.map((j) => Number(j.initPoseDeg || 0));
 
 const ROS_SETUP_SNIPPET = [
   'export ROS_MASTER_URI="${ROS_MASTER_URI:-http://localhost:11311}"',
@@ -82,7 +84,8 @@ function remoteStopScript(executionId) {
     `EXEC_TOKEN='${token}'`,
     `PIDFILE='${pidFile}'`,
     `CANCELFILE='${cancelFile}'`,
-    'touch "$CANCELFILE" 2>/dev/null || true',
+    'CANCEL_MARKED=0',
+    'if touch "$CANCELFILE" 2>/dev/null; then CANCEL_MARKED=1; fi',
     'PID_FOUND=0',
     'PID_SIGNALED=0',
     'PID_EXITED=0',
@@ -133,7 +136,7 @@ function remoteStopScript(executionId) {
     'POSE_Q="$(printf \'%s\\n\' "$STATUS_RAW" | awk \'/^poseQueueSize:/{print $2; exit}\')"',
     'AFTER_MASTER="$(timeout 2 rosservice call /MediumSize/BodyHub/GetMasterID \'str: stop\' 2>/dev/null | awk \'/^data:/{print $2; exit}\')"',
     'ANGLES_RAW="$(timeout 2 rosservice call /MediumSize/BodyHub/GetJointAngle \'[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22]\' 22 2>/dev/null | head -1 || true)"',
-    'ROBAN_PID_FOUND="$PID_FOUND" ROBAN_PID_SIGNALED="$PID_SIGNALED" ROBAN_PID_EXITED="$PID_EXITED" \\',
+    'ROBAN_PID_FOUND="$PID_FOUND" ROBAN_PID_SIGNALED="$PID_SIGNALED" ROBAN_PID_EXITED="$PID_EXITED" ROBAN_CANCEL_MARKED="$CANCEL_MARKED" \\',
     'ROBAN_AFTER_STATUS="$AFTER_STATUS" ROBAN_AFTER_MASTER="$AFTER_MASTER" ROBAN_JOINT_Q="$JOINT_Q" ROBAN_POSE_Q="$POSE_Q" ROBAN_ANGLES="$ANGLES_RAW" \\',
     '"$py" - <<\'ROBAN_STOP_FMT\'',
     'import json, os, re',
@@ -152,7 +155,7 @@ function remoteStopScript(executionId) {
     '    "pidFound": os.environ.get("ROBAN_PID_FOUND") == "1",',
     '    "pidSignaled": os.environ.get("ROBAN_PID_SIGNALED") == "1",',
     '    "pidExited": os.environ.get("ROBAN_PID_EXITED") == "1",',
-    '    "cancelMarked": True,',
+    '    "cancelMarked": os.environ.get("ROBAN_CANCEL_MARKED") == "1",',
     '    "status": (os.environ.get("ROBAN_AFTER_STATUS") or "").strip() or None,',
     '    "masterId": as_int(os.environ.get("ROBAN_AFTER_MASTER")),',
     '    "jointQueueSize": as_int(os.environ.get("ROBAN_JOINT_Q")),',
@@ -165,7 +168,25 @@ function remoteStopScript(executionId) {
   ].join('\n');
 }
 
-function parseRemoteStopStdout(stdout) {
+function computeMaxInitOffsetDeg(angles, disabledJointIds = []) {
+  if (!Array.isArray(angles) || angles.length !== 22 || !angles.every((v) => Number.isFinite(v))) {
+    return null;
+  }
+  const disabledSet = new Set(
+    (Array.isArray(disabledJointIds) ? disabledJointIds : [])
+      .map((x) => Number(x))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 22)
+  );
+  let maxOff = 0;
+  for (let i = 0; i < 22; i += 1) {
+    if (disabledSet.has(i + 1)) continue;
+    const diff = Math.abs(angles[i] - INIT_ANGLES_22[i]);
+    if (diff > maxOff) maxOff = diff;
+  }
+  return Number(maxOff.toFixed(2));
+}
+
+function parseRemoteStopStdout(stdout, { disabledJointIds = [] } = {}) {
   const lines = String(stdout || '').split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i].trim();
@@ -178,27 +199,49 @@ function parseRemoteStopStdout(stdout) {
           if (typeof parsed.masterId === 'number') postState.masterId = parsed.masterId;
           if (typeof parsed.jointQueueSize === 'number') postState.jointQueueSize = parsed.jointQueueSize;
           if (typeof parsed.poseQueueSize === 'number') postState.poseQueueSize = parsed.poseQueueSize;
-          if (Array.isArray(parsed.angles) && parsed.angles.length === 22) postState.angles = parsed.angles;
+          if (Array.isArray(parsed.angles) && parsed.angles.length === 22 && parsed.angles.every((v) => Number.isFinite(v))) {
+            postState.angles = parsed.angles;
+            const maxOff = computeMaxInitOffsetDeg(parsed.angles, disabledJointIds);
+            if (maxOff !== null) postState.maxInitOffsetDeg = maxOff;
+          }
+          const pidFound = Boolean(parsed.pidFound);
+          const pidSignaled = Boolean(parsed.pidSignaled);
+          const pidExited = Boolean(parsed.pidExited);
+          const cancelMarked = Boolean(parsed.cancelMarked);
           const hasState = postState.status !== undefined || postState.masterId !== undefined;
-          const released = postState.masterId === 0 && postState.status === 'preReady';
+          const bodyhubReleased = postState.masterId === 0 && postState.status === 'preReady';
+          const executorStopped = !pidFound || pidExited;
+          const stopEvidenceConfirmed = pidExited || cancelMarked;
+          let controlReleased = null;
+          if (hasState) {
+            if (!bodyhubReleased) {
+              controlReleased = false;
+            } else if (executorStopped && stopEvidenceConfirmed) {
+              controlReleased = true;
+            } else {
+              // BodyHub 暂显示空闲，但执行器未确认退出或未写入取消标记，保留未知态要求现场核对
+              controlReleased = null;
+            }
+          }
           return {
             ok: true,
-            pidFound: Boolean(parsed.pidFound),
-            pidSignaled: Boolean(parsed.pidSignaled),
-            pidExited: Boolean(parsed.pidExited),
-            cancelMarked: Boolean(parsed.cancelMarked),
+            pidFound,
+            pidSignaled,
+            pidExited,
+            cancelMarked,
+            executorStopped,
             hasState,
-            controlReleased: hasState ? released : null,
+            controlReleased,
             postState
           };
         }
       } catch (_) { /* ignore */ }
     }
   }
-  return { ok: false, pidFound: false, pidSignaled: false, pidExited: false, cancelMarked: false, hasState: false, controlReleased: null, postState: {} };
+  return { ok: false, pidFound: false, pidSignaled: false, pidExited: false, cancelMarked: false, executorStopped: false, hasState: false, controlReleased: null, postState: {} };
 }
 
-async function stopRemote(ctx, { executionId, timeoutMs = 10000 } = {}) {
+async function stopRemote(ctx, { executionId, disabledJointIds = [], timeoutMs = 10000 } = {}) {
   const stopAc = new AbortController();
   const timer = setTimeout(() => {
     try { stopAc.abort(); } catch (_) { /* ignore */ }
@@ -210,7 +253,7 @@ async function stopRemote(ctx, { executionId, timeoutMs = 10000 } = {}) {
       timeoutMs,
       signal: stopAc.signal
     });
-    const parsed = parseRemoteStopStdout(res && res.stdout);
+    const parsed = parseRemoteStopStdout(res && res.stdout, { disabledJointIds });
     return { ...parsed, exitCode: res ? res.code : null };
   } catch (err) {
     return {
@@ -219,6 +262,7 @@ async function stopRemote(ctx, { executionId, timeoutMs = 10000 } = {}) {
       pidSignaled: false,
       pidExited: false,
       cancelMarked: false,
+      executorStopped: false,
       hasState: false,
       controlReleased: null,
       postState: {},
@@ -318,13 +362,39 @@ function deriveCancelMetadata(output, { remote, aborted = false } = {}) {
  * - 当运行中 abortSignal 触发时，通过独立旁路 SSH 写入取消标记 + 精准 PID 查杀 + 二次主控核验 StateJump(98, stop/reset)；
  * - 无论主 SSH 正常返回、非零退出（如 137）还是抛错，都必须等待并合并旁路停机结果后再返回释放运动锁（P1-3）。
  */
-async function runRemoteWithTrueStop(ctx, { script, executionId, timeoutMs, signal }) {
+const PRE_LAUNCH_SSH_ERR_RE = /could not resolve|connection refused|permission denied|host key verification|no route to host|network is unreachable|authentication fail|publickey/i;
+const MID_RUN_DROP_RE = /timeout|timed out|broken pipe|connection reset|connection.*closed|reset by peer|client_loop|eof|disconnect|stream/i;
+
+function shouldTriggerDisconnectStopForError(err, startedAt) {
+  if (!err || err.code === 'ABORTED') return false;
+  if (['ENOENT', 'ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err.code)) return false;
+  if (err.exitCode === 255 || err.code === 255) return false;
+  const msg = String(err.message || '');
+  if (PRE_LAUNCH_SSH_ERR_RE.test(msg)) return false;
+  if (['TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ERR_STREAM_DESTROYED'].includes(err.code)) return true;
+  if (MID_RUN_DROP_RE.test(msg)) return true;
+  return Date.now() - startedAt >= 150;
+}
+
+function shouldTriggerDisconnectStopForResult(res) {
+  if (!res || res.code === 0) return false;
+  const stderr = String(res.stderr || '');
+  if (res.code === 255) {
+    if (PRE_LAUNCH_SSH_ERR_RE.test(stderr)) return false;
+    return MID_RUN_DROP_RE.test(stderr);
+  }
+  return true;
+}
+
+async function runRemoteWithTrueStop(ctx, { script, executionId, disabledJointIds = [], timeoutMs, signal }) {
   if (signal && signal.aborted) {
     return { preAborted: true, res: null, stopOutcome: null };
   }
   const innerAc = new AbortController();
   const stopTimeoutMs = Number.isFinite(ctx.remoteStopTimeoutMs) ? ctx.remoteStopTimeoutMs : 10000;
+  const disconnectStopTimeoutMs = Math.min(stopTimeoutMs, 8000);
   const graceMs = Number.isFinite(ctx.remoteStopGraceMs) ? ctx.remoteStopGraceMs : 500;
+  const startedAt = Date.now();
   let stopPromise = null;
   let stopOutcome = null;
   let graceTimer = null;
@@ -340,7 +410,7 @@ async function runRemoteWithTrueStop(ctx, { script, executionId, timeoutMs, sign
   const triggerRemoteStop = () => {
     if (stopPromise) return;
     hardTimer = setTimeout(abortPrimary, stopTimeoutMs + graceMs + 300);
-    stopPromise = stopRemote(ctx, { executionId, timeoutMs: stopTimeoutMs })
+    stopPromise = stopRemote(ctx, { executionId, disabledJointIds, timeoutMs: stopTimeoutMs })
       .then((res) => {
         stopOutcome = res;
         if (!primaryDone) {
@@ -372,12 +442,20 @@ async function runRemoteWithTrueStop(ctx, { script, executionId, timeoutMs, sign
     primaryDone = true;
     if (stopPromise) {
       try { stopOutcome = await stopPromise; } catch (_) { /* ignore */ }
+    } else if (executionId && shouldTriggerDisconnectStopForResult(res)) {
+      try {
+        stopOutcome = await stopRemote(ctx, { executionId, disabledJointIds, timeoutMs: disconnectStopTimeoutMs });
+      } catch (_) { /* ignore */ }
     }
     return { preAborted: false, res, stopOutcome };
   } catch (err) {
     primaryDone = true;
     if (stopPromise) {
       try { stopOutcome = await stopPromise; } catch (_) { /* ignore */ }
+    } else if (executionId && shouldTriggerDisconnectStopForError(err, startedAt)) {
+      try {
+        stopOutcome = await stopRemote(ctx, { executionId, disabledJointIds, timeoutMs: disconnectStopTimeoutMs });
+      } catch (_) { /* ignore */ }
     }
     err.remoteStopOutcome = stopOutcome;
     throw err;
@@ -405,11 +483,25 @@ function buildAbortedRemoteResult(stopOutcome) {
         feedbackSource: null
       };
     }
+    if (stopOutcome.controlReleased === false) {
+      return {
+        errors: ['CANCELLED', 'CONTROL_NOT_RELEASED'],
+        cancelled: true,
+        cancelState: stopOutcome.executorStopped ? 'executor_stopped' : 'stop_unconfirmed_check_on_site',
+        controlReleased: false,
+        stoppedSafely: false,
+        preflight: {},
+        postState: stopOutcome.postState,
+        feedbackSeries: [],
+        targetSeries: [],
+        feedbackSource: null
+      };
+    }
     return {
-      errors: ['CANCELLED', 'CONTROL_NOT_RELEASED'],
+      errors: ['CANCELLED', 'REMOTE_STOP_REQUIRES_SITE_CHECK'],
       cancelled: true,
-      cancelState: 'executor_stopped',
-      controlReleased: false,
+      cancelState: 'stop_unconfirmed_check_on_site',
+      controlReleased: null,
       stoppedSafely: false,
       preflight: {},
       postState: stopOutcome.postState,
@@ -432,6 +524,117 @@ function buildAbortedRemoteResult(stopOutcome) {
   };
 }
 
+function buildUnknownRemoteResult(stopOutcome) {
+  if (stopOutcome && stopOutcome.ok && stopOutcome.hasState) {
+    if (stopOutcome.controlReleased === true) {
+      return {
+        errors: ['REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE'],
+        cancelled: false,
+        cancelState: 'control_released',
+        controlReleased: true,
+        stoppedSafely: true,
+        preflight: {},
+        postState: stopOutcome.postState,
+        feedbackSeries: [],
+        targetSeries: [],
+        feedbackSource: null
+      };
+    }
+    if (stopOutcome.controlReleased === false) {
+      return {
+        errors: ['REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE', 'CONTROL_NOT_RELEASED'],
+        cancelled: false,
+        cancelState: stopOutcome.executorStopped ? 'executor_stopped' : 'stop_unconfirmed_check_on_site',
+        controlReleased: false,
+        stoppedSafely: false,
+        preflight: {},
+        postState: stopOutcome.postState,
+        feedbackSeries: [],
+        targetSeries: [],
+        feedbackSource: null
+      };
+    }
+    return {
+      errors: ['REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE'],
+      cancelled: false,
+      cancelState: 'stop_unconfirmed_check_on_site',
+      controlReleased: null,
+      stoppedSafely: false,
+      preflight: {},
+      postState: stopOutcome.postState,
+      feedbackSeries: [],
+      targetSeries: [],
+      feedbackSource: null
+    };
+  }
+  return {
+    errors: ['REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE'],
+    cancelled: false,
+    cancelState: 'stop_unconfirmed_check_on_site',
+    controlReleased: null,
+    stoppedSafely: false,
+    preflight: {},
+    postState: {},
+    feedbackSeries: [],
+    targetSeries: [],
+    feedbackSource: null
+  };
+}
+
+function mergeMainAndBypassOutcome(output, stopOutcome, { remote, aborted = false } = {}) {
+  const meta = deriveCancelMetadata(output, { remote, aborted });
+  if (!remote || !stopOutcome || !stopOutcome.ok) {
+    return { ...output, ...meta };
+  }
+  const mergedPost = {
+    ...(output.postState && typeof output.postState === 'object' ? output.postState : {}),
+    ...(stopOutcome.postState && typeof stopOutcome.postState === 'object' ? stopOutcome.postState : {})
+  };
+  if (meta.controlReleased === true && output.stoppedSafely === true) {
+    if (mergedPost.maxInitOffsetDeg !== undefined && !(output.postState && output.postState.maxInitOffsetDeg !== undefined)) {
+      return { ...output, postState: mergedPost, ...meta };
+    }
+    return { ...output, ...meta };
+  }
+  // 主通道未确认释放，但旁路已取得可靠停机/释放证据时合并之（保持 N3 严格判据）
+  if (stopOutcome.hasState && stopOutcome.controlReleased === true) {
+    const isCancelled = Boolean(meta.cancelled || aborted);
+    return {
+      ...output,
+      postState: mergedPost,
+      stoppedSafely: true,
+      cancelled: isCancelled,
+      cancelState: isCancelled ? 'control_released' : meta.cancelState,
+      controlReleased: true
+    };
+  }
+  if (stopOutcome.hasState && stopOutcome.controlReleased === false) {
+    return {
+      ...output,
+      postState: mergedPost,
+      stoppedSafely: false,
+      cancelled: Boolean(meta.cancelled || aborted),
+      cancelState: stopOutcome.executorStopped ? 'executor_stopped' : 'stop_unconfirmed_check_on_site',
+      controlReleased: false
+    };
+  }
+  if (stopOutcome.hasState && stopOutcome.executorStopped === false && stopOutcome.controlReleased === null) {
+    return {
+      ...output,
+      postState: mergedPost,
+      stoppedSafely: false,
+      cancelled: Boolean(meta.cancelled || aborted),
+      cancelState: 'stop_unconfirmed_check_on_site',
+      controlReleased: null
+    };
+  }
+  return {
+    ...output,
+    ...(stopOutcome.hasState ? { postState: mergedPost } : {}),
+    ...meta
+  };
+}
+
 async function run(ctx, input) {
   const { plan } = gate.run(ctx, input);
   if (input.debug === true) plan.debug = true;
@@ -448,6 +651,7 @@ async function run(ctx, input) {
       const outcome = await runRemoteWithTrueStop(ctx, {
         script: remoteScript(plan),
         executionId: plan.executionId,
+        disabledJointIds: disabled,
         timeoutMs: (plan.timeoutSec + 15) * 1000,
         signal: abortSignal
       });
@@ -471,8 +675,11 @@ async function run(ctx, input) {
       res = await (ctx.simulateMotion || simulate)(plan, input.approval.fault, { signal: abortSignal });
     }
     if (res.code !== 0) {
-      if (remote && (Boolean(abortSignal && abortSignal.aborted) || stopOutcome)) {
+      if (remote && Boolean(abortSignal && abortSignal.aborted)) {
         return buildAbortedRemoteResult(stopOutcome);
+      }
+      if (remote && stopOutcome) {
+        return buildUnknownRemoteResult(stopOutcome);
       }
       throw Error('EXECUTOR_FAILED');
     }
@@ -480,15 +687,17 @@ async function run(ctx, input) {
     try {
       output = JSON.parse(res.stdout);
     } catch (parseErr) {
-      if (remote && (Boolean(abortSignal && abortSignal.aborted) || stopOutcome)) {
+      if (remote && Boolean(abortSignal && abortSignal.aborted)) {
         return buildAbortedRemoteResult(stopOutcome);
+      }
+      if (remote && stopOutcome) {
+        return buildUnknownRemoteResult(stopOutcome);
       }
       throw parseErr;
     }
     if (!Array.isArray(output.errors) || !Array.isArray(output.feedbackSeries) ||
         !Array.isArray(output.targetSeries)) throw Error('INVALID_EXECUTOR_RESPONSE');
-    const meta = deriveCancelMetadata(output, { remote, aborted: Boolean(abortSignal && abortSignal.aborted) });
-    return { ...output, ...meta };
+    return mergeMainAndBypassOutcome(output, stopOutcome, { remote, aborted: Boolean(abortSignal && abortSignal.aborted) });
   } catch (err) {
     if (err && err.code === 'ABORTED') {
       if (!remote) {
@@ -507,11 +716,17 @@ async function run(ctx, input) {
       }
       return buildAbortedRemoteResult(err.remoteStopOutcome);
     }
+    if (remote && Boolean(abortSignal && abortSignal.aborted)) {
+      return buildAbortedRemoteResult(err && err.remoteStopOutcome);
+    }
+    if (remote) {
+      return buildUnknownRemoteResult(err && err.remoteStopOutcome);
+    }
     return {
-      errors: [remote ? 'REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE' : err.message],
+      errors: [err.message],
       cancelled: false,
-      cancelState: remote ? 'stop_unconfirmed_check_on_site' : null,
-      controlReleased: remote ? null : false,
+      cancelState: null,
+      controlReleased: false,
       stoppedSafely: false,
       preflight: {},
       postState: {},
@@ -570,6 +785,7 @@ async function runReset(ctx, input = {}) {
       const outcome = await runRemoteWithTrueStop(ctx, {
         script: remoteResetScript(plan),
         executionId,
+        disabledJointIds: disabled,
         timeoutMs: 110 * 1000,
         signal: abortSignal
       });
@@ -596,8 +812,11 @@ async function runReset(ctx, input = {}) {
       res = await (ctx.simulateReset || simulateReset)(plan, { signal: abortSignal, timeoutMs: 25000 });
     }
     if (res.code !== 0) {
-      if (remote && (Boolean(abortSignal && abortSignal.aborted) || stopOutcome)) {
+      if (remote && Boolean(abortSignal && abortSignal.aborted)) {
         return { executionId, testId: 'MOTION-RESET', movedJointIds: [], alreadyAtInit: false, ...buildAbortedRemoteResult(stopOutcome) };
+      }
+      if (remote && stopOutcome) {
+        return { executionId, testId: 'MOTION-RESET', movedJointIds: [], alreadyAtInit: false, ...buildUnknownRemoteResult(stopOutcome) };
       }
       throw Error('RESET_EXECUTOR_FAILED');
     }
@@ -605,14 +824,16 @@ async function runReset(ctx, input = {}) {
     try {
       output = JSON.parse(res.stdout);
     } catch (parseErr) {
-      if (remote && (Boolean(abortSignal && abortSignal.aborted) || stopOutcome)) {
+      if (remote && Boolean(abortSignal && abortSignal.aborted)) {
         return { executionId, testId: 'MOTION-RESET', movedJointIds: [], alreadyAtInit: false, ...buildAbortedRemoteResult(stopOutcome) };
+      }
+      if (remote && stopOutcome) {
+        return { executionId, testId: 'MOTION-RESET', movedJointIds: [], alreadyAtInit: false, ...buildUnknownRemoteResult(stopOutcome) };
       }
       throw parseErr;
     }
     if (!Array.isArray(output.errors)) throw Error('INVALID_EXECUTOR_RESPONSE');
-    const meta = deriveCancelMetadata(output, { remote, aborted: Boolean(abortSignal && abortSignal.aborted) });
-    return { ...output, ...meta };
+    return mergeMainAndBypassOutcome(output, stopOutcome, { remote, aborted: Boolean(abortSignal && abortSignal.aborted) });
   } catch (err) {
     if (err && err.code === 'ABORTED') {
       if (!remote) {
@@ -640,13 +861,31 @@ async function runReset(ctx, input = {}) {
         ...buildAbortedRemoteResult(err.remoteStopOutcome)
       };
     }
+    if (remote && Boolean(abortSignal && abortSignal.aborted)) {
+      return {
+        executionId,
+        testId: 'MOTION-RESET',
+        movedJointIds: [],
+        alreadyAtInit: false,
+        ...buildAbortedRemoteResult(err && err.remoteStopOutcome)
+      };
+    }
+    if (remote) {
+      return {
+        executionId,
+        testId: 'MOTION-RESET',
+        movedJointIds: [],
+        alreadyAtInit: false,
+        ...buildUnknownRemoteResult(err && err.remoteStopOutcome)
+      };
+    }
     return {
       executionId,
       testId: 'MOTION-RESET',
-      errors: [remote ? 'REMOTE_RESULT_UNKNOWN_CHECK_STOP_ON_SITE' : err.message],
+      errors: [err.message],
       cancelled: false,
-      cancelState: remote ? 'stop_unconfirmed_check_on_site' : null,
-      controlReleased: remote ? null : false,
+      cancelState: null,
+      controlReleased: false,
       stoppedSafely: false,
       movedJointIds: [],
       alreadyAtInit: false,

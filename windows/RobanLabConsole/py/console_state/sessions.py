@@ -90,8 +90,15 @@ class SessionsMixin:
             self.s["activeSessionID"] = self.s["sessions"][0]["id"] if self.s["sessions"] else None
         if not self.s["sessions"]:
             self.create_session()
-        elif was_active and hasattr(self, "_on_motion_device_changed"):
-            self._on_motion_device_changed(same_robot=False)
+        elif was_active:
+            if hasattr(self, "_on_primary_robot_changed"):
+                nxt_sess = self.active_session()
+                nxt_sid = nxt_sess.get("id") if isinstance(nxt_sess, dict) else None
+                nxt_key = self._session_robot_key(nxt_sess.get("robot")) if (isinstance(nxt_sess, dict) and hasattr(self, "_session_robot_key")) else ""
+                if nxt_sid:
+                    self._on_primary_robot_changed(nxt_sid, "__prev__", nxt_key)
+            elif hasattr(self, "_on_motion_device_changed"):
+                self._on_motion_device_changed(same_robot=False)
         self.notify()
 
     @Slot(str, str)

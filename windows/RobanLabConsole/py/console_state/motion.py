@@ -382,6 +382,7 @@ class MotionMixin:
 
         executions = None
         persisted = None
+        pending_drafts = None
         sess_ld = self.active_session() if hasattr(self, "active_session") else None
         local_sid_ld = sess_ld["id"] if isinstance(sess_ld, dict) and sess_ld.get("id") else None
         robot_key_ld = self._session_robot_key(sess_ld.get("robot") if isinstance(sess_ld, dict) else None)
@@ -392,6 +393,8 @@ class MotionMixin:
                 if isinstance(ex, dict):
                     executions = slim_motion_execution_list(ex.get("executions") or [])
                     persisted = slim_motion_execution_list(ex.get("persistedExecutions") or [])
+                    if isinstance(ex.get("pendingFaultDrafts"), list):
+                        pending_drafts = ex.get("pendingFaultDrafts")
         except Exception:
             pass
 
@@ -406,6 +409,9 @@ class MotionMixin:
                     m["executions"] = executions
                 if persisted is not None:
                     m["persistedExecutions"] = persisted
+                m["executionsStale"] = False
+                if pending_drafts is not None:
+                    self._restore_pending_fault_drafts(m, pending_drafts)
             cases = registry.get("cases") or []
             cur_id = m.get("selectedCaseId")
             plan = m.get("plan") if isinstance(m.get("plan"), dict) else {}
@@ -438,11 +444,19 @@ class MotionMixin:
                     m["prepareError"] = None
                     m["casePreview"] = None
                     m["preview"] = None
+                    m["runConfirmed"] = False
                     m["approval"] = self._empty_motion()["approval"]
+            need_case_load = bool(m.get("selectedCaseId") and (selection_changed or m.get("casePreview") is None or m.get("preview") is None))
+            cgen = None
+            if need_case_load:
+                self._motion_case_gen = getattr(self, "_motion_case_gen", 0) + 1
+                cgen = self._motion_case_gen
+                m["caseLoading"] = True
+                m["previewStale"] = False
             self.notify()
-            if m.get("selectedCaseId") and (selection_changed or m.get("casePreview") is None):
+            if need_case_load:
                 test_id = m["selectedCaseId"]
-                self.bg(lambda tid=test_id: self._load_motion_case_sync(tid))
+                self.bg(lambda tid=test_id, g=cgen: self._load_motion_case_sync(tid, case_gen=g))
 
         self.ui(apply)
 
@@ -868,12 +882,87 @@ class MotionMixin:
         self._motion_pending_draft_ids = []
         self._motion_pending_drafts = {}
 
+    def _restore_pending_fault_drafts(self, m, pending_drafts):
+        """切回已有待澄清草稿的设备时，从服务端恢复本地草稿索引与界面提示，避免失联死锁。"""
+        if not isinstance(pending_drafts, list):
+            return
+        valid = [d for d in pending_drafts if isinstance(d, dict) and d.get("draftId")]
+        if not valid:
+            return
+        pend = list(getattr(self, "_motion_pending_draft_ids", None) or [])
+        meta_map = dict(getattr(self, "_motion_pending_drafts", None) or {})
+        latest_unclarified = None
+        for d in valid:
+            did = str(d.get("draftId") or "").strip()
+            if not did:
+                continue
+            if did not in pend:
+                pend.append(did)
+            meta_map[did] = {
+                "draftId": did,
+                "needsClarification": bool(d.get("needsClarification")),
+                "candidateIds": self._draft_candidate_ids(d),
+                "candidateGroups": self._draft_candidate_groups(d),
+            }
+            if d.get("needsClarification") is True:
+                latest_unclarified = d
+        self._motion_pending_draft_ids = pend[-20:]
+        self._motion_pending_drafts = {k: meta_map[k] for k in self._motion_pending_draft_ids if k in meta_map}
+        if m.get("faultDraft") is None:
+            m["faultDraft"] = latest_unclarified or valid[-1]
+
+    def _collect_local_draft_ids(self, m=None):
+        mod = m if isinstance(m, dict) else self._motion()
+        ids = []
+        for x in (getattr(self, "_motion_pending_draft_ids", None) or []):
+            s = str(x or "").strip()
+            if s and s not in ids:
+                ids.append(s)
+        cur_d = mod.get("faultDraft")
+        if isinstance(cur_d, dict) and cur_d.get("draftId"):
+            s = str(cur_d.get("draftId") or "").strip()
+            if s and s not in ids:
+                ids.append(s)
+        return ids
+
+    def _discard_motion_fault_drafts_async(self, local_sid, robot_key, draft_ids=None):
+        """主动撤销当前设备在服务端的指定未澄清草稿（传 draftIds 快照防止误删后续新解析草稿）。"""
+        if not local_sid:
+            return
+        ids_snap = [str(x or "").strip() for x in (draft_ids or []) if str(x or "").strip()]
+
+        def work():
+            try:
+                cur_sess = self.active_session() if hasattr(self, "active_session") else None
+                cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
+                if self.s.get("activeSessionID") != local_sid or self._session_robot_key(cur_robot) != robot_key:
+                    return
+                sid = self._ensure_server_session_ready(local_sid)
+                if not sid:
+                    return
+                cur_sess2 = self.active_session() if hasattr(self, "active_session") else None
+                cur_robot2 = cur_sess2.get("robot") if isinstance(cur_sess2, dict) else None
+                if self.s.get("activeSessionID") != local_sid or self._session_robot_key(cur_robot2) != robot_key:
+                    return
+                payload = {"sessionId": sid}
+                if ids_snap:
+                    payload["draftIds"] = ids_snap
+                self.api.post("/api/motion/discard-fault-drafts", payload, timeout=15)
+            except Exception:
+                pass
+
+        try:
+            self.bg(work)
+        except Exception:
+            pass
+
     def _on_motion_device_changed(self, same_robot=False):
         """切换会话、删会话、同会话切换机器人或断连时统一刷新运动页设备上下文。"""
         m = self._motion()
-        self._clear_stale_motion_draft()
         self._invalidate_prepared(m)
         if not same_robot:
+            self._clear_stale_motion_draft()
+            m["faultText"] = ""
             m["selectedJoints"] = self._fleet_joints_for_active_robot()
             m["saveToFleet"] = False
             m["plan"] = None
@@ -887,6 +976,7 @@ class MotionMixin:
             m["observation"] = _empty_obs()
             m["executions"] = []
             m["persistedExecutions"] = []
+            m["executionsStale"] = True
             m["executeError"] = None
             m["cancelState"] = None
             m["observeError"] = None
@@ -907,20 +997,57 @@ class MotionMixin:
         bag = getattr(self, "_motion_cancelled_plans", None)
         return isinstance(bag, list) and plan_id in bag
 
+    def _refresh_motion_for_active_robot_sync(self):
+        sess = self.active_session() if hasattr(self, "active_session") else None
+        local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
+        robot_key = self._session_robot_key(sess.get("robot") if isinstance(sess, dict) else None)
+        if not local_sid:
+            return
+        try:
+            sid = self._ensure_server_session_ready(local_sid)
+            if not sid:
+                return
+            ex = self.api.get("/api/motion/executions", {"sessionId": sid}, timeout=15)
+            if not isinstance(ex, dict):
+                return
+            executions = slim_motion_execution_list(ex.get("executions") or [])
+            persisted = slim_motion_execution_list(ex.get("persistedExecutions") or [])
+            pending_drafts = ex.get("pendingFaultDrafts") if isinstance(ex.get("pendingFaultDrafts"), list) else []
+
+            def apply(ex_list=executions, pers_list=persisted, pd=pending_drafts):
+                cur_sess = self.active_session() if hasattr(self, "active_session") else None
+                cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
+                if self.s.get("activeSessionID") != local_sid or self._session_robot_key(cur_robot) != robot_key:
+                    return
+                m = self._motion()
+                m["executions"] = ex_list
+                m["persistedExecutions"] = pers_list
+                m["executionsStale"] = False
+                self._restore_pending_fault_drafts(m, pd)
+                self.notify()
+
+            self.ui(apply)
+        except Exception:
+            pass
+
     def _refresh_motion_executions_async(self, sid, local_sid, robot_key):
-        """后台刷新历史记录，不阻塞执行解锁，失败时保留现有记录不清空。"""
-        if not sid:
+        """后台刷新历史记录与当前设备未澄清草稿，不阻塞执行解锁，失败时保留现有记录不清空。"""
+        if not sid and not local_sid:
             return
 
         def work():
             try:
-                ex = self.api.get("/api/motion/executions", {"sessionId": sid}, timeout=15)
+                eff_sid = sid or (self._ensure_server_session_ready(local_sid) if local_sid else None)
+                if not eff_sid:
+                    return
+                ex = self.api.get("/api/motion/executions", {"sessionId": eff_sid}, timeout=15)
                 if not isinstance(ex, dict):
                     return
                 executions = slim_motion_execution_list(ex.get("executions") or [])
                 persisted = slim_motion_execution_list(ex.get("persistedExecutions") or [])
+                pending_drafts = ex.get("pendingFaultDrafts") if isinstance(ex.get("pendingFaultDrafts"), list) else []
 
-                def apply(ex_list=executions, pers_list=persisted):
+                def apply(ex_list=executions, pers_list=persisted, pd=pending_drafts):
                     cur_sess = self.active_session() if hasattr(self, "active_session") else None
                     cur_robot = cur_sess.get("robot") if isinstance(cur_sess, dict) else None
                     if self.s.get("activeSessionID") != local_sid or self._session_robot_key(cur_robot) != robot_key:
@@ -928,6 +1055,8 @@ class MotionMixin:
                     m = self._motion()
                     m["executions"] = ex_list
                     m["persistedExecutions"] = pers_list
+                    m["executionsStale"] = False
+                    self._restore_pending_fault_drafts(m, pd)
                     self.notify()
 
                 self.ui(apply)
@@ -1212,8 +1341,17 @@ class MotionMixin:
             nv = str(value or "")
             m[key] = nv
             if key == "faultText" and not nv.strip():
+                draft_ids_snap = self._collect_local_draft_ids(m)
+                had_draft = bool(m.get("faultDraft") is not None or draft_ids_snap)
                 m["faultDraft"] = None
                 m["faultError"] = None
+                self._motion_pending_draft_ids = []
+                self._motion_pending_drafts = {}
+                if had_draft:
+                    sess_ft = self.active_session() if hasattr(self, "active_session") else None
+                    local_sid_ft = sess_ft["id"] if isinstance(sess_ft, dict) and sess_ft.get("id") else None
+                    robot_key_ft = self._session_robot_key(sess_ft.get("robot") if isinstance(sess_ft, dict) else None)
+                    self._discard_motion_fault_drafts_async(local_sid_ft, robot_key_ft, draft_ids=draft_ids_snap)
         elif key == "runConfirmed":
             m["runConfirmed"] = bool(value)
         elif key == "resetConfirmed":
@@ -1361,7 +1499,8 @@ class MotionMixin:
                 "candidateIds": self._draft_candidate_ids(draft),
                 "candidateGroups": self._draft_candidate_groups(draft),
             }
-        # 仅将用户已逐组核对完成或无歧义的本地草稿列入本次待解决清单；缺少有效候选组的待澄清草稿禁止自动消解
+        # 仅将用户已逐组核对完成或无歧义的本地草稿列入本次待解决清单；
+        # 若草稿无候选组（如“电机咔咔响”仅 unmatched），允许在用户显式点击确认后一并消解。
         resolved_local_ids = []
         for did in pending_draft_ids:
             meta = pending_meta.get(did) if isinstance(pending_meta.get(did), dict) else {}
@@ -1370,7 +1509,7 @@ class MotionMixin:
                 if not isinstance(groups, list):
                     cands = meta.get("candidateIds") or []
                     groups = [cands] if cands else []
-                if not groups or not self._draft_groups_satisfied(groups, joints_set):
+                if groups and not self._draft_groups_satisfied(groups, joints_set):
                     continue
             resolved_local_ids.append(did)
         save_to_fleet = m.get("saveToFleet") is True
@@ -1564,12 +1703,21 @@ class MotionMixin:
             int(x) for x in (conf.get("effectiveDisabledJointIds") or []) + (m.get("selectedJoints") or [])
             if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
         ))
+        draft_ids_snap = self._collect_local_draft_ids(m)
+        had_pending_draft = bool(m.get("faultDraft") is not None or draft_ids_snap)
         if not connected_robot and not all_current:
             m["confirmation"] = None
             m["selectedJoints"] = []
+            m["faultText"] = ""
+            m["faultDraft"] = None
+            m["faultError"] = None
+            self._motion_pending_draft_ids = []
+            self._motion_pending_drafts = {}
             m["plan"] = None
             self._invalidate_prepared(m)
             self.notify()
+            if had_pending_draft and local_sid:
+                self._discard_motion_fault_drafts_async(local_sid, robot_key, draft_ids=draft_ids_snap)
             return
         self._motion_fault_op_gen = getattr(self, "_motion_fault_op_gen", 0) + 1
         op_gen = self._motion_fault_op_gen
@@ -1610,8 +1758,22 @@ class MotionMixin:
                     self.ui(finish_unlock)
                     return
 
+                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
+                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
+                    self.ui(finish_unlock)
+                    return
+
                 clearing = sorted(set(all_current) - fleet_fixed)
                 if not clearing:
+                    if sid and had_pending_draft:
+                        disc_body = {"sessionId": sid}
+                        if draft_ids_snap:
+                            disc_body["draftIds"] = draft_ids_snap
+                        try:
+                            self.api.post("/api/motion/discard-fault-drafts", disc_body, timeout=15)
+                        except Exception:
+                            pass
+
                     def apply_keep(fixed=sorted(fleet_fixed), robots=refreshed_robots):
                         if op_gen == getattr(self, "_motion_fault_op_gen", 0):
                             m["confirming"] = False
@@ -1622,25 +1784,32 @@ class MotionMixin:
                             self.s["fleetRobots"] = robots
                         m["confirmation"] = None
                         m["selectedJoints"] = fixed
+                        m["faultText"] = ""
+                        m["faultDraft"] = None
+                        m["faultError"] = None
+                        self._motion_pending_draft_ids = []
+                        self._motion_pending_drafts = {}
                         m["plan"] = None
                         self._invalidate_prepared(m)
                         self.notify()
                         if fixed:
                             self.toast("已保留台账固有故障关节", "未解除：" + ", ".join(f"J{j}" for j in fixed), "info")
+                        else:
+                            self.toast("已清除本次隔离与故障草稿", "", "info")
                     self.ui(apply_keep)
                     return
 
-                sid = self._ensure_server_session_ready(local_sid) if local_sid else None
-                if not self._is_fault_op_current(local_sid, robot_key, op_gen):
-                    self.ui(finish_unlock)
-                    return
-                res = self.api.post("/api/motion/confirm-faults", {
+                confirm_clear_body = {
                     "sessionId": sid,
                     "confirmedJointIds": sorted(fleet_fixed),
                     "clearJointIds": clearing,
                     "clarificationResolved": False,
+                    "discardPendingDrafts": True,
                     "saveToFleet": False,
-                }, timeout=60)
+                }
+                if draft_ids_snap:
+                    confirm_clear_body["discardDraftIds"] = draft_ids_snap
+                res = self.api.post("/api/motion/confirm-faults", confirm_clear_body, timeout=60)
                 eff = sorted(set(
                     int(x) for x in ((res.get("effectiveDisabledJointIds") if isinstance(res, dict) else None) or [])
                     if not isinstance(x, bool) and str(x).isdigit() and 1 <= int(x) <= 22
@@ -1656,7 +1825,9 @@ class MotionMixin:
                         self.s["fleetRobots"] = robots
                     m["confirmation"] = resp
                     m["selectedJoints"] = kept
+                    m["faultText"] = ""
                     m["faultDraft"] = None
+                    m["faultError"] = None
                     self._motion_pending_draft_ids = []
                     self._motion_pending_drafts = {}
                     m["plan"] = None
@@ -1944,6 +2115,7 @@ class MotionMixin:
             m["cancelState"] = res_block.get("cancelState")
             m["observation"] = _empty_obs()
             if is_remote_rec:
+                m["resetResult"] = None
                 m["lastPostOffsetDeg"] = post_offset
                 need_reset = bool(
                     res_block.get("cancelled")
@@ -2005,6 +2177,9 @@ class MotionMixin:
             self.toast("请先选择动作", "", "warn")
             return
         mode = "remote" if m.get("mode") == "remote" else "simulate"
+        if mode == "remote" and self.s.get("connectBusy"):
+            self.toast("正在连接或切换机器人", "请等待连接完成后再运行", "warn")
+            return
         params, param_error = self._validate_motion_params(m, mode)
         if param_error:
             m["prepareError"] = param_error
@@ -2021,6 +2196,16 @@ class MotionMixin:
             has_robot = bool(sess and (sess.get("robot") or sess.get("robots")))
             if not has_robot:
                 self.toast("尚未连接机器人", "请先点击「连接机器人」完成连接后再运行实机测试", "warn")
+                return
+            cur_prev = m.get("preview")
+            cp_now = m.get("casePreview") if isinstance(m.get("casePreview"), dict) else {}
+            cp_tid = (cp_now.get("testCase") or {}).get("testId") if isinstance(cp_now.get("testCase"), dict) else None
+            has_valid_preview = (
+                (isinstance(cur_prev, dict) and cur_prev.get("caseId") == test_id)
+                or (cp_tid == test_id)
+            )
+            if not has_valid_preview:
+                self.toast("正在更新 3D 预演", "请等当前动作预演加载完成后再运行", "warn")
                 return
             if m.get("runConfirmed") is not True:
                 self.toast("请先勾选运行前安全确认", "", "warn")
@@ -2043,6 +2228,10 @@ class MotionMixin:
         m["cancelState"] = None
         m["record"] = None
         m["runConfirmed"] = False
+        m["resetConfirmed"] = False
+        if mode == "remote":
+            m["resetResult"] = None
+            m["resetError"] = None
         m["approval"] = _empty_approval()
         self.notify()
 
@@ -2056,6 +2245,12 @@ class MotionMixin:
                     "mode": mode,
                     "disabledJointIds": joints_snap,
                 }
+                if mode == "remote" and isinstance(robot_snap, dict):
+                    if robot_snap.get("host"):
+                        prep_payload["expectedHost"] = str(robot_snap.get("host")).strip()
+                    exp_rid = str(robot_snap.get("robotId") or robot_snap.get("id") or "").strip()
+                    if exp_rid:
+                        prep_payload["expectedRobotId"] = exp_rid
                 if params:
                     prep_payload["params"] = params
                 result = self.api.post("/api/motion/prepare", prep_payload, timeout=60)
@@ -2132,6 +2327,12 @@ class MotionMixin:
                         "debug": False,
                         "disabledJointIds": exec_joints,
                     }
+                    if slim_prep.get("mode") == "remote" and isinstance(robot_snap, dict):
+                        if robot_snap.get("host"):
+                            exec_payload["expectedHost"] = str(robot_snap.get("host")).strip()
+                        exp_rid_e = str(robot_snap.get("robotId") or robot_snap.get("id") or "").strip()
+                        if exp_rid_e:
+                            exec_payload["expectedRobotId"] = exp_rid_e
 
                     def work_execute():
                         try:
@@ -2278,6 +2479,9 @@ class MotionMixin:
             self.toast("请先选择动作", "", "warn")
             return
         mode = "remote" if m.get("mode") == "remote" else "simulate"
+        if mode == "remote" and self.s.get("connectBusy"):
+            self.toast("正在连接或切换机器人", "请等待连接完成后再生成计划", "warn")
+            return
         params, param_error = self._validate_motion_params(m, mode)
         if param_error:
             m["preparing"] = False
@@ -2286,6 +2490,10 @@ class MotionMixin:
             self.notify()
             self.toast("参数填写有误", param_error, "warn")
             return
+        sess_p = self.active_session() if hasattr(self, "active_session") else None
+        local_sid_p = sess_p["id"] if isinstance(sess_p, dict) and sess_p.get("id") else None
+        robot_snap_p = dict(sess_p.get("robot")) if isinstance(sess_p, dict) and isinstance(sess_p.get("robot"), dict) else None
+        robot_key_p = self._session_robot_key(robot_snap_p)
         self._motion_prep_gen = getattr(self, "_motion_prep_gen", 0) + 1
         pgen = self._motion_prep_gen
         m["preparing"] = True
@@ -2302,13 +2510,19 @@ class MotionMixin:
 
         def work():
             try:
-                sid = self._motion_session_id()
+                sid = self._ensure_server_session_ready(local_sid_p) if local_sid_p else None
                 payload = {
                     "sessionId": sid,
                     "testId": test_id,
                     "mode": mode,
                     "disabledJointIds": joints,
                 }
+                if mode == "remote" and isinstance(robot_snap_p, dict):
+                    if robot_snap_p.get("host"):
+                        payload["expectedHost"] = str(robot_snap_p.get("host")).strip()
+                    exp_rid_p = str(robot_snap_p.get("robotId") or robot_snap_p.get("id") or "").strip()
+                    if exp_rid_p:
+                        payload["expectedRobotId"] = exp_rid_p
                 if params:
                     payload["params"] = params
                 result = self.api.post("/api/motion/prepare", payload, timeout=60)
@@ -2317,6 +2531,12 @@ class MotionMixin:
 
                 def apply():
                     if pgen != getattr(self, "_motion_prep_gen", 0):
+                        return
+                    cur_sp = self.active_session() if hasattr(self, "active_session") else None
+                    cur_rp = cur_sp.get("robot") if isinstance(cur_sp, dict) else None
+                    if self.s.get("activeSessionID") != local_sid_p or self._session_robot_key(cur_rp) != robot_key_p:
+                        m["preparing"] = False
+                        self.notify()
                         return
                     if m.get("executing") or m.get("resetting"):
                         m["preparing"] = False
@@ -2393,6 +2613,9 @@ class MotionMixin:
             return
         tc = prepared.get("testCase") if isinstance(prepared.get("testCase"), dict) else {}
         prep_mode = prepared.get("mode") or "simulate"
+        if prep_mode == "remote" and self.s.get("connectBusy"):
+            self.toast("正在连接或切换机器人", "请等待连接完成后再运行", "warn")
+            return
         if prep_mode == "remote" and m.get("runConfirmed") is not True:
             self.toast("请先勾选运行前安全确认", "", "warn")
             return
@@ -2411,6 +2634,10 @@ class MotionMixin:
         m["executingTestId"] = exec_test_id
         m["executeError"] = None
         m["runConfirmed"] = False
+        m["resetConfirmed"] = False
+        if prep_mode == "remote":
+            m["resetResult"] = None
+            m["resetError"] = None
         self.notify()
         appr = _build_execute_approval(prepared, confirmed=True)
         raw_snap = prepared.get("disabledJointIds")
@@ -2418,11 +2645,12 @@ class MotionMixin:
 
         sess_ex = self.active_session() if hasattr(self, "active_session") else None
         local_sid_ex = sess_ex["id"] if isinstance(sess_ex, dict) and sess_ex.get("id") else None
-        robot_key_ex = self._session_robot_key(sess_ex.get("robot") if isinstance(sess_ex, dict) else None)
+        robot_snap_ex = dict(sess_ex.get("robot")) if isinstance(sess_ex, dict) and isinstance(sess_ex.get("robot"), dict) else None
+        robot_key_ex = self._session_robot_key(robot_snap_ex)
 
         def work():
             try:
-                sid = self._motion_session_id()
+                sid = self._ensure_server_session_ready(local_sid_ex) if local_sid_ex else None
                 def set_sid(s=sid):
                     if exec_gen == getattr(self, "_motion_exec_gen", 0) and m.get("executing"):
                         m["executingSessionId"] = s
@@ -2460,6 +2688,12 @@ class MotionMixin:
                     "debug": False,
                     "disabledJointIds": joints,
                 }
+                if prep_mode == "remote" and isinstance(robot_snap_ex, dict):
+                    if robot_snap_ex.get("host"):
+                        payload["expectedHost"] = str(robot_snap_ex.get("host")).strip()
+                    exp_rid_ex = str(robot_snap_ex.get("robotId") or robot_snap_ex.get("id") or "").strip()
+                    if exp_rid_ex:
+                        payload["expectedRobotId"] = exp_rid_ex
                 record = self.api.post("/api/motion/execute", payload, timeout=240)
                 slim = slim_motion_record(record)
 
@@ -2645,6 +2879,9 @@ class MotionMixin:
         if m.get("faultParsing") or m.get("confirming") or m.get("planning"):
             self.toast("正在更新故障隔离状态", "请等待关节识别或隔离确认完成后再复位", "warn")
             return
+        if self.s.get("connectBusy"):
+            self.toast("正在连接或切换机器人", "请等待连接完成后再执行安全复位", "warn")
+            return
         sess = self.active_session() if hasattr(self, "active_session") else None
         local_sid = sess["id"] if isinstance(sess, dict) and sess.get("id") else None
         robot_snap = dict(sess.get("robot")) if isinstance(sess, dict) and isinstance(sess.get("robot"), dict) else None
@@ -2675,6 +2912,7 @@ class MotionMixin:
         m["resetError"] = None
         m["resetResult"] = None
         m["resetConfirmed"] = False
+        m["runConfirmed"] = False
         m["executionKind"] = "remote"
         self.notify()
 
@@ -2779,6 +3017,7 @@ class MotionMixin:
                     stopped_ok = bool(inner.get("stoppedSafely"))
                     already = bool(inner.get("alreadyAtInit") or (data.get("alreadyAtInit") if isinstance(data, dict) else False))
                     moved = inner.get("movedJointIds") or (data.get("movedJointIds") if isinstance(data, dict) else []) or []
+                    skipped_cands = list(data.get("skippedCandidateJointIds") or []) if isinstance(data, dict) else []
                     post = inner.get("postState") if isinstance(inner.get("postState"), dict) else {}
                     post_off = post.get("maxInitOffsetDeg")
                     raw_reached = inner.get("resetReached") if "resetReached" in inner else (data.get("resetReached") if isinstance(data, dict) else None)
@@ -2797,6 +3036,7 @@ class MotionMixin:
                             "alreadyAtInit": already,
                             "resetReached": reached_ok,
                             "movedJointIds": list(moved),
+                            "skippedCandidateJointIds": skipped_cands,
                             "errors": errs,
                             "cancelled": cancelled,
                             "cancelState": cs,

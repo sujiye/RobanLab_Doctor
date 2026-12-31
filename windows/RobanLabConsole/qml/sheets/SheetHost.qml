@@ -14,7 +14,7 @@ Item {
     property real dragOffsetY: 0
     readonly property bool fileDragActive: host.k === "codeRepair" && sheetDrop.containsDrag
     readonly property var st: app.stateStore.data
-    readonly property bool motionExecuting: !!(st.motion && st.motion.executing === true)
+    readonly property bool motionExecuting: !!(st.motion && (st.motion.executing === true || st.motion.resetting === true))
     readonly property string k: kind || (st.sheet || "")
     readonly property var robot: (st.activeSession && st.activeSession.robot) ? st.activeSession.robot : null
     readonly property var robots: {
@@ -465,6 +465,7 @@ Item {
                             text: host.robotCount > 1 ? "断开全部…" : "断开…"
                             kind: "danger"
                             small: true
+                            enabled: !host.st.connectBusy && !host.st.hasRunningRun
                             onClicked: app.open_sheet("confirmDisconnect")
                         }
                         // settings

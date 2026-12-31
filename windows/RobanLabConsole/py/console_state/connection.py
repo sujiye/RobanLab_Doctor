@@ -214,8 +214,7 @@ class ConnectionMixin:
                 idx = self.session_index(sid)
                 sess = self.s["sessions"][idx] if idx is not None else None
                 server_id = sess.get("serverId") if isinstance(sess, dict) else None
-                if server_id:
-                    self._refresh_motion_executions_async(server_id, sid, new_robot_key)
+                self._refresh_motion_executions_async(server_id, sid, new_robot_key)
 
     @Slot(str)
     def remove_recent_device(self, robot_id):
@@ -264,6 +263,10 @@ class ConnectionMixin:
     @Slot()
     @Slot(str)
     def open_connect(self, host=None, pending_intent=None):
+        if self.s.get("connectBusy"):
+            self.s["sheet"] = "connect"
+            self.notify()
+            return
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
         self.s["connectHost"] = str(host).strip() if host else ""
         self.s["connectRobotId"] = ""
@@ -298,6 +301,8 @@ class ConnectionMixin:
 
     @Slot(str)
     def select_connect_fleet_robot(self, robot_id):
+        if self.s.get("connectBusy"):
+            return
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
         rid = str(robot_id or "").strip()
         self.s["connectBusy"] = False
@@ -524,6 +529,9 @@ class ConnectionMixin:
         """按指定模式连接已保存设备：append_primary（连接并切换）/ append（仅添加）/ replace（仅连接此设备）。"""
         if self.s.get("connectBusy"):
             return
+        if self.s.get("hasRunningRun"):
+            self.toast("当前有任务或运动运行中", "请等待结束或停止后再变更连接", "warn")
+            return
         eff_mode = str(mode or "append_primary")
         if eff_mode not in ("append_primary", "append", "replace"):
             eff_mode = "append_primary"
@@ -562,6 +570,8 @@ class ConnectionMixin:
 
     @Slot()
     def dismiss_host_key_challenge(self):
+        if self.s.get("connectBusy"):
+            return
         self._connect_gen = getattr(self, "_connect_gen", 0) + 1
         self.s["connectHostKeyChallenge"] = None
         self._retry_connect_mode = None
@@ -841,6 +851,9 @@ class ConnectionMixin:
 
     def _connect_robot_impl(self, reset_host_key=False, add_mode=False, connect_mode=None):
         if self.s.get("connectBusy"):
+            return
+        if self.s.get("hasRunningRun"):
+            self.toast("当前有任务或运动运行中", "请等待结束或停止后再变更连接", "warn")
             return
         self._auto_reconnect_gen = getattr(self, "_auto_reconnect_gen", 0) + 1
         challenge = self.s.get("connectHostKeyChallenge") if isinstance(self.s.get("connectHostKeyChallenge"), dict) else None
@@ -1263,6 +1276,9 @@ class ConnectionMixin:
 
     def _disconnect_robot_impl(self, host):
         if self.s.get("connectBusy"):
+            return
+        if self.s.get("hasRunningRun"):
+            self.toast("当前有任务或运动运行中", "请等待结束或停止后再断开连接", "warn")
             return
         session = self.active_session()
         if not session:

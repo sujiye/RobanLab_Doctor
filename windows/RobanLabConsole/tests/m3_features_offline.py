@@ -3337,6 +3337,123 @@ QtObject {
     finally:
         st.api.get = orig_get
 
+    # ===== 二审非台账 8 组回归验证（N1/P4/N5/N6/N8/N9/N10/N11/P1/U1/U3/U4/U6/U7） =====
+    # N1 & P4: connectBusy 时 open_connect 不得破坏 _connect_gen/connectBusy，且阻断 motion_run / motion_reset
+    st.s["connectBusy"] = True
+    gen_before = st._connect_gen
+    st.open_connect()
+    assert st._connect_gen == gen_before and st.s["connectBusy"] is True, "connectBusy 期间 open_connect 不得重置连接代次或忙碌态"
+    st.active_session()["robot"] = {"id": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22}
+    st.active_session()["robots"] = [dict(st.active_session()["robot"])]
+    st.active_session()["serverConnectKey"] = "192.0.2.11|lemon|22||R01"
+    st.s["motion"]["mode"] = "remote"
+    st.s["motion"]["selectedCaseId"] = "CP-HEAD-SWEEP"
+    st.s["motion"]["casePreview"] = {"testCase": {"testId": "CP-HEAD-SWEEP", "requiresSuspension": False, "lifecycle": "hardware_approved"}}
+    st.s["motion"]["runConfirmed"] = True
+    st.s["motion"]["resetConfirmed"] = True
+    st.api.calls.clear()
+    st.motion_run()
+    st.motion_reset()
+    assert not any(c[1] in ("/api/motion/prepare", "/api/motion/execute", "/api/motion/reset") for c in st.api.calls), "connectBusy 时必须拦截实机运动与复位"
+    st.s["connectBusy"] = False
+
+    # P4: hasRunningRun=True 时阻断连接/切机/断开
+    st.s["motion"]["executing"] = True
+    st.notify()
+    assert st.s["hasRunningRun"] is True
+    st.api.calls.clear()
+    st.s["connectHost"] = "192.0.2.99"
+    st.connect_robot()
+    st.disconnect_robot()
+    assert not any(c[1] in ("/api/connect", "/api/disconnect") for c in st.api.calls), "运行中必须阻断连接与断开"
+    st.s["motion"]["executing"] = False
+    st.notify()
+
+    # N5 & N11: 启动新实机运行清除旧 resetResult/resetConfirmed；启动复位清除 runConfirmed
+    st.s["motion"]["resetResult"] = {"stoppedSafely": True, "resetReached": False, "maxInitOffsetDeg": 5.2}
+    st.s["motion"]["resetConfirmed"] = True
+    st.s["motion"]["runConfirmed"] = True
+    st._defer_bg = True
+    st.motion_run()
+    assert st.s["motion"]["resetResult"] is None, "新实机运行必须清理旧 resetResult 防遮蔽停止警告"
+    assert st.s["motion"]["resetConfirmed"] is False, "运行必须清理残留 resetConfirmed"
+    st._queued_bg.clear()
+    st._defer_bg = False
+    st.s["motion"]["preparing"] = False
+    st.s["motion"]["runConfirmed"] = True
+    st.s["motion"]["resetConfirmed"] = True
+    st._defer_bg = True
+    st.motion_reset()
+    assert st.s["motion"]["runConfirmed"] is False, "启动复位必须清理残留 runConfirmed"
+    st._queued_bg.clear()
+    st._defer_bg = False
+    st.s["motion"]["resetting"] = False
+
+    # N8 & N9 & N10 & P1 & U1:
+    # 1) same_robot=True 保留原机故障草稿索引；2) 切机清空 faultText 并置 executionsStale=True；
+    # 3) 无候选组草稿（needsClarification=True, ambiguous=[]）点击确认可消解；4) 清空 faultText 调用 discard-fault-drafts
+    st.s["motion"]["faultText"] = "电机咔咔响"
+    st.s["motion"]["faultDraft"] = {"draftId": "fd-nocand", "needsClarification": True, "ambiguous": [], "disagreements": [], "resolvedJointIds": []}
+    st._motion_pending_draft_ids = ["fd-nocand"]
+    st._motion_pending_drafts = {"fd-nocand": {"draftId": "fd-nocand", "needsClarification": True, "candidateIds": [], "candidateGroups": []}}
+    st._on_motion_device_changed(same_robot=True)
+    assert st.s["motion"]["faultDraft"] is not None and st._motion_pending_draft_ids == ["fd-nocand"], "same_robot=True 不得清空原主设备草稿"
+    st.api.calls.clear()
+    st.motion_confirm_faults()
+    cf_calls = [c for c in st.api.calls if c[1] == "/api/motion/confirm-faults"]
+    assert cf_calls and cf_calls[-1][2].get("draftId") == "fd-nocand" and cf_calls[-1][2].get("clarificationResolved") is True, f"无候选组草稿确认应带上 draftId 消解：{cf_calls}"
+
+    st.s["motion"]["faultText"] = "右肩卡顿"
+    st.s["motion"]["faultDraft"] = {"draftId": "fd-disc", "needsClarification": True, "ambiguous": [{"candidates": [{"id": 14}]}]}
+    st._motion_pending_draft_ids = ["fd-disc"]
+    st.api.calls.clear()
+    st.set_motion_ui("faultText", "")
+    disc_calls = [c for c in st.api.calls if c[1] == "/api/motion/discard-fault-drafts"]
+    assert st.s["motion"]["faultDraft"] is None and disc_calls and disc_calls[-1][2].get("draftIds") == ["fd-disc"], f"清空故障描述必须带 draftIds 快照主动撤销服务端草稿：{disc_calls}"
+
+    st.s["motion"]["faultText"] = "旧设备残留文案"
+    st._on_motion_device_changed(same_robot=False)
+    assert st.s["motion"]["faultText"] == "", "切机必须清空旧设备 faultText"
+    assert st.s["motion"]["executionsStale"] is True, "切机必须标记 executionsStale 以便切回运动页自动拉取历史"
+
+    # N6: 默认目录加载且 /case 延迟时 caseLoading=True，实机运行被拦截
+    orig_get2 = st.api.get
+    try:
+        st.api.get = lambda path, query=None, timeout=30: (
+            {"defaultCaseId": "CP-ARMS-FULL", "catalogGroups": [{"key": "primary", "label": "标准验机", "count": 1}],
+             "cases": [{"testId": "CP-ARMS-FULL", "catalogGroup": "primary", "jointIds": [13, 14, 15, 16, 17, 18, 19, 20]}], "joints": []}
+            if path == "/api/motion/registry" else orig_get2(path, query=query, timeout=timeout)
+        )
+        st.s["motion"]["selectedCaseId"] = None
+        st.s["motion"]["casePreview"] = None
+        st.s["motion"]["preview"] = None
+        st.s["motion"]["registry"] = None
+        st._defer_bg = True
+        st._load_motion_sync(True)
+        assert st.s["motion"]["caseLoading"] is True, "默认动作首次加载 /case 期间 caseLoading 必须为 True"
+        st.s["motion"]["mode"] = "remote"
+        st.s["motion"]["runConfirmed"] = True
+        st.api.calls.clear()
+        st.motion_run()
+        assert not any(c[1] == "/api/motion/prepare" for c in st.api.calls), "默认动作预演未就绪时必须拦住实机运行"
+        st._queued_bg.clear()
+        st._defer_bg = False
+        st.s["motion"]["caseLoading"] = False
+    finally:
+        st.api.get = orig_get2
+
+    # U4 & U6 & P4 & P1(复位面板) 源码结构防回归
+    sheet_host_qml = (ROOT / "qml/sheets/SheetHost.qml").read_text(encoding="utf-8")
+    assert "st.motion.resetting === true" in sheet_host_qml
+    assert "r.id || r.robotId" in motion_qml
+    assert "onSelectedJointsKeyChanged" in motion_qml and "onDisplayRecordIdChanged" in motion_qml
+    assert "unclarifiedResetSkipIds" in motion_qml
+    assert "latestSafetyRes" in motion_qml
+
+    st.active_session()["robot"] = None
+    st.active_session()["robots"] = []
+    st.active_session()["serverConnectKey"] = None
+
     mp_warnings = _verify_motion_preview_3d(palette, fmt, st, app)
 
     all_warnings = warnings + sf_warnings + mp_warnings

@@ -22,9 +22,28 @@ function metrics(id, result, plan, limits) {
   const start = t[0].targets[id];
   const onset = t.find(s => abs(s.targets[id]-start) >= .4);
   const response = f.find(s => abs(s.angles[id]-start) >= .4);
+  const mapPlanTime = (planT) => {
+    const samples = plan.samples;
+    if (planT <= samples[0].t) return t[0].t;
+    const last = samples.length - 1;
+    if (planT >= samples[last].t) return t[last].t;
+    let lo = 0;
+    let hi = last;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].t <= planT) lo = mid;
+      else hi = mid;
+    }
+    const s0 = samples[lo].t;
+    const s1 = samples[hi].t;
+    const u = s1 > s0 ? (planT - s0) / (s1 - s0) : 0;
+    return t[lo].t + (t[hi].t - t[lo].t) * u;
+  };
   let endpointErrorDeg = 0, holdDriftDeg = 0;
   for (const h of plan.holds) {
-    const hold = f.filter(s => s.t >= h.start+.1 && s.t <= h.end).map(s => s.angles[id]);
+    const actualStart = mapPlanTime(h.start);
+    const actualEnd = mapPlanTime(h.end);
+    const hold = f.filter(s => s.t >= actualStart + .1 && s.t <= actualEnd).map(s => s.angles[id]);
     if (hold.length < 2) return invalid;
     holdDriftDeg = Math.max(holdDriftDeg, Math.max(...hold)-Math.min(...hold));
     const goal = h.targets[id]+start-plan.samples[0].targets[id];

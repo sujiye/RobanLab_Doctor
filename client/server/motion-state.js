@@ -111,6 +111,70 @@ function findUnclarifiedFaultDrafts(session, targetRobotId = null, { excludeDraf
   return out;
 }
 
+function listPendingFaultDraftsForCurrentRobot(session, targetRobotId = null) {
+  if (!session || !session.faultDrafts) return [];
+  const now = Date.now();
+  const sessionHost = session.robot ? session.robot.host : null;
+  const out = [];
+  for (const [id, d] of session.faultDrafts.entries()) {
+    if (d.expiresAt <= now) {
+      session.faultDrafts.delete(id);
+      continue;
+    }
+    if (d.host !== sessionHost) continue;
+    const sameRobot = sessionHost
+      ? (!targetRobotId || !d.robotId || d.robotId === targetRobotId)
+      : ((d.robotId || null) === (targetRobotId || null));
+    if (!sameRobot) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+function collectDraftCandidateJointIds(drafts = []) {
+  const ids = new Set();
+  for (const d of drafts || []) {
+    const parsed = d && d.parsed ? d.parsed : d;
+    if (!parsed || typeof parsed !== 'object') continue;
+    for (const id of (parsed.resolvedJointIds || [])) {
+      const n = Number(id);
+      if (Number.isInteger(n) && n >= 1 && n <= 22) ids.add(n);
+    }
+    for (const grp of [...(parsed.ambiguous || []), ...(parsed.disagreements || [])]) {
+      for (const c of (grp && Array.isArray(grp.candidates) ? grp.candidates : [])) {
+        const n = Number(c && c.id);
+        if (Number.isInteger(n) && n >= 1 && n <= 22) ids.add(n);
+      }
+    }
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
+function discardFaultDraftsForCurrentRobot(session, targetRobotId = null, draftIds = null) {
+  if (!session || !session.faultDrafts) return [];
+  const now = Date.now();
+  const sessionHost = session.robot ? session.robot.host : null;
+  const filterSet = Array.isArray(draftIds) && draftIds.length > 0
+    ? new Set(draftIds.map((x) => String(x || '').trim()).filter(Boolean))
+    : null;
+  const removed = [];
+  for (const [id, d] of session.faultDrafts.entries()) {
+    if (d.expiresAt <= now) {
+      session.faultDrafts.delete(id);
+      continue;
+    }
+    if (d.host !== sessionHost) continue;
+    const sameRobot = sessionHost
+      ? (!targetRobotId || !d.robotId || d.robotId === targetRobotId)
+      : ((d.robotId || null) === (targetRobotId || null));
+    if (!sameRobot) continue;
+    if (filterSet && !filterSet.has(id)) continue;
+    session.faultDrafts.delete(id);
+    removed.push(id);
+  }
+  return removed;
+}
+
 function createFaultDraft(session, fleetRobot, parsed, fallbackRobotId = null) {
   if (!session) return null;
   const now = Date.now();
@@ -202,6 +266,9 @@ async function parseMotionFaultsForSession(session, {
 module.exports = {
   sameJointSet,
   findUnclarifiedFaultDrafts,
+  listPendingFaultDraftsForCurrentRobot,
+  collectDraftCandidateJointIds,
+  discardFaultDraftsForCurrentRobot,
   resolveMotionRobot,
   resolveActiveConfirmation,
   mergeMotionDisabled,
