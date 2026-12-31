@@ -39,7 +39,7 @@ def stage_backend():
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns("*.test.js", "__pycache__", "*.pyc", "motion-debug", "fleet"),
         )
-    # knowledge: 只带运行时需要的文件（手册 PDF 与 figures 不随客户端分发，保留轻量 text Markdown、K1/K2 档案与源码摘要）
+    # knowledge: 带运行时需要的文件与手册 PDF 原件（figures 页面截图仍不随客户端分发，保留轻量 text Markdown、K1/K2 档案与源码摘要）
     (backend / "knowledge" / "manuals").mkdir(parents=True, exist_ok=True)
     for f in (
         "official-baseline.json",
@@ -60,6 +60,9 @@ def stage_backend():
     mt = REPO / "knowledge" / "manuals" / "text"
     if mt.is_dir():
         shutil.copytree(mt, backend / "knowledge" / "manuals" / "text", dirs_exist_ok=True)
+    mp = REPO / "knowledge" / "manuals" / "pdf"
+    if mp.is_dir():
+        shutil.copytree(mp, backend / "knowledge" / "manuals" / "pdf", dirs_exist_ok=True)
     sd = REPO / "knowledge" / "source-digests"
     if sd.is_dir():
         shutil.copytree(sd, backend / "knowledge" / "source-digests", dirs_exist_ok=True)
