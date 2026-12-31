@@ -58,6 +58,7 @@ Item {
                 contentWidth: width
                 contentHeight: col.implicitHeight + 44
                 boundsBehavior: Flickable.StopAtBounds
+                boundsMovement: Flickable.StopAtBounds
 
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 

@@ -105,6 +105,12 @@ Rectangle {
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Component.onCompleted: {
+                if (contentItem && contentItem.boundsBehavior !== undefined) {
+                    contentItem.boundsBehavior = Flickable.StopAtBounds
+                    contentItem.boundsMovement = Flickable.StopAtBounds
+                }
+            }
             ColumnLayout {
                 id: content
                 width: Math.max(0, parent.width - 32)

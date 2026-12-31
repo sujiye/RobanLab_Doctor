@@ -421,6 +421,12 @@ Item {
                     clip: true
                     contentWidth: availableWidth
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    Component.onCompleted: {
+                        if (contentItem && contentItem.boundsBehavior !== undefined) {
+                            contentItem.boundsBehavior = Flickable.StopAtBounds
+                            contentItem.boundsMovement = Flickable.StopAtBounds
+                        }
+                    }
                     ColumnLayout {
                         id: leftCol
                         width: leftScroll.availableWidth
@@ -470,6 +476,12 @@ Item {
                 clip: true
                 contentWidth: availableWidth
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Component.onCompleted: {
+                    if (contentItem && contentItem.boundsBehavior !== undefined) {
+                        contentItem.boundsBehavior = Flickable.StopAtBounds
+                        contentItem.boundsMovement = Flickable.StopAtBounds
+                    }
+                }
 
                 ColumnLayout {
                     id: rightCol
@@ -1120,6 +1132,12 @@ Item {
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            Component.onCompleted: {
+                                if (contentItem && contentItem.boundsBehavior !== undefined) {
+                                    contentItem.boundsBehavior = Flickable.StopAtBounds
+                                    contentItem.boundsMovement = Flickable.StopAtBounds
+                                }
+                            }
                             Column {
                                 width: parent.width
                                 spacing: 6

@@ -266,6 +266,8 @@ Popup {
             ListView {
                 Layout.preferredWidth: 228; Layout.fillHeight: true
                 clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                boundsMovement: Flickable.StopAtBounds
                 enabled: !box.busy
                 model: box.devices
                 ScrollBar.vertical: Basic.ScrollBar {}
@@ -337,6 +339,8 @@ Popup {
                     ListView {
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 6
+                        boundsBehavior: Flickable.StopAtBounds
+                        boundsMovement: Flickable.StopAtBounds
                         model: box.changed ? [] : (box.result.matrix || []).filter(r => r.verdict !== "ok")
                         ScrollBar.vertical: Basic.ScrollBar {}
                         delegate: Column {

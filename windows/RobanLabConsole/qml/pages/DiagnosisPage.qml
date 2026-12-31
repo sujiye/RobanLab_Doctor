@@ -99,6 +99,12 @@ Item {
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        Component.onCompleted: {
+            if (contentItem && contentItem.boundsBehavior !== undefined) {
+                contentItem.boundsBehavior = Flickable.StopAtBounds
+                contentItem.boundsMovement = Flickable.StopAtBounds
+            }
+        }
 
         ColumnLayout {
             x: Math.max(18, (root.width - width) / 2)

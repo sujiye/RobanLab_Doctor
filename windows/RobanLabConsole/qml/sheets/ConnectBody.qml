@@ -33,7 +33,13 @@ ScrollView {
             }
         }
     }
-    Component.onCompleted: scroll.seenPwdClearToken = Number(scroll.st.connectPasswordClearToken || 0)
+    Component.onCompleted: {
+        scroll.seenPwdClearToken = Number(scroll.st.connectPasswordClearToken || 0);
+        if (contentItem && contentItem.boundsBehavior !== undefined) {
+            contentItem.boundsBehavior = Flickable.StopAtBounds;
+            contentItem.boundsMovement = Flickable.StopAtBounds;
+        }
+    }
 
     readonly property var recentDevices: {
         var all = scroll.fleetRobots || [];

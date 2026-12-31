@@ -18,6 +18,12 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    Component.onCompleted: {
+        if (contentItem && contentItem.boundsBehavior !== undefined) {
+            contentItem.boundsBehavior = Flickable.StopAtBounds
+            contentItem.boundsMovement = Flickable.StopAtBounds
+        }
+    }
 
     ColumnLayout {
         x: 16
@@ -147,6 +153,7 @@ ScrollView {
                     contentHeight: outCol.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
+                    boundsMovement: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     ColumnLayout {
                         id: outCol

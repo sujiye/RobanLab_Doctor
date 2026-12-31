@@ -46,6 +46,12 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    Component.onCompleted: {
+        if (contentItem && contentItem.boundsBehavior !== undefined) {
+            contentItem.boundsBehavior = Flickable.StopAtBounds
+            contentItem.boundsMovement = Flickable.StopAtBounds
+        }
+    }
 
     function previewStatusLabel(s) {
         if (s === "ready") return "预检通过";
@@ -394,6 +400,7 @@ ScrollView {
                     contentHeight: diffCol.implicitHeight + 10
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
+                    boundsMovement: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
                     Column {

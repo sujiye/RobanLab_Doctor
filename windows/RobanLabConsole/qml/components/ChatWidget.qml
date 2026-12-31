@@ -1138,6 +1138,12 @@ Rectangle {
                                 clip: true
                                 contentWidth: availableWidth
                                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                Component.onCompleted: {
+                                    if (contentItem && contentItem.boundsBehavior !== undefined) {
+                                        contentItem.boundsBehavior = Flickable.StopAtBounds
+                                        contentItem.boundsMovement = Flickable.StopAtBounds
+                                    }
+                                }
                                 Text {
                                     width: reportScroll.availableWidth
                                     text: String(root.rt.report && root.rt.report.markdown ? root.rt.report.markdown : "")

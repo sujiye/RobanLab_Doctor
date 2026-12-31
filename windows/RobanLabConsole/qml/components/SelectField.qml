@@ -106,6 +106,8 @@ ComboBox {
         contentItem: ListView {
             id: popupList
             clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            boundsMovement: Flickable.StopAtBounds
             implicitHeight: Math.min(Math.max((root.options || []).length, 1) * 30, 252)
             model: root.popup.visible ? root.delegateModel : null
             currentIndex: root.highlightedIndex

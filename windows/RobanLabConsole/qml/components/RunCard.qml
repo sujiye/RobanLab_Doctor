@@ -147,6 +147,7 @@ PanelBox {
                 contentHeight: logTextItem.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
+                boundsMovement: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 SelectableText {
                     id: logTextItem

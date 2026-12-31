@@ -107,6 +107,12 @@ Item {
                     clip: true
                     contentWidth: availableWidth
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    Component.onCompleted: {
+                        if (contentItem && contentItem.boundsBehavior !== undefined) {
+                            contentItem.boundsBehavior = Flickable.StopAtBounds
+                            contentItem.boundsMovement = Flickable.StopAtBounds
+                        }
+                    }
                     Column {
                         id: listCol
                         width: parent.width
@@ -218,6 +224,7 @@ Item {
                     contentWidth: width
                     contentHeight: contentCol.implicitHeight + 28
                     boundsBehavior: Flickable.StopAtBounds
+                    boundsMovement: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     ColumnLayout {
                             id: contentCol

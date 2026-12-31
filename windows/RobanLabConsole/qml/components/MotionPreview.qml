@@ -1526,6 +1526,7 @@ Rectangle {
                         contentHeight: height
                         flickableDirection: Flickable.HorizontalFlick
                         boundsBehavior: Flickable.StopAtBounds
+                        boundsMovement: Flickable.StopAtBounds
 
                         function ensureActiveVisible() {
                             if (phaseNavFlick.dragging || phaseNavFlick.flicking || phaseNavFlick.moving) return;

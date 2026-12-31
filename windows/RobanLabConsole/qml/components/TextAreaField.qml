@@ -20,6 +20,12 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 6
         clip: true
+        Component.onCompleted: {
+            if (contentItem && contentItem.boundsBehavior !== undefined) {
+                contentItem.boundsBehavior = Flickable.StopAtBounds
+                contentItem.boundsMovement = Flickable.StopAtBounds
+            }
+        }
         TextArea {
             id: area
             placeholderText: root.placeholder
