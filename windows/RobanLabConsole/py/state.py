@@ -94,6 +94,7 @@ class AppState(
         self._auto_reconnect_gen = 0
         self._auto_reconnect_attempted = False
         self._connect_password = ""
+        self._retry_connect_mode = None
         self._kb_source_gen = 0
         self._kb_search_gen = 0
         self._kb_item_gen = 0
@@ -189,6 +190,7 @@ class AppState(
             "connectShowPassword": False,
             "connectAuthHint": "",
             "connectMultiMode": False,
+            "connectMode": "append_primary",
             "connectAck": True,
             "connectBusy": False,
             "connectHostKeyChallenge": None,

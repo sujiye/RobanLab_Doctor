@@ -128,7 +128,16 @@ class StubAPI:
                 "sshOk": True, "authMode": "key" if body.get("installKey") or not body.get("password") else "password_memory",
             }
             if body.get("append"):
-                sess["robots"] = [r for r in sess["robots"] if r["host"] != host] + [rob]
+                match_idx = next((i for i, r in enumerate(sess["robots"]) if r["host"] == host), -1)
+                rest = [r for r in sess["robots"] if r["host"] != host]
+                if body.get("makePrimary"):
+                    sess["robots"] = [rob] + rest
+                elif match_idx >= 0:
+                    nxt = list(sess["robots"])
+                    nxt[match_idx] = rob
+                    sess["robots"] = nxt
+                else:
+                    sess["robots"] = rest + [rob]
             else:
                 sess["robots"] = [rob]
             return {
@@ -137,6 +146,23 @@ class StubAPI:
                 "keyInstallResult": {"ok": True, "alreadyInstalled": not bool(body.get("password"))},
                 "fleetSync": {"robotId": rid, "hostChanged": False, "previousHost": None, "created": created} if rid else None,
                 "fleet": {"robots": [dict(r) for r in self.robots]},
+            }
+        if path == "/api/connect/primary":
+            sess = self.sessions.setdefault(body["sessionId"], {"robots": []})
+            sel = str(body.get("robot") or "").strip()
+            idx = next(
+                (i for i, r in enumerate(sess["robots"]) if sel in (str(r.get("host") or ""), str(r.get("id") or ""), str(r.get("robotId") or ""), str(r.get("alias") or ""))),
+                -1,
+            )
+            if idx < 0:
+                raise APIError("未知的机器人", status=409, code="ROBOT_NOT_FOUND")
+            changed = idx > 0
+            if idx > 0:
+                sess["robots"].insert(0, sess["robots"].pop(idx))
+            return {
+                "ok": True,
+                "changed": changed,
+                "session": {"id": body["sessionId"], "robot": sess["robots"][0], "robots": list(sess["robots"])},
             }
         if path == "/api/disconnect":
             sess = self.sessions.setdefault(body["sessionId"], {"robots": []})
@@ -285,16 +311,25 @@ def main():
     assert st.settings["lastDisconnectedByUser"] is False
     assert st.s["sheet"] is None
 
-    # Switch to saved R01 -> sends append=False so R01 becomes primary
+    # Connect & switch to saved R01 -> sends append=True, makePrimary=True so R01 becomes primary while keeping previous device online
     st.open_connect()
     st.connect_saved_robot("R01")
     QTest.qWait(40)
     last_conn = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"][-1][2]
-    assert last_conn["append"] is False
+    assert last_conn["append"] is True and last_conn.get("makePrimary") is True
     assert st.active_session()["robot"]["host"] == "192.0.2.11"
+    assert len(st.active_session()["robots"]) == 2
     assert st.settings["lastRobotId"] == "R01"
 
-    # I3: auth failure expands password with installKey=True; if user unchecks installKey and enters wrong pwd, retry preserves False
+    # Explicit single-device replace (allow_multi=False / mode="replace") -> sends append=False and leaves only R01
+    st.open_connect()
+    st.connect_saved_robot("R01", False)
+    QTest.qWait(40)
+    last_conn_rep = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"][-1][2]
+    assert last_conn_rep["append"] is False
+    assert [r["host"] for r in st.active_session()["robots"]] == ["192.0.2.11"]
+
+    # I3: auth failure expands password with installKey=True; if user unchecks installKey and enters wrong pwd, retry preserves False AND preserves append_primary intent
     api.fail_auth_host = "192.0.2.12"
     st.open_connect()
     st.connect_saved_robot("R02")
@@ -309,14 +344,17 @@ def main():
     QTest.qWait(40)
     assert st.s["connectInstallKey"] is False, "user unchecked installKey must be preserved on wrong password retry"
     assert "SSH 密码不正确" in st.s["connectAuthHint"]
+    last_retry_conn = [c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"][-1][2]
+    assert last_retry_conn["append"] is True and last_retry_conn.get("makePrimary") is True, "password retry must preserve append_primary intent"
     api.fail_auth_host = None
 
-    # N2: closing connect sheet resets multiMode; FleetPage connect_saved_robot always defaults to single switch
+    # N2: closing connect sheet resets multiMode & connectMode
     st.set_ui("connectMultiMode", True)
     st.close_sheet()
     assert st.s["connectMultiMode"] is False
+    assert st.s["connectMode"] == "append_primary"
 
-    # I2: Create new session -> inherits R01; appending R02 syncs inherited R01 first so both R01 and R02 exist in new isolated serverId
+    # I2: Create new session -> inherits R01; appending R02 syncs inherited R01 first so both R01 and R02 exist in new isolated serverId, while keeping lastRobotId on primary R01
     old_srv_id = st.active_session()["serverId"]
     st.create_session()
     assert st.active_session()["robot"]["host"] == "192.0.2.11"
@@ -328,6 +366,195 @@ def main():
     assert st.active_session()["serverId"] != old_srv_id
     hosts_in_new = [r["host"] for r in st.active_session()["robots"]]
     assert hosts_in_new == ["192.0.2.11", "192.0.2.12"], f"inherited R01 must survive multi-append: {hosts_in_new}"
+    assert st.settings["lastRobotId"] == "R01", "pure append must keep lastRobotId on primary R01"
+
+    # Multi-robot switching: Topbar, ConnectBody deduplication, Inspector, CodeRepairBody, and zero re-SSH primary switch
+    connect_calls_before = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"])
+    st.active_session()["lastPlansByHost"] = {"192.0.2.11": {"host": "192.0.2.11", "at": 12345}}
+    st.active_session()["lastPlan"] = st.active_session()["lastPlansByHost"]["192.0.2.11"]
+    st.s["calResult"] = {"stale": True}
+    st.s["diagnosis"]["result"] = {"stale": True}
+    st.set_primary_robot("R02")
+    QTest.qWait(40)
+    connect_calls_after = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"])
+    assert connect_calls_after == connect_calls_before, "set_primary_robot must not re-SSH via /api/connect"
+    assert [r["host"] for r in st.active_session()["robots"]] == ["192.0.2.12", "192.0.2.11"]
+    assert st.settings["lastRobotId"] == "R02"
+    assert st.active_session()["lastPlan"] is None, "R01 plan must not leak into R02"
+    assert st.s["calResult"] is None and st.s["diagnosis"]["result"] is None
+
+    # Switching back to R01 restores R01's plan
+    st.set_primary_robot("192.0.2.11")
+    QTest.qWait(40)
+    assert st.active_session()["robot"]["host"] == "192.0.2.11"
+    assert st.active_session()["lastPlan"]["host"] == "192.0.2.11"
+
+    # Verify Topbar, Inspector, CodeRepairBody QML load in both light & dark themes with 0 warnings
+    for theme_name in ("light", "dark"):
+        pal.set_theme(theme_name)
+        st.notify()
+        top_w = load_qml("qml/components/Topbar.qml", st, pal, fmt, width=1100, height=90)
+        top_root = top_w.rootObject()
+        lbl = next((it for it in walk_items(top_root) if it.objectName() == "topbarRobotLabel"), None)
+        assert lbl is not None and lbl.property("text") == "R01 · +1", f"unexpected topbar label: {lbl.property('text') if lbl else None}"
+        top_root.openDeviceMenu()
+        QTest.qWait(30)
+        assert top_root.property("deviceMenuOpen") is True
+        top_root.closeDeviceMenu()
+        QTest.qWait(20)
+        assert top_root.property("deviceMenuOpen") is False
+        top_w.close()
+
+        ins_w = load_qml("qml/components/Inspector.qml", st, pal, fmt, width=360, height=640)
+        ins_w.rootObject().setProperty("tab", 1)
+        QTest.qWait(30)
+        ins_w.close()
+
+        st.open_code_repair_proactive()
+        st.set_code_repair_field("requestedMode", "auto")
+        assert st.s["codeRepair"]["robot"] is None, "proactive open must reset stale robot target to primary"
+        cr_w = load_qml("qml/sheets/CodeRepairBody.qml", st, pal, fmt, width=760, height=640)
+        cr_root = cr_w.rootObject()
+        assert cr_root.property("showTargetRobotPicker") is True
+        cr_root.pickTargetRobot("R02")
+        QTest.qWait(20)
+        assert st.s["codeRepair"]["robot"] == "R02"
+        assert st.active_session()["robot"]["host"] == "192.0.2.11", "code repair target switch must not alter global primary"
+        st.set_code_repair_field("requestedMode", "local")
+        assert st.s["codeRepair"]["robot"] is None, "switching to local mode must clear remote robot target"
+        assert cr_root.property("showTargetRobotPicker") is False
+        cr_w.close()
+        st.close_sheet()
+
+        # ConnectBody recentDevices must exclude already-connected robots (R01 & R02)
+        st.open_connect()
+        cb_w = load_qml("qml/sheets/ConnectBody.qml", st, pal, fmt, width=468, height=560)
+        cb_recent = to_py(cb_w.rootObject().property("recentDevices"))
+        cb_recent_ids = [r.get("id") for r in cb_recent if isinstance(r, dict)]
+        assert "R01" not in cb_recent_ids and "R02" not in cb_recent_ids, f"connected robots must be deduplicated from recentDevices: {cb_recent_ids}"
+        cb_w.close()
+        st.close_sheet()
+    pal.set_theme("light")
+    st.notify()
+
+    # Main.qml: motion execution auto-closes Topbar deviceMenu while globalMotionBanner stays z:9999
+    main_w = load_qml("qml/Main.qml", st, pal, fmt, width=1200, height=760)
+    main_root = main_w.rootObject()
+    topbar_item = next((it for it in walk_items(main_root) if hasattr(it, "openDeviceMenu") and it.property("deviceMenuOpen") is not None), None)
+    assert topbar_item is not None, "Topbar with openDeviceMenu not found in Main.qml"
+    topbar_item.openDeviceMenu()
+    QTest.qWait(30)
+    assert topbar_item.property("deviceMenuOpen") is True
+    st.s["motion"]["executing"] = True
+    st.notify()
+    QTest.qWait(30)
+    assert topbar_item.property("deviceMenuOpen") is False, "starting motion must auto-close topbar deviceMenu"
+    st.s["motion"]["executing"] = False
+    st.notify()
+    main_w.close()
+
+    # Order-only sync in _ensure_server_session_id calls /api/connect/primary instead of re-SSHing
+    srv_id_now = st.active_session()["serverId"]
+    api.sessions[srv_id_now]["robots"].reverse()  # server has [R02, R01], local has [R01, R02]
+    prim_before = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect/primary"])
+    conn_before = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"])
+    st._ensure_server_session_id(st.active_session()["id"])
+    assert len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect/primary"]) == prim_before + 1
+    assert len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"]) == conn_before
+
+    # I3: secondary-only order difference [A,B,C] vs [A,C,B] adopts server secondary order with zero re-SSH and zero /primary call
+    st_sec = TestAppState(pal)
+    st_sec.api = api
+    s_sec = st_sec.active_session()
+    s_sec["serverId"] = "srv-sec-order"
+    ra = {"id": "R01", "host": "192.0.2.11", "port": 22, "alias": "robot-1"}
+    rb = {"id": "R02", "host": "192.0.2.12", "port": 22, "alias": "robot-2"}
+    rc = {"id": "R03", "host": "192.0.2.13", "port": 22, "alias": "robot-3"}
+    s_sec["robots"] = [dict(ra), dict(rb), dict(rc)]
+    s_sec["robot"] = dict(ra)
+    api.sessions["srv-sec-order"] = {"robots": [dict(ra), dict(rc), dict(rb)]}
+    prim_sec_0 = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect/primary"])
+    conn_sec_0 = len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"])
+    st_sec._ensure_server_session_ready(s_sec["id"])
+    assert len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect/primary"]) == prim_sec_0
+    assert len([c for c in api.calls if c[0] == "POST" and c[1] == "/api/connect"]) == conn_sec_0
+    assert [r["host"] for r in s_sec["robots"]] == ["192.0.2.11", "192.0.2.13", "192.0.2.12"]
+
+    # B1: 404 recovery during set_primary_robot must NEVER send A's password to B, and failed recovery keeps primary on A
+    st_b1 = TestAppState(pal)
+    st_b1.api = api
+    s_b1 = st_b1.active_session()
+    s_b1["serverId"] = "srv-expired-404"
+    s_b1["robots"] = [
+        {"id": "R01", "host": "192.0.2.11", "user": "lemon", "port": 22, "alias": "robot-1", "authMode": "password_memory"},
+        {"id": "R02", "host": "192.0.2.12", "user": "lemon", "port": 22, "alias": "robot-2", "authMode": "key"},
+    ]
+    s_b1["robot"] = dict(s_b1["robots"][0])
+    s_b1["sshPasswordsMem"] = {"192.0.2.11": "pwd-only-for-A"}
+    s_b1["sshPasswordMem"] = "pwd-only-for-A"
+    orig_post = api.post
+    def _post_404_primary(p, b=None, timeout=30):
+        if p == "/api/connect/primary" and (b or {}).get("sessionId") == "srv-expired-404":
+            raise APIError("会话不存在", status=404)
+        return orig_post(p, b, timeout=timeout)
+    api.post = _post_404_primary
+    try:
+        # Failure case: B fails auth -> local primary MUST stay on A (192.0.2.11)
+        api.fail_auth_host = "192.0.2.12"
+        st_b1.set_primary_robot("R02")
+        QTest.qWait(30)
+        assert s_b1["robot"]["host"] == "192.0.2.11", "failed 404 recovery must not leave local primary on B"
+        api.fail_auth_host = None
+
+        # Success case: 404 recovery connects B without A's password and connects A with A's password
+        calls_start = len(api.calls)
+        st_b1.set_primary_robot("R02")
+        QTest.qWait(30)
+        rec_conns = [c[2] for c in api.calls[calls_start:] if c[0] == "POST" and c[1] == "/api/connect"]
+        conn_b = next(c for c in rec_conns if c["host"] == "192.0.2.12")
+        conn_a = next(c for c in rec_conns if c["host"] == "192.0.2.11")
+        assert "password" not in conn_b, f"A's password leaked into B during 404 recovery: {conn_b}"
+        assert conn_a.get("password") == "pwd-only-for-A", f"A should keep its own password: {conn_a}"
+        assert s_b1["robot"]["host"] == "192.0.2.12"
+        assert s_b1["sshPasswordMem"] is None
+    finally:
+        api.post = orig_post
+        api.fail_auth_host = None
+
+    # I1: reconnecting the same primary robot clears its stale lastPlan
+    s_cur = st.active_session()
+    s_cur["lastPlansByHost"] = {"192.0.2.11": {"host": "192.0.2.11", "at": 99999}}
+    s_cur["lastPlan"] = s_cur["lastPlansByHost"]["192.0.2.11"]
+    st.open_connect()
+    st.connect_saved_robot_mode("R01", "append")
+    QTest.qWait(40)
+    assert st.active_session()["lastPlan"] is None, "reconnecting same primary robot must clear invalidated lastPlan"
+
+    # I2: stale disconnect callback whose _connect_gen was superseded must not overwrite newer state
+    st_i2 = TestAppState(pal)
+    st_i2.api = api
+    s_i2 = st_i2.active_session()
+    s_i2["serverId"] = "srv-i2"
+    api.sessions["srv-i2"] = {"robots": [dict(ra), dict(rb)]}
+    s_i2["robots"] = [dict(ra), dict(rb)]
+    s_i2["robot"] = dict(ra)
+    orig_post_i2 = api.post
+    def _post_supersede_disc(p, b=None, timeout=30):
+        if p == "/api/disconnect":
+            # Simulate a newer operation bumping _connect_gen before disconnect returns
+            st_i2._connect_gen += 1
+        return orig_post_i2(p, b, timeout=timeout)
+    api.post = _post_supersede_disc
+    try:
+        st_i2.disconnect_robot_host("192.0.2.12")
+        QTest.qWait(30)
+        assert [r["host"] for r in s_i2["robots"]] == ["192.0.2.11", "192.0.2.12"], "superseded disconnect must not clobber robots"
+    finally:
+        api.post = orig_post_i2
+
+    # Switch primary back to R02 so I4 test below disconnects primary R02 and verifies promotion to R01
+    st.set_primary_robot("R02")
+    QTest.qWait(40)
     assert st.settings["lastRobotId"] == "R02"
 
     # I5: remove_recent_device hides connected auto-remembered device WITHOUT deleting it from fleet

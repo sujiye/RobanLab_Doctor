@@ -27,13 +27,27 @@ class ComposerMixin:
                    "calVerifyOffset", "identifyJoint", "controlChecked", "connectHost",
                    "connectRobotId", "connectUser", "connectPort", "connectProxy",
                    "connectInstallKey", "connectShowPassword",
-                   "connectAuthHint", "connectMultiMode", "connectAck", "inspectorVisible",
+                   "connectAuthHint", "connectMultiMode", "connectMode", "connectAck", "inspectorVisible",
                    "calTab", "kbSearchQuery"):
-            self.s[key] = value
+            if key == "connectMode":
+                v = str(value or "append_primary")
+                if v not in ("append_primary", "append", "replace"):
+                    v = "append_primary"
+                self.s["connectMode"] = v
+                self.s["connectMultiMode"] = (v == "append")
+                self._retry_connect_mode = None
+            elif key == "connectMultiMode":
+                flag = bool(value)
+                self.s["connectMultiMode"] = flag
+                self.s["connectMode"] = "append" if flag else "append_primary"
+                self._retry_connect_mode = None
+            else:
+                self.s[key] = value
             if key in ("connectHost", "connectRobotId", "connectPort"):
                 self._connect_gen = getattr(self, "_connect_gen", 0) + 1
                 self.s["connectBusy"] = False
                 self.s["connectHostKeyChallenge"] = None
+                self._retry_connect_mode = None
                 if key in ("connectHost", "connectRobotId"):
                     self.s["connectAuthHint"] = ""
                     if hasattr(self, "_clear_connect_password"):

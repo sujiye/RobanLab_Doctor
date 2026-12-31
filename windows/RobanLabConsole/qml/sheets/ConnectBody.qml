@@ -17,7 +17,8 @@ ScrollView {
     }
     readonly property var fleetRobots: L.list(st.fleetRobots)
     readonly property var hkChallenge: st.connectHostKeyChallenge || null
-    readonly property bool multiMode: st.connectMultiMode === true
+    readonly property string connectMode: String(st.connectMode || (st.connectMultiMode === true ? "append" : "append_primary"))
+    readonly property bool multiMode: connectMode === "append"
     readonly property bool showPwd: st.connectShowPassword === true
     readonly property real preferredBodyHeight: contentCol.implicitHeight + 32
     property string pwdText: ""
@@ -61,7 +62,7 @@ ScrollView {
             ? L.list(scroll.st.settings.recentRobotIds) : [];
         for (var j = 0; j < prefIds.length; j++) {
             var rid = String(prefIds[j] || "");
-            if (rid && byId[rid] && !seen[rid] && !hiddenSet[rid]) {
+            if (rid && byId[rid] && !seen[rid] && !hiddenSet[rid] && !scroll.isConnectedDevice(byId[rid])) {
                 out.push(byId[rid]);
                 seen[rid] = true;
             }
@@ -69,7 +70,7 @@ ScrollView {
         for (var k = 0; k < all.length && out.length < 4; k++) {
             var r2 = all[k];
             var rid2 = r2 && r2.id ? String(r2.id) : "";
-            if (rid2 && !seen[rid2] && !hiddenSet[rid2]) {
+            if (rid2 && !seen[rid2] && !hiddenSet[rid2] && !scroll.isConnectedDevice(r2)) {
                 out.push(r2);
                 seen[rid2] = true;
             }
@@ -123,6 +124,14 @@ ScrollView {
                 }
                 Item { Layout.fillWidth: true }
             }
+            Text {
+                visible: scroll.robots.length > 1
+                Layout.fillWidth: true
+                text: "主设备用于当前操作，其他已连接设备可在聊天中指定查询或对比。"
+                color: pal.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
             Repeater {
                 model: scroll.robots
                 delegate: Rectangle {
@@ -143,7 +152,7 @@ ScrollView {
                         anchors.leftMargin: 10
                         anchors.rightMargin: 8
                         spacing: 6
-                        Icon { name: "wifi"; color: robotRowBox.index === 0 ? pal.ok : pal.muted; size: 12 }
+                        Icon { name: "wifi"; color: robotRowBox.index === 0 ? pal.ok : pal.muted; size: 13 }
                         Text {
                             Layout.fillWidth: true
                             text: ((modelData.id || modelData.robotId) ? ((modelData.id || modelData.robotId) + " · ") : "") + (modelData.host || "")
@@ -153,16 +162,30 @@ ScrollView {
                             elide: Text.ElideRight
                         }
                         Pill {
+                            visible: robotRowBox.index === 0
+                            text: "主设备"
+                            tone: "ok"
+                            uppercase: false
+                        }
+                        Pill {
                             visible: modelData.authMode === "key"
                             text: "免密"
                             tone: "ok"
                             uppercase: false
                         }
                         Btn {
+                            visible: robotRowBox.index > 0
+                            text: "设为主设备"
+                            kind: "secondary"
+                            small: true
+                            enabled: !scroll.st.connectBusy && !scroll.st.hasRunningRun
+                            onClicked: app.set_primary_robot(String(modelData.host || modelData.id || modelData.alias || ""))
+                        }
+                        Btn {
                             text: "断开"
                             kind: "ghost"
                             small: true
-                            enabled: !scroll.st.connectBusy
+                            enabled: !scroll.st.connectBusy && !scroll.st.hasRunningRun
                             onClicked: app.disconnect_robot_host(modelData.host)
                         }
                     }
@@ -266,24 +289,19 @@ ScrollView {
                                 Layout.fillWidth: true
                                 text: String(recentRow.modelData.host || "")
                                 color: pal.faint
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.family: "Consolas"
                                 elide: Text.ElideRight
                             }
                         }
-                        Pill {
-                            visible: recentRow.isPrimary
-                            text: "当前"
-                            tone: "ok"
-                            uppercase: false
-                        }
                         Btn {
-                            visible: !recentRow.isPrimary
-                            text: scroll.multiMode ? (recentRow.isConnected ? "重连" : "添加") : (scroll.robots.length > 0 ? "切换" : "连接")
+                            text: scroll.connectMode === "append" ? "添加"
+                                  : (scroll.connectMode === "replace" ? "仅连接"
+                                  : (scroll.robots.length > 0 ? "连接并切换" : "连接"))
                             kind: "secondary"
                             small: true
-                            enabled: !scroll.st.connectBusy
-                            onClicked: app.connect_saved_robot(recentRow.modelData.id, scroll.multiMode)
+                            enabled: !scroll.st.connectBusy && !scroll.st.hasRunningRun && (scroll.robots.length < 8 || scroll.connectMode === "replace")
+                            onClicked: app.connect_saved_robot_mode(recentRow.modelData.id, scroll.connectMode)
                         }
                         Btn {
                             text: ""
@@ -402,7 +420,7 @@ ScrollView {
                     Layout.fillWidth: true
                     text: "原指纹：" + (scroll.hkChallenge ? String(scroll.hkChallenge.oldFingerprint || "") : "")
                     color: pal.muted
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     font.family: "Consolas"
                     wrapMode: Text.Wrap
                 }
@@ -411,7 +429,7 @@ ScrollView {
                     Layout.fillWidth: true
                     text: "当前指纹：" + (scroll.hkChallenge ? String(scroll.hkChallenge.newFingerprintsDisplay || scroll.hkChallenge.newFingerprint || "") : "")
                     color: pal.text
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     font.family: "Consolas"
                     wrapMode: Text.Wrap
                 }
@@ -540,11 +558,29 @@ ScrollView {
                     onEdited: function (t) { app.set_ui("connectProxy", t) }
                 }
             }
-            CheckLine {
-                checked: scroll.multiMode
-                title: "多机模式（追加连接到当前会话）"
-                subtitle: "开启后新设备将追加到已连接列表，最多同时连接 8 台。"
-                onToggled: function (value) { app.set_ui("connectMultiMode", value) }
+            LabeledField {
+                visible: scroll.robots.length > 0
+                label: "连接方式"
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    SegmentChips {
+                        options: [["append_primary", "连接并切换"], ["append", "仅添加"], ["replace", "仅连接此设备"]]
+                        selection: scroll.connectMode
+                        onSelected: function (key) { app.set_ui("connectMode", key) }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: scroll.connectMode === "append"
+                              ? "追加到当前会话（最多 8 台），保持原主设备不变。"
+                              : (scroll.connectMode === "replace"
+                                 ? "断开其他已连接设备，仅保留本次连接的设备。"
+                                 : "连接新设备并设为主设备，保留其余已连接设备。")
+                        color: pal.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
             }
         }
     }

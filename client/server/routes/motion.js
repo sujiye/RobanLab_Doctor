@@ -105,8 +105,10 @@ async function handleMotion(req, res, url) {
       const curRid = fleetRobot ? String(fleetRobot.id || '').trim() : '';
       const rawExecs = [...session.motionExecutions.values()].filter((rec) => {
         if (!rec || rec.mode !== 'remote') return true;
-        if (rec._robotHost && curHost && rec._robotHost !== curHost) return false;
-        if (rec._robotId && curRid && rec._robotId !== curRid) return false;
+        const recHost = rec._robotHost || (rec.prepared && rec.prepared._binding && rec.prepared._binding.host) || '';
+        const recRid = rec._robotId || (rec.prepared && rec.prepared._binding && rec.prepared._binding.robotId) || '';
+        if (recHost && curHost && recHost !== curHost) return false;
+        if (recRid && curRid && recRid !== curRid) return false;
         return true;
       });
       const persisted = fleetRobot ? acceptanceReport.readHistory(DATA_ROOT, fleetRobot.id).executions : [];
@@ -122,8 +124,9 @@ async function handleMotion(req, res, url) {
       }
       const sessionHost = session.robot ? session.robot.host : null;
       if (draft.host !== sessionHost) {
-        session.faultDrafts.delete(draftId);
-        throw Object.assign(new Error('机器人连接已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+        const draftStillConnected = Boolean(draft.host && Array.isArray(session.robots) && session.robots.some((r) => r && r.host === draft.host));
+        if (!draftStillConnected) session.faultDrafts.delete(draftId);
+        throw Object.assign(new Error(draftStillConnected ? '该草稿属于其他已连接机器人，请先切回对应主设备' : '机器人连接已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
       const fleetRobot = resolveMotionRobot(session, { robotId: draft.robotId });
       const mergedDisabled = mergeMotionDisabled(fleetRobot, session, draft.robotId, draft.parsed.resolvedJointIds);
@@ -188,8 +191,9 @@ async function handleMotion(req, res, url) {
         (draft.robotId || targetRobotId) && (draft.robotId || null) !== (targetRobotId || null)
       );
       if (draft.host !== sessionHost || draftRobotMismatch) {
-        session.faultDrafts.delete(id);
-        throw Object.assign(new Error('机器人连接或编号已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+        const draftStillConnected = Boolean(draft.host && Array.isArray(session.robots) && session.robots.some((r) => r && r.host === draft.host));
+        if (!draftStillConnected) session.faultDrafts.delete(id);
+        throw Object.assign(new Error(draftStillConnected ? '该草稿属于其他已连接机器人，请先切回对应主设备后再确认' : '机器人连接或编号已变更，旧故障申报草稿已作废'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
     }
 
@@ -596,8 +600,17 @@ async function handleMotion(req, res, url) {
     const records = session.motionExecutions;
     if (action === 'observe') {
       const obsInput = body.observation || body;
+      const curHost = session.robot ? String(session.robot.host || '').trim() : '';
+      const curRid = fleetRobot ? String(fleetRobot.id || '').trim() : '';
       let rec = records.get(body.executionId);
       if (rec) {
+        if (rec.mode === 'remote') {
+          const recHost = rec._robotHost || (rec.prepared && rec.prepared._binding && rec.prepared._binding.host) || '';
+          const recRid = rec._robotId || (rec.prepared && rec.prepared._binding && rec.prepared._binding.robotId) || '';
+          if ((recHost && curHost && recHost !== curHost) || (recRid && curRid && recRid !== curRid)) {
+            throw Object.assign(new Error('该运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
+          }
+        }
         rec = motion.observe(ctx, rec, obsInput);
         acceptanceReport.updatePersistedObservation(DATA_ROOT, {
           executionId: rec.executionId,
@@ -610,6 +623,9 @@ async function handleMotion(req, res, url) {
       const persisted = acceptanceReport.findPersistedExecution(DATA_ROOT, body.executionId);
       if (!persisted) {
         throw Object.assign(new Error('EXECUTION_NOT_FOUND'), { statusCode: 404, code: 'EXECUTION_NOT_FOUND' });
+      }
+      if (persisted.robotId && curRid && String(persisted.robotId) !== curRid) {
+        throw Object.assign(new Error('该历史运动记录属于其他机器人，请先切回对应主设备后再提交现场观察'), { statusCode: 409, code: 'ROBOT_CHANGED' });
       }
       const entry = persisted.entry;
       const obs = {};

@@ -13,9 +13,43 @@ const { activity, activeRunForSession, activeRunsByKey } = require('../runtime.j
 const { CONNECT_CHECK, DATA_ROOT, MAX_SESSION_ROBOTS } = require('../config.js');
 const { clearRemoteCodePlans } = require('../code/plans.js');
 const {
-  syncSessionRobots, assignRobotAlias, clearSessionSecrets, listSessionRobots
+  syncSessionRobots, assignRobotAlias, clearSessionSecrets, listSessionRobots, resolveSessionRobot
 } = require('../robots.js');
 const { reservedRunForHosts, withRemoteDevicesLock } = require('../locks.js');
+
+function assertSessionConnectEditable(session, actionLabel, hostsOverride = null) {
+  const hosts = Array.isArray(hostsOverride)
+    ? hostsOverride
+    : listSessionRobots(session).map((r) => r && r.host);
+  if (reservedRunForHosts(hosts)) {
+    throw Object.assign(new Error(`有机器人对比任务正在运行，不能${actionLabel}`), {
+      statusCode: 409,
+      code: 'RUN_IN_PROGRESS'
+    });
+  }
+  if (activity.motionBusy || activeRunForSession(session)) {
+    throw Object.assign(new Error(`有机器人任务或运动测试正在运行，不能${actionLabel}`), {
+      statusCode: 409,
+      code: 'RUN_IN_PROGRESS'
+    });
+  }
+  if (session.connecting) {
+    throw Object.assign(new Error('正在验证 SSH 连接，请稍候'), {
+      statusCode: 409,
+      code: 'CONNECT_IN_PROGRESS'
+    });
+  }
+}
+
+function invalidateSessionMotionPlans(session) {
+  for (const id of session.motionPlans.keys()) {
+    session.invalidMotionPlans.add(id);
+    if (session.invalidMotionPlans.size > 100) {
+      session.invalidMotionPlans.delete(session.invalidMotionPlans.values().next().value);
+    }
+  }
+  session.motionPlans.clear();
+}
 
 async function handleConnections(req, res, url) {
   const { pathname } = url;
@@ -46,28 +80,12 @@ async function handleConnections(req, res, url) {
     if (!Array.isArray(session.robots)) session.robots = [];
     if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
     syncSessionRobots(session);
-    // 只有严格 append === true 才是多机追加模式；单机器人客户端不传该字段，保持替换语义。
+    // 只有严格 append === true 才是多机追加模式；makePrimary === true 时原子追加并置顶为主设备。
     const append = body.append === true;
+    const makePrimary = body.makePrimary === true;
     const keyOnly = body.authPolicy === 'key_only';
     const rememberDevice = body.rememberDevice === true && !keyOnly;
-    if (reservedRunForHosts(session.robots.map((r) => r && r.host))) {
-      throw Object.assign(new Error('有机器人对比任务正在运行，不能切换连接地址'), {
-        statusCode: 409,
-        code: 'RUN_IN_PROGRESS'
-      });
-    }
-    if (activity.motionBusy || activeRunForSession(session)) {
-      throw Object.assign(new Error('有机器人任务或运动测试正在运行，不能切换连接地址'), {
-        statusCode: 409,
-        code: 'RUN_IN_PROGRESS'
-      });
-    }
-    if (session.connecting) {
-      throw Object.assign(new Error('正在验证 SSH 连接，请稍候'), {
-        statusCode: 409,
-        code: 'CONNECT_IN_PROGRESS'
-      });
-    }
+    assertSessionConnectEditable(session, '切换连接地址');
     const robot = validateRobot(body);
     const requestedFleet = robot.id ? fleetRegistry.get(DATA_ROOT, robot.id) : null;
     const hostFleet = fleetRegistry.findByHost(DATA_ROOT, robot.host);
@@ -315,6 +333,7 @@ async function handleConnections(req, res, url) {
         : (requestedFleet && requestedFleet.host && requestedFleet.host !== robot.host ? requestedFleet.host : null);
       const clearedHosts = new Set([robot.host]);
       if (previousHost) clearedHosts.add(previousHost);
+      const prevPrimaryHost = session.robot ? session.robot.host : null;
       if (append) {
         const matchedIndices = [];
         for (let i = 0; i < session.robots.length; i += 1) {
@@ -335,9 +354,16 @@ async function handleConnections(req, res, url) {
           }
           const matchedSet = new Set(matchedIndices);
           const nextRobots = [];
-          for (let i = 0; i < session.robots.length; i += 1) {
-            if (i === primaryIdx) nextRobots.push(robot);
-            else if (!matchedSet.has(i)) nextRobots.push(session.robots[i]);
+          if (makePrimary) {
+            nextRobots.push(robot);
+            for (let i = 0; i < session.robots.length; i += 1) {
+              if (!matchedSet.has(i)) nextRobots.push(session.robots[i]);
+            }
+          } else {
+            for (let i = 0; i < session.robots.length; i += 1) {
+              if (i === primaryIdx) nextRobots.push(robot);
+              else if (!matchedSet.has(i)) nextRobots.push(session.robots[i]);
+            }
           }
           session.robots = nextRobots;
           for (const h of clearedHosts) {
@@ -346,7 +372,8 @@ async function handleConnections(req, res, url) {
           }
         } else {
           robot.alias = assignRobotAlias(session, robot);
-          session.robots.push(robot);
+          if (makePrimary) session.robots.unshift(robot);
+          else session.robots.push(robot);
         }
       } else {
         for (const old of session.robots) {
@@ -366,13 +393,7 @@ async function handleConnections(req, res, url) {
         invalidateStaleRobotAcrossSessions(session.id, fleetSync.robot.id, fleetSync.previousHost, clearRemoteCodePlans);
       }
       // 任何连接变更都保守作废进行中的运动计划（旧行为）。
-      for (const id of session.motionPlans.keys()) {
-        session.invalidMotionPlans.add(id);
-        if (session.invalidMotionPlans.size > 100) {
-          session.invalidMotionPlans.delete(session.invalidMotionPlans.values().next().value);
-        }
-      }
-      session.motionPlans.clear();
+      invalidateSessionMotionPlans(session);
       if (!append) {
         session.faultDrafts.clear();
         session.activeFaultConfirmation = null;
@@ -384,7 +405,8 @@ async function handleConnections(req, res, url) {
           }
         }
         const conf = session.activeFaultConfirmation;
-        if (conf && (clearedHosts.has(conf.host) || (robot.id && conf.robotId === robot.id))) {
+        const nextPrimaryHost = session.robot ? session.robot.host : null;
+        if (conf && (clearedHosts.has(conf.host) || (robot.id && conf.robotId === robot.id) || nextPrimaryHost !== prevPrimaryHost)) {
           session.activeFaultConfirmation = null;
         }
       }
@@ -407,6 +429,37 @@ async function handleConnections(req, res, url) {
     return true;
   }
 
+  if (req.method === 'POST' && pathname === '/api/connect/primary') {
+    const body = await readJson(req);
+    const session = getSession(body.sessionId);
+    if (!Array.isArray(session.robots)) session.robots = [];
+    if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
+    syncSessionRobots(session);
+    const selector = [body.robot, body.robotId, body.host, body.alias]
+      .find((v) => typeof v === 'string' && v.trim());
+    if (!selector) {
+      throw Object.assign(new Error('请指定要设为主设备的已连接机器人'), {
+        statusCode: 400,
+        code: 'ROBOT_SELECTOR_REQUIRED'
+      });
+    }
+    const target = resolveSessionRobot(session, selector.trim());
+    const idx = session.robots.indexOf(target);
+    if (idx <= 0) {
+      sendJson(res, 200, { ok: true, changed: false, session: publicSession(session) });
+      return true;
+    }
+    assertSessionConnectEditable(session, '切换主设备');
+    session.robots.splice(idx, 1);
+    session.robots.unshift(target);
+    session.connectSeq = (session.connectSeq || 0) + 1;
+    syncSessionRobots(session);
+    invalidateSessionMotionPlans(session);
+    session.activeFaultConfirmation = null;
+    sendJson(res, 200, { ok: true, changed: true, session: publicSession(session) });
+    return true;
+  }
+
   if (req.method === 'POST' && pathname === '/api/disconnect') {
     const body = await readJson(req);
     const session = getSession(body.sessionId);
@@ -419,18 +472,7 @@ async function handleConnections(req, res, url) {
     const reservedHosts = selector
       ? session.robots.filter((r) => r && (r.host === String(selector).trim() || r.alias === String(selector).trim())).map((r) => r.host)
       : session.robots.map((r) => r && r.host);
-    if (reservedRunForHosts(reservedHosts)) {
-      throw Object.assign(new Error('有机器人对比任务正在运行，请等待结束后再断开连接'), {
-        statusCode: 409,
-        code: 'RUN_IN_PROGRESS'
-      });
-    }
-    if (activity.motionBusy || activeRunForSession(session)) {
-      throw Object.assign(new Error('有机器人任务或运动测试正在运行，请先取消或等待结束后再断开连接'), {
-        statusCode: 409,
-        code: 'RUN_IN_PROGRESS'
-      });
-    }
+    assertSessionConnectEditable(session, '断开连接', reservedHosts);
     session.connectSeq = (session.connectSeq || 0) + 1;
     if (selector) {
       const key = String(selector).trim();
@@ -455,20 +497,17 @@ async function handleConnections(req, res, url) {
       clearRemoteCodePlans(session);
       syncSessionRobots(session);
     }
-    for (const id of session.motionPlans.keys()) {
-      session.invalidMotionPlans.add(id);
-      if (session.invalidMotionPlans.size > 100) {
-        session.invalidMotionPlans.delete(session.invalidMotionPlans.values().next().value);
-      }
-    }
-    session.motionPlans.clear();
+    invalidateSessionMotionPlans(session);
     if (selector) {
       const remainingHosts = new Set(session.robots.map((r) => r && r.host).filter(Boolean));
       for (const [draftId, draft] of session.faultDrafts) {
         if (!draft || !draft.host || !remainingHosts.has(draft.host)) session.faultDrafts.delete(draftId);
       }
       const conf = session.activeFaultConfirmation;
-      if (conf && !remainingHosts.has(conf.host)) session.activeFaultConfirmation = null;
+      const curPrimaryHost = session.robot ? session.robot.host : null;
+      if (conf && (!remainingHosts.has(conf.host) || conf.host !== curPrimaryHost)) {
+        session.activeFaultConfirmation = null;
+      }
     } else {
       session.faultDrafts.clear();
       session.activeFaultConfirmation = null;

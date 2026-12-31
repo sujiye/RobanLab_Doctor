@@ -27,6 +27,78 @@ ScrollView {
     readonly property string taskMode: cr ? String(cr.taskMode || "repair") : "repair"
     readonly property string instruction: cr ? String(cr.instruction || "") : ""
     readonly property string robotAlias: cr ? String(cr.robot || "") : ""
+    readonly property var connectedRobots: {
+        var a = st.activeSession;
+        var list = a ? L.list(a.robots) : [];
+        if (!list.length && a && a.robot) list = [a.robot];
+        return list;
+    }
+    readonly property bool showTargetRobotPicker: connectedRobots.length >= 2 && requestedMode !== "local"
+    readonly property string selectedRobotKey: {
+        var list = scroll.connectedRobots || [];
+        if (!list.length) return "";
+        var cur = scroll.robotAlias;
+        if (!cur) return scroll.robotSelectorOf(list[0]);
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i];
+            if (!r) continue;
+            if (cur === String(r.id || "") || cur === String(r.robotId || "") || cur === String(r.alias || "") || cur === String(r.host || "")) {
+                return scroll.robotSelectorOf(r);
+            }
+        }
+        return cur;
+    }
+    readonly property var robotChipOptions: {
+        var list = scroll.connectedRobots || [];
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i];
+            if (!r) continue;
+            var key = scroll.robotSelectorOf(r);
+            var base = (r.id || r.robotId) ? String(r.id || r.robotId) : String(r.host || r.alias || "");
+            out.push([key, i === 0 ? (base + " · 主设备") : base]);
+        }
+        return out;
+    }
+    readonly property var robotSelectOptions: {
+        var list = scroll.connectedRobots || [];
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i];
+            if (!r) continue;
+            var key = scroll.robotSelectorOf(r);
+            var idText = (r.id || r.robotId) ? String(r.id || r.robotId) : "";
+            var hostText = String(r.host || "");
+            var label = idText ? (idText + " · " + hostText) : hostText;
+            if (i === 0) label += "（主设备）";
+            out.push({ key: key, label: label });
+        }
+        return out;
+    }
+    readonly property string targetRobotDisplay: {
+        var list = scroll.connectedRobots || [];
+        if (!list.length || scroll.requestedMode === "local") return "";
+        var key = scroll.selectedRobotKey;
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i];
+            if (!r) continue;
+            if (scroll.robotSelectorOf(r) === key) {
+                var idText = (r.id || r.robotId) ? String(r.id || r.robotId) : "";
+                var hostText = String(r.host || "");
+                return idText ? (idText + " · " + hostText) : hostText;
+            }
+        }
+        return scroll.robotAlias;
+    }
+    function robotSelectorOf(r) {
+        if (!r) return "";
+        return String(r.id || r.robotId || r.host || r.alias || "");
+    }
+    function pickTargetRobot(key) {
+        var list = scroll.connectedRobots || [];
+        var primaryKey = list.length > 0 ? scroll.robotSelectorOf(list[0]) : "";
+        app.set_code_repair_field("robot", key === primaryKey ? "" : key);
+    }
     readonly property var inspectResult: (cr && cr.inspectResult) ? cr.inspectResult : null
     readonly property var actionAnalysis: (cr && cr.actionAnalysis) ? cr.actionAnalysis : ((preview && preview.actionAnalysis) ? preview.actionAnalysis : ((inspectResult && inspectResult.actionAnalysis) ? inspectResult.actionAnalysis : null))
     readonly property var actionFindings: L.list(actionAnalysis ? actionAnalysis.findings : null)
@@ -131,9 +203,11 @@ ScrollView {
                     Text { Layout.fillWidth: true; text: "目标脚本与任务模式"; color: pal.text; font.pixelSize: 13; font.weight: Font.Bold }
                     Text {
                         Layout.fillWidth: true
-                        text: scroll.robotAlias.length > 0 ? ("目标设备：" + scroll.robotAlias) : "支持本地脚本与已连接机器人远端脚本"
+                        text: scroll.targetRobotDisplay.length > 0
+                              ? ("目标设备：" + scroll.targetRobotDisplay + (scroll.robotAlias.length > 0 ? "（仅本次代码检查）" : ""))
+                              : "支持本地脚本与已连接机器人远端脚本"
                         color: pal.faint
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                     }
                 }
                 Pill {
@@ -164,6 +238,35 @@ ScrollView {
                     selection: scroll.requestedMode
                     onSelected: function (key) { app.set_code_repair_field("requestedMode", key) }
                 }
+            }
+            RowLayout {
+                visible: scroll.showTargetRobotPicker
+                objectName: "codeRepairRobotPickerRow"
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: "目标设备"
+                    color: pal.muted
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+                SegmentChips {
+                    visible: scroll.connectedRobots.length <= 4
+                    enabled: !scroll.busy
+                    opacity: scroll.busy ? 0.55 : 1.0
+                    options: scroll.robotChipOptions
+                    selection: scroll.selectedRobotKey
+                    onSelected: function (key) { scroll.pickTargetRobot(key) }
+                }
+                SelectField {
+                    visible: scroll.connectedRobots.length > 4
+                    Layout.preferredWidth: 260
+                    enabled: !scroll.busy
+                    options: scroll.robotSelectOptions
+                    currentKey: scroll.selectedRobotKey
+                    onPicked: function (key) { scroll.pickTargetRobot(key) }
+                }
+                Item { Layout.fillWidth: true }
             }
             RowLayout {
                 Layout.fillWidth: true

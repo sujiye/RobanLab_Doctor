@@ -42,13 +42,13 @@ class CodeRepairMixin:
 
     @Slot()
     def open_code_repair_proactive(self):
-        """主动打开代码检查、故障修复与按需求修改面板（无需先等待模型动作卡）。"""
+        """主动打开代码检查、故障修复与按需求修改面板（默认跟随当前主设备）。"""
         self._code_repair_gen += 1
         cr = self._code_state()
         cr.update({
             "resolvedMode": "",
             "requestedMode": cr.get("requestedMode") or "auto",
-            "robot": cr.get("robot") or None,
+            "robot": None,
             "taskMode": cr.get("taskMode") or "repair",
             "edits": [], "reason": "", "planId": None,
             "preview": None, "apply": None, "rollback": None,
@@ -70,8 +70,11 @@ class CodeRepairMixin:
         elif field == "requestedMode":
             v = str(value or "auto")
             nv = v if v in ("auto", "local", "remote") else "auto"
-            target_changed = nv != str(cr.get("requestedMode") or "auto")
+            prev_robot = cr.get("robot") or None
+            next_robot = None if nv == "local" else prev_robot
+            target_changed = (nv != str(cr.get("requestedMode") or "auto")) or (next_robot != prev_robot)
             cr["requestedMode"] = nv
+            cr["robot"] = next_robot
         elif field == "robot":
             v = str(value or "").strip()
             nv = v or None

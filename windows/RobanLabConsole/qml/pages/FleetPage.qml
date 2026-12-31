@@ -3,11 +3,34 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
 import "../components"
+import "../labels.js" as L
 
 Item {
     id: root
     readonly property var st: app.stateStore.data
     readonly property var devices: st.fleetRobots || []
+    readonly property var connectedRobots: {
+        var a = st.activeSession;
+        var list = a ? L.list(a.robots) : [];
+        if (!list.length && a && a.robot) list = [a.robot];
+        return list;
+    }
+    function isPrimaryConnected(rid, host) {
+        if (!connectedRobots.length) return false;
+        var p = connectedRobots[0];
+        if (!p) return false;
+        if (rid && (String(p.id || "") === rid || String(p.robotId || "") === rid)) return true;
+        return !!(host && String(p.host || "") === host);
+    }
+    function isAlreadyConnected(rid, host) {
+        for (var i = 0; i < connectedRobots.length; i++) {
+            var r = connectedRobots[i];
+            if (!r) continue;
+            if (rid && (String(r.id || "") === rid || String(r.robotId || "") === rid)) return true;
+            if (host && String(r.host || "") === host) return true;
+        }
+        return false;
+    }
     readonly property bool busy: !!st.fleetBusy
     readonly property var summary: st.fleetSummary || ({})
     readonly property var result: st.fleetResult || ({})
@@ -688,11 +711,18 @@ Item {
                                     Layout.preferredWidth: 280
                                     spacing: 4
                                     Btn {
-                                        text: "连接"
-                                        kind: "primary"
+                                        readonly property bool isPrim: root.isPrimaryConnected(deviceRow.rid, String(deviceRow.modelData.host || ""))
+                                        readonly property bool isConn: root.isAlreadyConnected(deviceRow.rid, String(deviceRow.modelData.host || ""))
+                                        text: isPrim ? "当前主设备"
+                                              : (isConn ? "设为主设备"
+                                              : (root.connectedRobots.length > 0 ? "连接并切换" : "连接"))
+                                        kind: isPrim ? "ghost" : (isConn ? "secondary" : "primary")
                                         small: true
-                                        enabled: !root.busy && !root.st.connectBusy
-                                        onClicked: app.connect_saved_robot(deviceRow.rid)
+                                        enabled: !isPrim && !root.busy && !root.st.connectBusy && !root.st.hasRunningRun && (isConn || root.connectedRobots.length < 8)
+                                        onClicked: {
+                                            if (isConn) app.set_primary_robot(deviceRow.rid);
+                                            else app.connect_saved_robot_mode(deviceRow.rid, "append_primary");
+                                        }
                                     }
                                     Btn {
                                         text: "生成报告"

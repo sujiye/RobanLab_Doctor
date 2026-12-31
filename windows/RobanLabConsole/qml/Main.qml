@@ -167,7 +167,7 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 0
 
-            Topbar { Layout.fillWidth: true }
+            Topbar { id: topbar; Layout.fillWidth: true }
 
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
 
@@ -376,7 +376,10 @@ Rectangle {
 
     Shortcut {
         sequence: "Escape"
-        onActivated: if (root.st.sheet) app.close_sheet()
+        onActivated: {
+            if (topbar.deviceMenuOpen) topbar.closeDeviceMenu();
+            else if (root.st.sheet) app.close_sheet();
+        }
     }
 
     Component { id: chatComp; ChatView {} }

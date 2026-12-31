@@ -152,7 +152,9 @@ class ApprovalMixin:
             self.s["connectShowPassword"] = False
             self.s["connectAuthHint"] = ""
             self.s["connectMultiMode"] = False
+            self.s["connectMode"] = "append_primary"
             self.s["connectHostKeyChallenge"] = None
+            self._retry_connect_mode = None
         self.s["sheet"] = kind or None
         self.notify()
 
@@ -167,7 +169,9 @@ class ApprovalMixin:
         self.s["connectShowPassword"] = False
         self.s["connectAuthHint"] = ""
         self.s["connectMultiMode"] = False
+        self.s["connectMode"] = "append_primary"
         self.s["connectHostKeyChallenge"] = None
+        self._retry_connect_mode = None
         self._connect_intent = None
         self._pending_live_text = None
         self.s["sheet"] = None

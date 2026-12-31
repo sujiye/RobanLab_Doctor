@@ -114,11 +114,19 @@ class RunsMixin:
         idx = self.session_index(session_id)
         if plans is not None and summary is not None and idx is not None:
             robot = self.s["sessions"][idx].get("robot") or {}
-            self.s["sessions"][idx]["lastPlan"] = {
-                "at": now_ms(), "host": robot.get("host"), "runID": run.get("id"),
+            host = str(robot.get("host") or "")
+            plan_obj = {
+                "at": now_ms(), "host": host or None, "runID": run.get("id"),
                 "plans": plans, "planSummary": summary,
                 "recurrences": data.get("recurrences") or [], "safety": data.get("safety"),
             }
+            self.s["sessions"][idx]["lastPlan"] = plan_obj
+            if host:
+                by_host = self.s["sessions"][idx].get("lastPlansByHost")
+                if not isinstance(by_host, dict):
+                    by_host = {}
+                    self.s["sessions"][idx]["lastPlansByHost"] = by_host
+                by_host[host] = plan_obj
         elif data.get("safety") is not None:
             self.update_plan_safety(session_id, data.get("safety"))
 

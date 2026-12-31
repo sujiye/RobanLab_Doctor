@@ -14,7 +14,7 @@ Item {
     readonly property var robot: (st.activeSession && st.activeSession.robot) ? st.activeSession.robot : null
     readonly property var robots: {
         var a = st.activeSession;
-        var list = (a && a.robots && a.robots.length) ? a.robots : [];
+        var list = (a && a.robots) ? L.list(a.robots) : [];
         if (!list.length && robot) list = [robot];
         return list;
     }
@@ -466,11 +466,16 @@ Item {
                         // primary actions
                         Btn {
                             visible: host.k === "connect"
-                            text: host.st.connectBusy ? "连接中…"
-                                  : (host.st.connectMultiMode === true ? "添加设备"
-                                  : (host.robotCount > 0 ? "切换 / 连接" : "连接"))
+                            text: {
+                                if (host.st.connectBusy) return "连接中…";
+                                if (host.robotCount === 0) return "连接";
+                                var m = String(host.st.connectMode || (host.st.connectMultiMode === true ? "append" : "append_primary"));
+                                if (m === "append") return "添加设备";
+                                if (m === "replace") return "仅连接此设备";
+                                return "连接并切换";
+                            }
                             kind: "primary"
-                            enabled: !host.st.connectBusy
+                            enabled: !host.st.connectBusy && !host.st.hasRunningRun
                             onClicked: app.connect_robot()
                         }
                         Btn {

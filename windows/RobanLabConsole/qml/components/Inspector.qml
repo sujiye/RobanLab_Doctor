@@ -296,8 +296,15 @@ Rectangle {
                     visible: root.tab === 1
                     Layout.fillWidth: true
                     spacing: 12
-                    KVRow { Layout.fillWidth: true; key: "机器人"; value: root.active && root.active.robot ? root.active.robot.host : "未连接"; mono: true }
-                    KVRow { Layout.fillWidth: true; key: "已连数量"; value: root.robots.length > 0 ? (root.robots.length + " 台") : "0 台" }
+                    KVRow {
+                        Layout.fillWidth: true
+                        key: root.robots.length > 1 ? "主设备" : "机器人"
+                        value: root.active && root.active.robot
+                               ? (((root.active.robot.id || root.active.robot.robotId) ? ((root.active.robot.id || root.active.robot.robotId) + " · ") : "") + root.active.robot.host)
+                               : "未连接"
+                        mono: true
+                    }
+                    KVRow { visible: root.robots.length <= 1; Layout.fillWidth: true; key: "已连数量"; value: root.robots.length > 0 ? (root.robots.length + " 台") : "0 台" }
                     KVRow { Layout.fillWidth: true; key: "SSH 用户"; value: root.active && root.active.robot ? root.active.robot.user : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "端口"; value: root.active && root.active.robot ? String(root.active.robot.port) : "—"; mono: true }
                     KVRow { Layout.fillWidth: true; key: "台账登记"; value: root.matchedFleetRobot ? (String(root.matchedFleetRobot.id || "") + (root.matchedFleetRobot.name ? " · " + root.matchedFleetRobot.name : "")) : (root.active && root.active.robot ? "未登记" : "—") }
@@ -313,12 +320,94 @@ Rectangle {
                             return s || "—";
                         }
                     }
+
+                    // 多机已连接列表：一键设为主设备或单台断开
+                    ColumnLayout {
+                        visible: root.robots.length > 1
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
+                        Text {
+                            text: "已连接设备（" + root.robots.length + " 台）"
+                            color: pal.muted
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: root.robots
+                            delegate: Rectangle {
+                                id: insRobotRow
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                implicitHeight: insRowInner.implicitHeight + 12
+                                radius: 8
+                                color: pal.panelAlt
+                                border.width: 1
+                                border.color: index === 0 ? pal.lineStrong : pal.line
+                                RowLayout {
+                                    id: insRowInner
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 8
+                                    spacing: 6
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (insRobotRow.modelData.id || insRobotRow.modelData.robotId)
+                                                  ? String(insRobotRow.modelData.id || insRobotRow.modelData.robotId)
+                                                  : String(insRobotRow.modelData.host || "")
+                                            color: pal.text
+                                            font.pixelSize: 13
+                                            font.weight: insRobotRow.index === 0 ? Font.DemiBold : Font.Medium
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            visible: !!(insRobotRow.modelData.id || insRobotRow.modelData.robotId)
+                                            Layout.fillWidth: true
+                                            text: String(insRobotRow.modelData.host || "")
+                                            color: pal.muted
+                                            font.pixelSize: 12
+                                            font.family: "Consolas"
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    Pill {
+                                        visible: insRobotRow.index === 0
+                                        text: "主设备"
+                                        tone: "ok"
+                                        uppercase: false
+                                    }
+                                    Btn {
+                                        visible: insRobotRow.index > 0
+                                        text: "设为主设备"
+                                        kind: "secondary"
+                                        small: true
+                                        enabled: !root.st.connectBusy && !root.st.hasRunningRun
+                                        onClicked: app.set_primary_robot(String(insRobotRow.modelData.host || insRobotRow.modelData.id || insRobotRow.modelData.alias || ""))
+                                    }
+                                    Btn {
+                                        text: "断开"
+                                        kind: "ghost"
+                                        small: true
+                                        enabled: !root.st.connectBusy && !root.st.hasRunningRun
+                                        onClicked: app.disconnect_robot_host(String(insRobotRow.modelData.host || ""))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: pal.line }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
                         Btn {
-                            text: root.active && root.active.robot ? "更换地址" : "连接机器人"
+                            text: root.active && root.active.robot ? "管理连接" : "连接机器人"
                             kind: "secondary"
                             onClicked: app.open_connect()
                         }
@@ -330,7 +419,7 @@ Rectangle {
                         }
                         Btn {
                             visible: !!(root.active && root.active.robot)
-                            text: "断开"
+                            text: root.robots.length > 1 ? "断开全部" : "断开"
                             kind: "ghost"
                             onClicked: app.request_disconnect()
                         }

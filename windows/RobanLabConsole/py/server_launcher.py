@@ -158,6 +158,9 @@ def seed_workspace(repo, workspace=None):
 
 BACKEND_WATCH_FILES = (
     ("client", "server.js"),
+    ("client", "server", "robots.js"),
+    ("client", "server", "motion-state.js"),
+    ("client", "server", "routes", "connections.js"),
     ("client", "server", "routes", "chat.js"),
     ("client", "server", "routes", "motion.js"),
     ("client", "server", "routes", "status.js"),

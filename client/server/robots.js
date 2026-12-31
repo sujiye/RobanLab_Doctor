@@ -2,7 +2,7 @@
 
 /**
  * 会话多机器人状态：robots[] 按连接顺序保存，robot 永远等于 robots[0] || null；
- * lastPlans 以 host 为键，lastPlan 永远等于 lastPlans 中最新的条目。
+ * lastPlans 以 host 为键，lastPlan 严格跟随当前主设备 robots[0]。
  */
 
 function listSessionRobots(session) {
@@ -41,12 +41,9 @@ function syncSessionRobots(session) {
   if (!Array.isArray(session.robots)) session.robots = [];
   if (!(session.lastPlans instanceof Map)) session.lastPlans = new Map();
   session.robot = session.robots[0] || null;
-  let latest = null;
-  for (const plan of session.lastPlans.values()) {
-    if (!plan) continue;
-    if (!latest || (Number(plan.at) || 0) >= (Number(latest.at) || 0)) latest = plan;
-  }
-  session.lastPlan = latest;
+  session.lastPlan = session.robot
+    ? (session.lastPlans.get(session.robot.host) || null)
+    : null;
   return session;
 }
 

@@ -40,7 +40,9 @@ class SessionsMixin:
         }
         self.s["sessions"].insert(0, session)
         self.s["activeSessionID"] = session["id"]
-        if hasattr(self, "_on_motion_device_changed"):
+        if hasattr(self, "_on_primary_robot_changed"):
+            self._on_primary_robot_changed(session["id"], "__prev__", self._session_robot_key(session.get("robot")) if hasattr(self, "_session_robot_key") else "")
+        elif hasattr(self, "_on_motion_device_changed"):
             self._on_motion_device_changed(same_robot=False)
         elif hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
             self._invalidate_prepared(self._motion())
@@ -67,7 +69,11 @@ class SessionsMixin:
             self.stop_model_chat()
         self.s["activeSessionID"] = sid
         if changed:
-            if hasattr(self, "_on_motion_device_changed"):
+            if hasattr(self, "_on_primary_robot_changed"):
+                nxt_sess = self.active_session()
+                nxt_key = self._session_robot_key(nxt_sess.get("robot")) if (isinstance(nxt_sess, dict) and hasattr(self, "_session_robot_key")) else ""
+                self._on_primary_robot_changed(sid, "__prev__", nxt_key)
+            elif hasattr(self, "_on_motion_device_changed"):
                 self._on_motion_device_changed(same_robot=False)
             elif hasattr(self, "_invalidate_prepared") and hasattr(self, "_motion"):
                 self._invalidate_prepared(self._motion())
