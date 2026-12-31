@@ -543,11 +543,10 @@ async function runReset(ctx, input = {}) {
       statusCode: 428
     });
   }
-  const rawSpeed = input.maxSpeedDegPerSec !== undefined && input.maxSpeedDegPerSec !== null
-    ? Number(input.maxSpeedDegPerSec)
-    : 10;
-  if (!Number.isFinite(rawSpeed) || rawSpeed < 2 || rawSpeed > 15) {
-    throw Object.assign(new Error('复位速度必须在 2–15°/s 之间'), {
+  const hasCustomSpeed = input.maxSpeedDegPerSec !== undefined && input.maxSpeedDegPerSec !== null && input.maxSpeedDegPerSec !== '';
+  const rawSpeed = hasCustomSpeed ? Number(input.maxSpeedDegPerSec) : null;
+  if (hasCustomSpeed && (!Number.isFinite(rawSpeed) || rawSpeed < 2 || rawSpeed > 25)) {
+    throw Object.assign(new Error('复位速度必须在 2–25°/s 之间'), {
       code: 'INVALID_RESET_SPEED',
       statusCode: 400
     });
@@ -557,7 +556,7 @@ async function runReset(ctx, input = {}) {
   const plan = {
     executionId,
     disabledJointIds: disabled,
-    maxSpeedDegPerSec: rawSpeed,
+    ...(rawSpeed !== null ? { maxSpeedDegPerSec: rawSpeed } : {}),
     timeoutSec: 95
   };
   if (Array.isArray(input.startAngles) && input.startAngles.length === 22) {

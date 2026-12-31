@@ -1147,7 +1147,7 @@ def ServiceProxy(name, typ):
 `;
 
   const r1 = runResetStub(
-    { executionId: 'rst-mixed', disabledJointIds: [15], maxSpeedDegPerSec: 12, timeoutSec: 40 },
+    { executionId: 'rst-mixed', disabledJointIds: [15], timeoutSec: 40 },
     makeStub({})
   );
   assert.equal(r1.status, 0, r1.stderr);
@@ -1159,8 +1159,10 @@ def ServiceProxy(name, typ):
   assert.equal(r1.output.resetStages.length, 2, '右臂前举且外展时应先回前举再收回外展');
   const pubs1 = r1.calls.filter((c) => Array.isArray(c) && c[0] === 'publish');
   assert.ok(pubs1.length > 20);
-  // 验证发布帧：不含 J15、闭链约束 q3+q4-q5==0 且第一阶段 J14 保持 -55°
+  // 验证发布帧：不含 J15、闭链约束 q3+q4-q5==0、第一阶段 J14 保持 -55°，且各轴瞬时速度 <= 标准速度的 0.75 倍
+  const stdPeakByJoint = [18, 18, 25, 30, 25, 18, 18, 18, 25, 30, 25, 18, 30, 25, 25, 30, 25, 25, 20, 20, 25, 25];
   const s1EndIdx = Math.floor(r1.output.resetStages[0].reachSec / 0.02);
+  let maxObservedSpeed = 0;
   for (let idx = 0; idx < pubs1.length; idx++) {
     const [, names, pos] = pubs1[idx];
     assert.ok(!names.includes('15'));
@@ -1176,11 +1178,13 @@ def ServiceProxy(name, typ):
       for (const n of names) {
         const jid = Number(n);
         const stepSpeed = Math.abs(q[n] - pq[n]) / 0.02;
-        const cap = jid <= 12 ? 8.0 : 12.0;
-        assert.ok(stepSpeed <= cap + 0.6, `J${jid} 复位速度 ${stepSpeed.toFixed(2)}°/s 超过限速 ${cap}°/s`);
+        if (stepSpeed > maxObservedSpeed) maxObservedSpeed = stepSpeed;
+        const cap = 0.75 * stdPeakByJoint[jid - 1];
+        assert.ok(stepSpeed <= cap + 0.6, `J${jid} 复位速度 ${stepSpeed.toFixed(2)}°/s 超过 0.75x 标准速度 ${cap}°/s`);
       }
     }
   }
+  assert.ok(maxObservedSpeed > 12.0, `默认 0.75x 标准速度应明显快于旧 10°/s 限速，实际峰值 ${maxObservedSpeed.toFixed(2)}°/s`);
   assert.ok(r1.output.postState.maxInitOffsetDeg <= 0.1);
 
   // 场景 2：已在初姿时不发送任何运动帧

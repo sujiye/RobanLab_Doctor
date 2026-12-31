@@ -669,21 +669,28 @@ def _cleanup_cancel_file():
         pass
 
 
-def _reset_axis_speed_cap(jid, req_speed):
-    # 腿部承重/悬空轴统一更柔和限速（<=8°/s），上肢与头部 <=12°/s，且绝不超过机械单轴峰值
-    region_cap = 8.0 if jid <= 12 else 12.0
-    return min(req_speed, region_cap, float(BOUNDS[jid - 1][2]))
+RESET_SPEED_SCALE = 0.75
 
 
-def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0):
+def _reset_axis_speed_cap(jid, req_speed=None):
+    # 默认按各关节标准速度的 0.75 倍平滑回位（13.5–22.5°/s）；若显式指定上限则取较小值
+    std_cap = RESET_SPEED_SCALE * float(BOUNDS[jid - 1][2])
+    if req_speed is None:
+        return std_cap
+    return min(float(req_speed), std_cap)
+
+
+def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=None):
     check(isinstance(current_angles, list) and len(current_angles) == 22 and all(finite(x) for x in current_angles),
           'INVALID_CACHE')
     disabled = set()
     for d in (disabled_ids or []):
         check(isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 22, 'INVALID_DISABLED_JOINTS')
         disabled.add(d)
-    req_speed = float(max_speed_deg_per_sec if max_speed_deg_per_sec is not None else 10.0)
-    check(finite(req_speed) and 2.0 <= req_speed <= 15.0, 'INVALID_RESET_SPEED')
+    req_speed = None
+    if max_speed_deg_per_sec is not None:
+        req_speed = float(max_speed_deg_per_sec)
+        check(finite(req_speed) and 2.0 <= req_speed <= 25.0, 'INVALID_RESET_SPEED')
 
     # 复位直接跳过已隔离故障关节，仅对偏离初姿 >0.5° 的健康关节执行限速平滑归位；
     # 不复用全身标准测试的避碰净空/软限位/闭链开启门槛（故障轴下垂或急停中途偏离都应允许健康轴平稳回初姿）
@@ -756,7 +763,7 @@ def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0
 def simulate_reset(p, out):
     current = list(p.get('startAngles') or INIT)
     disabled = p.get('disabledJointIds') or []
-    req_speed = float(p.get('maxSpeedDegPerSec', 10.0))
+    req_speed = p.get('maxSpeedDegPerSec')
     disabled_set = set(d for d in disabled if isinstance(d, int))
     max_init = max([0.0] + [abs(current[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
     moved_ids, samples, stages_meta = _build_reset_stages(current, disabled, req_speed)
@@ -992,7 +999,7 @@ def ros_reset(p, out):
             time.sleep(.02)
 
         current_angles = cache()
-        req_speed = float(p.get('maxSpeedDegPerSec', 10.0))
+        req_speed = p.get('maxSpeedDegPerSec')
         moved_ids, samples, stages_meta = _build_reset_stages(current_angles, disabled, req_speed)
         moved_ids_ref[0] = moved_ids
         max_init = max([0.0] + [abs(current_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])

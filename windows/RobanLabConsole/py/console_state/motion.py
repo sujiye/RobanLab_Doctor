@@ -144,7 +144,7 @@ def motion_error_hint(code):
     if c.startswith("RESET_DURATION_EXCEEDED"):
         return "复位行程耗时超出上限，请分步人工核对后再复位"
     if c.startswith("INVALID_RESET_SPEED"):
-        return "复位速度参数超出允许范围（2–15°/s）"
+        return "复位速度参数超出允许范围（2–25°/s）"
     if c.startswith("REMOTE_STOP_REQUIRES_SITE_CHECK"):
         return "未能确认远端停止状态，请立即现场核对"
     if c.startswith("REMOTE_RESULT_UNKNOWN"):
@@ -2163,7 +2163,6 @@ class MotionMixin:
                     "mode": "remote",
                     "confirm": True,
                     "safetyConfirmed": True,
-                    "maxSpeedDegPerSec": 10,
                     "disabledJointIds": joints_snap,
                     "motionPlanId": reset_plan_id,
                 }, timeout=150)
