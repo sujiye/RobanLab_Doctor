@@ -5,24 +5,20 @@ const codeInspect = require('../code-inspect.js');
 const sshRun = require('../ssh-run.js');
 const path = require('path');
 
-function buildRemoteAtomicApplyScript({ targetPath, backupPath, expectedBaseHash, newContent, allowedRoots }) {
-  const rootsJson = JSON.stringify(allowedRoots || []);
+function buildRemoteAtomicApplyScript({ targetPath, backupPath, expectedBaseHash, newContent }) {
   const contentB64 = Buffer.from(newContent, 'utf8').toString('base64');
   return codeInspect.buildRemotePythonExecBlock('apply', [
     `export TARGET_PATH=${sshRun.shQuote(targetPath)}`,
     `export BACKUP_PATH=${sshRun.shQuote(backupPath)}`,
     `export EXPECTED_HASH=${sshRun.shQuote(expectedBaseHash)}`,
-    `export ALLOWED_ROOTS_JSON=${sshRun.shQuote(rootsJson)}`,
     `export NEW_CONTENT_B64=${sshRun.shQuote(contentB64)}`
   ]);
 }
 
-function buildRemoteRollbackScript({ targetPath, backupPath, allowedRoots }) {
-  const rootsJson = JSON.stringify(allowedRoots || []);
+function buildRemoteRollbackScript({ targetPath, backupPath }) {
   return codeInspect.buildRemotePythonExecBlock('rollback', [
     `export TARGET_PATH=${sshRun.shQuote(targetPath)}`,
-    `export BACKUP_PATH=${sshRun.shQuote(backupPath)}`,
-    `export ALLOWED_ROOTS_JSON=${sshRun.shQuote(rootsJson)}`
+    `export BACKUP_PATH=${sshRun.shQuote(backupPath)}`
   ]);
 }
 

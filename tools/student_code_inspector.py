@@ -7,9 +7,9 @@
 
 支持子命令（也可通过 SSH stdin 由 Node 后端直接传给远端执行）：
   - analyze [--file <path>]             从 stdin 或文件读取源码，输出语法与 import JSON
-  - inspect                             读取环境变量 TARGET_PATH 等，校验白名单后输出文件内容与静态分析 JSON
-  - apply                               校验白名单与 EXPECTED_HASH，备份并原子写入 NEW_CONTENT_B64
-  - rollback                            校验白名单，从 BACKUP_PATH 原子恢复目标文件
+  - inspect                             读取环境变量 TARGET_PATH 等，校验非符号链接日志等后输出文件内容与静态分析 JSON（已取消目录白名单）
+  - apply                               校验 EXPECTED_HASH，备份并原子写入 NEW_CONTENT_B64（已取消目录白名单）
+  - rollback                            从 BACKUP_PATH 原子恢复目标文件（已取消目录白名单）
 """
 
 import ast
@@ -842,16 +842,6 @@ def analyze_source(source_text, script_path="<script>"):
     return result
 
 
-def within_allowed_roots(real_target, allowed_roots):
-    if not allowed_roots:
-        return True
-    real_roots = [os.path.realpath(r) for r in allowed_roots]
-    return any(
-        real_target == r or real_target.startswith(r.rstrip(os.sep) + os.sep)
-        for r in real_roots
-    )
-
-
 def cmd_analyze(args):
     file_arg = None
     if "--file" in args:
@@ -884,19 +874,12 @@ def cmd_inspect():
             raise ValueError("must be positive")
     except Exception:
         fail("INVALID_MAX_BYTES", "MAX_BYTES 必须是正整数: " + str(raw_max))
-    try:
-        allowed_roots = json.loads(os.environ.get("ALLOWED_ROOTS_JSON", "[]"))
-    except Exception as exc:
-        fail("INVALID_ALLOWED_ROOTS", "ALLOWED_ROOTS_JSON 解析失败: " + str(exc))
-
     if not target or not os.path.exists(target):
         fail("FILE_NOT_FOUND", "目标文件不存在: " + target)
     if not os.path.isfile(target):
         fail("NOT_A_FILE", "目标路径不是普通文件: " + target)
 
     real_target = os.path.realpath(target)
-    if not within_allowed_roots(real_target, allowed_roots):
-        fail("SYMLINK_ESCAPE", "解析真实路径后超出允许白名单目录: " + real_target)
 
     size = os.path.getsize(real_target)
     if size > max_bytes:
@@ -910,15 +893,8 @@ def cmd_inspect():
     log_err = None
     if log_path:
         real_log = os.path.realpath(log_path)
-        allowed_log = (
-            within_allowed_roots(real_log, allowed_roots)
-            or real_log == "/tmp"
-            or real_log.startswith("/tmp/")
-        )
         if os.path.islink(log_path):
             log_err = "日志文件是符号链接，拒绝读取: " + log_path
-        elif not allowed_log:
-            log_err = "日志文件真实路径超出允许目录: " + real_log
         elif os.path.isfile(real_log):
             try:
                 with open(real_log, "rb") as lf:
@@ -954,7 +930,6 @@ def cmd_apply():
     target = os.environ.get("TARGET_PATH", "")
     backup = os.environ.get("BACKUP_PATH", "")
     expected = os.environ.get("EXPECTED_HASH", "")
-    allowed_roots = json.loads(os.environ.get("ALLOWED_ROOTS_JSON", "[]"))
     new_bytes = base64.b64decode(os.environ.get("NEW_CONTENT_B64", ""))
 
     if not target or not os.path.isfile(target):
@@ -964,8 +939,6 @@ def cmd_apply():
     if os.path.islink(backup):
         fail("INVALID_BACKUP_PATH", "备份路径是符号链接，拒绝使用: " + backup)
     real_target = os.path.realpath(target)
-    if not within_allowed_roots(real_target, allowed_roots):
-        fail("SYMLINK_ESCAPE", "目标文件真实路径超出允许目录: " + real_target)
 
     with open(real_target, "rb") as fh:
         old_bytes = fh.read()
@@ -1005,7 +978,6 @@ def cmd_apply():
 def cmd_rollback():
     target = os.environ.get("TARGET_PATH", "")
     backup = os.environ.get("BACKUP_PATH", "")
-    allowed_roots = json.loads(os.environ.get("ALLOWED_ROOTS_JSON", "[]"))
 
     if not backup or not os.path.isfile(backup):
         fail("BACKUP_NOT_FOUND", "备份文件不存在: " + backup)
@@ -1014,8 +986,6 @@ def cmd_rollback():
     if target and os.path.islink(target):
         fail("SYMLINK_TARGET", "目标路径是符号链接，拒绝回滚: " + target)
     real_target = os.path.realpath(target) if os.path.exists(target) else target
-    if not within_allowed_roots(real_target, allowed_roots):
-        fail("SYMLINK_ESCAPE", "目标路径超出允许目录: " + real_target)
 
     with open(backup, "rb") as bf:
         raw = bf.read()

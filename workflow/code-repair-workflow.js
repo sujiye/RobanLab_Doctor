@@ -3,7 +3,7 @@
  * Roban 学生实验代码诊断与受控修复 workflow（R0 静态体检 / R1 补丁预演、备份应用与回滚）。
  *
  * 边界：
- *   - 仅操作白名单实验目录内的脚本，绝不修改 offset.yaml / bodyhub / 系统文件；
+ *   - 可操作任意可访问路径的脚本（已取消目录白名单限制），但绝不修改 offset.yaml / bodyhub / 系统文件；
  *   - preview 只在内存中生成 Diff 与静态语法预检，不落盘；
  *   - apply 必须 confirm=true 且 expectedBaseHash 匹配当前文件；自动备份并原子写入；
  *   - 修复后执行静态复测，可选只读复诊（语法/依赖/ROS 话题拼写）；含运动接口的脚本标记为

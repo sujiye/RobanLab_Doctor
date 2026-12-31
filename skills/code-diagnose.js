@@ -15,7 +15,7 @@ const inputs = {
   errorText: 'string，可选，终端报错或 Traceback',
   logPath: 'string，可选，关联日志路径',
   mode: 'string，auto | local | remote，默认 auto',
-  allowedRoots: 'string[]，可选，白名单实验根目录',
+  allowedRoots: 'string[]，兼容保留字段（已取消目录白名单限制，不再生效）',
   pythonBin: 'string，可选，目标 Python 解释器',
   lastSelfcheck: 'object，可选，当前会话最近一次机器人自检摘要（用于软硬件分流）',
   llm: 'object，可选，{ apiKey, baseUrl, model, protocol }',
@@ -26,7 +26,7 @@ const inputs = {
 const AGENT_TOOLS = [
   {
     name: 'inspect_student_script',
-    description: '只读检查白名单目录内的学生实验脚本（语法 AST、import 依赖、ROS 话题拼写、运动风险、Traceback）。可检查目标脚本或同目录关联文件。',
+    description: '只读检查学生实验脚本（任意可访问路径；禁止敏感/系统文件）：语法 AST、import 依赖、ROS 话题拼写、运动风险、Traceback。可检查目标脚本或同目录关联文件。',
     input_schema: {
       type: 'object',
       properties: {

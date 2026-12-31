@@ -148,11 +148,11 @@ const TOOLS = [
   },
   {
     name: 'inspect_student_script',
-    description: '只读静态检查白名单实验目录内的学生脚本（语法、依赖可发现性、ROS 话题拼写、运动风险与 Traceback），不会执行脚本也不会修改文件。',
+    description: '只读静态检查学生实验脚本（任意可访问路径；仍禁止敏感/系统文件）：语法、依赖可发现性、ROS 话题拼写、运动风险与 Traceback，不会执行脚本也不会修改文件。',
     input_schema: {
       type: 'object',
       properties: {
-        targetPath: { type: 'string', description: '目标脚本路径（远端需绝对路径或 ~/；本地需在允许的实验白名单目录内）' },
+        targetPath: { type: 'string', description: '目标脚本路径（远端需绝对路径或 ~/；本地任意可访问路径；均禁止敏感/系统文件）' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto' },
         errorText: { type: 'string', description: '可选，学生提供的报错或 Traceback 文本' },
         robot: robotParam()
@@ -257,11 +257,11 @@ const TOOLS = [
   },
   {
     name: 'diagnose_student_code',
-    description: '对白名单实验目录内的学生脚本启动多轮【只读】诊断 Agent（静态体检 + 查手册/知识库/自检 + 软硬件分流），默认在判定为 student_software 时继续预演生成最小补丁草案（不写文件）。返回诊断结论、静态检查发现与补丁 edits。得到补丁后必须调用 propose_action(action="code_repair", targetPath, edits) 交给用户在修复弹窗预览 Diff 并确认写入；不要直接把 edits 写在回答里让用户手工改。remote 模式需当前会话已连接机器人。',
+    description: '对学生实验脚本（任意可访问路径；仍禁止敏感/系统文件）启动多轮【只读】诊断 Agent（静态体检 + 查手册/知识库/自检 + 软硬件分流），默认在判定为 student_software 时继续预演生成最小补丁草案（不写文件）。返回诊断结论、静态检查发现与补丁 edits。得到补丁后必须调用 propose_action(action="code_repair", targetPath, edits) 交给用户在修复弹窗预览 Diff 并确认写入；不要直接把 edits 写在回答里让用户手工改。remote 模式需当前会话已连接机器人。',
     input_schema: {
       type: 'object',
       properties: {
-        targetPath: { type: 'string', description: '目标学生脚本路径（本地需在允许的实验目录；remote 需为 /home/lemon/... 等白名单路径或 ~/ 开头）' },
+        targetPath: { type: 'string', description: '目标学生脚本路径（本地任意可访问路径；remote 为任意绝对路径或 ~/ 开头；均禁止敏感/系统文件）' },
         symptom: { type: 'string', description: '可选：学生描述的现象' },
         errorText: { type: 'string', description: '可选：报错/Traceback 原文' },
         mode: { type: 'string', enum: ['auto', 'local', 'remote'], description: '默认 auto（会话已连接机器人则走远端）' },
@@ -274,7 +274,7 @@ const TOOLS = [
   },
   {
     name: 'modify_student_code',
-    description: '针对白名单实验目录内的正常学生 Python 脚本，按用户自然语言需求（如重复动作、调整幅度/时长、增加日志等）在内存中预演最小受控修改补丁，无需先制造报错诊断。不写文件；得到补丁后必须调用 propose_action(action="code_repair", targetPath, edits, taskMode="modify", instruction=...) 交给用户在弹窗核对 Diff 并确认写入。',
+    description: '针对正常学生 Python 脚本（任意可访问路径；仍禁止敏感/系统文件），按用户自然语言需求（如重复动作、调整幅度/时长、增加日志等）在内存中预演最小受控修改补丁，无需先制造报错诊断。不写文件；得到补丁后必须调用 propose_action(action="code_repair", targetPath, edits, taskMode="modify", instruction=...) 交给用户在弹窗核对 Diff 并确认写入。',
     input_schema: {
       type: 'object',
       properties: {
@@ -353,7 +353,7 @@ const TOOLS = [
         resolvedJointIds: { type: 'array', items: { type: 'integer' }, description: '仅 motion_fault_review 使用：建议用户核对确认的隔离关节编号列表（1–22）' },
         supportMode: { type: 'string', enum: ['standing', 'suspended', 'ground_then_suspended'], description: '仅 motion_fault_review 使用：建议的支撑模式' },
         draftId: { type: 'string', description: '仅 motion_fault_review 使用：parse_motion_faults 返回的草稿编号' },
-        targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径' },
+        targetPath: { type: 'string', description: '仅 code_repair 使用：建议修改的目标学生脚本路径（任意可访问路径，禁止敏感/系统文件）' },
         planId: { type: 'string', description: '仅 code_repair 使用：由 diagnose_student_code / modify_student_code 返回的服务端预检计划编号' },
         taskMode: { type: 'string', enum: ['repair', 'modify'], description: '仅 code_repair 使用：repair=故障修复，modify=按需求修改正常脚本' },
         instruction: { type: 'string', description: '仅 code_repair（taskMode=modify）使用：自然语言修改需求' },

@@ -16,7 +16,7 @@ const { parseTraceback } = require('./code/traceback.js');
  * code-common —— 学生实验代码诊断与受控修复共享工具（零 npm 依赖）。
  *
  * 提供：
- *   1) 路径白名单与敏感/系统文件阻断（本地 + 远端 Linux POSIX 双兼容）；
+ *   1) 路径穿越/敏感/系统文件阻断与扩展名校验（本地 + 远端 Linux POSIX 双兼容；已取消目录白名单）；
  *   2) 备份路径校验（限定在目标目录的 .roban-doctor-backups/ 下）；
  *   3) 零依赖 LCS 行级 Unified Diff 生成；
  *   4) Roban 官方 ROS topic/service 知识库加载与拼写纠错（编辑距离）；

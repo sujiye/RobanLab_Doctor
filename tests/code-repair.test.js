@@ -33,19 +33,23 @@ function makeLocalCtx(allowedRoots) {
   };
 }
 
-test('安全白名单与敏感路径阻断：拒绝路径穿越、offset.yaml、bodyhub 与系统目录', () => {
+test('安全路径与敏感路径阻断：拒绝路径穿越与敏感文件，但取消目录白名单限制', () => {
   const dir = makeTempDir();
   try {
     assert.throws(
       () => codeCommon.validateTargetPath(`${dir}/../secret.py`, { mode: 'local', allowedRoots: [dir] }),
       (err) => err.code === 'PATH_TRAVERSAL'
     );
-    assert.throws(
-      () => codeCommon.validateTargetPath(path.join(dir, '..', 'secret.py'), { mode: 'local', allowedRoots: [dir] }),
-      (err) => err.code === 'PATH_NOT_ALLOWED'
-    );
+    // 白名单外本地路径现在允许检查/预览（allowedRoots 不再拦截）
+    const outsideLocal = path.join(dir, '..', 'secret.py');
+    const okLocalOutside = codeCommon.validateTargetPath(outsideLocal, { mode: 'local', purpose: 'patch', allowedRoots: [dir] });
+    assert.equal(okLocalOutside.normalized, path.resolve(outsideLocal));
     assert.throws(
       () => codeCommon.validateTargetPath(path.join(dir, 'offset.yaml'), { mode: 'local', purpose: 'patch', allowedRoots: [dir] }),
+      (err) => err.code === 'FORBIDDEN_PATH'
+    );
+    assert.throws(
+      () => codeCommon.validateTargetPath(path.join(dir, '.env'), { mode: 'local', purpose: 'inspect', allowedRoots: [dir] }),
       (err) => err.code === 'FORBIDDEN_PATH'
     );
     assert.throws(
@@ -56,14 +60,44 @@ test('安全白名单与敏感路径阻断：拒绝路径穿越、offset.yaml、
       () => codeCommon.validateTargetPath('/etc/passwd', { mode: 'remote', purpose: 'inspect' }),
       (err) => err.code === 'FORBIDDEN_PATH'
     );
-    assert.throws(
-      () => codeCommon.validateTargetPath('/home/lemon/other_dir/demo.py', { mode: 'remote', purpose: 'patch' }),
-      (err) => err.code === 'PATH_NOT_ALLOWED'
-    );
+    // 白名单外远端路径允许检查/修复
+    const okRemoteOutside = codeCommon.validateTargetPath('/home/lemon/other_dir/demo.py', { mode: 'remote', purpose: 'patch' });
+    assert.equal(okRemoteOutside.normalized, '/home/lemon/other_dir/demo.py');
     const okRemote = codeCommon.validateTargetPath('~/student_ws/vision_demo.py', { mode: 'remote', purpose: 'patch', user: 'lemon' });
     assert.equal(okRemote.normalized, '/home/lemon/student_ws/vision_demo.py');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('取消目录白名单：白名单外路径可完整 inspect / preview / apply / rollback', async () => {
+  const dir = makeTempDir();
+  const other = makeTempDir();
+  try {
+    const file = path.join(dir, 'outside.py');
+    fs.writeFileSync(file, 'x = 1\n', 'utf8');
+    const ctx = makeLocalCtx([other]);
+    const insp = await codeInspect.run(ctx, { targetPath: file, mode: 'local', allowedRoots: [other] });
+    assert.equal(insp.targetPath, path.resolve(file));
+    const preview = await codePatch.run(ctx, {
+      operation: 'preview', targetPath: file, mode: 'local', allowedRoots: [other],
+      edits: [{ oldText: 'x = 1', newText: 'x = 2' }], reason: '白名单外路径测试'
+    });
+    assert.equal(preview.canApply, true);
+    const applied = await codePatch.run(ctx, {
+      operation: 'apply', targetPath: file, mode: 'local', allowedRoots: [other],
+      edits: [{ oldText: 'x = 1', newText: 'x = 2' }], expectedBaseHash: preview.baseHash,
+      confirm: true, reason: '白名单外路径测试'
+    });
+    assert.equal(fs.readFileSync(file, 'utf8'), 'x = 2\n');
+    await codePatch.run(ctx, {
+      operation: 'rollback', targetPath: file, mode: 'local', allowedRoots: [other],
+      backupPath: applied.backupPath, confirm: true
+    });
+    assert.equal(fs.readFileSync(file, 'utf8'), 'x = 1\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(other, { recursive: true, force: true });
   }
 });
 

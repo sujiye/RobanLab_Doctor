@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('fs');
-const codeCommon = require('../../../skills/code-common.js');
 const { PLAN_TTL_MS, KB_ROOT } = require('../config.js');
 const { runs, activeRunsByKey, activity } = require('../runtime.js');
 const { redactIps, dataPath } = require('../paths.js');
@@ -96,13 +95,10 @@ function makeCodeCtx(session, mode, options = {}) {
   };
 }
 
-function serverAllowedCodeRoots(mode, session, robot) {
-  // 绝不接受浏览器请求体传入任意 allowedRoots，目录白名单严格由服务端配置控制。
-  if (mode === 'remote') {
-    const user = (robot || (session && session.robot) || {}).user || 'lemon';
-    return codeCommon.getDefaultRemoteAllowlist(user);
-  }
-  return codeCommon.getDefaultLocalAllowlist();
+function serverAllowedCodeRoots() {
+  // 代码修复已取消目录白名单限制：返回空数组表示不再限制目标目录。
+  // 仍由 skills/code/paths.js 强制路径穿越、敏感/系统文件与扩展名校验。
+  return [];
 }
 
 function codeReportDir() {

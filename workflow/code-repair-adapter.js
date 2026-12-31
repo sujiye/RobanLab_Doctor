@@ -3,8 +3,8 @@
  * 学生实验代码诊断与受控修复 CLI。
  *
  * 用法：
- *   # 本机只读静态检查（离线/演示）
- *   node workflow/code-repair-adapter.js inspect --local --allow-root ./sandbox --file ./sandbox/demo.py
+ *   # 本机只读静态检查（离线/演示；--allow-root 仅兼容保留，已不再限制目录）
+ *   node workflow/code-repair-adapter.js inspect --local --file ./sandbox/demo.py
  *
  *   # 远端机器人脚本静态检查
  *   ROBAN_HOST=<ROBOT_IP> node workflow/code-repair-adapter.js inspect --file ~/student_ws/demo.py
@@ -60,6 +60,7 @@ function usage() {
     '',
     '说明:',
     '  - 远端模式需通过环境变量 ROBAN_HOST=<IP> 指定机器人地址（不得从知识库读取）。',
+    '  - 代码修复已取消目录白名单限制；--allow-root 仅兼容保留，不再生效；仍禁止 offset.yaml/bodyhub/系统与密钥文件。',
     '  - diagnose 模式需设置 ROBAN_MODEL_API_KEY 或 DEEPSEEK_API_KEY，仅只读排错。cycle 默认停在预演，--confirm 授权本次循环内的写入。',
     '  - 严禁修改 offset.yaml / bodyhub / 系统目录；apply/rollback 必须显式加 --confirm。'
   ].join('\n'));

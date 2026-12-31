@@ -403,15 +403,23 @@ test('学生代码修复后端 API：inspect → preview → 门禁校验 → ap
   const created = await readJson(await jsonRequest('/api/sessions', 'POST', { title: 'code-api-test' }));
   const sessionId = created.data.session.id;
 
-  // 1. 拒绝访问白名单外路径（即便客户端尝试伪造 allowedRoots 也必须被服务端忽略）
+  // 1. 代码修复已取消目录白名单限制：允许检查白名单外脚本；敏感文件仍被阻断
   const outside = await readJson(await jsonRequest('/api/code/inspect', 'POST', {
     sessionId,
     mode: 'local',
     targetPath: path.join(REPO, 'package.json'),
-    allowedRoots: [REPO]
+    allowedRoots: [CODE_SANDBOX_DIR]
   }));
-  assert.equal(outside.status, 403);
-  assert.equal(outside.data.code, 'PATH_NOT_ALLOWED');
+  assert.equal(outside.status, 200, JSON.stringify(outside.data));
+  assert.equal(outside.data.ok, true);
+  assert.equal(outside.data.inspection.targetPath, path.resolve(REPO, 'package.json'));
+  const forbidden = await readJson(await jsonRequest('/api/code/inspect', 'POST', {
+    sessionId,
+    mode: 'local',
+    targetPath: path.join(REPO, 'offset.yaml')
+  }));
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.data.code, 'FORBIDDEN_PATH');
 
   // 2. 只读静态检查捕获 ROS 话题拼写错误
   const inspected = await readJson(await jsonRequest('/api/code/inspect', 'POST', {

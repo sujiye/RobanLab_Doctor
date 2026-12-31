@@ -89,8 +89,7 @@ function getDefaultRemoteAllowlist(user = 'lemon') {
   return base;
 }
 
-/// 读取 gitignored 本地配置（.env.local / .env，位于数据目录或仓库根）中的单个键，
-/// 作为进程环境变量的补充来源，使桌面端从 Finder 启动服务时也能沿用本机白名单配置。
+/// 兼容保留：读取旧版 gitignored 本地配置中的白名单根目录键（代码修复已不再强制执行目录白名单）。
 function readLocalConfigValue(key) {
   if (process.env.ROBAN_SKIP_DOTENV === '1') return '';
   const dirs = [process.env.ROBAN_DATA_DIR, REPO_ROOT].filter(Boolean).map((dir) => path.resolve(dir));
@@ -210,7 +209,8 @@ function checkForbiddenPath(posixLikePath) {
 }
 
 /**
- * 校验目标文件路径是否在白名单内、非敏感文件、扩展名合法。
+ * 校验目标文件路径：路径穿越、敏感/系统文件阻断与扩展名检查。
+ * 已取消目录白名单限制：任意可访问脚本路径均可检查/修复（allowedRoots 仅兼容保留，不再拦截）。
  *
  * @param {string} rawPath
  * @param {{mode:'local'|'remote', purpose:'inspect'|'patch'|'log', allowedRoots?:string[], user?:string}} opts
@@ -223,36 +223,17 @@ function validateTargetPath(rawPath, opts = {}) {
   if (mode === 'remote') {
     const normalized = normalizeRemotePosixPath(rawPath, opts.user || 'lemon');
     checkForbiddenPath(normalized);
-    const roots = (Array.isArray(opts.allowedRoots) && opts.allowedRoots.length)
-      ? opts.allowedRoots.map((r) => normalizeRemotePosixPath(r, opts.user || 'lemon'))
-      : getDefaultRemoteAllowlist(opts.user || 'lemon');
-    const allowed = purpose === 'log'
-      ? (isWithinPosixRoot(normalized, '/tmp') || roots.some((r) => isWithinPosixRoot(normalized, r)))
-      : roots.some((r) => isWithinPosixRoot(normalized, r));
-    if (!allowed) {
-      throw makeError(
-        `路径不在允许的实验目录白名单内：${normalized}`,
-        'PATH_NOT_ALLOWED',
-        403,
-        { allowedRoots: roots }
-      );
-    }
     const ext = path.posix.extname(normalized).toLowerCase();
     if (purpose !== 'log' && !extSet.has(ext)) {
       throw makeError(`不支持的文件类型：${ext || '(无扩展名)'}`, 'UNSUPPORTED_EXTENSION', 400);
     }
-    return { mode, normalized, ext, allowedRoots: roots };
+    return { mode, normalized, ext, allowedRoots: [] };
   }
 
   const normalized = normalizeLocalPath(rawPath);
   checkForbiddenPath(normalized);
-  const roots = (Array.isArray(opts.allowedRoots) && opts.allowedRoots.length)
-    ? opts.allowedRoots.map((r) => path.resolve(r))
-    : getDefaultLocalAllowlist();
-  // 白名单比较统一用真实路径，避免 macOS /var → /private/var 等符号链接误判；
-  // 对外仍返回原始规范化路径，保持 API 中的 targetPath 与调用方一致。
+  // 用真实路径再次执行敏感文件规则，禁止经符号链接绕过（如 notes.log -> offset.yaml / .env）。
   const realTarget = resolveLocalRealPath(normalized);
-  // 禁止经符号链接绕过敏感文件规则（如 notes.log -> offset.yaml / .env）。
   checkForbiddenPath(realTarget);
   if (purpose === 'patch') {
     try {
@@ -263,20 +244,11 @@ function validateTargetPath(rawPath, opts = {}) {
       if (err && err.code === 'SYMLINK_TARGET') throw err;
     }
   }
-  const allowed = roots.some((r) => isWithinLocalRoot(realTarget, resolveLocalRealPath(r)));
-  if (!allowed) {
-    throw makeError(
-      `本地路径不在允许的实验目录白名单内：${normalized}`,
-      'PATH_NOT_ALLOWED',
-      403,
-      { allowedRoots: roots }
-    );
-  }
   const ext = path.extname(normalized).toLowerCase();
   if (purpose !== 'log' && !extSet.has(ext)) {
     throw makeError(`不支持的文件类型：${ext || '(无扩展名)'}`, 'UNSUPPORTED_EXTENSION', 400);
   }
-  return { mode, normalized, ext, allowedRoots: roots };
+  return { mode, normalized, ext, allowedRoots: [] };
 }
 
 function buildBackupPath(targetNormalized, baseHash, mode = 'local', stamp = null) {

@@ -3,7 +3,7 @@
  * code-inspect —— 学生实验脚本只读静态体检（R0，支持本机与远端 SSH）。
  *
  * 检查内容（全程不执行学生代码顶层逻辑、不修改文件、不写 .pyc）：
- *   1) 白名单路径与敏感文件阻断（绝不碰 offset.yaml / bodyhub / 系统目录）；
+ *   1) 路径与敏感文件阻断（绝不碰 offset.yaml / bodyhub / 系统目录；已取消目录白名单限制）；
  *   2) 读取源码、大小、行数与 SHA-256（供后续补丁防并发覆盖 baseHash 校验）；
  *   3) Python AST 内存静态语法解析（兼容 Python 2.7 / 3.x）；
  *   4) import 依赖可发现性检查（find_spec / pkgutil，不 import 执行模块）；
@@ -24,11 +24,11 @@ const INSPECTOR_PY_PATH = path.join(__dirname, '..', 'tools', 'student_code_insp
 
 const id = 'code-inspect';
 const title = '学生实验脚本只读静态体检（R0）';
-const description = '只读检查白名单目录内的实验脚本：语法、依赖可发现性、ROS 话题拼写、运动风险与 Traceback';
+const description = '只读检查学生实验脚本（任意可访问路径；禁止敏感/系统文件）：语法、依赖可发现性、ROS 话题拼写、运动风险与 Traceback';
 const inputs = {
-  targetPath: 'string，目标脚本路径（远端需绝对路径或 ~/；本地需在白名单目录内）',
+  targetPath: 'string，目标脚本路径（远端需绝对路径或 ~/；本地任意可访问路径，禁止敏感/系统文件）',
   mode: 'string，auto | local | remote，默认 auto（有 ctx.remote.host 走 remote）',
-  allowedRoots: 'string[]，可选，覆盖允许的实验根目录白名单',
+  allowedRoots: 'string[]，兼容保留字段（已取消目录白名单限制，不再生效）',
   pythonBin: 'string，可选，指定目标 Python 解释器（如 python3 / python）',
   logPath: 'string，可选，关联日志文件路径（只读）',
   errorText: 'string，可选，用户粘贴的报错/Traceback 文本',
@@ -139,13 +139,11 @@ function runLocalPythonAnalysis(source, targetPath, preferredBin) {
   }
 }
 
-function buildRemoteInspectScript({ targetPath, allowedRoots, logPath, pythonBin, maxBytes }) {
-  const rootsJson = JSON.stringify(allowedRoots || []);
+function buildRemoteInspectScript({ targetPath, logPath, pythonBin, maxBytes }) {
   return buildRemotePythonExecBlock('inspect', [
     `export TARGET_PATH=${sshRun.shQuote(targetPath)}`,
     `export LOG_PATH=${sshRun.shQuote(logPath || '')}`,
     `export MAX_BYTES=${Number(maxBytes || common.MAX_CODE_BYTES)}`,
-    `export ALLOWED_ROOTS_JSON=${sshRun.shQuote(rootsJson)}`,
     `PREFERRED_PY=${sshRun.shQuote(pythonBin || '')}`
   ]);
 }
@@ -323,7 +321,7 @@ async function run(ctx, input = {}) {
       throw common.makeError(`目标路径不是普通文件：${pathCheck.normalized}`, 'NOT_A_FILE', 400);
     }
     realPath = typeof fs.realpathSync === 'function' ? fs.realpathSync(pathCheck.normalized) : pathCheck.normalized;
-    // 防符号链接逃逸到白名单外
+    // 防符号链接指向敏感/系统文件
     common.validateTargetPath(realPath, {
       mode: 'local',
       purpose: 'inspect',
@@ -356,7 +354,6 @@ async function run(ctx, input = {}) {
   } else {
     const script = buildRemoteInspectScript({
       targetPath: pathCheck.normalized,
-      allowedRoots: pathCheck.allowedRoots,
       logPath: validatedLogPath,
       pythonBin,
       maxBytes

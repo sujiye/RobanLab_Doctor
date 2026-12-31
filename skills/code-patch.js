@@ -28,9 +28,9 @@ const title = '学生实验脚本受控补丁与回滚（R0/R1）';
 const description = '生成 Diff 预演、校验 baseHash、备份并原子写入补丁、静态复测及回滚';
 const inputs = {
   operation: 'string，preview | apply | rollback，默认 preview',
-  targetPath: 'string，白名单内的学生实验脚本路径',
+  targetPath: 'string，目标学生实验脚本路径（任意可访问路径，禁止敏感/系统文件）',
   mode: 'string，auto | local | remote，默认 auto',
-  allowedRoots: 'string[]，可选，覆盖允许的根目录白名单',
+  allowedRoots: 'string[]，兼容保留字段（已取消目录白名单限制，不再生效）',
   expectedBaseHash: 'string，apply 必填，防并发覆盖的原始 SHA-256',
   edits: 'Array<{oldText, newText, replaceAll?}>，增量替换列表（与 newContent 二选一）',
   newContent: 'string，完整替换内容（与 edits 二选一）',
@@ -63,7 +63,7 @@ async function run(ctx, input = {}) {
   const pythonBin = common.validatePythonBin(input.pythonBin);
   const allowedRoots = input.allowedRoots || safeCtx.codeAllowlist;
 
-  // 所有写路径先严格走 patch 白名单与敏感文件阻断
+  // 所有写路径先严格走路径穿越/敏感文件/扩展名校验（已取消目录白名单限制）
   const pathCheck = common.validateTargetPath(input.targetPath, {
     mode,
     purpose: 'patch',
@@ -126,8 +126,7 @@ async function run(ctx, input = {}) {
     } else {
       const script = buildRemoteRollbackScript({
         targetPath: pathCheck.normalized,
-        backupPath: validatedBackup,
-        allowedRoots: pathCheck.allowedRoots
+        backupPath: validatedBackup
       });
       const exec = safeCtx.sshRun || sshRun;
       const res = await exec.run(safeCtx, { command: 'bash -s', input: script, timeoutMs: 25000 });
@@ -341,8 +340,7 @@ async function run(ctx, input = {}) {
       targetPath: pathCheck.normalized,
       backupPath: actualBackupPath,
       expectedBaseHash: input.expectedBaseHash,
-      newContent: patchedContent,
-      allowedRoots: pathCheck.allowedRoots
+      newContent: patchedContent
     });
     const exec = safeCtx.sshRun || sshRun;
     const res = await exec.run(safeCtx, { command: 'bash -s', input: script, timeoutMs: 25000 });
