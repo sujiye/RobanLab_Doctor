@@ -6,8 +6,13 @@ import "../labels.js" as L
 
 Item {
     id: host
+    objectName: "sheetHost"
     property string kind: ""
     property real bannerH: 0
+    // 标题栏拖动后的偏移（由 Main.qml 的弹窗 Loader 应用到 x/y 并限制在窗口内）
+    property real dragOffsetX: 0
+    property real dragOffsetY: 0
+    readonly property bool fileDragActive: host.k === "codeRepair" && sheetDrop.containsDrag
     readonly property var st: app.stateStore.data
     readonly property bool motionExecuting: !!(st.motion && st.motion.executing === true)
     readonly property string k: kind || (st.sheet || "")
@@ -73,8 +78,37 @@ Item {
     width: parent && parent.parent ? Math.min(sheetW, Math.max(320, parent.parent.width - 24)) : sheetW
     height: parent && parent.parent ? Math.min(sheetH, Math.max(260, parent.parent.height - (bannerH + 24))) : sheetH
 
-    onKChanged: host.initForKind()
+    onKChanged: {
+        host.dragOffsetX = 0;
+        host.dragOffsetY = 0;
+        host.initForKind();
+    }
     Component.onCompleted: host.initForKind()
+
+    function moveSheetBy(dx, dy) {
+        var par = host.parent;
+        if (!par) return;
+        // 经由 Loader 创建时 host.parent 是 Loader（尺寸等于弹窗），取更大一级的遮罩层作为移动边界
+        var box = par;
+        if (par.parent && par.parent.width !== undefined && par.parent.height !== undefined) {
+            var a1 = (par.width || 0) * (par.height || 0);
+            var a2 = (par.parent.width || 0) * (par.parent.height || 0);
+            if (a2 > a1) box = par.parent;
+        }
+        var w = box.width || 0;
+        var h = box.height || 0;
+        if (w <= 0 || h <= 0) return;
+        var baseX = (w - host.width) / 2;
+        var baseY = (h - host.height + host.bannerH) / 2;
+        var minOffX = 8 - baseX;
+        var maxOffX = w - host.width - 8 - baseX;
+        var minOffY = 8 - baseY;
+        var maxOffY = h - host.height - 8 - baseY;
+        if (maxOffX < minOffX) { minOffX = 0; maxOffX = 0; }
+        if (maxOffY < minOffY) { minOffY = 0; maxOffY = 0; }
+        host.dragOffsetX = Math.max(minOffX, Math.min(maxOffX, host.dragOffsetX + dx));
+        host.dragOffsetY = Math.max(minOffY, Math.min(maxOffY, host.dragOffsetY + dy));
+    }
 
     function initForKind() {
         var s = host.st.settings || {};
@@ -261,20 +295,40 @@ Item {
     // 吞掉背景点击
     MouseArea { anchors.fill: parent }
 
+    // 代码检查弹窗：整个弹窗均可接收拖入的文件/文件夹
+    DropArea {
+        id: sheetDrop
+        objectName: "sheetDropArea"
+        anchors.fill: parent
+        enabled: host.k === "codeRepair" && !(host.st.codeRepair && host.st.codeRepair.busy === true)
+        onEntered: function(drag) {
+            if (drag.hasUrls && sheetDrop.enabled) drag.accept(Qt.CopyAction);
+            else drag.accepted = false;
+        }
+        onDropped: function(drop) {
+            if (!drop.hasUrls) return;
+            var urls = [];
+            for (var i = 0; i < drop.urls.length; i++) urls.push(String(drop.urls[i]));
+            app.add_code_repair_targets(urls);
+        }
+    }
+
     ShadowCard {
         anchors.fill: parent
         radius: 12
         fillColor: pal.bg
-        strokeColor: pal.line
-        strokeWidth: 1
+        strokeColor: host.fileDragActive ? pal.accent : pal.line
+        strokeWidth: host.fileDragActive ? 2 : 1
         shadowOpacity: 0.18
 
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
 
-            // header
+            // header（按住标题栏空白/标题区域可拖动弹窗，右侧关闭按钮除外）
             Item {
+                id: headerBar
+                objectName: "sheetHeader"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 63
                 RowLayout {
@@ -328,6 +382,38 @@ Item {
                     anchors.bottom: parent.bottom
                     height: 1
                     color: pal.line
+                }
+                // 拖动热区置于标题栏上层，右侧留出关闭按钮区域
+                MouseArea {
+                    id: headerDrag
+                    objectName: "sheetHeaderDrag"
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Math.max(0, parent.width - 64)
+                    acceptedButtons: Qt.LeftButton
+                    hoverEnabled: true
+                    preventStealing: true
+                    property bool dragging: false
+                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    property real lastX: 0
+                    property real lastY: 0
+                    onPressed: function(mouse) {
+                        var pt = mapToItem(null, mouse.x, mouse.y);
+                        dragging = true;
+                        lastX = pt.x;
+                        lastY = pt.y;
+                        mouse.accepted = true;
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (!dragging) return;
+                        var pt = mapToItem(null, mouse.x, mouse.y);
+                        host.moveSheetBy(pt.x - lastX, pt.y - lastY);
+                        lastX = pt.x;
+                        lastY = pt.y;
+                    }
+                    onReleased: function(mouse) { dragging = false; }
+                    onCanceled: dragging = false;
                 }
             }
 
@@ -524,6 +610,37 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // 拖入文件时的全局提示（代码检查弹窗整个区域均可接收）
+    Rectangle {
+        visible: host.fileDragActive
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 10
+        z: 10
+        radius: 8
+        color: pal.accent
+        width: dropHintRow.implicitWidth + 24
+        height: dropHintRow.implicitHeight + 12
+        Row {
+            id: dropHintRow
+            anchors.centerIn: parent
+            spacing: 6
+            Icon {
+                name: "doc.on.doc"
+                color: pal.accentInk
+                size: 12
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                text: "松开即可把脚本添加到目标列表"
+                color: pal.accentInk
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                anchors.verticalCenter: parent.verticalCenter
             }
         }
     }

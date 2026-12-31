@@ -23,6 +23,7 @@ ScrollView {
     readonly property var batchPreviews: L.list(cr ? cr.batchPreviews : null)
     readonly property var batchApplies: L.list(cr ? cr.batchApplies : null)
     readonly property bool generating: cr ? cr.generating === true : false
+    readonly property bool fileDragActive: !!(host && host.fileDragActive === true)
     property string manualPaths: ""
     readonly property bool robotConnected: {
         var a = st.activeSession;
@@ -384,32 +385,16 @@ ScrollView {
                 }
             }
 
-            // 目标脚本列表：支持拖入文件/文件夹、多文件、切换当前脚本
+            // 目标脚本列表：弹窗任意位置均可拖入文件/文件夹，支持多文件与切换当前脚本
             Rectangle {
                 id: targetZone
                 objectName: "codeRepairTargetZone"
                 Layout.fillWidth: true
                 implicitHeight: targetZoneCol.implicitHeight + 20
                 radius: 8
-                color: targetDrop.containsDrag ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.10) : pal.panelAlt
-                border.width: targetDrop.containsDrag ? 2 : 1
-                border.color: targetDrop.containsDrag ? pal.accent : pal.line
-
-                DropArea {
-                    id: targetDrop
-                    objectName: "codeRepairDropArea"
-                    anchors.fill: parent
-                    onEntered: function(drag) {
-                        if (drag.hasUrls && !scroll.busy) drag.accept(Qt.CopyAction);
-                        else drag.accepted = false;
-                    }
-                    onDropped: function(drop) {
-                        if (!drop.hasUrls) return;
-                        var urls = [];
-                        for (var i = 0; i < drop.urls.length; i++) urls.push(String(drop.urls[i]));
-                        app.add_code_repair_targets(urls);
-                    }
-                }
+                color: scroll.fileDragActive ? Qt.rgba(pal.accent.r, pal.accent.g, pal.accent.b, 0.10) : pal.panelAlt
+                border.width: scroll.fileDragActive ? 2 : 1
+                border.color: scroll.fileDragActive ? pal.accent : pal.line
 
                 ColumnLayout {
                     id: targetZoneCol
@@ -423,7 +408,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: scroll.busy
                             ? "当前有代码任务进行中…"
-                            : "尚未添加脚本：点击下方「浏览文件…」可一次多选，或把脚本文件 / 文件夹直接拖到这里。"
+                            : "尚未添加脚本：点击下方「浏览文件…」可一次多选，或把脚本文件 / 文件夹直接拖入。"
                         color: pal.muted
                         font.pixelSize: 13
                         wrapMode: Text.Wrap

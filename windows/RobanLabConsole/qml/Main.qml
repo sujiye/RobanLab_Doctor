@@ -275,16 +275,30 @@ Rectangle {
 
     // sheet overlay
     Rectangle {
+        id: sheetOverlay
         visible: root.st.sheet !== null && root.st.sheet !== undefined
         anchors.fill: parent
         color: Qt.rgba(0, 0, 0, 0.28)
         z: 50
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton }
+        // 弹窗打开时独占焦点并拦截全部鼠标/滚轮事件，底层页面不可交互
+        focus: visible
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            preventStealing: true
+            onPressed: function(mouse) { mouse.accepted = true }
+            onClicked: function(mouse) { mouse.accepted = true }
+            onWheel: function(wheel) { wheel.accepted = true }
+        }
         Loader {
             id: sheetLoader
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: root.motionBannerHeight / 2
+            readonly property real sheetItemW: item ? item.width : 0
+            readonly property real sheetItemH: item ? item.height : 0
+            readonly property real dragX: (item && item.dragOffsetX !== undefined) ? item.dragOffsetX : 0
+            readonly property real dragY: (item && item.dragOffsetY !== undefined) ? item.dragOffsetY : 0
+            x: Math.round(Math.max(8, Math.min(sheetOverlay.width - sheetItemW - 8, (sheetOverlay.width - sheetItemW) / 2 + dragX)))
+            y: Math.round(Math.max(8, Math.min(sheetOverlay.height - sheetItemH - 8, (sheetOverlay.height - sheetItemH + root.motionBannerHeight) / 2 + dragY)))
             active: root.st.sheet !== null && root.st.sheet !== undefined
             sourceComponent: sheetComp
             onLoaded: {
