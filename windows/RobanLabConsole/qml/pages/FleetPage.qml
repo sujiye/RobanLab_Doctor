@@ -400,6 +400,7 @@ Item {
         anchors.fill: parent
         clip: true
         contentWidth: availableWidth
+        contentHeight: contentCol.implicitHeight + 36
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         Component.onCompleted: {
             if (contentItem && contentItem.boundsBehavior !== undefined) {
@@ -409,6 +410,7 @@ Item {
         }
 
         ColumnLayout {
+            id: contentCol
             x: Math.max(18, (root.width - width) / 2)
             y: 18
             width: Math.min(1180, root.width - 36)

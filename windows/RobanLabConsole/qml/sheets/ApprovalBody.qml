@@ -19,6 +19,7 @@ ScrollView {
     readonly property var readyPlans: plan ? L.list(plan.plans).filter(function (p) { return p.status === "ready"; }) : []
     clip: true
     contentWidth: availableWidth
+    contentHeight: contentCol.implicitHeight + 32
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     Component.onCompleted: {
         if (contentItem && contentItem.boundsBehavior !== undefined) {
@@ -43,6 +44,7 @@ ScrollView {
     }
 
     ColumnLayout {
+        id: contentCol
         x: 16
         y: 16
         width: scroll.availableWidth - 32

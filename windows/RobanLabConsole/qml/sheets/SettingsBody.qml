@@ -9,6 +9,7 @@ ScrollView {
     readonly property var st: app.stateStore.data
     clip: true
     contentWidth: availableWidth
+    contentHeight: contentCol.implicitHeight + 32
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     Component.onCompleted: {
         if (contentItem && contentItem.boundsBehavior !== undefined) {
@@ -18,6 +19,7 @@ ScrollView {
     }
 
     ColumnLayout {
+        id: contentCol
         x: 16
         y: 16
         width: Math.max(0, scroll.availableWidth - 32)

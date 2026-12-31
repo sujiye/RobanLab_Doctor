@@ -391,6 +391,7 @@ Rectangle {
                 Layout.preferredHeight: Math.min(menuCol.implicitHeight + 16, 360)
                 clip: true
                 contentWidth: availableWidth
+                contentHeight: menuCol.implicitHeight + 16
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 Component.onCompleted: {
                     if (contentItem && contentItem.boundsBehavior !== undefined) {

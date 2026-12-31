@@ -97,6 +97,7 @@ ScrollView {
 
     clip: true
     contentWidth: availableWidth
+    contentHeight: contentCol.implicitHeight + 32
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
     ColumnLayout {

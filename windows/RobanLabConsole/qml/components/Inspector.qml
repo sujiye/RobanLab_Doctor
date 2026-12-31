@@ -104,6 +104,7 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
+            contentHeight: content.implicitHeight + 32
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Component.onCompleted: {
                 if (contentItem && contentItem.boundsBehavior !== undefined) {

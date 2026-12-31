@@ -420,6 +420,7 @@ Item {
             // body
             Loader {
                 id: bodyLoader
+                objectName: "sheetBodyLoader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
