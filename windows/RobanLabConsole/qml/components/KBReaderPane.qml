@@ -66,16 +66,210 @@ PanelBox {
         return cls || "—";
     }
 
+    function _escHtml(s) {
+        return String(s || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    function _inlineMd(s) {
+        var codeBg = String(pal.panelAlt);
+        var codeFg = String(pal.text);
+        var linkFg = String(pal.blue);
+        var tokens = [];
+        var work = String(s || "").replace(/`([^`\n]+)`/g, function(_, code) {
+            var idx = tokens.length;
+            tokens.push("<span style=\"font-family:'Consolas','Microsoft YaHei UI'; background-color:" + codeBg + "; color:" + codeFg + ";\">&nbsp;" + root._escHtml(code) + "&nbsp;</span>");
+            return "\u0000CODE" + idx + "\u0000";
+        });
+        work = root._escHtml(work);
+        work = work.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, label, href) {
+            return "<a href=\"" + href + "\" style=\"color:" + linkFg + "; text-decoration:underline;\">" + label + "</a>";
+        });
+        work = work.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+        work = work.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+        work = work.replace(/\u0000CODE(\d+)\u0000/g, function(_, i) { return tokens[Number(i)] || ""; });
+        return work;
+    }
+
+    function _isTableSep(line) {
+        return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(String(line || ""));
+    }
+
+    function _splitTableRow(line) {
+        var t = String(line || "").trim();
+        if (t.indexOf("|") === 0) t = t.slice(1);
+        if (t.length > 0 && t.charAt(t.length - 1) === "|") t = t.slice(0, -1);
+        return t.split("|").map(function(c) { return c.trim(); });
+    }
+
+    function renderMarkdownHtml(md) {
+        var _themeTrigger = pal.mode;
+        var textFg = String(pal.text);
+        var mutedFg = String(pal.muted);
+        var lineFg = String(pal.line);
+        var panelAltBg = String(pal.panelAlt);
+        var termBg = String(pal.terminalBg);
+        var termFg = String(pal.terminalText);
+        var accentFg = String(pal.accent);
+
+        var raw = String(md || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        var lines = raw.split("\n");
+        var out = [];
+        var i = 0;
+
+        while (i < lines.length) {
+            var line = lines[i];
+            var trimmed = line.trim();
+
+            if (!trimmed) {
+                i += 1;
+                continue;
+            }
+
+            // Fenced code block
+            if (trimmed.indexOf("```") === 0) {
+                var codeLines = [];
+                i += 1;
+                while (i < lines.length && lines[i].trim().indexOf("```") !== 0) {
+                    codeLines.push(lines[i]);
+                    i += 1;
+                }
+                if (i < lines.length) i += 1;
+                out.push(
+                    "<table width=\"100%\" cellpadding=\"10\" cellspacing=\"0\" style=\"background-color:" + termBg + "; border:1px solid " + lineFg + "; margin-top:8px; margin-bottom:10px;\">"
+                    + "<tr><td><pre style=\"margin:0; font-family:'Consolas','Microsoft YaHei UI'; font-size:13px; color:" + termFg + "; white-space:pre-wrap;\">"
+                    + root._escHtml(codeLines.join("\n"))
+                    + "</pre></td></tr></table>"
+                );
+                continue;
+            }
+
+            // Heading
+            var hm = trimmed.match(/^(#{1,6})\s+(.+)$/);
+            if (hm) {
+                var lvl = hm[1].length;
+                var hSize = lvl === 1 ? 20 : (lvl === 2 ? 17 : (lvl === 3 ? 15 : 14));
+                var topM = lvl === 1 ? 4 : (lvl === 2 ? 16 : 12);
+                var borderCss = lvl <= 2 ? (" border-bottom:1px solid " + lineFg + "; padding-bottom:5px;") : "";
+                out.push(
+                    "<p style=\"margin-top:" + topM + "px; margin-bottom:8px; font-size:" + hSize + "px; font-weight:700; color:" + textFg + ";" + borderCss + "\">"
+                    + root._inlineMd(hm[2].trim())
+                    + "</p>"
+                );
+                i += 1;
+                continue;
+            }
+
+            // Horizontal rule
+            if (/^([-*_])\1{2,}$/.test(trimmed)) {
+                out.push("<hr style=\"border:0; border-top:1px solid " + lineFg + "; margin:12px 0;\"/>");
+                i += 1;
+                continue;
+            }
+
+            // Markdown table
+            if (trimmed.indexOf("|") >= 0 && i + 1 < lines.length && root._isTableSep(lines[i + 1])) {
+                var headers = root._splitTableRow(line);
+                i += 2;
+                var rows = [];
+                while (i < lines.length && lines[i].indexOf("|") >= 0 && lines[i].trim().length > 0) {
+                    rows.push(root._splitTableRow(lines[i]));
+                    i += 1;
+                }
+                var tbl = "<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse; margin-top:8px; margin-bottom:12px; border:1px solid " + lineFg + ";\">";
+                tbl += "<tr style=\"background-color:" + panelAltBg + ";\">";
+                for (var hi = 0; hi < headers.length; hi++) {
+                    tbl += "<th align=\"left\" style=\"border:1px solid " + lineFg + "; font-size:13px; font-weight:700; color:" + textFg + ";\">" + root._inlineMd(headers[hi]) + "</th>";
+                }
+                tbl += "</tr>";
+                for (var ri = 0; ri < rows.length; ri++) {
+                    tbl += "<tr>";
+                    for (var ci = 0; ci < headers.length; ci++) {
+                        var cellVal = ci < rows[ri].length ? rows[ri][ci] : "";
+                        tbl += "<td style=\"border:1px solid " + lineFg + "; font-size:13px; color:" + textFg + "; line-height:150%;\">" + root._inlineMd(cellVal) + "</td>";
+                    }
+                    tbl += "</tr>";
+                }
+                tbl += "</table>";
+                out.push(tbl);
+                continue;
+            }
+
+            // Blockquote
+            if (trimmed.indexOf(">") === 0) {
+                var qLines = [];
+                while (i < lines.length && lines[i].trim().indexOf(">") === 0) {
+                    qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+                    i += 1;
+                }
+                out.push(
+                    "<table width=\"100%\" cellpadding=\"10\" cellspacing=\"0\" style=\"background-color:" + panelAltBg + "; border-left:3px solid " + accentFg + "; margin-top:6px; margin-bottom:10px;\">"
+                    + "<tr><td style=\"font-size:13px; color:" + mutedFg + "; line-height:160%;\">"
+                    + qLines.map(function(ql) { return root._inlineMd(ql); }).join("<br/>")
+                    + "</td></tr></table>"
+                );
+                continue;
+            }
+
+            // Bullet or numbered list items (preserving indentation level cleanly)
+            var listMatch = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+            if (listMatch) {
+                var itemsHtml = [];
+                while (i < lines.length) {
+                    var lm = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+                    if (!lm) break;
+                    var indentPx = Math.min(48, Math.floor(lm[1].length / 2) * 18);
+                    var marker = (/^\d/.test(lm[2])) ? lm[2] : "•";
+                    itemsHtml.push(
+                        "<p style=\"margin-top:3px; margin-bottom:5px; margin-left:" + (indentPx + 6) + "px; line-height:165%; color:" + textFg + ";\">"
+                        + "<span style=\"color:" + mutedFg + "; font-weight:700;\">" + root._escHtml(marker) + "&nbsp;&nbsp;</span>"
+                        + root._inlineMd(lm[3])
+                        + "</p>"
+                    );
+                    i += 1;
+                }
+                out.push(itemsHtml.join(""));
+                continue;
+            }
+
+            // Paragraph
+            var para = [];
+            while (i < lines.length) {
+                var pl = lines[i];
+                var pt = pl.trim();
+                if (!pt) break;
+                if (pt.indexOf("```") === 0 || /^#{1,6}\s+/.test(pt) || /^([-*_])\1{2,}$/.test(pt)
+                    || pt.indexOf(">") === 0 || /^(\s*)([-*+]|\d+[.)])\s+/.test(pl)
+                    || (pt.indexOf("|") >= 0 && i + 1 < lines.length && root._isTableSep(lines[i + 1]))) {
+                    break;
+                }
+                para.push(pt);
+                i += 1;
+            }
+            out.push(
+                "<p style=\"margin-top:4px; margin-bottom:10px; line-height:165%; color:" + textFg + ";\">"
+                + para.map(function(pl) { return root._inlineMd(pl); }).join("<br/>")
+                + "</p>"
+            );
+        }
+
+        return "<div style=\"font-family:'Microsoft YaHei UI'; font-size:14px; color:" + textFg + ";\">" + out.join("") + "</div>";
+    }
+
     function markdownDisplayText() {
         if (!root.contentObj) return "";
         if (root.showRawText) return String(root.contentObj.rawText || root.contentObj.markdown || "");
         var md = String(root.contentObj.markdown || "");
         if (md.trim().length === 0) {
-            return root.pdfSource
+            var emptyNote = root.pdfSource
                 ? "本页以示意图或截图为主，无纯文本正文。请点击上方「打开原 PDF」查看原版图文。"
                 : "本页暂无可显示的文本内容。";
+            return root.renderMarkdownHtml(emptyNote);
         }
-        return md;
+        return root.renderMarkdownHtml(md);
     }
 
     function baselineSummaryPairs() {
@@ -221,6 +415,7 @@ PanelBox {
         contentWidth: width
         contentHeight: bodyCol.implicitHeight + 32
         boundsBehavior: Flickable.StopAtBounds
+        boundsMovement: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         onContentHeightChanged: {
@@ -286,26 +481,71 @@ PanelBox {
 
                     TextEdit {
                         id: mdEdit
-                        x: root.showRawText ? 12 : 0
-                        y: root.showRawText ? 12 : 0
-                        width: parent.width - (root.showRawText ? 24 : 0)
+                        x: root.showRawText ? 12 : 4
+                        y: root.showRawText ? 12 : 4
+                        width: parent.width - (root.showRawText ? 24 : 8)
                         height: contentHeight
                         readOnly: true
                         selectByMouse: true
                         persistentSelection: true
                         activeFocusOnPress: true
                         wrapMode: TextEdit.Wrap
-                        textFormat: root.showRawText ? TextEdit.PlainText : TextEdit.MarkdownText
+                        textFormat: root.showRawText ? TextEdit.PlainText : TextEdit.RichText
                         text: root.markdownDisplayText()
                         color: root.showRawText ? pal.terminalText : pal.text
                         selectionColor: pal.accent
                         selectedTextColor: pal.accentInk
                         font.pixelSize: 14
-                        font.family: root.showRawText ? "Consolas" : ""
+                        font.family: root.showRawText ? "Consolas" : "Microsoft YaHei UI"
                         cursorVisible: false
                         onLinkActivated: function(link) {
                             if (typeof app !== "undefined" && app) {
                                 app.copy_to_pasteboard(String(link || ""));
+                            }
+                        }
+
+                        Menu {
+                            id: mdCtxMenu
+                            MenuItem {
+                                text: "复制"
+                                font.pixelSize: 13
+                                enabled: mdEdit.selectedText.length > 0
+                                onTriggered: {
+                                    mdEdit.copy();
+                                    if (typeof app !== "undefined" && app) app.toast("已复制", "", "ok");
+                                }
+                            }
+                            MenuItem {
+                                text: "全选"
+                                font.pixelSize: 13
+                                onTriggered: {
+                                    mdEdit.forceActiveFocus();
+                                    mdEdit.selectAll();
+                                }
+                            }
+                            MenuItem {
+                                text: "复制原文 Markdown"
+                                font.pixelSize: 13
+                                onTriggered: {
+                                    if (typeof app !== "undefined" && app && root.contentObj) {
+                                        app.copy_to_pasteboard(String(root.contentObj.rawText || root.contentObj.markdown || ""));
+                                    }
+                                }
+                            }
+                            background: Rectangle {
+                                implicitWidth: 168
+                                color: pal.panel
+                                border.width: 1
+                                border.color: pal.line
+                                radius: 6
+                            }
+                        }
+
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: {
+                                mdEdit.forceActiveFocus();
+                                mdCtxMenu.popup();
                             }
                         }
                     }

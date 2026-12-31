@@ -276,30 +276,60 @@ Item {
         width: Math.min(1380, root.width - 36)
         spacing: 14
 
-        // 页头 + 双视图切换
-        PageHeader {
+        // 页头 + 双视图切换（按钮紧贴左侧「知识库」标题旁）
+        ColumnLayout {
             Layout.fillWidth: true
-            kicker: "KNOWLEDGE BASE"
-            title: "知识库"
-            Row {
-                spacing: 8
-                Btn {
-                    text: "资料阅读"
-                    iconName: "book"
-                    kind: root.viewMode === "browse" ? "primary" : "secondary"
-                    onClicked: app.kb_set_view_mode("browse")
+            spacing: 4
+            Rectangle {
+                implicitWidth: kbKickerText.implicitWidth + 12
+                implicitHeight: kbKickerText.implicitHeight + 4
+                radius: 4
+                color: pal.accent
+                Text {
+                    id: kbKickerText
+                    anchors.centerIn: parent
+                    text: "KNOWLEDGE BASE"
+                    color: pal.accentInk
+                    font.pixelSize: 12
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.6
                 }
-                Btn {
-                    text: "调用记录"
-                    iconName: "activity"
-                    kind: root.viewMode === "usage" ? "primary" : "secondary"
-                    onClicked: app.kb_set_view_mode("usage")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 14
+                Text {
+                    height: 36
+                    verticalAlignment: Text.AlignVCenter
+                    text: "知识库"
+                    color: pal.text
+                    font.pixelSize: 26
+                    font.weight: Font.Black
                 }
-                Btn {
-                    text: "刷新"
-                    iconName: "arrow.clockwise"
-                    kind: "secondary"
-                    onClicked: app.refresh_kb_payload()
+                Row {
+                    height: 36
+                    spacing: 8
+                    Btn {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "资料阅读"
+                        iconName: "book"
+                        kind: root.viewMode === "browse" ? "primary" : "secondary"
+                        onClicked: app.kb_set_view_mode("browse")
+                    }
+                    Btn {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "调用记录"
+                        iconName: "activity"
+                        kind: root.viewMode === "usage" ? "primary" : "secondary"
+                        onClicked: app.kb_set_view_mode("usage")
+                    }
+                    Btn {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "刷新"
+                        iconName: "arrow.clockwise"
+                        kind: "secondary"
+                        onClicked: app.refresh_kb_payload()
+                    }
                 }
             }
         }
@@ -315,7 +345,7 @@ Item {
             PanelBox {
                 Layout.fillWidth: true
                 padding: 16
-                spacing: 8
+                spacing: 0
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
@@ -339,13 +369,6 @@ Item {
                         enabled: root.st.kbSearchLoading !== true
                         onClicked: app.kb_search()
                     }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "本地四层词法相关性检索，点击结果即可定位原文并打开本地源文件；手动浏览与检索不计入 AI 调用统计。"
-                    color: pal.muted
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
                 }
             }
 
@@ -397,6 +420,12 @@ Item {
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            Component.onCompleted: {
+                                if (contentItem && contentItem.boundsBehavior !== undefined) {
+                                    contentItem.boundsBehavior = Flickable.StopAtBounds
+                                    contentItem.boundsMovement = Flickable.StopAtBounds
+                                }
+                            }
 
                             ColumnLayout {
                                 width: parent.width - 4
@@ -586,6 +615,12 @@ Item {
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            Component.onCompleted: {
+                                if (contentItem && contentItem.boundsBehavior !== undefined) {
+                                    contentItem.boundsBehavior = Flickable.StopAtBounds
+                                    contentItem.boundsMovement = Flickable.StopAtBounds
+                                }
+                            }
 
                             ColumnLayout {
                                 width: parent.width - 4
@@ -863,6 +898,12 @@ Item {
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Component.onCompleted: {
+                if (contentItem && contentItem.boundsBehavior !== undefined) {
+                    contentItem.boundsBehavior = Flickable.StopAtBounds
+                    contentItem.boundsMovement = Flickable.StopAtBounds
+                }
+            }
 
             ColumnLayout {
                 width: Math.max(240, parent.width - 8)
@@ -966,6 +1007,7 @@ Item {
                         contentHeight: heatMatrixCol.implicitHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        boundsMovement: Flickable.StopAtBounds
                         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         ColumnLayout {
