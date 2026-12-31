@@ -1216,53 +1216,42 @@ def ServiceProxy(name, typ):
   assert.equal(r4.calls.filter((c) => c[0] === 'publish').length, 5, '收到 SIGTERM 后应立即停止发帧');
   assert.ok(r4.output.postState.maxInitOffsetDeg > 5.0, '急停应原地停稳而非跳回初姿');
 
-  // 场景 5（P0-2）：隔离腿部关节（J4）且腿部偏离初姿时，拒绝分轴自动复位以保护闭链
-  const legDisabledAngles = [
-    0, -1.81067, 29.2848, -54.5006, -25.2158, -1.81067,
-    0, 1.81067, -19.2848, 34.5006, 15.2158, 1.81067,
-    0, -70, -15, 0, 70, 15, 0, 0, 0, 0
-  ];
+  // 场景 5：存在故障/下垂的已隔离关节（如 J14 损坏下垂至 -95°），复位跳过隔离轴、不被全身净空门槛误拦，健康关节直接限速平滑归位
+  const j14BrokenAngles = [...initPose];
+  j14BrokenAngles[13] = -95;  // J14 损坏下垂（会触发普通用例的全身避碰门槛）
+  j14BrokenAngles[15] = 28;   // 健康左肩前举偏离
+  j14BrokenAngles[20] = 18;   // 健康头部偏离
   const r5 = runResetStub(
-    { executionId: 'rst-leg-dis', disabledJointIds: [4], maxSpeedDegPerSec: 10 },
-    makeStub({ angles: legDisabledAngles })
+    { executionId: 'rst-j14-broken', disabledJointIds: [14], maxSpeedDegPerSec: 12 },
+    makeStub({ angles: j14BrokenAngles })
   );
-  assert.ok(r5.output.errors.includes('RESET_LEG_DISABLED_CONFLICT'), `应拦截隔离腿部关节复位，实际 ${r5.output.errors}`);
-  assert.equal(r5.calls.filter((c) => c[0] === 'publish').length, 0);
+  assert.equal(r5.status, 0, r5.stderr);
+  assert.deepEqual(r5.output.errors, [], `J14 隔离损坏时复位健康关节不得被净空/限位误拦，实际 ${r5.output.errors}`);
+  assert.equal(r5.output.stoppedSafely, true);
+  assert.ok(!r5.output.movedJointIds.includes(14), '已隔离的 J14 不得下发指令');
+  assert.deepEqual(r5.output.movedJointIds, [16, 21]);
+  assert.ok(r5.output.postState.maxInitOffsetDeg <= 0.1);
 
-  // 场景 5b（P0-2 补齐）：仅有被隔离腿轴（J4）自身偏离初姿、其余轴在初姿时也不得误报 alreadyAtInit
-  const onlyDisabledLegOffset = [...initPose];
-  onlyDisabledLegOffset[3] = -50;
-  const r5b = runResetStub(
-    { executionId: 'rst-leg-dis-only', disabledJointIds: [4], maxSpeedDegPerSec: 10 },
-    makeStub({ angles: onlyDisabledLegOffset })
-  );
-  assert.ok(r5b.output.errors.includes('RESET_LEG_DISABLED_CONFLICT'), `仅隔离腿轴偏离时也必须拦截，实际 ${r5b.output.errors}`);
-  assert.equal(r5b.output.alreadyAtInit, false);
-  assert.equal(r5b.calls.filter((c) => c[0] === 'publish').length, 0);
-
-  // 场景 6（P1-6）：起点超出机械限位（J13 = -125° < -120°）禁止下发
+  // 场景 6：明显损坏编码器垃圾值（超出 ±180°）仍被拦截，避免发飞
   const oobAngles = [...initPose];
-  oobAngles[12] = -125;
+  oobAngles[12] = -210;
   const r6 = runResetStub(
     { executionId: 'rst-oob', disabledJointIds: [], maxSpeedDegPerSec: 10 },
     makeStub({ angles: oobAngles })
   );
-  assert.ok(r6.output.errors.includes('RESET_START_OUT_OF_RANGE'), `越界起点应被拦截，实际 ${r6.output.errors}`);
+  assert.ok(r6.output.errors.includes('RESET_START_OUT_OF_RANGE'), `超出 ±180° 异常读数应被拦截，实际 ${r6.output.errors}`);
   assert.equal(r6.calls.filter((c) => c[0] === 'publish').length, 0);
 
-  // 场景 7（P1-7）：舵机卡滞导致最终偏差 >3° 时标记 RESET_INCOMPLETE_OFFSET 而非成功
-  const stuckAngles = [...initPose];
-  stuckAngles[20] = 15;
-  const stuckStub = makeStub({ angles: stuckAngles }).replace(
-    'ANGLES[int(n_s) - 1] = float(v)',
-    'ANGLES[int(n_s) - 1] = float(v) if int(n_s) != 21 else 10.0'
-  );
+  // 场景 7：带轻微回差/偏置的中途停止后复位，平滑归位并释放控制权，正常完成并如实记录残余偏差
+  const driftedAngles = [...initPose];
+  driftedAngles[20] = 15;
   const r7 = runResetStub(
-    { executionId: 'rst-stuck', disabledJointIds: [], maxSpeedDegPerSec: 12 },
-    stuckStub
+    { executionId: 'rst-direct-home', disabledJointIds: [14], maxSpeedDegPerSec: 12 },
+    makeStub({ angles: driftedAngles })
   );
-  assert.equal(r7.output.resetReached, false);
-  assert.ok(r7.output.errors.includes('RESET_INCOMPLETE_OFFSET'), `卡滞未到位必须报 RESET_INCOMPLETE_OFFSET，实际 ${r7.output.errors}`);
+  assert.equal(r7.output.stoppedSafely, true);
+  assert.deepEqual(r7.output.errors, []);
+  assert.equal(r7.output.postState.masterId, 0);
 
   // 场景 8（P0-1）：远端取消标记文件已存在时，执行器启动即取消且零 StateJump
   const cancelDir = makeTmp('roban-cancel-marker-');

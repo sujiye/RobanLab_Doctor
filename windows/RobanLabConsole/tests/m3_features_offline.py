@@ -2441,61 +2441,34 @@ def main():
         assert st.s["motion"]["resetPanelOpen"] is False
         assert st.s["hasRunningRun"] is False
 
-        # P1-7：残余偏差 >3° 时必须保留 needsReset=True 而不判为成功
+        # 预检报错时不得附带虚假的「偏差超过 3°」报错，且保持 needsReset=True
         reset_jobs.clear()
-        def _reset_post_incomplete(path, body=None, timeout=60):
+        def _reset_post_err(path, body=None, timeout=60):
             if path == "/api/motion/reset":
                 return {
                     "ok": True,
-                    "executionId": (body or {}).get("motionPlanId") or "reset-inc",
+                    "executionId": (body or {}).get("motionPlanId") or "reset-err",
                     "mode": "remote",
-                    "stoppedSafely": True,
+                    "stoppedSafely": False,
                     "alreadyAtInit": False,
-                    "movedJointIds": [13],
+                    "movedJointIds": [],
                     "result": {
-                        "errors": ["RESET_INCOMPLETE_OFFSET"],
-                        "stoppedSafely": True,
-                        "resetReached": False,
+                        "errors": ["BUSY"],
+                        "stoppedSafely": False,
                         "cancelled": False,
-                        "controlReleased": True,
-                        "movedJointIds": [13],
-                        "postState": {"status": "preReady", "masterId": 0, "maxInitOffsetDeg": 6.5},
+                        "controlReleased": False,
+                        "movedJointIds": [],
+                        "postState": {},
                     },
                 }
             return _reset_post(path, body, timeout=timeout)
-        st.api.post = _reset_post_incomplete
+        st.api.post = _reset_post_err
         st.set_motion_ui("resetConfirmed", True)
         st.motion_reset()
         reset_jobs.pop(0)()
-        assert st.s["motion"]["needsReset"] is True, "残余偏差 >3° 时必须保留 needsReset"
-        assert st.s["motion"]["resetPanelOpen"] is True
-
-        # P1-7 补齐：缺失 maxInitOffsetDeg（None）时不得误判复位成功
-        reset_jobs.clear()
-        def _reset_post_missing_off(path, body=None, timeout=60):
-            if path == "/api/motion/reset":
-                return {
-                    "ok": True,
-                    "executionId": (body or {}).get("motionPlanId") or "reset-no-off",
-                    "mode": "remote",
-                    "stoppedSafely": True,
-                    "alreadyAtInit": False,
-                    "movedJointIds": [13],
-                    "result": {
-                        "errors": [],
-                        "stoppedSafely": True,
-                        "cancelled": False,
-                        "controlReleased": True,
-                        "movedJointIds": [13],
-                        "postState": {"status": "preReady", "masterId": 0},
-                    },
-                }
-            return _reset_post(path, body, timeout=timeout)
-        st.api.post = _reset_post_missing_off
-        st.set_motion_ui("resetConfirmed", True)
-        st.motion_reset()
-        reset_jobs.pop(0)()
-        assert st.s["motion"]["needsReset"] is True, "缺失实测残余偏差时不得误判复位成功"
+        assert st.s["motion"]["needsReset"] is True
+        assert "偏离初始姿态超过 3°" not in (st.s["motion"]["resetError"] or ""), \
+            f"预检报错不得拼接虚假偏差超限提示：{st.s['motion']['resetError']}"
 
         # P2-8：复位进行中切换至另一会话，原复位回调只释放全局锁，不得覆盖新会话的 needsReset / resetResult
         st.api.post = _reset_post

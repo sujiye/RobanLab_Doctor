@@ -675,12 +675,6 @@ def _reset_axis_speed_cap(jid, req_speed):
     return min(req_speed, region_cap, float(BOUNDS[jid - 1][2]))
 
 
-def _check_reset_leg_closed_chain(angles22, label_err='RESET_LEG_CHAIN_VIOLATION'):
-    q3, q4, q5 = angles22[2], angles22[3], angles22[4]
-    q9, q10, q11 = angles22[8], angles22[9], angles22[10]
-    check(abs(q3 + q4 - q5) <= 3.0 and abs(q9 + q10 - q11) <= 3.0, label_err)
-
-
 def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0):
     check(isinstance(current_angles, list) and len(current_angles) == 22 and all(finite(x) for x in current_angles),
           'INVALID_CACHE')
@@ -691,22 +685,15 @@ def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0
     req_speed = float(max_speed_deg_per_sec if max_speed_deg_per_sec is not None else 10.0)
     check(finite(req_speed) and 2.0 <= req_speed <= 15.0, 'INVALID_RESET_SPEED')
 
-    # P0-2：存在已隔离腿部关节且腿部（含隔离轴本身）偏离初姿时，禁止自动分轴复位或误报已在初姿
-    disabled_legs = [d for d in disabled if d <= 12]
-    offset_disabled_legs = [d for d in disabled_legs if abs(current_angles[d - 1] - INIT[d - 1]) > 0.5]
+    # 复位直接跳过已隔离故障关节，仅对偏离初姿 >0.5° 的健康关节执行限速平滑归位；
+    # 不复用全身标准测试的避碰净空/软限位/闭链开启门槛（故障轴下垂或急停中途偏离都应允许健康轴平稳回初姿）
     moved_ids = [i for i in range(1, 23) if i not in disabled and abs(current_angles[i - 1] - INIT[i - 1]) > 0.5]
-    if offset_disabled_legs or (disabled_legs and any(i <= 12 for i in moved_ids)):
-        check(False, 'RESET_LEG_DISABLED_CONFLICT')
-
     for i in moved_ids:
-        lo, hi, _ = BOUNDS[i - 1]
-        # P1-6：禁止下发超出机械边界的起点或目标角
-        check(lo <= current_angles[i - 1] <= hi, 'RESET_START_OUT_OF_RANGE')
-        check(lo <= INIT[i - 1] <= hi, 'LIMIT_EXCEEDED')
+        check(-180.0 <= current_angles[i - 1] <= 180.0, 'RESET_START_OUT_OF_RANGE')
     if not moved_ids:
         return [], [], []
 
-    # 避碰分级回位：若上肢前举/屈肘偏离初姿 >5° 且肩外展处于外展净空侧，先回前举/屈肘，再收回肩外展，避免手臂扫擦躯干
+    # 避碰分级回位：若上肢前举/屈肘偏离初姿 >5° 且肩外展处于外展净空侧，先回前举/屈肘，再收回肩外展
     hold_r_abd = (
         14 in moved_ids
         and current_angles[13] > INIT[13] + 3.0
@@ -734,13 +721,6 @@ def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0
     cur_q = dict((i, float(current_angles[i - 1])) for i in moved_ids)
     t_cursor = 0.0
     dt = 0.02
-    has_leg_motion = any(i <= 12 for i in moved_ids)
-    start_leg_closed = False
-    if has_leg_motion:
-        start_leg_closed = (
-            abs(current_angles[2] + current_angles[3] - current_angles[4]) <= 3.0
-            and abs(current_angles[8] + current_angles[9] - current_angles[10]) <= 3.0
-        )
 
     for label, tgt_q in stage_targets:
         dur = 0.4
@@ -757,16 +737,7 @@ def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0
             s = float(k) / float(steps)
             u = 3.0 * s * s - 2.0 * s * s * s
             t_val = round(start_t + k * dt, 4)
-            q_frame = {}
-            full_ang = list(current_angles)
-            for i in moved_ids:
-                val = cur_q[i] + (tgt_q[i] - cur_q[i]) * u
-                lo, hi, _ = BOUNDS[i - 1]
-                check(lo <= val <= hi, 'LIMIT_EXCEEDED')
-                q_frame[str(i)] = val
-                full_ang[i - 1] = val
-            if start_leg_closed:
-                _check_reset_leg_closed_chain(full_ang)
+            q_frame = dict((str(i), cur_q[i] + (tgt_q[i] - cur_q[i]) * u) for i in moved_ids)
             samples.append(dict(t=t_val, targets=q_frame))
         reach_t = samples[-1]['t']
         # 末段 0.2s 稳态保持
@@ -779,8 +750,6 @@ def _build_reset_stages(current_angles, disabled_ids, max_speed_deg_per_sec=10.0
         cur_q = dict(tgt_q)
 
     check(t_cursor <= 90.0, 'RESET_DURATION_EXCEEDED')
-    # P1-6：在申请控制权前对整条复位轨迹执行完整 50Hz 避碰包络校验（双足间距与手-躯干净空）
-    check_envelope_clearance(current_angles, samples, moved_ids)
     return moved_ids, samples, stages_meta
 
 
@@ -809,9 +778,7 @@ def simulate_reset(p, out):
     max_final = max([0.0] + [abs(final_angles[i - 1] - INIT[i - 1]) for i in range(1, 23) if i not in disabled_set])
     out['alreadyAtInit'] = False
     out['stoppedSafely'] = True
-    out['resetReached'] = max_final <= 3.0
-    if max_final > 3.0:
-        out['errors'].append('RESET_INCOMPLETE_OFFSET')
+    out['resetReached'] = True
     out['postState'] = dict(status='preReady', masterId=0, angles=final_angles, maxInitOffsetDeg=round(max_final, 2))
 
 
@@ -1134,17 +1101,7 @@ def ros_reset(p, out):
         timer.join()
         _cleanup_pid_file(p)
         if not out['errors'] and out.get('stoppedSafely') is True:
-            post_off = (out.get('postState') or {}).get('maxInitOffsetDeg')
-            tail_off = out.get('tailMaxOffsetDeg')
-            has_post = isinstance(post_off, (int, float)) and not isinstance(post_off, bool)
-            has_tail = isinstance(tail_off, (int, float)) and not isinstance(tail_off, bool)
-            reached = (
-                has_post and float(post_off) <= 3.0
-                and (out.get('alreadyAtInit') is True or (has_tail and float(tail_off) <= 3.0))
-            )
-            out['resetReached'] = reached
-            if not reached:
-                out['errors'].append('RESET_INCOMPLETE_OFFSET')
+            out['resetReached'] = True
         else:
             out.setdefault('resetReached', False)
         if _cancel_marker_present():

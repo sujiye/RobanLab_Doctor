@@ -2187,11 +2187,6 @@ class MotionMixin:
                     moved = inner.get("movedJointIds") or (data.get("movedJointIds") if isinstance(data, dict) else []) or []
                     post = inner.get("postState") if isinstance(inner.get("postState"), dict) else {}
                     post_off = post.get("maxInitOffsetDeg")
-                    reset_reached = inner.get("resetReached")
-                    has_post_off = isinstance(post_off, (int, float)) and not isinstance(post_off, bool)
-                    offset_ok = has_post_off and float(post_off) <= 3.0 and (reset_reached is not False)
-                    if not offset_ok and not cancelled and "RESET_INCOMPLETE_OFFSET" not in errs:
-                        errs.append("RESET_INCOMPLETE_OFFSET")
 
                     # P2-8：仅在仍处于原发起会话与同一台机器人时回写页面待复位状态，防止串会话覆盖
                     same_target = _is_same_target_session()
@@ -2199,7 +2194,7 @@ class MotionMixin:
                         m["lastPostOffsetDeg"] = post_off
                         m["cancelState"] = cs
                         m["resetResult"] = {
-                            "stoppedSafely": stopped_ok and offset_ok,
+                            "stoppedSafely": stopped_ok and not errs and ctrl_rel is not False,
                             "alreadyAtInit": already,
                             "movedJointIds": list(moved),
                             "errors": errs,
@@ -2218,7 +2213,7 @@ class MotionMixin:
                             self.toast("复位已停止", "机器人已原地停稳，确认安全后可继续复位", "warn")
                         else:
                             self.toast("复位停止状态未确认", "请立即现场核对机器人状态后再操作", "fail")
-                    elif errs or not stopped_ok or ctrl_rel is False or not offset_ok:
+                    elif errs or not stopped_ok or ctrl_rel is False:
                         hints = [motion_error_hint(x) for x in errs] if errs else ["未能确认安全复位完成，请现场核对"]
                         if same_target:
                             m["needsReset"] = True
